@@ -642,22 +642,35 @@ func TestLikesSubscriptionsWatchLaterCommentsAndChannelPlaylists(t *testing.T) {
 	ts, srv := newTestServer(t)
 	tok, user := registerUser(t, ts.URL, "carol", "carol@example.com", "secret123")
 
-	videoID := "yt_demo_engage"
-	channelID := "UC_engage_channel"
+	videoID := "own_demo_engage"
+	channelID := "own_engage_channel"
 	_ = srv.Store.UpsertChannel(context.Background(), models.Channel{
 		ID:         channelID,
-		SourceType: models.SourceYouTube,
+		SourceType: models.SourceOwn,
 		SourceID:   channelID,
 		Name:       "TubePlus Creator Showcase",
 		Handle:     "@tubeplusshowcase",
 	})
 	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
 		ID:                 videoID,
-		SourceType:         models.SourceYouTube,
-		SourceID:           "demoEngage1",
-		Title:              "YouTube Engagement Demo",
+		SourceType:         models.SourceOwn,
+		SourceID:           videoID,
+		Title:              "Creator Engagement Demo",
 		ChannelID:          channelID,
 		ChannelName:        "TubePlus Creator Showcase",
+		PublishedAt:        time.Now().UTC(),
+		IsPublic:           true,
+		Status:             "ready",
+		PlaybackMethod:     "html5",
+		AvailabilityStatus: "available",
+	})
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:                 "yt_comment_guard_1",
+		SourceType:         models.SourceYouTube,
+		SourceID:           "ytGuard1111",
+		Title:              "YouTube External Demo",
+		ChannelID:          "UC_yt_guard",
+		ChannelName:        "YouTube Guard",
 		PublishedAt:        time.Now().UTC(),
 		IsPublic:           true,
 		Status:             "ready",
@@ -702,7 +715,7 @@ func TestLikesSubscriptionsWatchLaterCommentsAndChannelPlaylists(t *testing.T) {
 	}
 
 	// Subscribe toggle
-	subResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/channels/"+channelID+"/subscribe", tok, map[string]string{"name": "TubePlus Creator Showcase", "sourceType": "youtube"}))
+	subResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/channels/"+channelID+"/subscribe", tok, map[string]string{"name": "TubePlus Creator Showcase", "sourceType": "own"}))
 	if err != nil || subResp.StatusCode != http.StatusOK {
 		t.Fatalf("subscribe toggle failed: %v", err)
 	}
@@ -722,8 +735,15 @@ func TestLikesSubscriptionsWatchLaterCommentsAndChannelPlaylists(t *testing.T) {
 		t.Fatalf("expected 1 subscribed channel with videos, got %+v", subs)
 	}
 
-	// Comment creation & retrieval
-	cResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/videos/"+videoID+"/comments", tok, map[string]string{"content": "Great open movie!"}))
+	// External YouTube videos reject TubePlus comment proxying (403); Creator Studio videos support full comments
+	ytCResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/videos/yt_comment_guard_1/comments", tok, map[string]string{"content": "Blocked YT proxy comment"}))
+	if err != nil || ytCResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 rejecting TubePlus comment on external YouTube video, got %v / %d", err, ytCResp.StatusCode)
+	}
+	ytCResp.Body.Close()
+
+	// Comment creation & retrieval on Creator Studio video
+	cResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/videos/"+videoID+"/comments", tok, map[string]string{"content": "Great creator upload!"}))
 	if err != nil || cResp.StatusCode != http.StatusCreated {
 		t.Fatalf("add comment failed: %v / %d", err, cResp.StatusCode)
 	}
@@ -736,7 +756,7 @@ func TestLikesSubscriptionsWatchLaterCommentsAndChannelPlaylists(t *testing.T) {
 	var comments struct{ Items []models.Comment }
 	_ = json.NewDecoder(cListResp.Body).Decode(&comments)
 	cListResp.Body.Close()
-	if len(comments.Items) != 1 || comments.Items[0].Content != "Great open movie!" {
+	if len(comments.Items) != 1 || comments.Items[0].Content != "Great creator upload!" {
 		t.Fatalf("expected comment back, got %+v", comments.Items)
 	}
 
