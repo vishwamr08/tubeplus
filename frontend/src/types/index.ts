@@ -164,13 +164,15 @@ export interface PaginatedVideosResponse {
   total: number;
   hasMore: boolean;
   nextPageToken?: string;
+  prevPageToken?: string;
+  source?: string;
   sourcesActive?: SourcesStatus;
 }
 
 export interface SearchResponse extends PaginatedVideosResponse {
   query: string;
   enhancedQuery?: string;
-  aiUsed: boolean;
+  aiUsed?: boolean;
   channels: ChannelDetail[];
 }
 

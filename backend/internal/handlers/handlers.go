@@ -83,6 +83,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/auth/google/callback", s.GoogleAuthCallback)
 		api.Post("/auth/oauth/exchange", s.ExchangeOAuthCode)
 
+		api.Get("/youtube/search", s.YouTubeSearch)
 		api.Get("/youtube/connect/callback", s.YouTubeConnectCallback)
 		api.Get("/sources/health", s.SourcesHealth)
 

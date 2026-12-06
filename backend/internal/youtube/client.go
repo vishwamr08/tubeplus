@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -20,13 +21,20 @@ import (
 
 const defaultAPIBase = "https://www.googleapis.com/youtube/v3"
 
-var ErrQuotaExceeded = errors.New("youtube API quota exceeded; cooling down")
+var (
+	ErrNotConfigured  = errors.New("youtube API key is not configured")
+	ErrQuotaExceeded  = errors.New("youtube API quota exceeded; cooling down")
+	ErrTimeout        = errors.New("youtube API request timed out")
+	ErrAPIKeyRejected = errors.New("youtube API key was rejected or unauthorized")
+	ErrInvalidRequest = errors.New("invalid youtube search query")
+)
 
 type SearchResponse struct {
 	Videos        []models.Video
 	Channels      []models.Channel
 	NextPageToken string
 	PrevPageToken string
+	TotalResults  int64
 }
 
 type Client struct {
@@ -68,27 +76,48 @@ func (c *Client) markQuotaBlocked() {
 	c.mu.Unlock()
 }
 
+func (c *Client) SetTimeout(d time.Duration) {
+	if d > 0 {
+		c.http.Timeout = d
+	}
+}
+
 func (c *Client) doGet(ctx context.Context, endpoint string) ([]byte, error) {
 	if c.isQuotaBlocked() {
 		return nil, ErrQuotaExceeded
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, err
+		return nil, ErrInvalidRequest
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		var netErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+			return nil, ErrTimeout
+		}
+		if errors.Is(err, context.Canceled) {
+			return nil, context.Canceled
+		}
+		// Never return *url.Error directly because it embeds the query string containing key=...
+		return nil, errors.New("youtube API transport error")
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, err
+		return nil, errors.New("failed reading youtube API response")
 	}
+	bodyStr := string(body)
 	if resp.StatusCode == http.StatusTooManyRequests ||
-		(resp.StatusCode == http.StatusForbidden && (strings.Contains(string(body), "quotaExceeded") || strings.Contains(string(body), "dailyLimitExceeded"))) {
+		(resp.StatusCode == http.StatusForbidden && (strings.Contains(bodyStr, "quotaExceeded") || strings.Contains(bodyStr, "dailyLimitExceeded"))) {
 		c.markQuotaBlocked()
 		return nil, ErrQuotaExceeded
+	}
+	if resp.StatusCode == http.StatusForbidden && (strings.Contains(bodyStr, "keyInvalid") || strings.Contains(bodyStr, "accessNotConfigured") || strings.Contains(bodyStr, "ipRefererBlocked")) {
+		return nil, ErrAPIKeyRejected
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		return nil, ErrInvalidRequest
 	}
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("youtube api error (%d)", resp.StatusCode)
@@ -108,13 +137,19 @@ func (c *Client) Search(ctx context.Context, query, categoryID, pageToken string
 	if !c.Enabled() {
 		return &SearchResponse{}, nil
 	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, ErrInvalidRequest
+	}
 	if maxResults <= 0 || maxResults > 25 {
 		maxResults = 12
 	}
 	cacheKey := fmt.Sprintf("yt:search:%s:%s:%s:%d", strings.ToLower(query), categoryID, pageToken, maxResults)
-	if cached, ok := c.cache.Get(cacheKey); ok {
-		res := cached.(SearchResponse)
-		return &res, nil
+	if c.cache != nil {
+		if cached, ok := c.cache.Get(cacheKey); ok {
+			res := cached.(SearchResponse)
+			return &res, nil
+		}
 	}
 
 	q := url.Values{}
@@ -139,7 +174,10 @@ func (c *Client) Search(ctx context.Context, query, categoryID, pageToken string
 	var raw struct {
 		NextPageToken string `json:"nextPageToken"`
 		PrevPageToken string `json:"prevPageToken"`
-		Items         []struct {
+		PageInfo      struct {
+			TotalResults int64 `json:"totalResults"`
+		} `json:"pageInfo"`
+		Items []struct {
 			ID struct {
 				Kind      string `json:"kind"`
 				VideoID   string `json:"videoId"`
@@ -150,9 +188,11 @@ func (c *Client) Search(ctx context.Context, query, categoryID, pageToken string
 				Description  string `json:"description"`
 				ChannelID    string `json:"channelId"`
 				ChannelTitle string `json:"channelTitle"`
+				PublishedAt  string `json:"publishedAt"`
 				Thumbnails   struct {
-					High   struct{ URL string } `json:"high"`
-					Medium struct{ URL string } `json:"medium"`
+					High    struct{ URL string } `json:"high"`
+					Medium  struct{ URL string } `json:"medium"`
+					Default struct{ URL string } `json:"default"`
 				} `json:"thumbnails"`
 			} `json:"snippet"`
 		} `json:"items"`
@@ -164,13 +204,16 @@ func (c *Client) Search(ctx context.Context, query, categoryID, pageToken string
 	var videoIDs []string
 	var channels []models.Channel
 	for _, it := range raw.Items {
+		thumb := it.Snippet.Thumbnails.High.URL
+		if thumb == "" {
+			thumb = it.Snippet.Thumbnails.Medium.URL
+		}
+		if thumb == "" {
+			thumb = it.Snippet.Thumbnails.Default.URL
+		}
 		if it.ID.VideoID != "" {
 			videoIDs = append(videoIDs, it.ID.VideoID)
 		} else if it.ID.ChannelID != "" {
-			thumb := it.Snippet.Thumbnails.High.URL
-			if thumb == "" {
-				thumb = it.Snippet.Thumbnails.Medium.URL
-			}
 			channels = append(channels, models.Channel{
 				ID:          "yt_" + it.ID.ChannelID,
 				SourceType:  models.SourceYouTube,
@@ -195,8 +238,11 @@ func (c *Client) Search(ctx context.Context, query, categoryID, pageToken string
 		Channels:      channels,
 		NextPageToken: raw.NextPageToken,
 		PrevPageToken: raw.PrevPageToken,
+		TotalResults:  raw.PageInfo.TotalResults,
 	}
-	c.cache.Set(cacheKey, out, 10*time.Minute)
+	if c.cache != nil {
+		c.cache.Set(cacheKey, out, 10*time.Minute)
+	}
 	return &out, nil
 }
 
@@ -212,8 +258,10 @@ func (c *Client) FetchPopularByCategory(ctx context.Context, videoCategoryID str
 		maxResults = 12
 	}
 	cacheKey := fmt.Sprintf("yt:popular:%s:%d", videoCategoryID, maxResults)
-	if cached, ok := c.cache.Get(cacheKey); ok {
-		return cached.([]models.Video), nil
+	if c.cache != nil {
+		if cached, ok := c.cache.Get(cacheKey); ok {
+			return cached.([]models.Video), nil
+		}
 	}
 
 	q := url.Values{}
@@ -229,7 +277,9 @@ func (c *Client) FetchPopularByCategory(ctx context.Context, videoCategoryID str
 	if err != nil {
 		return nil, err
 	}
-	c.cache.Set(cacheKey, videos, 10*time.Minute)
+	if c.cache != nil {
+		c.cache.Set(cacheKey, videos, 10*time.Minute)
+	}
 	return videos, nil
 }
 
@@ -248,8 +298,10 @@ func (c *Client) FetchCategories(ctx context.Context) ([]models.Category, error)
 	if !c.Enabled() {
 		return nil, nil
 	}
-	if cached, ok := c.cache.Get("yt:categories"); ok {
-		return cached.([]models.Category), nil
+	if c.cache != nil {
+		if cached, ok := c.cache.Get("yt:categories"); ok {
+			return cached.([]models.Category), nil
+		}
 	}
 	q := url.Values{}
 	q.Set("part", "snippet")
@@ -282,7 +334,9 @@ func (c *Client) FetchCategories(ctx context.Context) ([]models.Category, error)
 			Slug: strings.ToLower(strings.ReplaceAll(it.Snippet.Title, " ", "-")),
 		})
 	}
-	c.cache.Set("yt:categories", out, 24*time.Hour)
+	if c.cache != nil {
+		c.cache.Set("yt:categories", out, 24*time.Hour)
+	}
 	return out, nil
 }
 
@@ -291,9 +345,11 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 		return nil, nil
 	}
 	cacheKey := "yt:channel:" + ytChannelID
-	if cached, ok := c.cache.Get(cacheKey); ok {
-		ch := cached.(models.Channel)
-		return &ch, nil
+	if c.cache != nil {
+		if cached, ok := c.cache.Get(cacheKey); ok {
+			ch := cached.(models.Channel)
+			return &ch, nil
+		}
 	}
 	q := url.Values{}
 	q.Set("part", "snippet,statistics,brandingSettings")
@@ -364,9 +420,10 @@ func (c *Client) fetchVideosEndpoint(ctx context.Context, endpoint string) ([]mo
 				CategoryID   string   `json:"categoryId"`
 				Tags         []string `json:"tags"`
 				Thumbnails   struct {
-					Maxres struct{ URL string } `json:"maxres"`
-					High   struct{ URL string } `json:"high"`
-					Medium struct{ URL string } `json:"medium"`
+					Maxres  struct{ URL string } `json:"maxres"`
+					High    struct{ URL string } `json:"high"`
+					Medium  struct{ URL string } `json:"medium"`
+					Default struct{ URL string } `json:"default"`
 				} `json:"thumbnails"`
 			} `json:"snippet"`
 			ContentDetails struct {
@@ -390,6 +447,9 @@ func (c *Client) fetchVideosEndpoint(ctx context.Context, endpoint string) ([]mo
 		thumb := it.Snippet.Thumbnails.High.URL
 		if thumb == "" {
 			thumb = it.Snippet.Thumbnails.Medium.URL
+		}
+		if thumb == "" {
+			thumb = it.Snippet.Thumbnails.Default.URL
 		}
 		if it.Snippet.Thumbnails.Maxres.URL != "" {
 			thumb = it.Snippet.Thumbnails.Maxres.URL

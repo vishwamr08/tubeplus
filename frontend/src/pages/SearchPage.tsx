@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { SlidersHorizontal, Sparkles } from 'lucide-react';
+import { RefreshCw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
@@ -17,18 +17,26 @@ export function SearchPage() {
   const [sort, setSort] = useState(searchParams.get('sort') || 'relevance');
   const [duration, setDuration] = useState(searchParams.get('duration') || 'all');
   const [page, setPage] = useState(1);
-  const [pageToken, setPageToken] = useState('');
+  const [tokenStack, setTokenStack] = useState<string[]>(['']);
+  const pageToken = tokenStack[tokenStack.length - 1] || '';
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
 
   useEffect(() => {
+    setSource(searchParams.get('source') || 'all');
+    setCategory(searchParams.get('category') || 'All');
+    setSort(searchParams.get('sort') || 'relevance');
+    setDuration(searchParams.get('duration') || 'all');
     setPage(1);
-    setPageToken('');
-  }, [q, ai]);
+    setTokenStack(['']);
+  }, [q, ai, searchParams]);
 
   const searchQuery = useQuery({
     queryKey: ['search', q, source, category, sort, duration, ai, page, pageToken],
-    queryFn: () => api.search({ q, source, category, sort, duration, pageToken, ai, page }),
+    queryFn: () =>
+      source === 'youtube' && !ai
+        ? api.searchYouTube({ q, pageToken, category })
+        : api.search({ q, source, category, sort, duration, pageToken, ai, page }),
     enabled: q.trim().length > 0,
   });
 
@@ -37,7 +45,7 @@ export function SearchPage() {
     next.set(key, value);
     setSearchParams(next);
     setPage(1);
-    setPageToken('');
+    setTokenStack(['']);
   };
 
   if (!q.trim()) {
@@ -231,6 +239,24 @@ export function SearchPage() {
             </div>
           ))}
         </div>
+      ) : searchQuery.isError ? (
+        <div className="py-16 text-center max-w-md mx-auto">
+          <p className="text-base font-medium mb-2">Unable to load search results</p>
+          <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-4">
+            {searchQuery.error instanceof Error
+              ? searchQuery.error.message
+              : 'Search request failed. Check backend connectivity or API configuration.'}
+          </p>
+          <button
+            type="button"
+            disabled={searchQuery.isFetching}
+            onClick={() => void searchQuery.refetch()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#065fd4] hover:bg-[#0556bf] disabled:opacity-60 text-white text-sm font-medium"
+          >
+            <RefreshCw className={`w-4 h-4 ${searchQuery.isFetching ? 'animate-spin' : ''}`} />
+            {searchQuery.isFetching ? 'Retrying...' : 'Retry'}
+          </button>
+        </div>
       ) : searchQuery.data?.items.length === 0 ? (
         <div className="py-16 text-center text-[#606060] dark:text-[#aaaaaa]">
           No matching videos found. Try enabling the AI search toggle or broadening your filters.
@@ -250,8 +276,8 @@ export function SearchPage() {
             <button
               type="button"
               onClick={() => {
-                setPage((p) => p - 1);
-                setPageToken('');
+                setPage((p) => Math.max(1, p - 1));
+                setTokenStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : ['']));
               }}
               className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium"
             >
@@ -262,8 +288,9 @@ export function SearchPage() {
             <button
               type="button"
               onClick={() => {
-                if (searchQuery.data?.nextPageToken) {
-                  setPageToken(searchQuery.data.nextPageToken);
+                const nextTok = searchQuery.data?.nextPageToken || '';
+                if (nextTok) {
+                  setTokenStack((prev) => [...prev, nextTok]);
                 }
                 setPage((p) => p + 1);
               }}

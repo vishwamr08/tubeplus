@@ -2,14 +2,17 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
+	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
 )
 
 func (s *Server) primaryFrontendOrigin(r *http.Request) string {
@@ -268,5 +271,92 @@ func (s *Server) TriggerDiscoverySync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok":        true,
 		"startedAt": time.Now().UTC(),
+	})
+}
+
+func (s *Server) YouTubeSearch(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeErr(w, http.StatusBadRequest, "query parameter q is required")
+		return
+	}
+	if len(q) > 200 {
+		writeErr(w, http.StatusBadRequest, "query parameter q is too long")
+		return
+	}
+	if s.YT == nil || !s.YT.Enabled() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "YouTube Data API v3 is unavailable: YOUTUBE_API_KEY is not configured on backend",
+			"code":  "youtube_not_configured",
+		})
+		return
+	}
+
+	pageToken := strings.TrimSpace(r.URL.Query().Get("pageToken"))
+	categoryID := strings.TrimSpace(r.URL.Query().Get("category"))
+	if strings.EqualFold(categoryID, "All") {
+		categoryID = ""
+	}
+	maxResults, _ := strconv.Atoi(r.URL.Query().Get("maxResults"))
+	if maxResults <= 0 || maxResults > 25 {
+		maxResults = 12
+	}
+
+	res, err := s.YT.Search(ctx, q, categoryID, pageToken, maxResults)
+	if err != nil {
+		status := http.StatusBadGateway
+		code := "youtube_api_error"
+		switch {
+		case errors.Is(err, youtube.ErrQuotaExceeded):
+			status = http.StatusTooManyRequests
+			code = "quota_exceeded"
+		case errors.Is(err, youtube.ErrTimeout):
+			status = http.StatusGatewayTimeout
+			code = "youtube_timeout"
+		case errors.Is(err, youtube.ErrAPIKeyRejected):
+			status = http.StatusBadGateway
+			code = "youtube_key_rejected"
+		case errors.Is(err, youtube.ErrInvalidRequest):
+			status = http.StatusBadRequest
+			code = "invalid_query"
+		}
+		writeJSON(w, status, map[string]string{
+			"error": err.Error(),
+			"code":  code,
+		})
+		return
+	}
+
+	items := make([]models.Video, 0, len(res.Videos))
+	for i := range res.Videos {
+		v := res.Videos[i]
+		_ = s.Store.UpsertVideo(ctx, v)
+		s.Streaming.SignVideoURLs(&v)
+		items = append(items, v)
+	}
+	channels := res.Channels
+	if channels == nil {
+		channels = []models.Channel{}
+	}
+
+	total := int(res.TotalResults)
+	if total < len(items) {
+		total = len(items)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":         items,
+		"channels":      channels,
+		"query":         q,
+		"page":          1,
+		"limit":         maxResults,
+		"total":         total,
+		"hasMore":       res.NextPageToken != "",
+		"nextPageToken": res.NextPageToken,
+		"prevPageToken": res.PrevPageToken,
+		"source":        "youtube",
 	})
 }

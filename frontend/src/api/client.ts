@@ -120,6 +120,14 @@ export const api = {
     return request<SearchResponse>(`/api/search?${qs.toString()}`);
   },
 
+  searchYouTube: (params: { q: string; pageToken?: string; category?: string; maxResults?: number }) => {
+    const qs = new URLSearchParams({ q: params.q });
+    if (params.pageToken) qs.set('pageToken', params.pageToken);
+    if (params.category && params.category !== 'All') qs.set('category', params.category);
+    if (params.maxResults) qs.set('maxResults', String(params.maxResults));
+    return request<SearchResponse>(`/api/youtube/search?${qs.toString()}`);
+  },
+
   getVideo: (id: string) => request<VideoItem>(`/api/videos/${encodeURIComponent(id)}`),
 
   getRelatedVideos: (id: string) => request<{ items: VideoItem[] }>(`/api/videos/${encodeURIComponent(id)}/related`),

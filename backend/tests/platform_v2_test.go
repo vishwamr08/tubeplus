@@ -580,3 +580,175 @@ func TestCodespacesHostAndCORSConfig(t *testing.T) {
 		t.Fatalf("expected Access-Control-Allow-Origin=%s, got %q", expectedOrigin, got)
 	}
 }
+
+func TestYouTubeSearchEndpointSuccessAndPagination(t *testing.T) {
+	const testKey = "SECRET_TEST_YT_KEY_DO_NOT_LEAK"
+	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("key") != testKey {
+			t.Fatalf("expected API key sent only to upstream YouTube API, got %q", r.URL.Query().Get("key"))
+		}
+		switch r.URL.Path {
+		case "/search":
+			if r.URL.Query().Get("pageToken") != "page1tok" {
+				t.Fatalf("expected pageToken=page1tok, got %q", r.URL.Query().Get("pageToken"))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"nextPageToken": "page2tok",
+				"prevPageToken": "page0tok",
+				"pageInfo":      map[string]int64{"totalResults": 120},
+				"items": []map[string]any{
+					{
+						"id": map[string]string{"kind": "youtube#channel", "channelId": "UC_CH_GO"},
+						"snippet": map[string]any{
+							"title":       "GoLang Official Mock",
+							"description": "Official channel mock",
+							"thumbnails":  map[string]any{"default": map[string]string{"url": "https://img.example.com/ch_default.jpg"}},
+						},
+					},
+					{
+						"id": map[string]string{"kind": "youtube#video", "videoId": "YT_VID_901"},
+						"snippet": map[string]any{
+							"title":        "Go Search Mock Video",
+							"description":  "Detailed search snippet",
+							"channelId":    "UC_CH_GO",
+							"channelTitle": "GoLang Official Mock",
+						},
+					},
+				},
+			})
+		case "/videos":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": "YT_VID_901",
+						"snippet": map[string]any{
+							"title":        "Go Search Mock Video",
+							"description":  "Detailed search snippet",
+							"channelId":    "UC_CH_GO",
+							"channelTitle": "GoLang Official Mock",
+							"publishedAt":  "2026-06-01T10:00:00Z",
+							"categoryId":   "28",
+							"thumbnails":   map[string]any{"high": map[string]string{"url": "https://img.example.com/yt901.jpg"}},
+						},
+						"contentDetails": map[string]string{"duration": "PT10M15S"},
+						"statistics":     map[string]string{"viewCount": "987654", "likeCount": "12345"},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockYT.Close()
+
+	ts, srv := newFullTestServer(t, testKey)
+	srv.YT.SetBaseURL(mockYT.URL)
+
+	resp, err := http.Get(ts.URL + "/api/youtube/search?q=golang&pageToken=page1tok")
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", resp.StatusCode)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(raw), testKey) {
+		t.Fatal("YOUTUBE_API_KEY leaked in /api/youtube/search response")
+	}
+
+	var out struct {
+		Items         []models.Video   `json:"items"`
+		Channels      []models.Channel `json:"channels"`
+		NextPageToken string           `json:"nextPageToken"`
+		PrevPageToken string           `json:"prevPageToken"`
+		HasMore       bool             `json:"hasMore"`
+		Total         int              `json:"total"`
+		Source        string           `json:"source"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	if len(out.Items) != 1 || len(out.Channels) != 1 {
+		t.Fatalf("expected 1 video and 1 channel, got %d videos / %d channels", len(out.Items), len(out.Channels))
+	}
+	v := out.Items[0]
+	if v.ID != "yt_YT_VID_901" || v.DurationSeconds != 615 || v.ViewsCount != 987654 || v.PlaybackMethod != "youtube_iframe" {
+		t.Fatalf("unexpected enriched video metadata: %+v", v)
+	}
+	if out.NextPageToken != "page2tok" || out.PrevPageToken != "page0tok" || !out.HasMore || out.Total != 120 || out.Source != "youtube" {
+		t.Fatalf("unexpected pagination response: %+v", out)
+	}
+}
+
+func TestYouTubeSearchEndpointErrorHandling(t *testing.T) {
+	// 1. Missing API key returns 503 cleanly
+	tsNoKey, _ := newFullTestServer(t, "")
+	noKeyResp, err := http.Get(tsNoKey.URL + "/api/youtube/search?q=music")
+	if err != nil {
+		t.Fatalf("noKey request failed: %v", err)
+	}
+	noKeyResp.Body.Close()
+	if noKeyResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when YOUTUBE_API_KEY missing, got %d", noKeyResp.StatusCode)
+	}
+
+	// 2. Empty query returns 400
+	emptyResp, err := http.Get(tsNoKey.URL + "/api/youtube/search?q=")
+	if err != nil {
+		t.Fatalf("empty query request failed: %v", err)
+	}
+	emptyResp.Body.Close()
+	if emptyResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty q, got %d", emptyResp.StatusCode)
+	}
+
+	// 3. Upstream 500 -> 502 without leaking key
+	const testKey = "SECRET_ERR_KEY_CHECK"
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "upstream failure", http.StatusInternalServerError)
+	}))
+	defer errSrv.Close()
+
+	tsErr, srvErr := newFullTestServer(t, testKey)
+	srvErr.YT.SetBaseURL(errSrv.URL)
+	upstreamResp, _ := http.Get(tsErr.URL + "/api/youtube/search?q=apierr")
+	upstreamBody, _ := io.ReadAll(upstreamResp.Body)
+	upstreamResp.Body.Close()
+	if upstreamResp.StatusCode != http.StatusBadGateway || strings.Contains(string(upstreamBody), testKey) {
+		t.Fatalf("expected sanitized 502 on upstream 500, got %d body=%s", upstreamResp.StatusCode, string(upstreamBody))
+	}
+
+	// 4. Upstream timeout -> 504 without leaking key URL
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slowSrv.Close()
+
+	tsSlow, srvSlow := newFullTestServer(t, testKey)
+	srvSlow.YT.SetBaseURL(slowSrv.URL)
+	srvSlow.YT.SetTimeout(40 * time.Millisecond)
+	slowResp, _ := http.Get(tsSlow.URL + "/api/youtube/search?q=timeout")
+	slowBody, _ := io.ReadAll(slowResp.Body)
+	slowResp.Body.Close()
+	if slowResp.StatusCode != http.StatusGatewayTimeout || strings.Contains(string(slowBody), testKey) {
+		t.Fatalf("expected sanitized 504 on timeout, got %d body=%s", slowResp.StatusCode, string(slowBody))
+	}
+
+	// 5. Quota exceeded -> 429 without leaking key
+	quotaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"quotaExceeded"}]}}`))
+	}))
+	defer quotaSrv.Close()
+
+	tsQuota, srvQuota := newFullTestServer(t, testKey)
+	srvQuota.YT.SetBaseURL(quotaSrv.URL)
+	qResp, _ := http.Get(tsQuota.URL + "/api/youtube/search?q=quota")
+	qBody, _ := io.ReadAll(qResp.Body)
+	qResp.Body.Close()
+	if qResp.StatusCode != http.StatusTooManyRequests || strings.Contains(string(qBody), testKey) {
+		t.Fatalf("expected sanitized 429 on quotaExceeded, got %d body=%s", qResp.StatusCode, string(qBody))
+	}
+}
