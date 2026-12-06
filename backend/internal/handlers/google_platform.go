@@ -12,6 +12,7 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
+	"github.com/vishwamr08/tubeplus/backend/internal/search"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
 )
 
@@ -274,6 +275,13 @@ func (s *Server) TriggerDiscoverySync(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) ytSearchService() *search.YouTubeSearchService {
+	if s.YouTubeSearchSvc != nil {
+		return s.YouTubeSearchSvc
+	}
+	return search.NewYouTubeSearchService(s.Store, s.YT, s.AI)
+}
+
 func (s *Server) YouTubeSearch(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
@@ -296,23 +304,39 @@ func (s *Server) YouTubeSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pageToken := strings.TrimSpace(r.URL.Query().Get("pageToken"))
-	categoryID := strings.TrimSpace(r.URL.Query().Get("category"))
-	if strings.EqualFold(categoryID, "All") {
-		categoryID = ""
+	category := strings.TrimSpace(r.URL.Query().Get("category"))
+	if strings.EqualFold(category, "All") {
+		category = ""
 	}
+	sortBy := strings.TrimSpace(r.URL.Query().Get("sort"))
+	duration := strings.TrimSpace(r.URL.Query().Get("duration"))
+	uploadDate := strings.TrimSpace(r.URL.Query().Get("uploadDate"))
+	embeddable := r.URL.Query().Get("embeddable") == "true"
+	useAI := r.URL.Query().Get("ai") == "true"
 	maxResults, _ := strconv.Atoi(r.URL.Query().Get("maxResults"))
 	if maxResults <= 0 || maxResults > 25 {
 		maxResults = 12
 	}
-	if uid := currentUserID(r); uid != "" {
-		_ = s.Store.RecordSearchQuery(ctx, uid, q, "youtube")
-	}
 
-	res, err := s.YT.Search(ctx, q, categoryID, pageToken, maxResults)
+	res, err := s.ytSearchService().Search(ctx, search.YouTubeQueryParams{
+		Query:      q,
+		Category:   category,
+		Sort:       sortBy,
+		Duration:   duration,
+		UploadDate: uploadDate,
+		PageToken:  pageToken,
+		Embeddable: embeddable,
+		UseAI:      useAI,
+		MaxResults: maxResults,
+		UserID:     currentUserID(r),
+	})
 	if err != nil {
 		status := http.StatusBadGateway
 		code := "youtube_api_error"
 		switch {
+		case errors.Is(err, youtube.ErrNotConfigured):
+			status = http.StatusServiceUnavailable
+			code = "youtube_not_configured"
 		case errors.Is(err, youtube.ErrQuotaExceeded):
 			status = http.StatusTooManyRequests
 			code = "quota_exceeded"
@@ -333,31 +357,16 @@ func (s *Server) YouTubeSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items := make([]models.Video, 0, len(res.Videos))
-	for i := range res.Videos {
-		v := res.Videos[i]
-		_ = s.Store.UpsertVideo(ctx, v)
-		s.Streaming.SignVideoURLs(&v)
-		items = append(items, v)
-	}
-	channels := res.Channels
-	if channels == nil {
-		channels = []models.Channel{}
-	}
-
-	total := int(res.TotalResults)
-	if total < len(items) {
-		total = len(items)
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items":         items,
-		"channels":      channels,
-		"query":         q,
-		"page":          1,
-		"limit":         maxResults,
-		"total":         total,
-		"hasMore":       res.NextPageToken != "",
+		"items":         res.Items,
+		"channels":      res.Channels,
+		"query":         res.Query,
+		"enhancedQuery": res.EnhancedQuery,
+		"aiUsed":        res.AIUsed,
+		"page":          res.Page,
+		"limit":         res.Limit,
+		"total":         res.Total,
+		"hasMore":       res.HasMore,
 		"nextPageToken": res.NextPageToken,
 		"prevPageToken": res.PrevPageToken,
 		"source":        "youtube",

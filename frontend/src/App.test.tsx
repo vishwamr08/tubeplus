@@ -8,9 +8,12 @@ import { MiniPlayerProvider } from './context/MiniPlayerContext';
 import { MediaDiagnosticsProvider } from './context/MediaDiagnosticsContext';
 import { ShortsPage } from './pages/ShortsPage';
 import { HomePage } from './pages/HomePage';
+import { SearchPage } from './pages/SearchPage';
 import { WatchPage } from './pages/WatchPage';
 import { ChannelPage } from './pages/ChannelPage';
 import { AuthModal } from './components/AuthModal';
+import { VideoPlayer } from './components/VideoPlayer';
+import { UploadModal } from './components/UploadModal';
 import { VideoCard } from './components/VideoCard';
 import { ApiError, api } from './api/client';
 import type { VideoItem } from './types';
@@ -36,22 +39,22 @@ function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
   );
 }
 
-const sampleVideo: VideoItem = {
-  id: 'tp-big-buck-bunny',
-  channelId: 'ch-blender',
-  channelName: 'Blender Open Movies',
-  channelHandle: '@blenderopenmovies',
+const sampleOwnVideo: VideoItem = {
+  id: 'own-demo-1',
+  channelId: 'ch-creator',
+  channelName: 'TubePlus Creator',
+  channelHandle: '@tubepluscreator',
   channelAvatar: '',
   subscribersCount: 12000,
   category: 'Entertainment',
   sourceType: 'own',
-  sourceId: 'tp-big-buck-bunny',
-  mp4Url: 'https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4',
-  streamUrl: 'https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4',
-  title: 'Big Buck Bunny (Open Movie CC-BY)',
-  description: 'Open movie description',
-  thumbnailUrl: 'https://example.com/bbb.jpg',
-  durationSeconds: 596,
+  sourceId: 'own-demo-1',
+  mp4Url: '/api/media/video/own-demo-1.mp4',
+  streamUrl: '/api/media/video/own-demo-1.mp4',
+  title: 'Creator Studio Sample Upload',
+  description: 'Creator Studio demo upload',
+  thumbnailUrl: 'https://example.com/creator.jpg',
+  durationSeconds: 185,
   viewsCount: 15000,
   likesCount: 420,
   dislikesCount: 2,
@@ -59,9 +62,37 @@ const sampleVideo: VideoItem = {
   isPublic: true,
   downloadable: true,
   status: 'ready',
-  tags: ['animation'],
+  tags: ['demo'],
   publishedAt: '2025-01-01T00:00:00Z',
   playbackMethod: 'html5',
+  availabilityStatus: 'available',
+};
+
+const sampleYouTubeVideo: VideoItem = {
+  id: 'yt_dQw4w9WgXcQ',
+  channelId: 'UC_x5XG1OV2P6uZZ5FSM9Ttw',
+  channelName: 'Google for Developers',
+  channelHandle: '@GoogleDevelopers',
+  channelAvatar: '',
+  subscribersCount: 2300000,
+  category: 'Technology',
+  sourceType: 'youtube',
+  sourceId: 'dQw4w9WgXcQ',
+  title: 'Building Scalable APIs with Go and YouTube Data API v3',
+  description: 'Official YouTube IFrame Player API walkthrough',
+  thumbnailUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+  durationSeconds: 720,
+  viewsCount: 54000,
+  likesCount: 1800,
+  dislikesCount: 12,
+  isShort: false,
+  isPublic: true,
+  downloadable: false,
+  status: 'ready',
+  tags: ['go', 'youtube'],
+  publishedAt: '2025-02-01T00:00:00Z',
+  playbackMethod: 'youtube_iframe',
+  embedUrl: 'https://www.youtube.com/embed/dQw4w9WgXcQ',
   availabilityStatus: 'available',
 };
 
@@ -92,19 +123,51 @@ describe('TubePlus Platform UI', () => {
   });
 
   it('links normal VideoCard items to /watch/:id even if flagged short', () => {
-    renderWithProviders(<VideoCard video={{ ...sampleVideo, isShort: true }} />);
+    renderWithProviders(<VideoCard video={{ ...sampleYouTubeVideo, isShort: true }} />);
     const links = screen.getAllByRole('link');
     const watchLinks = links.filter((l) => l.getAttribute('href')?.startsWith('/watch/'));
     expect(watchLinks.length).toBeGreaterThan(0);
     expect(links.some((l) => l.getAttribute('href')?.includes('/shorts'))).toBe(false);
   });
 
-  it('shows backend error state with working Retry button on HomePage and recovers cleanly', async () => {
-    vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [{ id: '1', name: 'Entertainment', slug: 'entertainment' }] });
+  it('shows backend error state with working Retry button on HomePage, filters to YouTube-only, and paginates with Load More', async () => {
+    vi.spyOn(api, 'getCategories').mockResolvedValue({
+      items: [
+        { id: '1', name: 'Entertainment', slug: 'entertainment' },
+        { id: '2', name: 'Sports', slug: 'sports' },
+        { id: '3', name: 'News', slug: 'news' },
+      ],
+    });
+    const leakedPeerTube: VideoItem = {
+      ...sampleYouTubeVideo,
+      id: 'pt-leaked',
+      sourceType: 'peertube',
+      title: 'Leaked Non-YouTube Clip',
+    };
+    const homePage2Item: VideoItem = {
+      ...sampleYouTubeVideo,
+      id: 'yt_secondPage1',
+      sourceId: 'secondPage1',
+      title: 'YouTube Page Two Tutorial',
+    };
     const homeSpy = vi
       .spyOn(api, 'getHome')
       .mockRejectedValueOnce(new Error('backend unreachable'))
-      .mockResolvedValueOnce({ items: [sampleVideo], page: 1, limit: 16, total: 1, hasMore: false });
+      .mockResolvedValueOnce({
+        items: [sampleYouTubeVideo, leakedPeerTube, sampleOwnVideo],
+        page: 1,
+        limit: 16,
+        total: 2,
+        hasMore: true,
+        nextPageToken: 'yt-home-page-2',
+      })
+      .mockResolvedValueOnce({
+        items: [homePage2Item],
+        page: 2,
+        limit: 16,
+        total: 2,
+        hasMore: false,
+      });
 
     renderWithProviders(<HomePage />);
 
@@ -116,24 +179,111 @@ describe('TubePlus Platform UI', () => {
 
     await waitFor(() => {
       expect(homeSpy).toHaveBeenCalledTimes(2);
-      expect(screen.getAllByText('Big Buck Bunny (Open Movie CC-BY)').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Building Scalable APIs with Go and YouTube Data API v3').length).toBeGreaterThan(0);
+    });
+    expect(screen.queryByText('Leaked Non-YouTube Clip')).not.toBeInTheDocument();
+    expect(screen.queryByText('Creator Studio Sample Upload')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sports' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'News' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Load More/i }));
+    await waitFor(() => {
+      expect(homeSpy).toHaveBeenCalledTimes(3);
+      expect(screen.getAllByText('YouTube Page Two Tutorial').length).toBeGreaterThan(0);
     });
   });
 
+  it('searches YouTube with filters and deduplicated Load More pagination on SearchPage', async () => {
+    const searchPage2Item: VideoItem = {
+      ...sampleYouTubeVideo,
+      id: 'yt_searchPage2',
+      sourceId: 'searchPage2',
+      title: 'Go Concurrency Deep Dive',
+    };
+    const searchSpy = vi
+      .spyOn(api, 'searchYouTube')
+      .mockResolvedValueOnce({
+        query: 'golang',
+        items: [sampleYouTubeVideo],
+        channels: [],
+        page: 1,
+        limit: 20,
+        total: 2,
+        hasMore: true,
+        nextPageToken: 'yt-search-tok-2',
+      })
+      .mockResolvedValueOnce({
+        query: 'golang',
+        items: [sampleYouTubeVideo, searchPage2Item],
+        channels: [],
+        page: 2,
+        limit: 20,
+        total: 2,
+        hasMore: false,
+      });
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/search" element={<SearchPage />} />
+      </Routes>,
+      '/search?q=golang'
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Building Scalable APIs with Go and YouTube Data API v3')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Filters/i }));
+    expect(screen.getByText('Embeddable videos only')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Load More/i }));
+
+    await waitFor(() => {
+      expect(searchSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Go Concurrency Deep Dive')).toBeInTheDocument();
+    });
+    expect(screen.getAllByText('Building Scalable APIs with Go and YouTube Data API v3').length).toBe(1);
+  });
+
+  it('renders embed_disabled state with Watch on YouTube fallback in VideoPlayer and centered Play overlay for creator uploads', () => {
+    const disabledYT: VideoItem = {
+      ...sampleYouTubeVideo,
+      availabilityStatus: 'embed_disabled',
+    };
+    const { unmount } = renderWithProviders(<VideoPlayer video={disabledYT} />);
+    expect(screen.getByText(/Embedding is disabled by the YouTube video owner/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Watch on YouTube/i })).toHaveAttribute(
+      'href',
+      'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+    );
+    unmount();
+
+    const { container } = renderWithProviders(<VideoPlayer video={sampleOwnVideo} />);
+    const vidEl = container.querySelector('video');
+    expect(vidEl).not.toBeNull();
+    fireEvent.canPlay(vidEl!);
+    expect(screen.getByRole('button', { name: 'Play video' })).toBeInTheDocument();
+  });
+
+  it('omits Shorts publishing option and shows Creator Studio notice in UploadModal', () => {
+    renderWithProviders(<UploadModal open onClose={() => {}} />);
+    expect(screen.getByText('Upload to TubePlus Creator Studio')).toBeInTheDocument();
+    expect(screen.queryByText(/Publish as Short/i)).not.toBeInTheDocument();
+  });
+
   it('renders WatchPage with reaction buttons, comment sort controls, and autoplay toggle', async () => {
-    vi.spyOn(api, 'getVideo').mockResolvedValue(sampleVideo);
+    vi.spyOn(api, 'getVideo').mockResolvedValue(sampleOwnVideo);
     vi.spyOn(api, 'getComments').mockResolvedValue({ items: [] });
-    vi.spyOn(api, 'getHome').mockResolvedValue({ items: [sampleVideo], page: 1, limit: 16, total: 1, hasMore: false });
+    vi.spyOn(api, 'getHome').mockResolvedValue({ items: [sampleYouTubeVideo], page: 1, limit: 16, total: 1, hasMore: false });
 
     renderWithProviders(
       <Routes>
         <Route path="/watch/:id" element={<WatchPage />} />
       </Routes>,
-      '/watch/tp-big-buck-bunny'
+      '/watch/own-demo-1'
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Big Buck Bunny (Open Movie CC-BY)' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Creator Studio Sample Upload' })).toBeInTheDocument();
     });
 
     expect(screen.getByLabelText('Sort comments')).toBeInTheDocument();
@@ -143,17 +293,17 @@ describe('TubePlus Platform UI', () => {
 
   it('renders ChannelPage tabs and enforces Shorts unavailable notice', async () => {
     vi.spyOn(api, 'getChannel').mockResolvedValue({
-      id: 'ch-blender',
+      id: 'ch-creator',
       sourceType: 'own',
-      sourceId: 'ch-blender',
-      name: 'Blender Open Movies',
-      handle: '@blenderopenmovies',
+      sourceId: 'ch-creator',
+      name: 'TubePlus Creator',
+      handle: '@tubepluscreator',
       avatarUrl: '',
       bannerUrl: '',
-      description: 'Open animation studio',
+      description: 'Creator studio channel',
       subscribersCount: 12000,
       videosCount: 1,
-      videos: [sampleVideo],
+      videos: [sampleOwnVideo],
       playlists: [],
       subscribedByMe: false,
     });
@@ -162,18 +312,18 @@ describe('TubePlus Platform UI', () => {
       <Routes>
         <Route path="/channel/:id" element={<ChannelPage />} />
       </Routes>,
-      '/channel/ch-blender'
+      '/channel/ch-creator'
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Blender Open Movies' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'TubePlus Creator' })).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /^shorts$/i }));
     expect(screen.getByText('Shorts are not available yet.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /^about$/i }));
-    expect(screen.getAllByText('Open animation studio').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('Creator studio channel').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(/Handle:/i)).toBeInTheDocument();
   });
 

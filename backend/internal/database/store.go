@@ -50,7 +50,7 @@ type Store interface {
 	ListLikedVideos(ctx context.Context, userID string) ([]models.Video, error)
 
 	// Comments
-	ListComments(ctx context.Context, videoID string) ([]models.Comment, error)
+	ListComments(ctx context.Context, videoID, userID string) ([]models.Comment, error)
 	AddComment(ctx context.Context, c models.Comment) error
 	UpdateComment(ctx context.Context, userID, commentID, content string) (*models.Comment, error)
 	DeleteComment(ctx context.Context, userID, commentID string) error

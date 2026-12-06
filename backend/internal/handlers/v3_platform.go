@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -483,6 +485,14 @@ func (s *Server) DeleteCreatorVideoHandler(w http.ResponseWriter, r *http.Reques
 		}
 		writeErr(w, status, err.Error())
 		return
+	}
+	// Clean up local media artifacts if present
+	if s.Cfg != nil && s.Cfg.MediaStorageDir != "" {
+		if orig, err := s.Streaming.ResolveOriginalFile(id); err == nil {
+			_ = os.Remove(orig)
+		}
+		_ = os.RemoveAll(filepath.Join(s.Cfg.MediaStorageDir, "hls", id))
+		_ = os.Remove(filepath.Join(s.Cfg.MediaStorageDir, "thumbs", id+".jpg"))
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

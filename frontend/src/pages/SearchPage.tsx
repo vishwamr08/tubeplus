@@ -1,57 +1,105 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { RefreshCw, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { Loader2, RefreshCw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
-import type { VideoItem } from '../types';
+import type { ChannelDetail, VideoItem } from '../types';
 import { formatSubscribers, resolveMediaUrl } from '../utils/format';
 
 export function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const q = searchParams.get('q') || '';
   const ai = searchParams.get('ai') === 'true';
-  const [source, setSource] = useState(searchParams.get('source') || 'all');
-  const [category, setCategory] = useState(searchParams.get('category') || 'All');
-  const [sort, setSort] = useState(searchParams.get('sort') || 'relevance');
-  const [duration, setDuration] = useState(searchParams.get('duration') || 'all');
-  const [page, setPage] = useState(1);
-  const [tokenStack, setTokenStack] = useState<string[]>(['']);
-  const pageToken = tokenStack[tokenStack.length - 1] || '';
+  const category = searchParams.get('category') || 'All';
+  const sort = searchParams.get('sort') || 'relevance';
+  const duration = searchParams.get('duration') || 'all';
+  const uploadDate = searchParams.get('uploadDate') || 'any';
+  const embeddable = searchParams.get('embeddable') === 'true';
+
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    setSource(searchParams.get('source') || 'all');
-    setCategory(searchParams.get('category') || 'All');
-    setSort(searchParams.get('sort') || 'relevance');
-    setDuration(searchParams.get('duration') || 'all');
-    setPage(1);
-    setTokenStack(['']);
-  }, [q, ai, searchParams]);
-
-  const searchQuery = useQuery({
-    queryKey: ['search', q, source, category, sort, duration, ai, page, pageToken],
-    queryFn: () =>
-      source === 'youtube' && !ai
-        ? api.searchYouTube({ q, pageToken, category })
-        : api.search({ q, source, category, sort, duration, pageToken, ai, page }),
+  const searchQuery = useInfiniteQuery({
+    queryKey: ['yt-search', q, category, sort, duration, uploadDate, embeddable, ai],
+    initialPageParam: '',
+    queryFn: ({ pageParam }) =>
+      api.searchYouTube({
+        q,
+        pageToken: pageParam || undefined,
+        category,
+        sort,
+        duration,
+        uploadDate,
+        embeddable,
+        ai,
+        maxResults: 12,
+      }),
+    getNextPageParam: (lastPage) => lastPage.nextPageToken || undefined,
     enabled: q.trim().length > 0,
   });
 
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (typeof IntersectionObserver === 'undefined' || !el || !searchQuery.hasNextPage || searchQuery.isFetchingNextPage) {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && searchQuery.hasNextPage && !searchQuery.isFetchingNextPage) {
+          void searchQuery.fetchNextPage();
+        }
+      },
+      { rootMargin: '250px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [searchQuery.hasNextPage, searchQuery.isFetchingNextPage, searchQuery.fetchNextPage]);
+
   const updateFilter = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);
-    next.set(key, value);
+    if (!value || value === 'All' || value === 'all' || value === 'any' || value === 'false') {
+      next.delete(key);
+    } else {
+      next.set(key, value);
+    }
     setSearchParams(next);
-    setPage(1);
-    setTokenStack(['']);
   };
+
+  const videos = useMemo(() => {
+    const seen = new Set<string>();
+    const out: VideoItem[] = [];
+    for (const pg of searchQuery.data?.pages || []) {
+      for (const v of pg.items || []) {
+        if (v.sourceType !== 'youtube' || seen.has(v.id)) continue;
+        seen.add(v.id);
+        out.push(v);
+      }
+    }
+    return out;
+  }, [searchQuery.data?.pages]);
+
+  const channels = useMemo(() => {
+    const seen = new Set<string>();
+    const out: ChannelDetail[] = [];
+    for (const pg of searchQuery.data?.pages || []) {
+      for (const ch of pg.channels || []) {
+        if (seen.has(ch.id)) continue;
+        seen.add(ch.id);
+        out.push(ch);
+      }
+    }
+    return out;
+  }, [searchQuery.data?.pages]);
+
+  const firstPage = searchQuery.data?.pages?.[0];
 
   if (!q.trim()) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-16 text-center text-[#606060] dark:text-[#aaaaaa]">
-        Enter a search term in the bar above to discover videos across TubePlus, YouTube, PeerTube, Internet Archive, and Wikimedia Commons.
+        Enter a search term in the bar above to discover real YouTube videos using the official YouTube Data API v3.
       </div>
     );
   }
@@ -61,12 +109,12 @@ export function SearchPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#e5e5e5] dark:border-[#303030]">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-sm text-[#606060] dark:text-[#aaaaaa]">
-            Results for <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">"{q}"</strong>
+            YouTube results for <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">"{q}"</strong>
           </span>
-          {searchQuery.data?.aiUsed && searchQuery.data.enhancedQuery && (
+          {firstPage?.aiUsed && firstPage.enhancedQuery && (
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-blue-500/15 text-blue-600 dark:text-blue-400">
               <Sparkles className="w-3 h-3" />
-              AI query: "{searchQuery.data.enhancedQuery}"
+              AI query: "{firstPage.enhancedQuery}"
             </span>
           )}
         </div>
@@ -84,46 +132,13 @@ export function SearchPage() {
       {filtersOpen && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 py-4 border-b border-[#e5e5e5] dark:border-[#303030] text-sm">
           <div>
-            <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Source</div>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { id: 'all', label: 'All' },
-                { id: 'own', label: 'TubePlus' },
-                { id: 'youtube', label: 'YouTube' },
-                { id: 'peertube', label: 'PeerTube' },
-                { id: 'archive', label: 'Internet Archive' },
-                { id: 'wikimedia', label: 'Wikimedia' },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setSource(opt.id);
-                    updateFilter('source', opt.id);
-                  }}
-                  className={`px-3 py-1 rounded-full text-xs ${
-                    source === opt.id
-                      ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                      : 'bg-[#f2f2f2] dark:bg-[#272727]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
             <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Category</div>
             <select
               value={category}
-              onChange={(e) => {
-                setCategory(e.target.value);
-                updateFilter('category', e.target.value);
-              }}
+              onChange={(e) => updateFilter('category', e.target.value)}
               className="w-full px-3 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs outline-none"
             >
-              {['All', 'Music', 'Education', 'Technology', 'Gaming', 'Entertainment', 'Programming', 'Science', 'Documentary'].map(
+              {['All', 'Technology', 'Education', 'Gaming', 'Music', 'Entertainment', 'Science', 'Sports', 'News'].map(
                 (c) => (
                   <option key={c} value={c}>
                     {c}
@@ -139,15 +154,13 @@ export function SearchPage() {
               {[
                 { id: 'relevance', label: 'Relevance' },
                 { id: 'date', label: 'Upload date' },
-                { id: 'views', label: 'View count' },
+                { id: 'viewCount', label: 'View count' },
+                { id: 'rating', label: 'Rating' },
               ].map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => {
-                    setSort(opt.id);
-                    updateFilter('sort', opt.id);
-                  }}
+                  onClick={() => updateFilter('sort', opt.id)}
                   className={`px-3 py-1 rounded-full text-xs ${
                     sort === opt.id
                       ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
@@ -172,10 +185,7 @@ export function SearchPage() {
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => {
-                    setDuration(opt.id);
-                    updateFilter('duration', opt.id);
-                  }}
+                  onClick={() => updateFilter('duration', opt.id)}
                   className={`px-3 py-1 rounded-full text-xs ${
                     duration === opt.id
                       ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
@@ -187,13 +197,38 @@ export function SearchPage() {
               ))}
             </div>
           </div>
+
+          <div>
+            <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Upload date</div>
+            <select
+              value={uploadDate}
+              onChange={(e) => updateFilter('uploadDate', e.target.value)}
+              className="w-full px-3 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs outline-none mb-2"
+            >
+              <option value="any">Any time</option>
+              <option value="hour">Last hour</option>
+              <option value="today">Today</option>
+              <option value="week">This week</option>
+              <option value="month">This month</option>
+              <option value="year">This year</option>
+            </select>
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={embeddable}
+                onChange={(e) => updateFilter('embeddable', e.target.checked ? 'true' : 'false')}
+                className="accent-[#ff0000]"
+              />
+              <span>Embeddable videos only</span>
+            </label>
+          </div>
         </div>
       )}
 
-      {/* Channel Results */}
-      {searchQuery.data?.channels && searchQuery.data.channels.length > 0 && (
+      {/* YouTube Channel Results */}
+      {channels.length > 0 && (
         <div className="py-4 border-b border-[#e5e5e5] dark:border-[#303030] flex flex-col gap-3">
-          {searchQuery.data.channels.map((ch) => (
+          {channels.map((ch) => (
             <Link
               key={ch.id}
               to={`/channel/${encodeURIComponent(ch.id)}`}
@@ -213,7 +248,7 @@ export function SearchPage() {
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-base">{ch.name}</div>
                 <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                  {ch.handle} • {formatSubscribers(ch.subscribersCount)}
+                  {ch.handle || 'YouTube Channel'} • {formatSubscribers(ch.subscribersCount)}
                 </div>
                 <div className="text-xs text-[#606060] dark:text-[#aaaaaa] line-clamp-1 mt-1">{ch.description}</div>
               </div>
@@ -225,7 +260,7 @@ export function SearchPage() {
         </div>
       )}
 
-      {/* Video Results */}
+      {/* Search Results */}
       {searchQuery.isLoading ? (
         <div className="flex flex-col gap-4 mt-5">
           {Array.from({ length: 6 }).map((_, i) => (
@@ -241,11 +276,11 @@ export function SearchPage() {
         </div>
       ) : searchQuery.isError ? (
         <div className="py-16 text-center max-w-md mx-auto">
-          <p className="text-base font-medium mb-2">Unable to load search results</p>
+          <p className="text-base font-medium mb-2">Unable to load YouTube search results</p>
           <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-4">
             {searchQuery.error instanceof Error
               ? searchQuery.error.message
-              : 'Search request failed. Check backend connectivity or API configuration.'}
+              : 'YouTube search request failed. Check backend connectivity or YOUTUBE_API_KEY configuration.'}
           </p>
           <button
             type="button"
@@ -257,48 +292,30 @@ export function SearchPage() {
             {searchQuery.isFetching ? 'Retrying...' : 'Retry'}
           </button>
         </div>
-      ) : searchQuery.data?.items.length === 0 ? (
+      ) : videos.length === 0 ? (
         <div className="py-16 text-center text-[#606060] dark:text-[#aaaaaa]">
-          No matching videos found. Try enabling the AI search toggle or broadening your filters.
+          No matching YouTube videos found. Try enabling the AI search toggle or broadening your filters.
         </div>
       ) : (
         <div className="flex flex-col gap-5 mt-5">
-          {searchQuery.data?.items.map((video) => (
+          {videos.map((video) => (
             <VideoCard key={video.id} video={video} layout="row" onSaveToPlaylist={setPlaylistVideo} />
           ))}
         </div>
       )}
 
-      {/* Pagination */}
-      {(page > 1 || searchQuery.data?.hasMore) && (
-        <div className="flex justify-center gap-3 mt-8">
-          {page > 1 && (
-            <button
-              type="button"
-              onClick={() => {
-                setPage((p) => Math.max(1, p - 1));
-                setTokenStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : ['']));
-              }}
-              className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium"
-            >
-              Previous
-            </button>
-          )}
-          {searchQuery.data?.hasMore && (
-            <button
-              type="button"
-              onClick={() => {
-                const nextTok = searchQuery.data?.nextPageToken || '';
-                if (nextTok) {
-                  setTokenStack((prev) => [...prev, nextTok]);
-                }
-                setPage((p) => p + 1);
-              }}
-              className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium"
-            >
-              Next page
-            </button>
-          )}
+      {/* Load More & Infinite Scroll */}
+      {searchQuery.hasNextPage && (
+        <div ref={sentinelRef} className="flex justify-center mt-8">
+          <button
+            type="button"
+            disabled={searchQuery.isFetchingNextPage}
+            onClick={() => void searchQuery.fetchNextPage()}
+            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium disabled:opacity-60"
+          >
+            {searchQuery.isFetchingNextPage && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>{searchQuery.isFetchingNextPage ? 'Loading more results...' : 'Load More'}</span>
+          </button>
         </div>
       )}
 

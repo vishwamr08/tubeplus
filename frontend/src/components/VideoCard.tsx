@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Clock, ListPlus, MoreVertical, Share2 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Clock, ListPlus, MoreVertical, Play, Share2 } from 'lucide-react';
 import type { VideoItem } from '../types';
 import {
   formatDuration,
@@ -21,6 +22,8 @@ interface VideoCardProps {
 
 export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
 
@@ -44,6 +47,8 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
     }
     try {
       const res = await api.toggleWatchLater(video.id);
+      void qc.invalidateQueries({ queryKey: ['watch-later'] });
+      void qc.invalidateQueries({ queryKey: ['video', video.id] });
       showToast(res.saved ? 'Saved to Watch later' : 'Removed from Watch later');
     } catch {
       showToast('Could not update Watch later');
@@ -124,7 +129,19 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
           to={watchUrl}
           className="relative w-40 aspect-video rounded-lg overflow-hidden bg-[#222] shrink-0"
         >
-          <img src={thumb} alt={video.title} loading="lazy" className="w-full h-full object-cover" />
+          {thumb && !thumbFailed ? (
+            <img
+              src={thumb}
+              alt={video.title}
+              loading="lazy"
+              onError={() => setThumbFailed(true)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center bg-[#181818] text-[#888]">
+              <Play className="w-6 h-6" />
+            </div>
+          )}
           <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded text-[11px] font-medium bg-black/85 text-white">
             {formatDuration(video.durationSeconds)}
           </span>
@@ -173,12 +190,19 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
           to={watchUrl}
           className="relative w-full sm:w-[360px] shrink-0 aspect-video rounded-xl overflow-hidden bg-[#222]"
         >
-          <img
-            src={thumb}
-            alt={video.title}
-            loading="lazy"
-            className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-200"
-          />
+          {thumb && !thumbFailed ? (
+            <img
+              src={thumb}
+              alt={video.title}
+              loading="lazy"
+              onError={() => setThumbFailed(true)}
+              className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-200"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center bg-[#181818] text-[#888]">
+              <Play className="w-10 h-10" />
+            </div>
+          )}
           <span className={`absolute top-2 left-2 px-1.5 py-0.5 rounded text-[11px] font-medium ${sourceBadgeClass}`}>
             {getSourceLabel(video.sourceType)}
           </span>
@@ -229,12 +253,19 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
         to={watchUrl}
         className="relative w-full aspect-video rounded-xl overflow-hidden bg-[#222]"
       >
-        <img
-          src={thumb}
-          alt={video.title}
-          loading="lazy"
-          className="w-full h-full object-cover group-hover:rounded-none transition-all duration-200"
-        />
+        {thumb && !thumbFailed ? (
+          <img
+            src={thumb}
+            alt={video.title}
+            loading="lazy"
+            onError={() => setThumbFailed(true)}
+            className="w-full h-full object-cover group-hover:rounded-none transition-all duration-200"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center bg-[#181818] text-[#888]">
+            <Play className="w-10 h-10" />
+          </div>
+        )}
         <span className={`absolute top-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-medium ${sourceBadgeClass}`}>
           {getSourceLabel(video.sourceType)}
         </span>

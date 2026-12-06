@@ -90,12 +90,13 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   health: () => request<{ status: string; version: string; storage?: string; sources?: SourcesStatus }>('/api/health'),
 
-  getHome: (params: { category?: string; source?: string; shorts?: boolean; page?: number; limit?: number } = {}) => {
+  getHome: (params: { category?: string; sort?: string; shorts?: boolean; page?: number; pageToken?: string; limit?: number } = {}) => {
     const qs = new URLSearchParams();
     if (params.category && params.category !== 'All') qs.set('category', params.category);
-    if (params.source && params.source !== 'all') qs.set('source', params.source);
+    if (params.sort) qs.set('sort', params.sort);
     if (params.shorts) qs.set('shorts', 'true');
     if (params.page) qs.set('page', String(params.page));
+    if (params.pageToken) qs.set('pageToken', params.pageToken);
     if (params.limit) qs.set('limit', String(params.limit));
     const q = qs.toString();
     return request<PaginatedVideosResponse>(`/api/home${q ? `?${q}` : ''}`);
@@ -105,29 +106,46 @@ export const api = {
 
   search: (params: {
     q: string;
-    source?: string;
     category?: string;
     sort?: string;
     duration?: string;
+    uploadDate?: string;
     pageToken?: string;
+    embeddable?: boolean;
     ai?: boolean;
-    page?: number;
+    maxResults?: number;
   }) => {
     const qs = new URLSearchParams({ q: params.q });
-    if (params.source && params.source !== 'all') qs.set('source', params.source);
     if (params.category && params.category !== 'All') qs.set('category', params.category);
     if (params.sort) qs.set('sort', params.sort);
-    if (params.duration) qs.set('duration', params.duration);
+    if (params.duration && params.duration !== 'all') qs.set('duration', params.duration);
+    if (params.uploadDate && params.uploadDate !== 'any') qs.set('uploadDate', params.uploadDate);
     if (params.pageToken) qs.set('pageToken', params.pageToken);
+    if (params.embeddable) qs.set('embeddable', 'true');
     if (params.ai) qs.set('ai', 'true');
-    if (params.page) qs.set('page', String(params.page));
+    if (params.maxResults) qs.set('maxResults', String(params.maxResults));
     return request<SearchResponse>(`/api/search?${qs.toString()}`);
   },
 
-  searchYouTube: (params: { q: string; pageToken?: string; category?: string; maxResults?: number }) => {
+  searchYouTube: (params: {
+    q: string;
+    pageToken?: string;
+    category?: string;
+    sort?: string;
+    duration?: string;
+    uploadDate?: string;
+    embeddable?: boolean;
+    ai?: boolean;
+    maxResults?: number;
+  }) => {
     const qs = new URLSearchParams({ q: params.q });
     if (params.pageToken) qs.set('pageToken', params.pageToken);
     if (params.category && params.category !== 'All') qs.set('category', params.category);
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.duration && params.duration !== 'all') qs.set('duration', params.duration);
+    if (params.uploadDate && params.uploadDate !== 'any') qs.set('uploadDate', params.uploadDate);
+    if (params.embeddable) qs.set('embeddable', 'true');
+    if (params.ai) qs.set('ai', 'true');
     if (params.maxResults) qs.set('maxResults', String(params.maxResults));
     return request<SearchResponse>(`/api/youtube/search?${qs.toString()}`);
   },
@@ -391,6 +409,43 @@ export const api = {
     request<VideoItem>('/api/media/upload', {
       method: 'POST',
       body: formData,
+    }),
+
+  uploadMediaWithProgress: (formData: FormData, onProgress?: (pct: number) => void): Promise<VideoItem> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE}/api/media/upload`);
+      xhr.withCredentials = true;
+      const token = getStoredToken();
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && onProgress) {
+          onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText) as VideoItem);
+          } catch {
+            reject(new ApiError('Invalid upload response from server', xhr.status));
+          }
+          return;
+        }
+        let msg = `Upload failed (HTTP ${xhr.status})`;
+        try {
+          const parsed = JSON.parse(xhr.responseText) as { error?: string; message?: string };
+          msg = parsed.error || parsed.message || msg;
+        } catch {
+          // keep fallback error
+        }
+        reject(new ApiError(msg, xhr.status));
+      };
+      xhr.onerror = () => reject(new ApiError('Upload interrupted due to network error', 0));
+      xhr.onabort = () => reject(new ApiError('Upload was aborted before completion', 0));
+      xhr.send(formData);
     }),
 
   createWatchRoom: (payload: { videoId: string; sourceType: string; sourceId: string; videoTitle: string }) =>

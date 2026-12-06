@@ -65,14 +65,15 @@ func main() {
 	appCache := cache.New(cfg.CacheTTL)
 	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
 	ytClient := youtube.NewClient(cfg.YouTubeAPIKey, appCache)
-	ptClient := peertube.NewClient(cfg.PeerTubeInstances, appCache)
-	archiveClient := sources.NewArchiveClient(cfg.EnableArchive, appCache)
-	wikiClient := sources.NewWikimediaClient(cfg.EnableWikimedia, appCache)
+	ptClient := peertube.NewClient(nil, appCache)
+	archiveClient := sources.NewArchiveClient(false, appCache)
+	wikiClient := sources.NewWikimediaClient(false, appCache)
 	objStorage := storage.NewFromConfig(cfg)
 	streamSvc := streaming.NewService(cfg)
 	mediaPipeline := media.NewPipeline(cfg, store, logger, objStorage)
 	aiSvc := recommendations.NewService(cfg.GroqAPIKey, cfg.GroqModel, appCache)
 	searchSvc := search.NewService(store, ytClient, ptClient, aiSvc, streamSvc, archiveClient, wikiClient)
+	ytSearchSvc := search.NewYouTubeSearchService(store, ytClient, aiSvc)
 	playlistSvc := playlists.NewService(store)
 	historySvc := history.NewService(store)
 	wsHub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
@@ -83,23 +84,24 @@ func main() {
 	scheduler.Start(schedCtx)
 
 	srv := &handlers.Server{
-		Cfg:        cfg,
-		Store:      store,
-		Logger:     logger,
-		Google:     googleSvc,
-		YT:         ytClient,
-		PT:         ptClient,
-		Archive:    archiveClient,
-		Wikimedia:  wikiClient,
-		Scheduler:  scheduler,
-		ObjStorage: objStorage,
-		Media:      mediaPipeline,
-		Streaming:  streamSvc,
-		AI:         aiSvc,
-		SearchSvc:  searchSvc,
-		Playlists:  playlistSvc,
-		History:    historySvc,
-		Hub:        wsHub,
+		Cfg:              cfg,
+		Store:            store,
+		Logger:           logger,
+		Google:           googleSvc,
+		YT:               ytClient,
+		PT:               ptClient,
+		Archive:          archiveClient,
+		Wikimedia:        wikiClient,
+		Scheduler:        scheduler,
+		ObjStorage:       objStorage,
+		Media:            mediaPipeline,
+		Streaming:        streamSvc,
+		AI:               aiSvc,
+		SearchSvc:        searchSvc,
+		YouTubeSearchSvc: ytSearchSvc,
+		Playlists:        playlistSvc,
+		History:          historySvc,
+		Hub:              wsHub,
 	}
 
 	httpServer := &http.Server{

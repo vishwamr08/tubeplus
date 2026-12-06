@@ -63,23 +63,25 @@ func newTestServer(t *testing.T) (*httptest.Server, *handlers.Server) {
 	pipe := media.NewPipeline(cfg, store, logger)
 	ai := recommendations.NewService("", "", c)
 	searchSvc := search.NewService(store, yt, pt, ai, streamSvc)
+	ytSearchSvc := search.NewYouTubeSearchService(store, yt, ai)
 	plSvc := playlists.NewService(store)
 	histSvc := history.NewService(store)
 	hub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
 
 	srv := &handlers.Server{
-		Cfg:       cfg,
-		Store:     store,
-		Logger:    logger,
-		YT:        yt,
-		PT:        pt,
-		Media:     pipe,
-		Streaming: streamSvc,
-		AI:        ai,
-		SearchSvc: searchSvc,
-		Playlists: plSvc,
-		History:   histSvc,
-		Hub:       hub,
+		Cfg:              cfg,
+		Store:            store,
+		Logger:           logger,
+		YT:               yt,
+		PT:               pt,
+		Media:            pipe,
+		Streaming:        streamSvc,
+		AI:               ai,
+		SearchSvc:        searchSvc,
+		YouTubeSearchSvc: ytSearchSvc,
+		Playlists:        plSvc,
+		History:          histSvc,
+		Hub:              hub,
 	}
 	ts := httptest.NewServer(srv.Router())
 	t.Cleanup(ts.Close)
@@ -122,10 +124,11 @@ func authedReq(method, url, token string, body any) *http.Request {
 	return req
 }
 
-func TestHealthAndHomePrioritization(t *testing.T) {
+func TestHealthAndYouTubeOnlyHome(t *testing.T) {
 	ts, srv := newTestServer(t)
 
-	// Insert a newer external video and verify TubePlus own library stays prioritized first
+	now := time.Now().UTC()
+	// Insert PeerTube, Creator Own, and YouTube videos and verify /api/home is strictly YouTube-only
 	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
 		ID:          "pt_external_newest",
 		SourceType:  models.SourcePeerTube,
@@ -133,9 +136,34 @@ func TestHealthAndHomePrioritization(t *testing.T) {
 		Title:       "External PeerTube Demo",
 		ChannelID:   "ptch_demo",
 		ChannelName: "PeerTube Channel",
-		PublishedAt: time.Now().UTC(),
+		PublishedAt: now,
 		IsPublic:    true,
 		Status:      "ready",
+	})
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:          "own_creator_upload_1",
+		SourceType:  models.SourceOwn,
+		SourceID:    "own_creator_upload_1",
+		Title:       "Creator Studio Upload",
+		ChannelID:   "own_creator_ch",
+		ChannelName: "TubePlus Creator",
+		PublishedAt: now,
+		IsPublic:    true,
+		Status:      "ready",
+	})
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:                 "yt_dQw4w9WgXcQ",
+		SourceType:         models.SourceYouTube,
+		SourceID:           "dQw4w9WgXcQ",
+		Title:              "YouTube Discovery Sample",
+		ChannelID:          "UC_yt_demo",
+		ChannelName:        "YouTube Demo Channel",
+		Category:           "Technology",
+		PublishedAt:        now.Add(-time.Minute),
+		IsPublic:           true,
+		Status:             "ready",
+		PlaybackMethod:     "youtube_iframe",
+		AvailabilityStatus: "available",
 	})
 
 	for _, path := range []string{"/api/health", "/api/v1/health"} {
@@ -153,8 +181,8 @@ func TestHealthAndHomePrioritization(t *testing.T) {
 	defer resp.Body.Close()
 	var home models.PaginatedVideos
 	_ = json.NewDecoder(resp.Body).Decode(&home)
-	if len(home.Items) == 0 || home.Items[0].SourceType != models.SourceOwn {
-		t.Fatalf("expected own library video prioritized first on /api/home, got %+v", home.Items)
+	if len(home.Items) != 1 || home.Items[0].SourceType != models.SourceYouTube || home.Items[0].ID != "yt_dQw4w9WgXcQ" {
+		t.Fatalf("expected strictly YouTube videos on /api/home, got %+v", home.Items)
 	}
 
 	catResp, err := http.Get(ts.URL + "/api/categories")
@@ -219,8 +247,24 @@ func TestAuthFlowAndProtectedEndpoints(t *testing.T) {
 }
 
 func TestSearchPlaylistsHistoryLikesAndRecommendations(t *testing.T) {
-	ts, _ := newTestServer(t)
+	ts, srv := newTestServer(t)
 	token, _ := registerUser(t, ts.URL, "bob", "bob@example.com", "secret123")
+
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:                 "yt_go_backend_demo",
+		SourceType:         models.SourceYouTube,
+		SourceID:           "goBackend01",
+		Title:              "Go Backend Tutorial",
+		Description:        "Learn Go REST APIs cleanly",
+		ChannelID:          "UC_go_tutorials",
+		ChannelName:        "TubePlus Tutorials",
+		Category:           "Programming",
+		PublishedAt:        time.Now().UTC(),
+		IsPublic:           true,
+		Status:             "ready",
+		PlaybackMethod:     "youtube_iframe",
+		AvailabilityStatus: "available",
+	})
 
 	badSearch, err := http.Get(ts.URL + "/api/search")
 	if err != nil {
@@ -231,15 +275,15 @@ func TestSearchPlaylistsHistoryLikesAndRecommendations(t *testing.T) {
 		t.Fatalf("expected 400 on empty search, got %d", badSearch.StatusCode)
 	}
 
-	sResp, err := http.Get(ts.URL + "/api/search?q=find+me+Big+Buck+Bunny&ai=true")
+	sResp, err := http.Get(ts.URL + "/api/search?q=find+me+Go+Backend+Tutorial&ai=true")
 	if err != nil {
 		t.Fatalf("search request failed: %v", err)
 	}
 	defer sResp.Body.Close()
 	var sRes models.SearchResult
 	_ = json.NewDecoder(sResp.Body).Decode(&sRes)
-	if len(sRes.Items) == 0 {
-		t.Fatal("expected search results for Big Buck Bunny")
+	if len(sRes.Items) == 0 || sRes.Items[0].SourceType != models.SourceYouTube {
+		t.Fatalf("expected YouTube search results for Go Backend Tutorial, got %+v", sRes.Items)
 	}
 
 	videoID := sRes.Items[0].ID
@@ -579,8 +623,28 @@ func TestLikesSubscriptionsWatchLaterCommentsAndChannelPlaylists(t *testing.T) {
 	ts, srv := newTestServer(t)
 	tok, user := registerUser(t, ts.URL, "carol", "carol@example.com", "secret123")
 
-	videoID := "own_big_buck_bunny"
-	channelID := "own_blender_open_movies"
+	videoID := "yt_demo_engage"
+	channelID := "UC_engage_channel"
+	_ = srv.Store.UpsertChannel(context.Background(), models.Channel{
+		ID:         channelID,
+		SourceType: models.SourceYouTube,
+		SourceID:   channelID,
+		Name:       "TubePlus Creator Showcase",
+		Handle:     "@tubeplusshowcase",
+	})
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:                 videoID,
+		SourceType:         models.SourceYouTube,
+		SourceID:           "demoEngage1",
+		Title:              "YouTube Engagement Demo",
+		ChannelID:          channelID,
+		ChannelName:        "TubePlus Creator Showcase",
+		PublishedAt:        time.Now().UTC(),
+		IsPublic:           true,
+		Status:             "ready",
+		PlaybackMethod:     "youtube_iframe",
+		AvailabilityStatus: "available",
+	})
 
 	// Like toggle
 	likeResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/videos/"+videoID+"/like", tok, nil))

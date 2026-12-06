@@ -79,29 +79,31 @@ func newFullTestServer(t *testing.T, ytKey string) (*httptest.Server, *handlers.
 	pipe := media.NewPipeline(cfg, store, logger, obj)
 	ai := recommendations.NewService("", "", c)
 	searchSvc := search.NewService(store, yt, pt, ai, streamSvc, arch, wiki)
+	ytSearchSvc := search.NewYouTubeSearchService(store, yt, ai)
 	plSvc := playlists.NewService(store)
 	histSvc := history.NewService(store)
 	hub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
 	sched := discovery.NewScheduler(store, yt, pt, arch, wiki, 30*time.Minute, logger)
 
 	srv := &handlers.Server{
-		Cfg:        cfg,
-		Store:      store,
-		Logger:     logger,
-		Google:     googleSvc,
-		YT:         yt,
-		PT:         pt,
-		Archive:    arch,
-		Wikimedia:  wiki,
-		Scheduler:  sched,
-		ObjStorage: obj,
-		Media:      pipe,
-		Streaming:  streamSvc,
-		AI:         ai,
-		SearchSvc:  searchSvc,
-		Playlists:  plSvc,
-		History:    histSvc,
-		Hub:        hub,
+		Cfg:              cfg,
+		Store:            store,
+		Logger:           logger,
+		Google:           googleSvc,
+		YT:               yt,
+		PT:               pt,
+		Archive:          arch,
+		Wikimedia:        wiki,
+		Scheduler:        sched,
+		ObjStorage:       obj,
+		Media:            pipe,
+		Streaming:        streamSvc,
+		AI:               ai,
+		SearchSvc:        searchSvc,
+		YouTubeSearchSvc: ytSearchSvc,
+		Playlists:        plSvc,
+		History:          histSvc,
+		Hub:              hub,
 	}
 	ts := httptest.NewServer(srv.Router())
 	t.Cleanup(ts.Close)
@@ -374,96 +376,81 @@ func TestYouTubeDiscoveryPaginationAndQuotaCooldown(t *testing.T) {
 		t.Fatalf("unexpected mapped YouTube metadata: %+v", res.Videos[0])
 	}
 
+	// Seed cached YouTube item before triggering quota cooldown
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:                 "yt_cached_go",
+		SourceType:         models.SourceYouTube,
+		SourceID:           "cachedGo01",
+		Title:              "Cached Go Tutorial",
+		ChannelID:          "UC_CHAN1",
+		ChannelName:        "Test Channel",
+		IsPublic:           true,
+		Status:             "ready",
+		PlaybackMethod:     "youtube_iframe",
+		AvailabilityStatus: "available",
+	})
+
 	// Quota exceeded should trigger graceful cooldown without crashing Search endpoint
 	_, qErr := srv.YT.Search(context.Background(), "trigger_quota", "", "", 5)
 	if qErr != youtube.ErrQuotaExceeded {
 		t.Fatalf("expected ErrQuotaExceeded, got %v", qErr)
 	}
-	sResp, err := http.Get(ts.URL + "/api/search?q=Big+Buck+Bunny")
+	sResp, err := http.Get(ts.URL + "/api/search?q=Cached+Go+Tutorial")
 	if err != nil || sResp.StatusCode != http.StatusOK {
-		t.Fatalf("search should stay operational during YouTube quota cooldown, got %v / %d", err, sResp.StatusCode)
+		t.Fatalf("search should fall back cleanly to cached YouTube items during quota cooldown, got %v / %d", err, sResp.StatusCode)
 	}
+	var fallbackRes models.SearchResult
+	_ = json.NewDecoder(sResp.Body).Decode(&fallbackRes)
 	sResp.Body.Close()
+	if len(fallbackRes.Items) == 0 || fallbackRes.Items[0].SourceType != models.SourceYouTube {
+		t.Fatalf("expected cached YouTube result during quota cooldown, got %+v", fallbackRes.Items)
+	}
 }
 
-func TestMultiSourceConnectorsLicenceAndDeduplication(t *testing.T) {
-	ts, srv := newFullTestServer(t, "")
+func TestYouTubeOnlyDiscoverySchedulerAndR2PresignedURL(t *testing.T) {
+	ts, srv := newFullTestServer(t, "test-yt-scheduler-key")
 
-	mockArchive := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/advancedsearch.php":
+		case "/videos":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"response": map[string]any{
-					"docs": []map[string]any{
-						{"identifier": "cc_open_item", "licenseurl": "https://creativecommons.org/licenses/by/4.0/"},
-						{"identifier": "restricted_item", "licenseurl": "https://example.com/all-rights-reserved"},
+				"items": []map[string]any{
+					{
+						"id": "YT_POP_101",
+						"snippet": map[string]any{
+							"title":        "Open Science Documentary",
+							"channelId":    "UC_OPEN_SCI",
+							"channelTitle": "Open Science YT",
+							"publishedAt":  "2026-01-01T00:00:00Z",
+							"categoryId":   "27",
+							"thumbnails":   map[string]any{"high": map[string]string{"url": "https://i.ytimg.com/vi/YT_POP_101/hqdefault.jpg"}},
+						},
+						"contentDetails": map[string]string{"duration": "PT5M20S"},
+						"statistics":     map[string]string{"viewCount": "42000", "likeCount": "1500"},
+						"status":         map[string]any{"embeddable": true},
 					},
 				},
 			})
-		case "/metadata/cc_open_item":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"identifier": "cc_open_item",
-					"title":      "Open Science Documentary",
-					"creator":    "Open Lab",
-					"licenseurl": "https://creativecommons.org/licenses/by/4.0/",
-				},
-				"files": []map[string]string{
-					{"name": "open_science.mp4", "length": "180"},
-				},
-			})
+		default:
+			http.NotFound(w, r)
 		}
 	}))
-	defer mockArchive.Close()
-	srv.Archive.SetBaseURL(mockArchive.URL)
+	defer mockYT.Close()
+	srv.YT.SetBaseURL(mockYT.URL)
 
-	mockWiki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"query": map[string]any{
-				"pages": map[string]any{
-					"101": map[string]any{
-						"pageid": 101,
-						"title":  "File:Solar_Eclipse.webm",
-						"imageinfo": []map[string]any{
-							{
-								"url":            "https://upload.wikimedia.org/solar.webm",
-								"thumburl":       "https://upload.wikimedia.org/solar.jpg",
-								"descriptionurl": "https://commons.wikimedia.org/wiki/File:Solar_Eclipse.webm",
-								"mime":           "video/webm",
-								"duration":       45.0,
-								"extmetadata": map[string]any{
-									"LicenseShortName": map[string]string{"value": "CC BY-SA 4.0"},
-									"LicenseUrl":       map[string]string{"value": "https://creativecommons.org/licenses/by-sa/4.0/"},
-									"Artist":           map[string]string{"value": "NASA / Commons"},
-								},
-							},
-						},
-					},
-					"102": map[string]any{
-						"pageid": 102,
-						"title":  "File:Restricted_Video.webm",
-						"imageinfo": []map[string]any{
-							{
-								"url":  "https://upload.wikimedia.org/restricted.webm",
-								"mime": "video/webm",
-								"extmetadata": map[string]any{
-									"LicenseShortName": map[string]string{"value": "Copyrighted"},
-									"LicenseUrl":       map[string]string{"value": ""},
-								},
-							},
-						},
-					},
-				},
-			},
-		})
-	}))
-	defer mockWiki.Close()
-	srv.Wikimedia.SetBaseURL(mockWiki.URL)
+	// Seed legacy non-YouTube items directly in store and confirm discovery/home/search exclude them
+	for _, legacy := range []models.Video{
+		{ID: "pt_legacy_1", SourceType: models.SourcePeerTube, Title: "Open Science PeerTube", IsPublic: true, Status: "ready"},
+		{ID: "ia_legacy_1", SourceType: models.SourceArchive, Title: "Open Science Archive", IsPublic: true, Status: "ready"},
+		{ID: "wm_legacy_1", SourceType: models.SourceWikimedia, Title: "Open Science Wikimedia", IsPublic: true, Status: "ready"},
+	} {
+		_ = srv.Store.UpsertVideo(context.Background(), legacy)
+	}
 
-	// Run background discovery scheduler synchronously once
+	// Run background discovery scheduler synchronously once (YouTube-only)
 	srv.Scheduler.RunOnce(context.Background())
 
-	// Verify only licensed open items were admitted and health recorded
+	// Verify YouTube discovery item synced & source health reports youtube enabled
 	healthResp, err := http.Get(ts.URL + "/api/sources/health")
 	if err != nil || healthResp.StatusCode != http.StatusOK {
 		t.Fatalf("sources health failed: %v", err)
@@ -473,29 +460,37 @@ func TestMultiSourceConnectorsLicenceAndDeduplication(t *testing.T) {
 	}
 	_ = json.NewDecoder(healthResp.Body).Decode(&hData)
 	healthResp.Body.Close()
-	if len(hData.Sources) < 2 {
+	if len(hData.Sources) == 0 {
 		t.Fatalf("expected source health entries, got %+v", hData.Sources)
 	}
 
-	// Verify restricted items rejected and open items searchable without duplicates
-	if _, err := srv.Store.GetVideo(context.Background(), "ia_restricted_item", ""); err == nil {
-		t.Fatal("restricted Internet Archive item must not be admitted")
+	homeResp, err := http.Get(ts.URL + "/api/home")
+	if err != nil || homeResp.StatusCode != http.StatusOK {
+		t.Fatalf("home failed: %v", err)
 	}
-	if _, err := srv.Store.GetVideo(context.Background(), "wm_102", ""); err == nil {
-		t.Fatal("non-open-license Wikimedia item must not be admitted")
+	var hRes models.PaginatedVideos
+	_ = json.NewDecoder(homeResp.Body).Decode(&hRes)
+	homeResp.Body.Close()
+	for _, it := range hRes.Items {
+		if it.SourceType != models.SourceYouTube {
+			t.Fatalf("non-YouTube video leaked onto /api/home: %+v", it)
+		}
 	}
 
-	sResp, err := http.Get(ts.URL + "/api/search?q=Solar+OR+Open+Science")
+	sResp, err := http.Get(ts.URL + "/api/search?q=Open+Science")
 	if err != nil || sResp.StatusCode != http.StatusOK {
-		t.Fatalf("unified search failed: %v", err)
+		t.Fatalf("youtube search failed: %v", err)
 	}
 	var sRes models.SearchResult
 	_ = json.NewDecoder(sResp.Body).Decode(&sRes)
 	sResp.Body.Close()
 	seen := make(map[string]bool)
 	for _, it := range sRes.Items {
+		if it.SourceType != models.SourceYouTube {
+			t.Fatalf("non-YouTube video leaked into /api/search: %+v", it)
+		}
 		if seen[it.ID] {
-			t.Fatalf("duplicate video returned in unified search: %s", it.ID)
+			t.Fatalf("duplicate video returned in search: %s", it.ID)
 		}
 		seen[it.ID] = true
 	}
@@ -589,8 +584,12 @@ func TestYouTubeSearchEndpointSuccessAndPagination(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/search":
-			if r.URL.Query().Get("pageToken") != "page1tok" {
-				t.Fatalf("expected pageToken=page1tok, got %q", r.URL.Query().Get("pageToken"))
+			q := r.URL.Query()
+			if q.Get("pageToken") != "page1tok" {
+				t.Fatalf("expected pageToken=page1tok, got %q", q.Get("pageToken"))
+			}
+			if q.Get("videoCategoryId") != "27" || q.Get("order") != "viewCount" || q.Get("videoDuration") != "medium" || q.Get("videoEmbeddable") != "true" || q.Get("publishedAfter") == "" || q.Get("type") != "video" {
+				t.Fatalf("unexpected YouTube filter params forwarded upstream: %s", r.URL.RawQuery)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"nextPageToken": "page2tok",
@@ -644,7 +643,7 @@ func TestYouTubeSearchEndpointSuccessAndPagination(t *testing.T) {
 	ts, srv := newFullTestServer(t, testKey)
 	srv.YT.SetBaseURL(mockYT.URL)
 
-	resp, err := http.Get(ts.URL + "/api/youtube/search?q=golang&pageToken=page1tok")
+	resp, err := http.Get(ts.URL + "/api/youtube/search?q=golang&pageToken=page1tok&category=Education&sort=viewCount&duration=medium&uploadDate=week&embeddable=true")
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
@@ -753,23 +752,28 @@ func TestYouTubeSearchEndpointErrorHandling(t *testing.T) {
 	}
 }
 
-func TestPeerTubeVideoHydrationOnWatchDetail(t *testing.T) {
-	const ptUUID = "9122bffc-9a51-428d-a3f3-d7e81d30faba"
-	var ptBase string
-	mockPT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/videos/"+ptUUID {
+func TestYouTubeVideoHydrationEmbedStatusAndPeerTubeRejection(t *testing.T) {
+	const testKey = "SECRET_HYDRATE_YT_KEY"
+	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/videos" {
+			id := r.URL.Query().Get("id")
+			embeddable := id != "YT_NO_EMBED"
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"uuid":      ptUUID,
-				"shortUUID": "short123",
-				"name":      "Mock Federated Film",
-				"duration":  180,
-				"embedPath": "/videos/embed/" + ptUUID,
-				"streamingPlaylists": []map[string]any{
+				"items": []map[string]any{
 					{
-						"playlistUrl": ptBase + "/static/hls/master.m3u8",
-						"files": []map[string]string{
-							{"fileUrl": ptBase + "/static/mp4/720p.mp4"},
+						"id": id,
+						"snippet": map[string]any{
+							"title":        "Hydrated YouTube Video " + id,
+							"description":  "Hydrated snippet",
+							"channelId":    "UC_HYD_1",
+							"channelTitle": "Hydration Channel",
+							"publishedAt":  "2026-01-10T00:00:00Z",
+							"categoryId":   "28",
+							"thumbnails":   map[string]any{"high": map[string]string{"url": "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg"}},
 						},
+						"contentDetails": map[string]string{"duration": "PT4M15S"},
+						"statistics":     map[string]string{"viewCount": "98000", "likeCount": "3400"},
+						"status":         map[string]any{"embeddable": embeddable},
 					},
 				},
 			})
@@ -777,69 +781,59 @@ func TestPeerTubeVideoHydrationOnWatchDetail(t *testing.T) {
 		}
 		http.NotFound(w, r)
 	}))
-	defer mockPT.Close()
-	ptBase = mockPT.URL
+	defer mockYT.Close()
 
-	store := database.NewMemoryStore()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg := &config.Config{
-		Port:               "8080",
-		Env:                "development",
-		AppBaseURL:         "http://localhost:8080",
-		FrontendOrigins:    []string{"http://localhost:5173"},
-		JWTSecret:          "test-jwt-secret-key-at-least-32-chars",
-		MediaSigningSecret: "test-media-signing-secret-at-least-32",
-		JWTTTL:             time.Hour,
-		PeerTubeInstances:  []string{mockPT.URL},
-		MediaStorageDir:    t.TempDir(),
-		SignedURLTTL:       time.Hour,
-		RateLimitRPS:       100,
-		RateLimitBurst:     200,
-	}
-	appCache := cache.New(time.Minute)
-	pt := peertube.NewClient(cfg.PeerTubeInstances, appCache)
-	stream := streaming.NewService(cfg)
+	ts, srv := newFullTestServer(t, testKey)
+	srv.YT.SetBaseURL(mockYT.URL)
 
-	host := strings.TrimPrefix(strings.TrimPrefix(mockPT.URL, "https://"), "http://")
-	ptCompositeID := "pt_" + strings.ReplaceAll(host, ".", "_") + "_" + ptUUID
-
-	// Simulate Home/Search list cache storing a PeerTube entry without stream URLs
-	_ = store.UpsertVideo(context.Background(), models.Video{
-		ID:             ptCompositeID,
-		SourceType:     models.SourcePeerTube,
-		SourceID:       mockPT.URL + "|" + ptUUID,
-		Title:          "Mock Federated Film",
-		IsPublic:       true,
-		PlaybackMethod: "html5",
-		Status:         "ready",
+	// Non-YouTube external sources (PeerTube / Archive / Wikimedia) must return 404 on /api/videos/:id
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:         "pt_legacy_watch_1",
+		SourceType: models.SourcePeerTube,
+		Title:      "Legacy Federated Film",
+		IsPublic:   true,
+		Status:     "ready",
 	})
-
-	srv := &handlers.Server{
-		Cfg:       cfg,
-		Store:     store,
-		Logger:    logger,
-		PT:        pt,
-		Streaming: stream,
-		Playlists: playlists.NewService(store),
-		History:   history.NewService(store),
-		Hub:       websocket.NewHub(store, logger, cfg.FrontendOrigins),
-	}
-	ts := httptest.NewServer(srv.Router())
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/api/videos/" + url.PathEscape(ptCompositeID))
+	ptResp, err := http.Get(ts.URL + "/api/videos/pt_legacy_watch_1")
 	if err != nil {
-		t.Fatalf("get video failed: %v", err)
+		t.Fatalf("legacy watch request failed: %v", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 OK, got %d", resp.StatusCode)
+	ptResp.Body.Close()
+	if ptResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for non-YouTube external source on /api/videos/:id, got %d", ptResp.StatusCode)
 	}
-	var out models.Video
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+
+	// Embeddable YouTube video hydration
+	okResp, err := http.Get(ts.URL + "/api/videos/yt_dQw4w9WgXcQ")
+	if err != nil {
+		t.Fatalf("get youtube video failed: %v", err)
+	}
+	defer okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK for embeddable YouTube video, got %d", okResp.StatusCode)
+	}
+	var ytOK models.Video
+	if err := json.NewDecoder(okResp.Body).Decode(&ytOK); err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
-	if out.HLSURL == "" || out.MP4URL == "" || out.StreamURL == "" || out.EmbedURL == "" {
-		t.Fatalf("expected hydrated hlsUrl, mp4Url, streamUrl, and embedUrl, got %+v", out)
+	if ytOK.DurationSeconds != 255 || ytOK.ViewsCount != 98000 || ytOK.PlaybackMethod != "youtube_iframe" || ytOK.EmbedURL == "" || ytOK.AvailabilityStatus != "available" {
+		t.Fatalf("unexpected hydrated embeddable YouTube metadata: %+v", ytOK)
+	}
+
+	// Embedding-disabled YouTube video status detection
+	noEmbedResp, err := http.Get(ts.URL + "/api/videos/yt_YT_NO_EMBED")
+	if err != nil {
+		t.Fatalf("get non-embeddable youtube video failed: %v", err)
+	}
+	defer noEmbedResp.Body.Close()
+	if noEmbedResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK with embed_disabled metadata, got %d", noEmbedResp.StatusCode)
+	}
+	var ytNoEmbed models.Video
+	if err := json.NewDecoder(noEmbedResp.Body).Decode(&ytNoEmbed); err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if ytNoEmbed.AvailabilityStatus != "embed_disabled" {
+		t.Fatalf("expected availabilityStatus=embed_disabled, got %+v", ytNoEmbed)
 	}
 }

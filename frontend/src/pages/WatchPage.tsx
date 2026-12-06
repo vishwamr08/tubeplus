@@ -35,7 +35,7 @@ import { useMiniPlayer } from '../context/MiniPlayerContext';
 
 export function WatchPage() {
   const { id = '' } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
@@ -45,6 +45,7 @@ export function WatchPage() {
 
   const initialRoom = searchParams.get('room') || '';
   const listId = searchParams.get('list') || '';
+  const [roomCode, setRoomCode] = useState(initialRoom);
   const [descExpanded, setDescExpanded] = useState(false);
   const [showWatchTogether, setShowWatchTogether] = useState(Boolean(initialRoom));
   const [autoplay, setAutoplay] = useState(true);
@@ -124,7 +125,12 @@ export function WatchPage() {
 
   const watchLaterMutation = useMutation({
     mutationFn: () => api.toggleWatchLater(id),
-    onSuccess: (res) => showToast(res.saved ? 'Saved to Watch later' : 'Removed from Watch later'),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['video', id] });
+      void qc.invalidateQueries({ queryKey: ['watch-later'] });
+      showToast(res.saved ? 'Saved to Watch later' : 'Removed from Watch later');
+    },
+    onError: () => showToast('Sign in to save videos to Watch later'),
   });
 
   const commentMutation = useMutation({
@@ -753,11 +759,23 @@ export function WatchPage() {
         {showWatchTogether && (
           <WatchTogetherPanel
             video={video}
-            initialRoomCode={initialRoom}
+            initialRoomCode={roomCode || initialRoom}
             playerRef={playerRef}
+            onRoomChange={(nextRoom) => {
+              setRoomCode(nextRoom);
+              const nextParams = new URLSearchParams(searchParams);
+              if (nextRoom) {
+                nextParams.set('room', nextRoom);
+              } else {
+                nextParams.delete('room');
+              }
+              setSearchParams(nextParams, { replace: true });
+            }}
             onSyncRemoteVideo={(targetVideoId) => {
               if (targetVideoId && targetVideoId !== video.id) {
-                navigate(`/watch/${encodeURIComponent(targetVideoId)}?room=${encodeURIComponent(initialRoom)}`);
+                const activeRoom = roomCode || initialRoom;
+                const query = activeRoom ? `?room=${encodeURIComponent(activeRoom)}` : '';
+                navigate(`/watch/${encodeURIComponent(targetVideoId)}${query}`);
               }
             }}
           />

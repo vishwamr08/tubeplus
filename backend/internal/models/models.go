@@ -236,6 +236,7 @@ type PaginatedVideos struct {
 	Total         int           `json:"total"`
 	HasMore       bool          `json:"hasMore"`
 	NextPageToken string        `json:"nextPageToken,omitempty"`
+	PrevPageToken string        `json:"prevPageToken,omitempty"`
 	SourcesActive SourcesStatus `json:"sourcesActive"`
 }
 

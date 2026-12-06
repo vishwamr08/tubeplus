@@ -87,42 +87,13 @@ func (s *Scheduler) RunOnce(ctx context.Context) {
 
 	var wg sync.WaitGroup
 
-	if s.pt != nil && s.pt.Enabled() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.syncSource(ctx, models.SourcePeerTube, func(c context.Context) ([]models.Video, error) {
-				return s.pt.FetchTrending(c, 12)
-			})
-		}()
-	}
-
+	// YouTube-only external discovery sync (no PeerTube, Archive, or Wikimedia)
 	if s.yt != nil && s.yt.Enabled() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			s.syncSource(ctx, models.SourceYouTube, func(c context.Context) ([]models.Video, error) {
-				return s.yt.FetchPopular(c, 12)
-			})
-		}()
-	}
-
-	if s.archive != nil && s.archive.Enabled() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.syncSource(ctx, models.SourceArchive, func(c context.Context) ([]models.Video, error) {
-				return s.archive.SearchVideos(c, "science OR open source OR documentary", 6)
-			})
-		}()
-	}
-
-	if s.wiki != nil && s.wiki.Enabled() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.syncSource(ctx, models.SourceWikimedia, func(c context.Context) ([]models.Video, error) {
-				return s.wiki.SearchVideos(c, "science documentary", 6)
+				return s.yt.FetchPopular(c, 16)
 			})
 		}()
 	}

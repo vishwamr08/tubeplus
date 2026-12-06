@@ -79,127 +79,15 @@ func NewMemoryStore() *MemoryStore {
 
 func (s *MemoryStore) seed() {
 	s.categories = []models.Category{
-		{ID: "cat-prog", Name: "Programming", Slug: "programming"},
-		{ID: "cat-edu", Name: "Education", Slug: "education"},
-		{ID: "cat-sci", Name: "Science", Slug: "science"},
 		{ID: "cat-tech", Name: "Technology", Slug: "technology"},
+		{ID: "cat-edu", Name: "Education", Slug: "education"},
+		{ID: "cat-gaming", Name: "Gaming", Slug: "gaming"},
 		{ID: "cat-music", Name: "Music", Slug: "music"},
 		{ID: "cat-ent", Name: "Entertainment", Slug: "entertainment"},
-		{ID: "cat-doc", Name: "Documentary", Slug: "documentary"},
-		{ID: "cat-gaming", Name: "Gaming", Slug: "gaming"},
-	}
-
-	// Authorized Open-License Creative Commons (CC-BY) sample channel & catalog for Source C (Own Library)
-	openChannel := models.Channel{
-		ID:               "own_blender_open_movies",
-		SourceType:       models.SourceOwn,
-		SourceID:         "blender_open_movies",
-		Name:             "TubePlus Open Cinema",
-		Handle:           "@tubepluscinema",
-		Description:      "Authorized Creative Commons (CC-BY) open-source films and technical demos hosted in the TubePlus independent library.",
-		AvatarURL:        "https://archive.org/services/img/BigBuckBunny_124",
-		BannerURL:        "https://archive.org/services/img/ElephantsDream",
-		SubscribersCount: 14200,
-		VideosCount:      3,
-	}
-	s.channels[openChannel.ID] = openChannel
-
-	now := time.Now().UTC()
-	seedVideos := []models.Video{
-		{
-			ID:                 "own_big_buck_bunny",
-			SourceType:         models.SourceOwn,
-			SourceID:           "big_buck_bunny",
-			Title:              "Big Buck Bunny (Open Movie CC-BY)",
-			Description:        "Big Buck Bunny is an open-source 3D animated short film produced by the Blender Institute under Creative Commons Attribution 3.0.",
-			ThumbnailURL:       "https://archive.org/services/img/BigBuckBunny_124",
-			DurationSeconds:    596,
-			ViewsCount:         184500,
-			LikesCount:         9200,
-			PublishedAt:        now.Add(-72 * time.Hour),
-			ChannelID:          openChannel.ID,
-			ChannelName:        openChannel.Name,
-			ChannelAvatar:      openChannel.AvatarURL,
-			ChannelHandle:      openChannel.Handle,
-			Category:           "Documentary",
-			IsPublic:           true,
-			License:            "CC-BY-3.0",
-			LicenseURL:         "https://creativecommons.org/licenses/by/3.0/",
-			Attribution:        "Blender Foundation / Peach Open Movie Project",
-			SourceURL:          "https://archive.org/details/BigBuckBunny_124",
-			PlaybackMethod:     "html5",
-			AvailabilityStatus: "available",
-			StreamURL:          "https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4",
-			MP4URL:             "https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4",
-			Downloadable:       true,
-			Status:             "ready",
-			Transcript:         "Big Buck Bunny awakens in a peaceful forest meadow. Three mischievous rodents torment the woodland creatures until Bunny constructs clever traps to teach them a gentle lesson.",
-			Tags:               []string{"blender", "open-source", "animation", "cc-by"},
-		},
-		{
-			ID:                 "own_sintel",
-			SourceType:         models.SourceOwn,
-			SourceID:           "sintel",
-			Title:              "Sintel — Blender Open Film Project",
-			Description:        "Sintel is an independently produced open movie by the Blender Foundation demonstrating open-source VFX, rendering, and storytelling.",
-			ThumbnailURL:       "https://archive.org/services/img/Sintel",
-			DurationSeconds:    888,
-			ViewsCount:         95200,
-			LikesCount:         6100,
-			PublishedAt:        now.Add(-120 * time.Hour),
-			ChannelID:          openChannel.ID,
-			ChannelName:        openChannel.Name,
-			ChannelAvatar:      openChannel.AvatarURL,
-			ChannelHandle:      openChannel.Handle,
-			Category:           "Technology",
-			IsPublic:           true,
-			License:            "CC-BY-3.0",
-			LicenseURL:         "https://creativecommons.org/licenses/by/3.0/",
-			Attribution:        "Blender Foundation / Durian Open Movie Project",
-			SourceURL:          "https://archive.org/details/Sintel",
-			PlaybackMethod:     "html5",
-			AvailabilityStatus: "available",
-			StreamURL:          "https://archive.org/download/Sintel/sintel-2048-surround_512kb.mp4",
-			MP4URL:             "https://archive.org/download/Sintel/sintel-2048-surround_512kb.mp4",
-			Downloadable:       true,
-			Status:             "ready",
-			Transcript:         "A young wanderer named Sintel searches across harsh deserts and snowy peaks for her lost companion dragon Scales.",
-			Tags:               []string{"blender", "vfx", "open-movie"},
-		},
-		{
-			ID:                 "own_elephants_dream",
-			SourceType:         models.SourceOwn,
-			SourceID:           "elephants_dream",
-			Title:              "Elephants Dream — Blender Open Movie (CC-BY)",
-			Description:        "Elephants Dream is the world's first open movie produced entirely with open-source 3D graphics tools by the Blender Foundation under CC-BY.",
-			ThumbnailURL:       "https://archive.org/services/img/ElephantsDream",
-			DurationSeconds:    654,
-			ViewsCount:         73400,
-			LikesCount:         4400,
-			PublishedAt:        now.Add(-168 * time.Hour),
-			ChannelID:          openChannel.ID,
-			ChannelName:        openChannel.Name,
-			ChannelAvatar:      openChannel.AvatarURL,
-			ChannelHandle:      openChannel.Handle,
-			Category:           "Science",
-			IsPublic:           true,
-			License:            "CC-BY-2.5",
-			LicenseURL:         "https://creativecommons.org/licenses/by/2.5/",
-			Attribution:        "Blender Foundation / Orange Open Movie Project",
-			SourceURL:          "https://archive.org/details/ElephantsDream",
-			PlaybackMethod:     "html5",
-			AvailabilityStatus: "available",
-			StreamURL:          "https://archive.org/download/ElephantsDream/ed_1024_512kb.mp4",
-			MP4URL:             "https://archive.org/download/ElephantsDream/ed_1024_512kb.mp4",
-			Downloadable:       true,
-			Status:             "ready",
-			Transcript:         "Proog and Emo navigate a surreal, infinite clockwork machine powered by imagination and open-source animation.",
-			Tags:               []string{"blender", "animation", "open-source"},
-		},
-	}
-
-	for _, v := range seedVideos {
-		s.videos[v.ID] = v
+		{ID: "cat-sci", Name: "Science", Slug: "science"},
+		{ID: "cat-sports", Name: "Sports", Slug: "sports"},
+		{ID: "cat-news", Name: "News", Slug: "news"},
+		{ID: "cat-prog", Name: "Programming", Slug: "programming"},
 	}
 }
 
@@ -276,7 +164,7 @@ func (s *MemoryStore) GetUserPreferences(_ context.Context, userID string) (*mod
 		UserID:                   userID,
 		Theme:                    "dark",
 		PreferredCategories:      []string{},
-		PreferredSources:         []string{"own", "peertube", "archive", "wikimedia", "youtube"},
+		PreferredSources:         []string{"youtube"},
 		AIPersonalizationEnable:  true,
 		AutoplayEnabled:          true,
 		PrivacyPublicPlaylists:   true,
@@ -606,12 +494,19 @@ func (s *MemoryStore) ListLikedVideos(_ context.Context, userID string) ([]model
 	return out, nil
 }
 
-func (s *MemoryStore) ListComments(_ context.Context, videoID string) ([]models.Comment, error) {
+func (s *MemoryStore) ListComments(_ context.Context, videoID, userID string) ([]models.Comment, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	src := s.comments[videoID]
 	out := make([]models.Comment, len(src))
 	copy(out, src)
+	if userID != "" {
+		if likedSet, ok := s.commentLikes[userID]; ok {
+			for i := range out {
+				_, out[i].LikedByMe = likedSet[out[i].ID]
+			}
+		}
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out, nil
 }

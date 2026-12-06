@@ -4,7 +4,6 @@ import (
 	"context"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
@@ -55,231 +54,142 @@ func NewService(
 }
 
 type SearchParams struct {
-	Query     string
-	Source    string
-	Category  string
-	Sort      string
-	Duration  string
-	PageToken string
-	UseAI     bool
-	Page      int
-	Limit     int
-	UserID    string
+	Query      string
+	Source     string
+	Category   string
+	Sort       string
+	Duration   string
+	UploadDate string
+	PageToken  string
+	UseAI      bool
+	Page       int
+	Limit      int
+	UserID     string
 }
 
+// Search enforces YouTube-only external discovery and keeps TubePlus uploads separate.
 func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResult {
 	if p.Page < 1 {
 		p.Page = 1
 	}
-	if p.Limit <= 0 || p.Limit > 40 {
-		p.Limit = 15
+	if p.Limit <= 0 || p.Limit > 25 {
+		p.Limit = 12
 	}
 
 	effectiveQuery := strings.TrimSpace(p.Query)
 	var enhanced string
 	aiUsed := false
-	if p.UseAI && effectiveQuery != "" {
+	if p.UseAI && effectiveQuery != "" && s.ai != nil {
 		enhanced, aiUsed = s.ai.EnhanceSearchQuery(ctx, effectiveQuery)
-		if enhanced != "" {
+		if enhanced != "" && p.PageToken == "" {
 			effectiveQuery = enhanced
 		}
 	}
 
-	var mu sync.Mutex
-	var combined []models.Video
-	var extraChannels []models.Channel
-	seen := make(map[string]bool)
-	seenSourceKey := make(map[string]bool)
-	var nextYTPageToken string
-
-	addUnique := func(list []models.Video) {
-		mu.Lock()
-		defer mu.Unlock()
-		for _, v := range list {
-			srcKey := string(v.SourceType) + ":" + v.SourceID
-			if !seen[v.ID] && !seenSourceKey[srcKey] {
-				seen[v.ID] = true
-				seenSourceKey[srcKey] = true
-				_ = s.store.UpsertVideo(ctx, v)
-				s.streaming.SignVideoURLs(&v)
-				combined = append(combined, v)
-			}
+	ytSvc := NewYouTubeSearchService(s.store, s.yt, s.ai)
+	if s.yt != nil && s.yt.Enabled() {
+		res, err := ytSvc.Search(ctx, YouTubeQueryParams{
+			Query:      effectiveQuery,
+			Category:   p.Category,
+			Sort:       p.Sort,
+			Duration:   p.Duration,
+			UploadDate: p.UploadDate,
+			PageToken:  p.PageToken,
+			Embeddable: false,
+			UseAI:      false,
+			MaxResults: p.Limit,
+			UserID:     p.UserID,
+		})
+		if err == nil && res != nil {
+			res.Query = p.Query
+			res.EnhancedQuery = enhanced
+			res.AIUsed = aiUsed
+			return *res
 		}
 	}
 
-	// Query local Own Library & cached records
-	if p.Source == "" || p.Source == "all" || p.Source == "own" {
-		local, _ := s.store.ListVideos(ctx, p.Category, "own", false, p.UserID)
-		var matched []models.Video
-		qLower := strings.ToLower(effectiveQuery)
-		tokens := strings.Fields(qLower)
-		for _, v := range local {
-			haystack := strings.ToLower(v.Title + " " + v.Description + " " + v.ChannelName + " " + v.Category + " " + strings.Join(v.Tags, " "))
-			if qLower == "" || matchesAllOrAny(haystack, tokens) {
-				matched = append(matched, v)
-			}
-		}
-		addUnique(matched)
-	}
+	// Fallback when YouTube API key is unconfigured (tests / offline): search ONLY cached YouTube items
+	allYT, _ := s.store.ListVideos(ctx, "", string(models.SourceYouTube), false, p.UserID)
+	qLower := strings.ToLower(effectiveQuery)
+	tokens := strings.Fields(qLower)
 
-	var wg sync.WaitGroup
-	if (p.Source == "" || p.Source == "all" || p.Source == "peertube") && s.pt != nil && s.pt.Enabled() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if vids, err := s.pt.SearchVideos(ctx, effectiveQuery, 10); err == nil {
-				addUnique(vids)
-			}
-		}()
+	type scoredVid struct {
+		v     models.Video
+		score int
 	}
-
-	if (p.Source == "" || p.Source == "all" || p.Source == "archive") && s.archive != nil && s.archive.Enabled() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if vids, err := s.archive.SearchVideos(ctx, effectiveQuery, 6); err == nil {
-				addUnique(vids)
-			}
-		}()
-	}
-
-	if (p.Source == "" || p.Source == "all" || p.Source == "wikimedia") && s.wikimedia != nil && s.wikimedia.Enabled() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if vids, err := s.wikimedia.SearchVideos(ctx, effectiveQuery, 6); err == nil {
-				addUnique(vids)
-			}
-		}()
-	}
-
-	if (p.Source == "" || p.Source == "all" || p.Source == "youtube") && s.yt != nil && s.yt.Enabled() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if ytRes, err := s.yt.Search(ctx, effectiveQuery, "", p.PageToken, 12); err == nil && ytRes != nil {
-				addUnique(ytRes.Videos)
-				mu.Lock()
-				extraChannels = append(extraChannels, ytRes.Channels...)
-				nextYTPageToken = ytRes.NextPageToken
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-
-	filtered := make([]models.Video, 0, len(combined))
-	for _, v := range combined {
+	var matched []scoredVid
+	for _, v := range allYT {
 		if p.Category != "" && !strings.EqualFold(p.Category, "All") && !strings.EqualFold(v.Category, p.Category) {
 			continue
 		}
-		switch p.Duration {
-		case "short":
-			if v.DurationSeconds > 240 {
-				continue
-			}
-		case "medium":
-			if v.DurationSeconds < 240 || v.DurationSeconds > 1200 {
-				continue
-			}
-		case "long":
-			if v.DurationSeconds <= 1200 {
-				continue
-			}
+		haystack := strings.ToLower(v.Title + " " + v.Description + " " + v.ChannelName + " " + v.Category + " " + strings.Join(v.Tags, " "))
+		titleLower := strings.ToLower(v.Title)
+		sc := scoreTokens(haystack, titleLower, tokens)
+		if qLower == "" || sc > 0 {
+			matched = append(matched, scoredVid{v: v, score: sc})
 		}
-		filtered = append(filtered, v)
 	}
 
-	switch p.Sort {
+	switch strings.ToLower(p.Sort) {
 	case "date":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			return filtered[i].PublishedAt.After(filtered[j].PublishedAt)
+		sort.SliceStable(matched, func(i, j int) bool {
+			return matched[i].v.PublishedAt.After(matched[j].v.PublishedAt)
 		})
-	case "views":
-		sort.SliceStable(filtered, func(i, j int) bool {
-			return filtered[i].ViewsCount > filtered[j].ViewsCount
+	case "views", "viewcount":
+		sort.SliceStable(matched, func(i, j int) bool {
+			return matched[i].v.ViewsCount > matched[j].v.ViewsCount
 		})
 	default:
-		qLower := strings.ToLower(effectiveQuery)
-		sort.SliceStable(filtered, func(i, j int) bool {
-			ti := strings.Contains(strings.ToLower(filtered[i].Title), qLower)
-			tj := strings.Contains(strings.ToLower(filtered[j].Title), qLower)
-			if ti != tj {
-				return ti
+		sort.SliceStable(matched, func(i, j int) bool {
+			if matched[i].score != matched[j].score {
+				return matched[i].score > matched[j].score
 			}
-			return filtered[i].ViewsCount > filtered[j].ViewsCount
+			return matched[i].v.ViewsCount > matched[j].v.ViewsCount
 		})
 	}
 
-	var channels []models.Channel
-	seenCh := make(map[string]bool)
-	for _, ch := range extraChannels {
-		if !seenCh[ch.ID] {
-			seenCh[ch.ID] = true
-			channels = append(channels, ch)
-		}
+	filtered := make([]models.Video, 0, len(matched))
+	for _, it := range matched {
+		filtered = append(filtered, it.v)
 	}
-	for _, v := range filtered {
-		if !seenCh[v.ChannelID] && v.ChannelID != "" {
-			seenCh[v.ChannelID] = true
-			if ch, err := s.store.GetChannel(ctx, v.ChannelID, p.UserID); err == nil {
-				channels = append(channels, *ch)
-			}
-			if len(channels) >= 4 {
-				break
-			}
-		}
-	}
-
-	total := len(filtered)
-	start := (p.Page - 1) * p.Limit
-	if start > total {
-		start = total
-	}
-	end := start + p.Limit
-	if end > total {
-		end = total
+	if filtered == nil {
+		filtered = []models.Video{}
 	}
 
 	return models.SearchResult{
 		PaginatedVideos: models.PaginatedVideos{
-			Items:         filtered[start:end],
-			Page:          p.Page,
-			Limit:         p.Limit,
-			Total:         total,
-			HasMore:       end < total || nextYTPageToken != "",
-			NextPageToken: nextYTPageToken,
+			Items:   filtered,
+			Page:    p.Page,
+			Limit:   p.Limit,
+			Total:   len(filtered),
+			HasMore: false,
 			SourcesActive: models.SourcesStatus{
-				YouTube:   s.yt != nil && s.yt.Enabled(),
-				PeerTube:  s.pt != nil && s.pt.Enabled(),
-				Archive:   s.archive != nil && s.archive.Enabled(),
-				Wikimedia: s.wikimedia != nil && s.wikimedia.Enabled(),
-				Own:       true,
-				Groq:      s.ai != nil && s.ai.Enabled(),
+				YouTube: s.yt != nil && s.yt.Enabled(),
+				Own:     true,
+				Groq:    s.ai != nil && s.ai.Enabled(),
 			},
 		},
 		Query:         p.Query,
 		EnhancedQuery: enhanced,
 		AIUsed:        aiUsed,
-		Channels:      channels,
+		Channels:      []models.Channel{},
 	}
 }
 
-func matchesAllOrAny(haystack string, tokens []string) bool {
+func scoreTokens(haystack, title string, tokens []string) int {
 	if len(tokens) == 0 {
-		return true
+		return 1
 	}
-	hits := 0
+	score := 0
 	for _, tok := range tokens {
-		if len(tok) <= 2 {
+		if tok == "" {
 			continue
 		}
-		if strings.Contains(haystack, tok) {
-			hits++
+		if strings.Contains(title, tok) {
+			score += 3
+		} else if strings.Contains(haystack, tok) {
+			score += 1
 		}
 	}
-	if hits > 0 {
-		return true
-	}
-	return strings.Contains(haystack, strings.Join(tokens, " "))
+	return score
 }

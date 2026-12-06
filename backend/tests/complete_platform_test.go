@@ -300,8 +300,8 @@ func TestEngagementNotificationsSearchHistoryPlaylistsAndCreatorStudio(t *testin
 		IsPublic:           true,
 		Status:             "ready",
 		PublishedAt:        time.Now().UTC(),
-		MP4URL:             "https://archive.org/download/Sintel/sintel-1024-surround.mp4",
-		StreamURL:          "https://archive.org/download/Sintel/sintel-1024-surround.mp4",
+		MP4URL:             "/api/media/video/tp-owned-v3-1.mp4",
+		StreamURL:          "/api/media/video/tp-owned-v3-1.mp4",
 		PlaybackMethod:     "html5",
 		AvailabilityStatus: "available",
 	}
@@ -376,8 +376,25 @@ func TestEngagementNotificationsSearchHistoryPlaylistsAndCreatorStudio(t *testin
 
 	doAuthed(t, ts.URL, http.MethodPost, "/api/notifications/read-all", ownerTok, nil).Body.Close()
 
+	// Ensure cached YouTube item is present for YouTube-only search history & playlist tests
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:                 "yt_sintel_review",
+		SourceType:         models.SourceYouTube,
+		SourceID:           "sintelRev11",
+		Title:              "Sintel Cinematography Breakdown",
+		Description:        "Official YouTube review",
+		Category:           "Film",
+		ChannelID:          "UC_cinema_lab",
+		ChannelName:        "Cinema Lab",
+		IsPublic:           true,
+		Status:             "ready",
+		PublishedAt:        time.Now().UTC(),
+		PlaybackMethod:     "youtube_iframe",
+		AvailabilityStatus: "available",
+	})
+
 	// Search history + suggestions + clear
-	doAuthed(t, ts.URL, http.MethodGet, "/api/search?q=Sintel&source=own", viewerTok, nil).Body.Close()
+	doAuthed(t, ts.URL, http.MethodGet, "/api/search?q=Sintel", viewerTok, nil).Body.Close()
 	sugResp := doAuthed(t, ts.URL, http.MethodGet, "/api/search/suggestions?q=Sin", viewerTok, nil)
 	var sugOut struct {
 		Items []string `json:"items"`
@@ -400,7 +417,7 @@ func TestEngagementNotificationsSearchHistoryPlaylistsAndCreatorStudio(t *testin
 	plCreate.Body.Close()
 
 	doAuthed(t, ts.URL, http.MethodPost, "/api/user/playlists/"+createdPL.ID+"/items", viewerTok, map[string]string{"videoId": ownedVid.ID}).Body.Close()
-	doAuthed(t, ts.URL, http.MethodPost, "/api/user/playlists/"+createdPL.ID+"/items", viewerTok, map[string]string{"videoId": "tp-big-buck-bunny"}).Body.Close()
+	doAuthed(t, ts.URL, http.MethodPost, "/api/user/playlists/"+createdPL.ID+"/items", viewerTok, map[string]string{"videoId": "yt_sintel_review"}).Body.Close()
 
 	plUpd := doAuthed(t, ts.URL, http.MethodPatch, "/api/playlists/"+createdPL.ID, viewerTok, map[string]any{
 		"title":       "Renamed Queue",
@@ -413,7 +430,7 @@ func TestEngagementNotificationsSearchHistoryPlaylistsAndCreatorStudio(t *testin
 	plUpd.Body.Close()
 
 	reord := doAuthed(t, ts.URL, http.MethodPut, "/api/playlists/"+createdPL.ID+"/reorder", viewerTok, map[string]any{
-		"videoIds": []string{"tp-big-buck-bunny", ownedVid.ID},
+		"videoIds": []string{"yt_sintel_review", ownedVid.ID},
 	})
 	if reord.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 reordering playlist, got %d", reord.StatusCode)

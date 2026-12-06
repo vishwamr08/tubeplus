@@ -20,13 +20,10 @@ import { useToast } from '../context/ToastContext';
 import { VideoCard } from '../components/VideoCard';
 import type { UserPreferences } from '../types';
 
-const ALL_CATEGORIES = ['Programming', 'Education', 'Science', 'Technology', 'Music', 'Entertainment', 'Documentary', 'Gaming'];
+const ALL_CATEGORIES = ['Technology', 'Education', 'Gaming', 'Music', 'Entertainment', 'Science', 'Sports', 'News', 'Programming'];
 const ALL_SOURCES = [
-  { id: 'own', label: 'TubePlus Library' },
-  { id: 'peertube', label: 'PeerTube' },
-  { id: 'archive', label: 'Internet Archive' },
-  { id: 'wikimedia', label: 'Wikimedia Commons' },
-  { id: 'youtube', label: 'YouTube' },
+  { id: 'youtube', label: 'YouTube (Official API)' },
+  { id: 'own', label: 'TubePlus Creator Uploads (Studio)' },
 ];
 
 export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile' | 'youtube' | 'settings' }) {

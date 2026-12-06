@@ -164,11 +164,11 @@ func (s *PostgresStore) GetUserPreferences(ctx context.Context, userID string) (
 			UserID:                   userID,
 			Theme:                    "dark",
 			PreferredCategories:      []string{},
-			PreferredSources:         []string{"own", "peertube", "archive", "wikimedia", "youtube"},
+			PreferredSources:         []string{"youtube"},
 			AIPersonalizationEnable:  true,
 			AutoplayEnabled:          true,
 			PrivacyPublicPlaylists:   true,
-			PrivacyShowSubscriptions: false,
+			PrivacyShowSubscriptions: true,
 			NotifyComments:           true,
 			NotifySubscriptions:      true,
 			NotifyUploads:            true,
@@ -184,7 +184,7 @@ func (s *PostgresStore) SaveUserPreferences(ctx context.Context, prefs models.Us
 	}
 	srcs := prefs.PreferredSources
 	if srcs == nil {
-		srcs = []string{"own", "peertube", "archive", "wikimedia", "youtube"}
+		srcs = []string{"youtube"}
 	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO user_preferences (
@@ -339,12 +339,19 @@ func (s *PostgresStore) GetChannel(ctx context.Context, id string, userID string
 	if userID != "" {
 		_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE user_id = $1::uuid AND channel_id = $2)`, userID, id).Scan(&ch.SubscribedByMe)
 	}
-	all, err := s.ListVideos(ctx, "", "", false, userID)
-	if err == nil {
-		for _, v := range all {
-			if v.ChannelID == id {
+	chRows, chErr := s.pool.Query(ctx, videoSelectBase+`
+		WHERE v.channel_id = $1 AND v.status = 'ready' AND (v.is_public = TRUE OR ($2 <> '' AND v.owner_user_id::text = $2))
+		ORDER BY v.published_at DESC
+		LIMIT 200`, id, userID)
+	if chErr == nil {
+		for chRows.Next() {
+			if v, scanErr := scanVideoRow(chRows); scanErr == nil {
 				ch.Videos = append(ch.Videos, v)
 			}
+		}
+		chRows.Close()
+		for i := range ch.Videos {
+			s.decoratePostgresVideo(ctx, &ch.Videos[i], userID)
 		}
 	}
 	ch.VideosCount = int64(len(ch.Videos))
@@ -433,17 +440,25 @@ func (s *PostgresStore) ListSubscriptions(ctx context.Context, userID string) ([
 	}
 	rows.Close()
 
-	all, err := s.ListVideos(ctx, "", "", false, userID)
-	if err != nil {
-		return channels, nil, err
+	subRows, subErr := s.pool.Query(ctx, videoSelectBase+`
+		JOIN subscriptions s ON s.channel_id = v.channel_id
+		WHERE s.user_id = $1::uuid AND v.status = 'ready' AND (v.is_public = TRUE OR v.owner_user_id = $1::uuid)
+		ORDER BY v.published_at DESC
+		LIMIT 150`, userID)
+	if subErr != nil {
+		return channels, nil, subErr
 	}
 	var videos []models.Video
-	for _, v := range all {
-		if _, ok := chSet[v.ChannelID]; ok {
+	for subRows.Next() {
+		if v, scanErr := scanVideoRow(subRows); scanErr == nil {
 			videos = append(videos, v)
 		}
 	}
-	return channels, videos, nil
+	subRows.Close()
+	for i := range videos {
+		s.decoratePostgresVideo(ctx, &videos[i], userID)
+	}
+	return channels, videos, subRows.Err()
 }
 
 func (s *PostgresStore) UpsertVideo(ctx context.Context, v models.Video) error {
@@ -603,7 +618,7 @@ func (s *PostgresStore) ListVideos(ctx context.Context, category string, source 
 			AND ($2 = '' OR $2 = 'all' OR v.source_type = $2)
 			AND ($3 = FALSE OR v.is_short = TRUE)
 		ORDER BY v.published_at DESC
-		LIMIT 100`, category, source, shortsOnly, userID)
+		LIMIT 300`, category, source, shortsOnly, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -706,14 +721,15 @@ func (s *PostgresStore) ListLikedVideos(ctx context.Context, userID string) ([]m
 	return out, rows.Err()
 }
 
-func (s *PostgresStore) ListComments(ctx context.Context, videoID string) ([]models.Comment, error) {
+func (s *PostgresStore) ListComments(ctx context.Context, videoID, userID string) ([]models.Comment, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.id::text, c.video_id, COALESCE(c.parent_id::text, ''), c.user_id::text, p.display_name, p.avatar_url,
-			c.content, c.likes_count, COALESCE(c.reported_count, 0), c.created_at, COALESCE(c.updated_at, c.created_at)
+			c.content, c.likes_count, COALESCE(c.reported_count, 0), c.created_at, COALESCE(c.updated_at, c.created_at),
+			($2 <> '' AND EXISTS(SELECT 1 FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id::text = $2))
 		FROM comments c
 		JOIN profiles p ON p.id = c.user_id
 		WHERE c.video_id = $1
-		ORDER BY c.created_at DESC`, videoID)
+		ORDER BY c.created_at DESC`, videoID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -721,7 +737,7 @@ func (s *PostgresStore) ListComments(ctx context.Context, videoID string) ([]mod
 	var out []models.Comment
 	for rows.Next() {
 		var c models.Comment
-		if rows.Scan(&c.ID, &c.VideoID, &c.ParentID, &c.UserID, &c.AuthorName, &c.AuthorAvatar, &c.Content, &c.LikesCount, &c.ReportedCount, &c.CreatedAt, &c.UpdatedAt) == nil {
+		if rows.Scan(&c.ID, &c.VideoID, &c.ParentID, &c.UserID, &c.AuthorName, &c.AuthorAvatar, &c.Content, &c.LikesCount, &c.ReportedCount, &c.CreatedAt, &c.UpdatedAt, &c.LikedByMe) == nil {
 			out = append(out, c)
 		}
 	}
@@ -736,14 +752,29 @@ func (s *PostgresStore) AddComment(ctx context.Context, c models.Comment) error 
 }
 
 func (s *PostgresStore) RecordWatchHistory(ctx context.Context, userID, videoID string, positionSec int, completed bool) error {
-	_, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var alreadyExists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM watch_history WHERE user_id = $1::uuid AND video_id = $2)`, userID, videoID).Scan(&alreadyExists); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO watch_history (user_id, video_id, position_seconds, completed, watched_at)
 		VALUES ($1::uuid, $2, $3, $4, NOW())
 		ON CONFLICT (user_id, video_id) DO UPDATE SET
 			position_seconds = EXCLUDED.position_seconds,
 			completed = EXCLUDED.completed,
-			watched_at = NOW()`, userID, videoID, positionSec, completed)
-	return err
+			watched_at = NOW()`, userID, videoID, positionSec, completed); err != nil {
+		return err
+	}
+	if !alreadyExists {
+		_, _ = tx.Exec(ctx, `UPDATE videos SET views_count = views_count + 1 WHERE id = $1`, videoID)
+	}
+	return tx.Commit(ctx)
 }
 
 // ListWatchHistory uses a single JOIN query (zero nested pool queries).

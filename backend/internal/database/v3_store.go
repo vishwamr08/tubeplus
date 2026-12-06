@@ -607,16 +607,24 @@ func (s *PostgresStore) UpdateVideoMetadata(ctx context.Context, userID, videoID
 	if status != "draft" && status != "ready" {
 		status = "ready"
 	}
+	var catID any
+	if cat := strings.TrimSpace(category); cat != "" {
+		var cid string
+		if err := s.pool.QueryRow(ctx, `SELECT id::text FROM video_categories WHERE LOWER(name) = LOWER($1)`, cat).Scan(&cid); err == nil {
+			catID = cid
+		}
+	}
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE videos
 		SET title = COALESCE(NULLIF($3, ''), title),
 		    description = $4,
-		    tags = $5,
-		    is_public = $6,
-		    status = $7,
+		    category_id = COALESCE($5::uuid, category_id),
+		    tags = $6,
+		    is_public = $7,
+		    status = $8,
 		    updated_at = NOW()
 		WHERE id = $1 AND owner_user_id = $2::uuid
-	`, videoID, userID, strings.TrimSpace(title), description, tags, isPublic, status)
+	`, videoID, userID, strings.TrimSpace(title), description, catID, tags, isPublic, status)
 	if err != nil {
 		return nil, err
 	}

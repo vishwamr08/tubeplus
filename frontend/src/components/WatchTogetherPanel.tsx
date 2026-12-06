@@ -11,6 +11,7 @@ interface WatchTogetherPanelProps {
   playerRef?: React.RefObject<PlayerHandle | null>;
   initialRoomCode?: string;
   onSyncRemoteVideo?: (videoId: string) => void;
+  onRoomChange?: (roomCode: string) => void;
 }
 
 export function WatchTogetherPanel({
@@ -18,6 +19,7 @@ export function WatchTogetherPanel({
   playerRef,
   initialRoomCode = '',
   onSyncRemoteVideo,
+  onRoomChange,
 }: WatchTogetherPanelProps) {
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
@@ -71,6 +73,7 @@ export function WatchTogetherPanel({
     const ws = new WebSocket(getWatchTogetherWsUrl(clean));
     wsRef.current = ws;
     setRoomCode(clean);
+    onRoomChange?.(clean);
 
     let pingInterval: number | undefined;
 
@@ -172,6 +175,7 @@ export function WatchTogetherPanel({
     setConnected(false);
     setRoomCode('');
     setSyncState(null);
+    onRoomChange?.('');
   };
 
   return (

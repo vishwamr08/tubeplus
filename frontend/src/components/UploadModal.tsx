@@ -10,7 +10,7 @@ interface UploadModalProps {
   onClose: () => void;
 }
 
-const CATEGORIES = ['Education', 'Programming', 'Music', 'Gaming', 'Science', 'Documentary', 'Entertainment'];
+const CATEGORIES = ['Technology', 'Education', 'Programming', 'Music', 'Gaming', 'Science', 'Entertainment', 'Sports', 'News'];
 
 export function UploadModal({ open, onClose }: UploadModalProps) {
   const navigate = useNavigate();
@@ -22,8 +22,9 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('Programming');
   const [transcript, setTranscript] = useState('');
-  const [isShort, setIsShort] = useState(false);
+  const [isPublic, setIsPublic] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
 
   if (!open) return null;
@@ -36,6 +37,7 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
     }
     setError('');
     setUploading(true);
+    setProgress(0);
     try {
       const fd = new FormData();
       fd.append('video', file);
@@ -43,20 +45,21 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
       fd.append('description', description.trim());
       fd.append('category', category);
       fd.append('transcript', transcript.trim());
-      fd.append('isShort', isShort ? 'true' : 'false');
+      fd.append('isPublic', isPublic ? 'true' : 'false');
 
-      const created = await api.uploadMedia(fd);
-      await qc.invalidateQueries({ queryKey: ['home'] });
+      const created = await api.uploadMediaWithProgress(fd, (pct) => setProgress(pct));
+      await qc.invalidateQueries({ queryKey: ['creator-dashboard'] });
       await qc.invalidateQueries({ queryKey: ['my-videos'] });
-      showToast('Video uploaded! Processing HLS stream...');
+      showToast('Video uploaded! Processing adaptive HLS stream...');
       onClose();
       setFile(null);
       setTitle('');
       setDescription('');
       setTranscript('');
+      setProgress(0);
       navigate(`/watch/${encodeURIComponent(created.id)}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed');
+      setError(err instanceof Error ? err.message : 'Upload failed or was interrupted');
     } finally {
       setUploading(false);
     }
@@ -74,9 +77,9 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
           <X className="w-5 h-5" />
         </button>
 
-        <h2 className="text-xl font-bold mb-1">Upload to TubePlus Library</h2>
+        <h2 className="text-xl font-bold mb-1">Upload to TubePlus Creator Studio</h2>
         <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mb-4">
-          Authorized media is validated, transcoded to adaptive HLS (when FFmpeg is available), and served ad-free.
+          Authorized uploads are stored separately from YouTube discovery, processed via FFmpeg/HLS, and managed in Your Videos.
         </p>
 
         {error && (
@@ -88,7 +91,7 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
           <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#ccc] dark:border-[#444] rounded-xl p-6 cursor-pointer hover:bg-[#f9f9f9] dark:hover:bg-[#2a2a2a] transition-colors">
             <UploadCloud className="w-10 h-10 text-[#606060] dark:text-[#aaaaaa] mb-2" />
-            <span className="text-sm font-medium">{file ? file.name : 'Select video file (MP4, WebM, MOV)'}</span>
+            <span className="text-sm font-medium">{file ? file.name : 'Select video file (MP4, WebM, MOV, MKV)'}</span>
             <span className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1">
               {file ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : 'Max size configured by server (default 250 MB)'}
             </span>
@@ -105,6 +108,18 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
               }}
             />
           </label>
+
+          {uploading && (
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
+                <span>Uploading video...</span>
+                <span>{progress}%</span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-[#e5e5e5] dark:bg-[#303030] overflow-hidden">
+                <div className="h-full bg-[#065fd4] transition-all duration-150" style={{ width: `${progress}%` }} />
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-[#606060] dark:text-[#aaaaaa] mb-1">Title</label>
@@ -136,11 +151,11 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
             <label className="flex items-center gap-2.5 self-end pb-2 cursor-pointer text-sm">
               <input
                 type="checkbox"
-                checked={isShort}
-                onChange={(e) => setIsShort(e.target.checked)}
-                className="w-4 h-4 accent-[#ff0000]"
+                checked={isPublic}
+                onChange={(e) => setIsPublic(e.target.checked)}
+                className="w-4 h-4 accent-[#065fd4]"
               />
-              <span>Publish as Short (vertical)</span>
+              <span>Public visibility</span>
             </label>
           </div>
 
@@ -163,7 +178,7 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
               rows={2}
               value={transcript}
               onChange={(e) => setTranscript(e.target.value)}
-              placeholder="Paste transcript or key lecture notes..."
+              placeholder="Paste transcript or key notes..."
               className="w-full px-3.5 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-sm outline-none focus:border-blue-500"
             />
           </div>
@@ -181,7 +196,7 @@ export function UploadModal({ open, onClose }: UploadModalProps) {
               disabled={uploading}
               className="px-5 py-2 rounded-full bg-[#065fd4] hover:bg-[#0553ba] text-white text-sm font-medium disabled:opacity-60"
             >
-              {uploading ? 'Uploading...' : 'Publish video'}
+              {uploading ? `Uploading (${progress}%)...` : 'Publish video'}
             </button>
           </div>
         </form>
