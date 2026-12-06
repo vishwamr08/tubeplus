@@ -24,7 +24,7 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
 
-  const watchUrl = video.isShort ? `/shorts?v=${encodeURIComponent(video.id)}` : `/watch/${encodeURIComponent(video.id)}`;
+  const watchUrl = `/watch/${encodeURIComponent(video.id)}`;
   const channelUrl = `/channel/${encodeURIComponent(video.channelId)}`;
   const thumb = resolveMediaUrl(video.thumbnailUrl);
   const avatar = resolveMediaUrl(video.channelAvatar);

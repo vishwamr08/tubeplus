@@ -66,6 +66,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/health", s.Health)
 		api.Get("/home", s.Home)
 		api.Get("/search", s.Search)
+		api.Get("/search/suggestions", s.SearchSuggestionsHandler)
 		api.Get("/categories", s.Categories)
 
 		api.Get("/videos/{id}", s.GetVideo)
@@ -79,6 +80,8 @@ func (s *Server) Router() http.Handler {
 		api.Post("/auth/register", s.Register)
 		api.Post("/auth/login", s.Login)
 		api.Post("/auth/logout", s.Logout)
+		api.Post("/auth/forgot-password", s.ForgotPassword)
+		api.Post("/auth/reset-password", s.ResetPassword)
 		api.Get("/auth/google/url", s.GoogleAuthURL)
 		api.Get("/auth/google/callback", s.GoogleAuthCallback)
 		api.Post("/auth/oauth/exchange", s.ExchangeOAuthCode)
@@ -102,18 +105,31 @@ func (s *Server) Router() http.Handler {
 			authR.Use(middleware.RequireAuth)
 
 			authR.Get("/user/profile", s.GetProfile)
+			authR.Put("/user/profile", s.UpdateProfile)
+			authR.Post("/user/change-password", s.ChangePassword)
+			authR.Delete("/user/account", s.DeleteAccount)
 			authR.Get("/user/preferences", s.GetPreferences)
 			authR.Put("/user/preferences", s.SavePreferences)
 			authR.Get("/youtube/connect/url", s.YouTubeConnectURL)
 			authR.Get("/youtube/account", s.GetYouTubeAccount)
+			authR.Get("/youtube/account/details", s.GetYouTubeAccountDetails)
+			authR.Post("/youtube/refresh", s.RefreshYouTubeAccount)
 			authR.Delete("/youtube/connect", s.DisconnectYouTube)
 			authR.Post("/discovery/sync", s.TriggerDiscoverySync)
+
+			authR.Get("/search/history", s.GetSearchHistoryHandler)
+			authR.Delete("/search/history", s.ClearSearchHistoryHandler)
+
 			authR.Get("/user/history", s.GetHistory)
 			authR.Post("/user/history", s.RecordHistory)
+			authR.Delete("/user/history/{videoId}", s.DeleteHistoryItemHandler)
 			authR.Delete("/user/history", s.ClearHistory)
 
 			authR.Get("/user/playlists", s.GetUserPlaylists)
 			authR.Post("/user/playlists", s.CreatePlaylist)
+			authR.Patch("/playlists/{id}", s.UpdatePlaylistHandler)
+			authR.Delete("/playlists/{id}", s.DeletePlaylistHandler)
+			authR.Put("/playlists/{id}/reorder", s.ReorderPlaylistHandler)
 			authR.Post("/user/playlists/{id}/items", s.AddPlaylistItem)
 			authR.Delete("/user/playlists/{id}/items/{videoId}", s.RemovePlaylistItem)
 
@@ -124,9 +140,23 @@ func (s *Server) Router() http.Handler {
 			authR.Get("/user/subscriptions", s.GetSubscriptions)
 			authR.Get("/user/videos", s.GetMyVideos)
 
+			authR.Get("/creator/dashboard", s.GetCreatorDashboardHandler)
+			authR.Patch("/creator/videos/{id}", s.UpdateCreatorVideoHandler)
+			authR.Delete("/creator/videos/{id}", s.DeleteCreatorVideoHandler)
+
 			authR.Post("/videos/{id}/like", s.ToggleLike)
+			authR.Post("/videos/{id}/dislike", s.ToggleDislike)
 			authR.Post("/videos/{id}/comments", s.AddComment)
+			authR.Patch("/comments/{commentId}", s.UpdateCommentHandler)
+			authR.Delete("/comments/{commentId}", s.DeleteCommentHandler)
+			authR.Post("/comments/{commentId}/like", s.ToggleCommentLikeHandler)
+			authR.Post("/comments/{commentId}/report", s.ReportCommentHandler)
 			authR.Post("/channels/{id}/subscribe", s.ToggleSubscribe)
+
+			authR.Get("/notifications", s.ListNotificationsHandler)
+			authR.Post("/notifications/read-all", s.MarkAllNotificationsReadHandler)
+			authR.Patch("/notifications/{id}/read", s.MarkNotificationReadHandler)
+			authR.Delete("/notifications/{id}", s.DeleteNotificationHandler)
 
 			authR.Post("/media/upload", s.UploadMedia)
 			authR.Post("/watch-together/rooms", s.CreateWatchRoom)
@@ -176,6 +206,19 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	category := r.URL.Query().Get("category")
 	source := r.URL.Query().Get("source")
 	shortsOnly := r.URL.Query().Get("shorts") == "true"
+	if shortsOnly {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"items":         []models.Video{},
+			"page":          1,
+			"limit":         16,
+			"total":         0,
+			"hasMore":       false,
+			"available":     false,
+			"message":       "Shorts are not available yet.",
+			"sourcesActive": s.sourcesStatus(),
+		})
+		return
+	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	if page < 1 {
 		page = 1
@@ -302,9 +345,14 @@ func (s *Server) Search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	userID := currentUserID(r)
+	src := r.URL.Query().Get("source")
+	if userID != "" {
+		_ = s.Store.RecordSearchQuery(ctx, userID, q, src)
+	}
 	res := s.SearchSvc.Search(ctx, search.SearchParams{
 		Query:     q,
-		Source:    r.URL.Query().Get("source"),
+		Source:    src,
 		Category:  r.URL.Query().Get("category"),
 		Sort:      r.URL.Query().Get("sort"),
 		Duration:  r.URL.Query().Get("duration"),
@@ -312,7 +360,7 @@ func (s *Server) Search(w http.ResponseWriter, r *http.Request) {
 		UseAI:     r.URL.Query().Get("ai") == "true",
 		Page:      page,
 		Limit:     15,
-		UserID:    currentUserID(r),
+		UserID:    userID,
 	})
 	writeJSON(w, http.StatusOK, res)
 }
@@ -425,6 +473,7 @@ func (s *Server) GetRelated(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) GetComments(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	sortBy := r.URL.Query().Get("sort")
 	items, err := s.Store.ListComments(r.Context(), id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed loading comments")
@@ -432,6 +481,14 @@ func (s *Server) GetComments(w http.ResponseWriter, r *http.Request) {
 	}
 	if items == nil {
 		items = []models.Comment{}
+	}
+	if sortBy == "top" {
+		sort.SliceStable(items, func(i, j int) bool {
+			if items[i].LikesCount != items[j].LikesCount {
+				return items[i].LikesCount > items[j].LikesCount
+			}
+			return items[i].CreatedAt.After(items[j].CreatedAt)
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -445,16 +502,31 @@ func (s *Server) AddComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if v.SourceType == models.SourceYouTube {
-		writeErr(w, http.StatusForbidden, "comments are disabled for external YouTube embeds")
+		writeErr(w, http.StatusForbidden, "TubePlus does not proxy native YouTube comments on external YouTube videos")
 		return
 	}
 	var req struct {
-		Content string `json:"content"`
+		Content  string `json:"content"`
+		ParentID string `json:"parentId"`
 	}
 	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Content) == "" {
 		writeErr(w, http.StatusBadRequest, "comment content is required")
 		return
 	}
+	if len(req.Content) > 1000 {
+		writeErr(w, http.StatusBadRequest, "comment must be 1000 characters or less")
+		return
+	}
+	// Basic spam duplicate check within 15s
+	if existing, err := s.Store.ListComments(r.Context(), id); err == nil {
+		for _, prev := range existing {
+			if prev.UserID == claims.UserID && strings.EqualFold(prev.Content, strings.TrimSpace(req.Content)) && time.Since(prev.CreatedAt) < 15*time.Second {
+				writeErr(w, http.StatusTooManyRequests, "please wait before posting the same comment again")
+				return
+			}
+		}
+	}
+
 	u, _ := s.Store.GetUserByID(r.Context(), claims.UserID)
 	name := claims.Username
 	avatar := ""
@@ -466,6 +538,7 @@ func (s *Server) AddComment(w http.ResponseWriter, r *http.Request) {
 		ID:           uuid.NewString(),
 		VideoID:      id,
 		UserID:       claims.UserID,
+		ParentID:     strings.TrimSpace(req.ParentID),
 		AuthorName:   name,
 		AuthorAvatar: avatar,
 		Content:      strings.TrimSpace(req.Content),
@@ -474,6 +547,15 @@ func (s *Server) AddComment(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.AddComment(r.Context(), c); err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed adding comment")
 		return
+	}
+	if v.OwnerUserID != "" && v.OwnerUserID != claims.UserID {
+		_ = s.Store.CreateNotification(r.Context(), models.Notification{
+			UserID:  v.OwnerUserID,
+			Type:    "comment",
+			Title:   "New comment on " + v.Title,
+			Message: name + ": " + c.Content,
+			Link:    "/watch/" + v.ID,
+		})
 	}
 	writeJSON(w, http.StatusCreated, c)
 }
@@ -544,6 +626,17 @@ func (s *Server) ToggleSubscribe(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed updating subscription")
 		return
+	}
+	if sub {
+		if ch, chErr := s.Store.GetChannel(r.Context(), id, claims.UserID); chErr == nil && ch != nil && ch.OwnerUserID != "" && ch.OwnerUserID != claims.UserID {
+			_ = s.Store.CreateNotification(r.Context(), models.Notification{
+				UserID:  ch.OwnerUserID,
+				Type:    "subscriber",
+				Title:   "New TubePlus subscriber",
+				Message: claims.Username + " subscribed to " + ch.Name,
+				Link:    "/channel/" + ch.ID,
+			})
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"subscribed": sub, "subscribersCount": count})
 }
@@ -913,6 +1006,13 @@ func (s *Server) UploadMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Streaming.SignVideoURLs(video)
+	_ = s.Store.CreateNotification(r.Context(), models.Notification{
+		UserID:  claims.UserID,
+		Type:    "upload",
+		Title:   "Video upload ready",
+		Message: "\"" + video.Title + "\" finished processing on TubePlus.",
+		Link:    "/watch/" + video.ID,
+	})
 	writeJSON(w, http.StatusCreated, video)
 }
 

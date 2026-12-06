@@ -99,6 +99,7 @@ function AppShell() {
               <Route path="/watch-later" element={<LibraryPage section="watch-later" />} />
               <Route path="/liked" element={<LibraryPage section="liked" />} />
               <Route path="/profile" element={<ProfilePage />} />
+              <Route path="/settings" element={<ProfilePage defaultTab="settings" />} />
               <Route path="/diagnostics" element={<DiagnosticsPage />} />
               <Route path="/auth/callback" element={<AuthCallbackPage />} />
               <Route path="*" element={<HomePage />} />

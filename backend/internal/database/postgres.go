@@ -77,9 +77,9 @@ func (s *PostgresStore) CreateUser(ctx context.Context, user models.UserProfile)
 func (s *PostgresStore) GetUserByEmail(ctx context.Context, email string) (*models.UserProfile, error) {
 	var u models.UserProfile
 	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, username, email, password_hash, display_name, avatar_url, role, COALESCE(google_sub, ''), COALESCE(auth_provider, 'local'), created_at
+		SELECT id::text, username, email, password_hash, display_name, avatar_url, COALESCE(bio, ''), role, COALESCE(google_sub, ''), COALESCE(auth_provider, 'local'), created_at
 		FROM profiles WHERE LOWER(email) = LOWER($1)`, strings.TrimSpace(email),
-	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Role, &u.GoogleSub, &u.AuthProvider, &u.CreatedAt)
+	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Bio, &u.Role, &u.GoogleSub, &u.AuthProvider, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -89,9 +89,9 @@ func (s *PostgresStore) GetUserByEmail(ctx context.Context, email string) (*mode
 func (s *PostgresStore) GetUserByID(ctx context.Context, id string) (*models.UserProfile, error) {
 	var u models.UserProfile
 	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, username, email, password_hash, display_name, avatar_url, role, COALESCE(google_sub, ''), COALESCE(auth_provider, 'local'), created_at
+		SELECT id::text, username, email, password_hash, display_name, avatar_url, COALESCE(bio, ''), role, COALESCE(google_sub, ''), COALESCE(auth_provider, 'local'), created_at
 		FROM profiles WHERE id = $1::uuid`, id,
-	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Role, &u.GoogleSub, &u.AuthProvider, &u.CreatedAt)
+	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Bio, &u.Role, &u.GoogleSub, &u.AuthProvider, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -101,9 +101,9 @@ func (s *PostgresStore) GetUserByID(ctx context.Context, id string) (*models.Use
 func (s *PostgresStore) GetUserByGoogleSub(ctx context.Context, googleSub string) (*models.UserProfile, error) {
 	var u models.UserProfile
 	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, username, email, password_hash, display_name, avatar_url, role, COALESCE(google_sub, ''), COALESCE(auth_provider, 'local'), created_at
+		SELECT id::text, username, email, password_hash, display_name, avatar_url, COALESCE(bio, ''), role, COALESCE(google_sub, ''), COALESCE(auth_provider, 'local'), created_at
 		FROM profiles WHERE google_sub = $1`, strings.TrimSpace(googleSub),
-	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Role, &u.GoogleSub, &u.AuthProvider, &u.CreatedAt)
+	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Bio, &u.Role, &u.GoogleSub, &u.AuthProvider, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -148,17 +148,30 @@ func (s *PostgresStore) LinkGoogleAccount(ctx context.Context, userID, googleSub
 func (s *PostgresStore) GetUserPreferences(ctx context.Context, userID string) (*models.UserPreferences, error) {
 	var p models.UserPreferences
 	err := s.pool.QueryRow(ctx, `
-		SELECT user_id::text, theme, COALESCE(preferred_categories, '{}'), COALESCE(preferred_sources, '{}'), ai_personalization_enabled, autoplay_enabled
+		SELECT user_id::text, theme, COALESCE(preferred_categories, '{}'), COALESCE(preferred_sources, '{}'),
+			ai_personalization_enabled, autoplay_enabled,
+			COALESCE(privacy_public_playlists, TRUE), COALESCE(privacy_show_subscriptions, FALSE),
+			COALESCE(notify_comments, TRUE), COALESCE(notify_subscriptions, TRUE), COALESCE(notify_uploads, TRUE)
 		FROM user_preferences WHERE user_id = $1::uuid`, userID,
-	).Scan(&p.UserID, &p.Theme, &p.PreferredCategories, &p.PreferredSources, &p.AIPersonalizationEnable, &p.AutoplayEnabled)
+	).Scan(
+		&p.UserID, &p.Theme, &p.PreferredCategories, &p.PreferredSources,
+		&p.AIPersonalizationEnable, &p.AutoplayEnabled,
+		&p.PrivacyPublicPlaylists, &p.PrivacyShowSubscriptions,
+		&p.NotifyComments, &p.NotifySubscriptions, &p.NotifyUploads,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &models.UserPreferences{
-			UserID:                  userID,
-			Theme:                   "dark",
-			PreferredCategories:     []string{},
-			PreferredSources:        []string{"own", "peertube", "archive", "wikimedia", "youtube"},
-			AIPersonalizationEnable: true,
-			AutoplayEnabled:         true,
+			UserID:                   userID,
+			Theme:                    "dark",
+			PreferredCategories:      []string{},
+			PreferredSources:         []string{"own", "peertube", "archive", "wikimedia", "youtube"},
+			AIPersonalizationEnable:  true,
+			AutoplayEnabled:          true,
+			PrivacyPublicPlaylists:   true,
+			PrivacyShowSubscriptions: false,
+			NotifyComments:           true,
+			NotifySubscriptions:      true,
+			NotifyUploads:            true,
 		}, nil
 	}
 	return &p, err
@@ -174,16 +187,25 @@ func (s *PostgresStore) SaveUserPreferences(ctx context.Context, prefs models.Us
 		srcs = []string{"own", "peertube", "archive", "wikimedia", "youtube"}
 	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO user_preferences (user_id, theme, preferred_categories, preferred_sources, ai_personalization_enabled, autoplay_enabled, updated_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, NOW())
+		INSERT INTO user_preferences (
+			user_id, theme, preferred_categories, preferred_sources, ai_personalization_enabled, autoplay_enabled,
+			privacy_public_playlists, privacy_show_subscriptions, notify_comments, notify_subscriptions, notify_uploads, updated_at
+		)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
 		ON CONFLICT (user_id) DO UPDATE SET
 			theme = EXCLUDED.theme,
 			preferred_categories = EXCLUDED.preferred_categories,
 			preferred_sources = EXCLUDED.preferred_sources,
 			ai_personalization_enabled = EXCLUDED.ai_personalization_enabled,
 			autoplay_enabled = EXCLUDED.autoplay_enabled,
+			privacy_public_playlists = EXCLUDED.privacy_public_playlists,
+			privacy_show_subscriptions = EXCLUDED.privacy_show_subscriptions,
+			notify_comments = EXCLUDED.notify_comments,
+			notify_subscriptions = EXCLUDED.notify_subscriptions,
+			notify_uploads = EXCLUDED.notify_uploads,
 			updated_at = NOW()`,
 		prefs.UserID, prefs.Theme, cats, srcs, prefs.AIPersonalizationEnable, prefs.AutoplayEnabled,
+		prefs.PrivacyPublicPlaylists, prefs.PrivacyShowSubscriptions, prefs.NotifyComments, prefs.NotifySubscriptions, prefs.NotifyUploads,
 	)
 	return err
 }
@@ -520,7 +542,7 @@ func (s *PostgresStore) UpsertVideo(ctx context.Context, v models.Video) error {
 const videoSelectBase = `
 	SELECT v.id, COALESCE(v.owner_user_id::text, ''), v.channel_id, c.name, c.avatar_url, c.handle, c.subscribers_count,
 		COALESCE(vc.name, ''), v.source_type, v.source_id, v.title, v.description, v.thumbnail_url,
-		v.duration_seconds, v.views_count, v.likes_count, v.is_short, v.is_public, v.downloadable, v.status, v.transcript,
+		v.duration_seconds, v.views_count, v.likes_count, COALESCE(v.dislikes_count, 0), v.is_short, v.is_public, v.downloadable, v.status, v.transcript,
 		COALESCE(v.tags, '{}'), v.published_at, COALESCE(vs.hls_path, ''), COALESCE(vs.mp4_path, ''), COALESCE(vs.captions_path, ''),
 		COALESCE(v.source_url, ''), COALESCE(v.license, ''), COALESCE(v.license_url, ''), COALESCE(v.attribution, ''),
 		COALESCE(v.playback_method, 'html5'), COALESCE(v.availability_status, 'available'), COALESCE(v.media_metadata::text, '{}')
@@ -537,7 +559,7 @@ func scanVideoRow(scanner interface{ Scan(dest ...any) error }) (models.Video, e
 	err := scanner.Scan(
 		&v.ID, &v.OwnerUserID, &v.ChannelID, &v.ChannelName, &v.ChannelAvatar, &v.ChannelHandle, &v.SubscribersCount,
 		&v.Category, &st, &v.SourceID, &v.Title, &v.Description, &v.ThumbnailURL,
-		&v.DurationSeconds, &v.ViewsCount, &v.LikesCount, &v.IsShort, &v.IsPublic, &v.Downloadable, &v.Status, &v.Transcript,
+		&v.DurationSeconds, &v.ViewsCount, &v.LikesCount, &v.DislikesCount, &v.IsShort, &v.IsPublic, &v.Downloadable, &v.Status, &v.Transcript,
 		&v.Tags, &v.PublishedAt, &v.HLSURL, &v.MP4URL, &v.CaptionsURL,
 		&v.SourceURL, &v.License, &v.LicenseURL, &v.Attribution, &v.PlaybackMethod, &v.AvailabilityStatus, &metaStr,
 	)
@@ -640,6 +662,10 @@ func (s *PostgresStore) ToggleLike(ctx context.Context, userID, videoID string) 
 			return false, 0, err
 		}
 	} else {
+		dtag, _ := tx.Exec(ctx, `DELETE FROM video_reactions WHERE user_id = $1::uuid AND video_id = $2 AND reaction = 'dislike'`, userID, videoID)
+		if dtag.RowsAffected() > 0 {
+			_, _ = tx.Exec(ctx, `UPDATE videos SET dislikes_count = GREATEST(0, dislikes_count - 1) WHERE id = $1`, videoID)
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO liked_videos (user_id, video_id) VALUES ($1::uuid, $2) ON CONFLICT DO NOTHING`, userID, videoID); err != nil {
 			return false, 0, err
 		}
@@ -682,7 +708,8 @@ func (s *PostgresStore) ListLikedVideos(ctx context.Context, userID string) ([]m
 
 func (s *PostgresStore) ListComments(ctx context.Context, videoID string) ([]models.Comment, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT c.id::text, c.video_id, c.user_id::text, p.display_name, p.avatar_url, c.content, c.likes_count, c.created_at
+		SELECT c.id::text, c.video_id, COALESCE(c.parent_id::text, ''), c.user_id::text, p.display_name, p.avatar_url,
+			c.content, c.likes_count, COALESCE(c.reported_count, 0), c.created_at, COALESCE(c.updated_at, c.created_at)
 		FROM comments c
 		JOIN profiles p ON p.id = c.user_id
 		WHERE c.video_id = $1
@@ -694,7 +721,7 @@ func (s *PostgresStore) ListComments(ctx context.Context, videoID string) ([]mod
 	var out []models.Comment
 	for rows.Next() {
 		var c models.Comment
-		if rows.Scan(&c.ID, &c.VideoID, &c.UserID, &c.AuthorName, &c.AuthorAvatar, &c.Content, &c.LikesCount, &c.CreatedAt) == nil {
+		if rows.Scan(&c.ID, &c.VideoID, &c.ParentID, &c.UserID, &c.AuthorName, &c.AuthorAvatar, &c.Content, &c.LikesCount, &c.ReportedCount, &c.CreatedAt, &c.UpdatedAt) == nil {
 			out = append(out, c)
 		}
 	}
@@ -703,8 +730,8 @@ func (s *PostgresStore) ListComments(ctx context.Context, videoID string) ([]mod
 
 func (s *PostgresStore) AddComment(ctx context.Context, c models.Comment) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO comments (id, video_id, user_id, content)
-		VALUES ($1::uuid, $2, $3::uuid, $4)`, c.ID, c.VideoID, c.UserID, c.Content)
+		INSERT INTO comments (id, video_id, parent_id, user_id, content)
+		VALUES ($1::uuid, $2, NULLIF($3, '')::uuid, $4::uuid, $5)`, c.ID, c.VideoID, c.ParentID, c.UserID, c.Content)
 	return err
 }
 
@@ -724,7 +751,7 @@ func (s *PostgresStore) ListWatchHistory(ctx context.Context, userID string) ([]
 	rows, err := s.pool.Query(ctx, `
 		SELECT v.id, COALESCE(v.owner_user_id::text, ''), v.channel_id, c.name, c.avatar_url, c.handle, c.subscribers_count,
 			COALESCE(vc.name, ''), v.source_type, v.source_id, v.title, v.description, v.thumbnail_url,
-			v.duration_seconds, v.views_count, v.likes_count, v.is_short, v.is_public, v.downloadable, v.status, v.transcript,
+			v.duration_seconds, v.views_count, v.likes_count, COALESCE(v.dislikes_count, 0), v.is_short, v.is_public, v.downloadable, v.status, v.transcript,
 			COALESCE(v.tags, '{}'), v.published_at, COALESCE(vs.hls_path, ''), COALESCE(vs.mp4_path, ''), COALESCE(vs.captions_path, ''),
 			wh.position_seconds
 		FROM watch_history wh
@@ -746,7 +773,7 @@ func (s *PostgresStore) ListWatchHistory(ctx context.Context, userID string) ([]
 		if err := rows.Scan(
 			&v.ID, &v.OwnerUserID, &v.ChannelID, &v.ChannelName, &v.ChannelAvatar, &v.ChannelHandle, &v.SubscribersCount,
 			&v.Category, &st, &v.SourceID, &v.Title, &v.Description, &v.ThumbnailURL,
-			&v.DurationSeconds, &v.ViewsCount, &v.LikesCount, &v.IsShort, &v.IsPublic, &v.Downloadable, &v.Status, &v.Transcript,
+			&v.DurationSeconds, &v.ViewsCount, &v.LikesCount, &v.DislikesCount, &v.IsShort, &v.IsPublic, &v.Downloadable, &v.Status, &v.Transcript,
 			&v.Tags, &v.PublishedAt, &v.HLSURL, &v.MP4URL, &v.CaptionsURL, &pos,
 		); err == nil {
 			v.SourceType = models.SourceType(st)
@@ -952,6 +979,7 @@ func (s *PostgresStore) decoratePostgresVideo(ctx context.Context, v *models.Vid
 		return
 	}
 	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM liked_videos WHERE user_id = $1::uuid AND video_id = $2)`, userID, v.ID).Scan(&v.LikedByMe)
+	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM video_reactions WHERE user_id = $1::uuid AND video_id = $2 AND reaction = 'dislike')`, userID, v.ID).Scan(&v.DislikedByMe)
 	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM watch_later WHERE user_id = $1::uuid AND video_id = $2)`, userID, v.ID).Scan(&v.InWatchLater)
 	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE user_id = $1::uuid AND channel_id = $2)`, userID, v.ChannelID).Scan(&v.SubscribedToChannel)
 	_ = s.pool.QueryRow(ctx, `SELECT COALESCE(position_seconds, 0) FROM watch_history WHERE user_id = $1::uuid AND video_id = $2`, userID, v.ID).Scan(&v.WatchProgressSeconds)

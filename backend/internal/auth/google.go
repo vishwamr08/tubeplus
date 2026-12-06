@@ -55,6 +55,7 @@ type GoogleService struct {
 	TokenEndpoint      string
 	JWKSEndpoint       string
 	YouTubeAPIURL      string
+	YouTubeAPIBase     string
 	HTTP               *http.Client
 
 	mu        sync.Mutex
@@ -74,6 +75,7 @@ func NewGoogleService(clientID, clientSecret, googleRedirectURI, youtubeRedirect
 		TokenEndpoint:      "https://oauth2.googleapis.com/token",
 		JWKSEndpoint:       "https://www.googleapis.com/oauth2/v3/certs",
 		YouTubeAPIURL:      "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true",
+		YouTubeAPIBase:     "https://www.googleapis.com/youtube/v3",
 		HTTP:               &http.Client{Timeout: 10 * time.Second},
 		states:             make(map[string]oauthPendingState),
 		otCodes:            make(map[string]oneTimeSession),
@@ -449,4 +451,317 @@ func (g *GoogleService) FetchAuthorizedYouTubeChannel(ctx context.Context, userI
 		RefreshToken:    tok.RefreshToken,
 		TokenExpiry:     expiry,
 	}, nil
+}
+
+// RefreshYouTubeToken refreshes an expired access token using the stored Google OAuth refresh_token.
+func (g *GoogleService) RefreshYouTubeToken(ctx context.Context, refreshToken string) (*TokenExchangeResult, error) {
+	if !g.Enabled() {
+		return nil, errors.New("Google OAuth is not configured")
+	}
+	if strings.TrimSpace(refreshToken) == "" {
+		return nil, errors.New("missing refresh token; please reconnect your YouTube account")
+	}
+	form := url.Values{}
+	form.Set("client_id", g.ClientID)
+	form.Set("client_secret", g.ClientSecret)
+	form.Set("refresh_token", refreshToken)
+	form.Set("grant_type", "refresh_token")
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.TokenEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := g.HTTP.Do(req)
+	if err != nil {
+		return nil, errors.New("Google token refresh request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("YouTube OAuth token refresh failed (%d); reconnect required", resp.StatusCode)
+	}
+	var res TokenExchangeResult
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return nil, err
+	}
+	if res.RefreshToken == "" {
+		res.RefreshToken = refreshToken
+	}
+	return &res, nil
+}
+
+func (g *GoogleService) ytGetJSON(ctx context.Context, accessToken, endpoint string, out any) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := g.HTTP.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return resp.StatusCode, fmt.Errorf("youtube API HTTP %d", resp.StatusCode)
+	}
+	return resp.StatusCode, json.NewDecoder(resp.Body).Decode(out)
+}
+
+// FetchAuthorizedYouTubeDetails loads channel stats, uploads, playlists, and subscriptions using youtube.readonly scope.
+func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn *models.YouTubeConnection) (*models.YouTubeAccountDetails, *models.YouTubeConnection, error) {
+	if conn == nil {
+		return &models.YouTubeAccountDetails{Connected: false}, nil, nil
+	}
+	accessTok := conn.AccessToken
+	var updatedConn *models.YouTubeConnection
+	if accessTok == "" || (!conn.TokenExpiry.IsZero() && time.Now().UTC().After(conn.TokenExpiry.Add(-2*time.Minute))) {
+		refreshed, err := g.RefreshYouTubeToken(ctx, conn.RefreshToken)
+		if err != nil {
+			return &models.YouTubeAccountDetails{
+				Connected:       true,
+				Channel:         conn,
+				Videos:          []models.Video{},
+				Playlists:       []models.Playlist{},
+				Subscriptions:   []models.Channel{},
+				PermissionNotes: []string{"YouTube access token expired or was revoked. Please click Reconnect YouTube Account."},
+				ReconnectNeeded: true,
+			}, nil, nil
+		}
+		accessTok = refreshed.AccessToken
+		cpy := *conn
+		cpy.AccessToken = refreshed.AccessToken
+		cpy.RefreshToken = refreshed.RefreshToken
+		cpy.TokenExpiry = time.Now().UTC().Add(time.Duration(refreshed.ExpiresIn) * time.Second)
+		updatedConn = &cpy
+		conn = &cpy
+	}
+
+	base := strings.TrimRight(g.YouTubeAPIBase, "/")
+	if base == "" {
+		base = "https://www.googleapis.com/youtube/v3"
+	}
+
+	details := &models.YouTubeAccountDetails{
+		Connected:     true,
+		Channel:       conn,
+		Videos:        []models.Video{},
+		Playlists:     []models.Playlist{},
+		Subscriptions: []models.Channel{},
+	}
+
+	// 1. Refresh channels.list?part=snippet,contentDetails,statistics&mine=true
+	var chResp struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Snippet struct {
+				Title       string `json:"title"`
+				Description string `json:"description"`
+				CustomURL   string `json:"customUrl"`
+				Thumbnails  struct {
+					High    struct{ URL string } `json:"high"`
+					Default struct{ URL string } `json:"default"`
+				} `json:"thumbnails"`
+			} `json:"snippet"`
+			Statistics struct {
+				SubscriberCount string `json:"subscriberCount"`
+				VideoCount      string `json:"videoCount"`
+			} `json:"statistics"`
+			ContentDetails struct {
+				RelatedPlaylists struct {
+					Uploads string `json:"uploads"`
+				} `json:"relatedPlaylists"`
+			} `json:"contentDetails"`
+		} `json:"items"`
+	}
+	status, err := g.ytGetJSON(ctx, accessTok, base+"/channels?part=snippet,contentDetails,statistics&mine=true", &chResp)
+	if status == 401 {
+		details.ReconnectNeeded = true
+		details.PermissionNotes = append(details.PermissionNotes, "YouTube authorization was revoked or expired (HTTP 401). Please reconnect.")
+		return details, updatedConn, nil
+	}
+	var uploadsPlaylistID string
+	if err == nil && len(chResp.Items) > 0 {
+		ch := chResp.Items[0]
+		subs, _ := strconv.ParseInt(ch.Statistics.SubscriberCount, 10, 64)
+		vids, _ := strconv.ParseInt(ch.Statistics.VideoCount, 10, 64)
+		thumb := ch.Snippet.Thumbnails.High.URL
+		if thumb == "" {
+			thumb = ch.Snippet.Thumbnails.Default.URL
+		}
+		cpy := *conn
+		cpy.ChannelID = ch.ID
+		cpy.ChannelTitle = ch.Snippet.Title
+		cpy.ChannelHandle = ch.Snippet.CustomURL
+		cpy.Description = ch.Snippet.Description
+		if thumb != "" {
+			cpy.ThumbnailURL = thumb
+		}
+		cpy.SubscriberCount = subs
+		cpy.VideoCount = vids
+		updatedConn = &cpy
+		details.Channel = &cpy
+		uploadsPlaylistID = ch.ContentDetails.RelatedPlaylists.Uploads
+	} else if err == nil && len(chResp.Items) == 0 {
+		details.PermissionNotes = append(details.PermissionNotes, "This Google account does not have an active YouTube channel.")
+	}
+
+	// 2. Fetch uploaded videos via playlistItems.list on uploads playlist (+ videos.list enrichment)
+	if uploadsPlaylistID != "" {
+		var piResp struct {
+			Items []struct {
+				Snippet struct {
+					Title       string `json:"title"`
+					Description string `json:"description"`
+					PublishedAt string `json:"publishedAt"`
+					ResourceID  struct {
+						VideoID string `json:"videoId"`
+					} `json:"resourceId"`
+					Thumbnails struct {
+						High   struct{ URL string } `json:"high"`
+						Medium struct{ URL string } `json:"medium"`
+					} `json:"thumbnails"`
+				} `json:"snippet"`
+			} `json:"items"`
+		}
+		if st, pErr := g.ytGetJSON(ctx, accessTok, base+"/playlistItems?part=snippet&maxResults=12&playlistId="+url.QueryEscape(uploadsPlaylistID), &piResp); pErr == nil {
+			ids := make([]string, 0, len(piResp.Items))
+			for _, it := range piResp.Items {
+				if it.Snippet.ResourceID.VideoID != "" {
+					ids = append(ids, it.Snippet.ResourceID.VideoID)
+				}
+			}
+			if len(ids) > 0 {
+				var vResp struct {
+					Items []struct {
+						ID      string `json:"id"`
+						Snippet struct {
+							Title        string `json:"title"`
+							Description  string `json:"description"`
+							ChannelID    string `json:"channelId"`
+							ChannelTitle string `json:"channelTitle"`
+							PublishedAt  string `json:"publishedAt"`
+							Thumbnails   struct {
+								High   struct{ URL string } `json:"high"`
+								Medium struct{ URL string } `json:"medium"`
+							} `json:"thumbnails"`
+						} `json:"snippet"`
+						Statistics struct {
+							ViewCount string `json:"viewCount"`
+							LikeCount string `json:"likeCount"`
+						} `json:"statistics"`
+					} `json:"items"`
+				}
+				if _, vErr := g.ytGetJSON(ctx, accessTok, base+"/videos?part=snippet,contentDetails,statistics&id="+url.QueryEscape(strings.Join(ids, ",")), &vResp); vErr == nil && len(vResp.Items) > 0 {
+					for _, it := range vResp.Items {
+						thumb := it.Snippet.Thumbnails.High.URL
+						if thumb == "" {
+							thumb = it.Snippet.Thumbnails.Medium.URL
+						}
+						views, _ := strconv.ParseInt(it.Statistics.ViewCount, 10, 64)
+						likes, _ := strconv.ParseInt(it.Statistics.LikeCount, 10, 64)
+						pub, _ := time.Parse(time.RFC3339, it.Snippet.PublishedAt)
+						details.Videos = append(details.Videos, models.Video{
+							ID:                 "yt_" + it.ID,
+							SourceType:         models.SourceYouTube,
+							SourceID:           it.ID,
+							Title:              it.Snippet.Title,
+							Description:        it.Snippet.Description,
+							ThumbnailURL:       thumb,
+							ViewsCount:         views,
+							LikesCount:         likes,
+							PublishedAt:        pub,
+							ChannelID:          "yt_" + it.Snippet.ChannelID,
+							ChannelName:        it.Snippet.ChannelTitle,
+							EmbedURL:           "https://www.youtube.com/embed/" + it.ID,
+							SourceURL:          "https://www.youtube.com/watch?v=" + it.ID,
+							PlaybackMethod:     "youtube_iframe",
+							AvailabilityStatus: "available",
+							IsPublic:           true,
+							Status:             "ready",
+						})
+					}
+				}
+			}
+		} else if st == 403 {
+			details.PermissionNotes = append(details.PermissionNotes, "YouTube API permissions prevented reading uploaded videos.")
+		}
+	}
+
+	// 3. Fetch user's YouTube playlists via playlists.list?mine=true
+	var plResp struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Snippet struct {
+				Title       string `json:"title"`
+				Description string `json:"description"`
+				PublishedAt string `json:"publishedAt"`
+				Thumbnails  struct {
+					High   struct{ URL string } `json:"high"`
+					Medium struct{ URL string } `json:"medium"`
+				} `json:"thumbnails"`
+			} `json:"snippet"`
+			ContentDetails struct {
+				ItemCount int `json:"itemCount"`
+			} `json:"contentDetails"`
+		} `json:"items"`
+	}
+	if st, pErr := g.ytGetJSON(ctx, accessTok, base+"/playlists?part=snippet,contentDetails&mine=true&maxResults=15", &plResp); pErr == nil {
+		for _, it := range plResp.Items {
+			thumb := it.Snippet.Thumbnails.High.URL
+			if thumb == "" {
+				thumb = it.Snippet.Thumbnails.Medium.URL
+			}
+			pub, _ := time.Parse(time.RFC3339, it.Snippet.PublishedAt)
+			details.Playlists = append(details.Playlists, models.Playlist{
+				ID:           "ytpl_" + it.ID,
+				UserID:       conn.UserID,
+				Title:        it.Snippet.Title,
+				Description:  it.Snippet.Description,
+				IsPublic:     true,
+				ThumbnailURL: thumb,
+				ItemCount:    it.ContentDetails.ItemCount,
+				CreatedAt:    pub,
+				UpdatedAt:    pub,
+			})
+		}
+	} else if st == 403 {
+		details.PermissionNotes = append(details.PermissionNotes, "YouTube API permissions prevented reading account playlists.")
+	}
+
+	// 4. Fetch user's YouTube subscriptions via subscriptions.list?mine=true
+	var subResp struct {
+		Items []struct {
+			Snippet struct {
+				Title       string `json:"title"`
+				Description string `json:"description"`
+				ResourceID  struct {
+					ChannelID string `json:"channelId"`
+				} `json:"resourceId"`
+				Thumbnails struct {
+					High    struct{ URL string } `json:"high"`
+					Default struct{ URL string } `json:"default"`
+				} `json:"thumbnails"`
+			} `json:"snippet"`
+		} `json:"items"`
+	}
+	if st, sErr := g.ytGetJSON(ctx, accessTok, base+"/subscriptions?part=snippet&mine=true&maxResults=20", &subResp); sErr == nil {
+		for _, it := range subResp.Items {
+			thumb := it.Snippet.Thumbnails.High.URL
+			if thumb == "" {
+				thumb = it.Snippet.Thumbnails.Default.URL
+			}
+			details.Subscriptions = append(details.Subscriptions, models.Channel{
+				ID:          "yt_" + it.Snippet.ResourceID.ChannelID,
+				SourceType:  models.SourceYouTube,
+				SourceID:    it.Snippet.ResourceID.ChannelID,
+				Name:        it.Snippet.Title,
+				Description: it.Snippet.Description,
+				AvatarURL:   thumb,
+			})
+		}
+	} else if st == 403 {
+		details.PermissionNotes = append(details.PermissionNotes, "YouTube API permissions prevented listing account subscriptions (this scope is read-only and may be restricted by channel visibility).")
+	}
+
+	return details, updatedConn, nil
 }

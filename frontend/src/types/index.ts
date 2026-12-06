@@ -22,6 +22,7 @@ export interface VideoItem {
   durationSeconds: number;
   viewsCount: number;
   likesCount: number;
+  dislikesCount?: number;
   publishedAt: string;
   channelId: string;
   channelName: string;
@@ -49,6 +50,7 @@ export interface VideoItem {
   tags?: string[];
   watchProgressSeconds?: number;
   likedByMe?: boolean;
+  dislikedByMe?: boolean;
   inWatchLater?: boolean;
   subscribedToChannel?: boolean;
 }
@@ -92,11 +94,51 @@ export interface CommentItem {
   id: string;
   videoId: string;
   userId: string;
+  parentId?: string;
   authorName: string;
   authorAvatar: string;
   content: string;
   likesCount: number;
+  likedByMe?: boolean;
+  reportedCount?: number;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  userId: string;
+  type: string;
+  title: string;
+  message: string;
+  link?: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface SearchHistoryItem {
+  id: string;
+  query: string;
+  source: string;
+  searchedAt: string;
+}
+
+export interface CreatorDashboard {
+  totalVideos: number;
+  totalViews: number;
+  totalLikes: number;
+  totalWatchTimeSeconds: number;
+  videos: VideoItem[];
+}
+
+export interface YouTubeAccountDetails {
+  connected: boolean;
+  channel?: YouTubeConnection;
+  videos: VideoItem[];
+  playlists: Playlist[];
+  subscriptions: ChannelDetail[];
+  permissionNotes?: string[];
+  reconnectNeeded?: boolean;
 }
 
 export interface UserProfile {
@@ -105,6 +147,7 @@ export interface UserProfile {
   email: string;
   displayName: string;
   avatarUrl: string;
+  bio?: string;
   role: string;
   googleSub?: string;
   authProvider?: string;
@@ -131,6 +174,11 @@ export interface UserPreferences {
   preferredSources: string[];
   aiPersonalizationEnabled: boolean;
   autoplayEnabled: boolean;
+  privacyPublicPlaylists?: boolean;
+  privacyShowSubscriptions?: boolean;
+  notifyComments?: boolean;
+  notifySubscriptions?: boolean;
+  notifyUploads?: boolean;
 }
 
 export interface AuthResponse {

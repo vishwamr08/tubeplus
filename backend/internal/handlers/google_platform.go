@@ -304,6 +304,9 @@ func (s *Server) YouTubeSearch(w http.ResponseWriter, r *http.Request) {
 	if maxResults <= 0 || maxResults > 25 {
 		maxResults = 12
 	}
+	if uid := currentUserID(r); uid != "" {
+		_ = s.Store.RecordSearchQuery(ctx, uid, q, "youtube")
+	}
 
 	res, err := s.YT.Search(ctx, q, categoryID, pageToken, maxResults)
 	if err != nil {

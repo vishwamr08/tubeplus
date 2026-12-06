@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Flame, RefreshCw, Sparkles } from 'lucide-react';
+import { Clock, Flame, PlayCircle, RefreshCw, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
@@ -18,12 +17,10 @@ const DEFAULT_CATEGORIES = [
   'Programming',
   'Science',
   'Documentary',
-  'Shorts',
 ];
 
 export function HomePage() {
   const { user } = useAuth();
-  const navigate = useNavigate();
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedSource, setSelectedSource] = useState('all');
   const [page, setPage] = useState(1);
@@ -51,19 +48,38 @@ export function HomePage() {
     enabled: Boolean(user) && selectedCategory === 'All' && page === 1,
   });
 
+  const historyQuery = useQuery({
+    queryKey: ['history', user?.id],
+    queryFn: api.getHistory,
+    enabled: Boolean(user) && selectedCategory === 'All' && selectedSource === 'all' && page === 1,
+  });
+
   const categories = useMemo(() => {
     const set = new Set<string>(DEFAULT_CATEGORIES);
     for (const c of categoriesQuery.data?.items || []) {
-      if (c.name && c.name !== 'All') set.add(c.name);
+      if (c.name && c.name !== 'All' && c.name !== 'Shorts') set.add(c.name);
     }
     return Array.from(set);
   }, [categoriesQuery.data?.items]);
 
   const videos = homeQuery.data?.items || [];
 
-  const trendingVideos = useMemo(() => {
+  const popularVideos = useMemo(() => {
     return [...videos].sort((a, b) => b.viewsCount - a.viewsCount).slice(0, 4);
   }, [videos]);
+
+  const newVideos = useMemo(() => {
+    return [...videos].sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()).slice(0, 4);
+  }, [videos]);
+
+  const historyItems = historyQuery.data?.items || [];
+  const continueWatching = useMemo(
+    () =>
+      historyItems
+        .filter((v) => (v.watchProgressSeconds || 0) > 0 && (v.durationSeconds === 0 || (v.watchProgressSeconds || 0) < v.durationSeconds - 5))
+        .slice(0, 4),
+    [historyItems]
+  );
 
   const handleRetry = async () => {
     await Promise.allSettled([
@@ -85,10 +101,6 @@ export function HomePage() {
                 key={cat}
                 type="button"
                 onClick={() => {
-                  if (cat === 'Shorts') {
-                    navigate('/shorts');
-                    return;
-                  }
                   setSelectedCategory(cat);
                   setPage(1);
                 }}
@@ -122,7 +134,38 @@ export function HomePage() {
         </select>
       </div>
 
-      {/* Personalized AI Recommendations row when signed in */}
+      {/* Continue Watching & Recently Watched */}
+      {user && continueWatching.length > 0 && selectedCategory === 'All' && selectedSource === 'all' && page === 1 && (
+        <section className="mb-8 mt-2">
+          <div className="flex items-center gap-2 mb-3">
+            <PlayCircle className="w-4 h-4 text-emerald-500" />
+            <h2 className="text-base font-bold">Continue watching</h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+            {continueWatching.map((video) => (
+              <VideoCard key={`cw-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
+            ))}
+          </div>
+          <hr className="mt-8 border-[#e5e5e5] dark:border-[#303030]" />
+        </section>
+      )}
+
+      {user && continueWatching.length === 0 && historyItems.length > 0 && selectedCategory === 'All' && selectedSource === 'all' && page === 1 && (
+        <section className="mb-8 mt-2">
+          <div className="flex items-center gap-2 mb-3">
+            <Clock className="w-4 h-4 text-blue-500" />
+            <h2 className="text-base font-bold">Recently watched</h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+            {historyItems.slice(0, 4).map((video) => (
+              <VideoCard key={`rw-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
+            ))}
+          </div>
+          <hr className="mt-8 border-[#e5e5e5] dark:border-[#303030]" />
+        </section>
+      )}
+
+      {/* Personalized TubePlus Recommendations */}
       {user && recQuery.data && recQuery.data.items.length > 0 && selectedCategory === 'All' && page === 1 && (
         <section className="mb-8 mt-2">
           <div className="flex items-center gap-2 mb-3">
@@ -139,15 +182,15 @@ export function HomePage() {
         </section>
       )}
 
-      {/* Trending strip on All / Page 1 */}
-      {selectedCategory === 'All' && selectedSource === 'all' && page === 1 && trendingVideos.length > 0 && (
+      {/* Trending & Popular strip */}
+      {selectedCategory === 'All' && selectedSource === 'all' && page === 1 && popularVideos.length > 0 && (
         <section className="mb-8 mt-2">
           <div className="flex items-center gap-2 mb-3">
             <Flame className="w-4 h-4 text-[#ff0000]" />
-            <h2 className="text-base font-bold">Trending across authorised sources</h2>
+            <h2 className="text-base font-bold">Trending & Popular across authorised sources</h2>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
-            {trendingVideos.map((video) => (
+            {popularVideos.map((video) => (
               <VideoCard key={`trend-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
             ))}
           </div>
@@ -155,7 +198,22 @@ export function HomePage() {
         </section>
       )}
 
-      {/* Main / Recently Added Video Grid */}
+      {/* New videos strip */}
+      {selectedCategory === 'All' && selectedSource === 'all' && page === 1 && newVideos.length > 0 && (
+        <section className="mb-8 mt-2">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-base font-bold">New videos</h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+            {newVideos.map((video) => (
+              <VideoCard key={`new-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
+            ))}
+          </div>
+          <hr className="mt-8 border-[#e5e5e5] dark:border-[#303030]" />
+        </section>
+      )}
+
+      {/* Main / Primary Video Grid */}
       <div className="flex items-center justify-between mb-3 mt-2">
         <h2 className="text-base font-bold">
           {selectedCategory === 'All' ? 'Recently added & TubePlus primary library' : selectedCategory}

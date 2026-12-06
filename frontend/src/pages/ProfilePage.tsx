@@ -1,11 +1,23 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, CheckCircle2, Link2, Settings, Unlink, Youtube } from 'lucide-react';
+import {
+  Activity,
+  CheckCircle2,
+  KeyRound,
+  Link2,
+  RefreshCw,
+  Settings,
+  ShieldAlert,
+  Unlink,
+  User as UserIcon,
+  Youtube,
+} from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
+import { VideoCard } from '../components/VideoCard';
 import type { UserPreferences } from '../types';
 
 const ALL_CATEGORIES = ['Programming', 'Education', 'Science', 'Technology', 'Music', 'Entertainment', 'Documentary', 'Gaming'];
@@ -17,26 +29,54 @@ const ALL_SOURCES = [
   { id: 'youtube', label: 'YouTube' },
 ];
 
-export function ProfilePage() {
-  const { user, openAuthModal, logout } = useAuth();
+export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile' | 'youtube' | 'settings' }) {
+  const { user, openAuthModal, logout, refreshProfile } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { showToast } = useToast();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<'profile' | 'youtube' | 'settings'>(defaultTab);
+
+  // Profile edit form state
+  const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const [bio, setBio] = useState('');
+
+  // Password change state
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
 
   useEffect(() => {
+    setActiveTab(defaultTab);
+  }, [defaultTab]);
+
+  useEffect(() => {
+    if (user) {
+      setDisplayName(user.displayName || '');
+      setUsername(user.username || '');
+      setAvatarUrl(user.avatarUrl || '');
+      setBio(user.bio || '');
+    }
+  }, [user]);
+
+  useEffect(() => {
     if (searchParams.get('yt') === 'connected') {
       showToast('YouTube channel connected');
+      setActiveTab('youtube');
     } else if (searchParams.get('yt_error')) {
       showToast(searchParams.get('yt_error') || 'YouTube connection failed');
+      setActiveTab('youtube');
     }
   }, [searchParams]);
 
-  const ytAccountQuery = useQuery({
-    queryKey: ['youtube-account', user?.id],
-    queryFn: api.getYouTubeAccount,
+  const ytDetailsQuery = useQuery({
+    queryKey: ['youtube-account-details', user?.id],
+    queryFn: api.getYouTubeAccountDetails,
     enabled: Boolean(user),
   });
 
@@ -46,26 +86,82 @@ export function ProfilePage() {
     enabled: Boolean(user),
   });
 
+  const playlistsSummaryQ = useQuery({
+    queryKey: ['user-playlists', user?.id],
+    queryFn: api.getPlaylists,
+    enabled: Boolean(user),
+  });
+
+  const historySummaryQ = useQuery({
+    queryKey: ['history', user?.id],
+    queryFn: api.getHistory,
+    enabled: Boolean(user),
+  });
+
+  const likedSummaryQ = useQuery({
+    queryKey: ['liked', user?.id],
+    queryFn: api.getLikedVideos,
+    enabled: Boolean(user),
+  });
+
   useEffect(() => {
     if (prefsQuery.data) {
       setPrefs(prefsQuery.data);
     }
   }, [prefsQuery.data]);
 
+  const updateProfileMutation = useMutation({
+    mutationFn: () => api.updateProfile({ displayName, username, avatarUrl, bio }),
+    onSuccess: async () => {
+      await refreshProfile();
+      showToast('Profile updated');
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : 'Failed updating profile'),
+  });
+
+  const changePasswordMutation = useMutation({
+    mutationFn: () => api.changePassword(curPw, newPw),
+    onSuccess: () => {
+      setCurPw('');
+      setNewPw('');
+      showToast('Password updated');
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : 'Failed changing password'),
+  });
+
+  const deleteAccountMutation = useMutation({
+    mutationFn: api.deleteAccount,
+    onSuccess: () => {
+      logout();
+      showToast('Account deleted');
+      navigate('/');
+    },
+    onError: () => showToast('Failed deleting account'),
+  });
+
   const savePrefsMutation = useMutation({
     mutationFn: (next: UserPreferences) => api.savePreferences(next),
     onSuccess: (saved) => {
       setPrefs(saved);
       void qc.invalidateQueries({ queryKey: ['user-preferences'] });
-      showToast('Preferences saved');
+      showToast('Settings & preferences saved');
     },
     onError: () => showToast('Failed saving preferences'),
+  });
+
+  const refreshYTMutation = useMutation({
+    mutationFn: api.refreshYouTubeAccount,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
+      showToast('YouTube channel info refreshed');
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : 'Refresh failed'),
   });
 
   const disconnectYTMutation = useMutation({
     mutationFn: api.disconnectYouTube,
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['youtube-account'] });
+      void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
       showToast('YouTube channel disconnected');
     },
   });
@@ -86,9 +182,9 @@ export function ProfilePage() {
   if (!user) {
     return (
       <div className="py-20 text-center px-4">
-        <h1 className="text-xl font-bold mb-2">Your TubePlus Profile</h1>
+        <h1 className="text-xl font-bold mb-2">Your TubePlus Profile & Settings</h1>
         <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-5">
-          Sign in with Google or your TubePlus account to manage your connected YouTube channel and preferences.
+          Sign in with Google or your TubePlus account to manage your profile, connected YouTube channel, and privacy settings.
         </p>
         <button
           type="button"
@@ -101,11 +197,12 @@ export function ProfilePage() {
     );
   }
 
-  const ytConn = ytAccountQuery.data?.channel;
+  const ytDetails = ytDetailsQuery.data;
+  const ytConn = ytDetails?.channel;
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 pb-12 space-y-6">
-      {/* Account Card */}
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 pb-12 space-y-6">
+      {/* Header Account Banner */}
       <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           {user.avatarUrl ? (
@@ -123,6 +220,9 @@ export function ProfilePage() {
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500">
                 <CheckCircle2 className="w-3 h-3" />
                 {user.googleSub ? 'Google Identity Linked' : `Auth: ${user.authProvider || 'local'}`}
+              </span>
+              <span className="text-[#888]">
+                Joined {new Date(user.createdAt).toLocaleDateString()}
               </span>
             </div>
           </div>
@@ -146,68 +246,300 @@ export function ProfilePage() {
         </div>
       </section>
 
-      {/* Separate YouTube Channel Connection */}
-      <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-6">
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <h2 className="text-base font-bold flex items-center gap-2">
-              <Youtube className="w-5 h-5 text-[#ff0000]" />
-              <span>Connected YouTube Channel</span>
-            </h2>
-            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 max-w-xl">
-              Optional separate OAuth consent requesting only read-only YouTube channel details (`youtube.readonly`). Connecting does not grant YouTube Premium or alter YouTube ads.
-            </p>
-          </div>
+      {/* Quick Activity Counters */}
+      <div className="grid grid-cols-3 gap-3">
+        <Link to="/playlists" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
+          <div className="text-lg font-bold">{playlistsSummaryQ.data?.items.length ?? 0}</div>
+          <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">TubePlus Playlists</div>
+        </Link>
+        <Link to="/history" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
+          <div className="text-lg font-bold">{historySummaryQ.data?.items.length ?? 0}</div>
+          <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">Watched Videos</div>
+        </Link>
+        <Link to="/liked" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
+          <div className="text-lg font-bold">{likedSummaryQ.data?.items.length ?? 0}</div>
+          <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">Liked Videos</div>
+        </Link>
+      </div>
 
-          {ytConn ? (
-            <button
-              type="button"
-              onClick={() => disconnectYTMutation.mutate()}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-red-500/10 text-red-500 hover:bg-red-500/20"
-            >
-              <Unlink className="w-3.5 h-3.5" />
-              <span>Disconnect YouTube</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleConnectYouTube}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90"
-            >
-              <Link2 className="w-3.5 h-3.5" />
-              <span>Connect YouTube Account</span>
-            </button>
-          )}
-        </div>
+      {/* Tabs */}
+      <div className="flex gap-3 border-b border-[#e5e5e5] dark:border-[#303030] text-sm font-medium">
+        {[
+          { id: 'profile', label: 'Profile & Security', icon: UserIcon },
+          { id: 'youtube', label: 'Connected YouTube Channel', icon: Youtube },
+          { id: 'settings', label: 'Settings & Privacy', icon: Settings },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActiveTab(t.id as 'profile' | 'youtube' | 'settings')}
+            className={`pb-3 px-1 flex items-center gap-1.5 border-b-2 transition-colors ${
+              activeTab === t.id
+                ? 'border-[#0f0f0f] dark:border-[#f1f1f1] text-[#0f0f0f] dark:text-[#f1f1f1]'
+                : 'border-transparent text-[#606060] dark:text-[#aaaaaa]'
+            }`}
+          >
+            <t.icon className="w-4 h-4" />
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </div>
 
-        {ytConn && (
-          <div className="mt-4 pt-4 border-t border-[#e5e5e5] dark:border-[#2e2e2e] flex items-center gap-4">
-            {ytConn.thumbnailUrl && (
-              <img src={ytConn.thumbnailUrl} alt={ytConn.channelTitle} className="w-14 h-14 rounded-full object-cover" />
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="font-bold text-base">{ytConn.channelTitle}</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                {ytConn.channelHandle || ytConn.channelId} • {ytConn.subscriberCount.toLocaleString()} subscribers •{' '}
-                {ytConn.videoCount.toLocaleString()} videos
+      {/* TAB 1: Profile Edit, Password & Delete Account */}
+      {activeTab === 'profile' && (
+        <div className="space-y-6">
+          <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-6 space-y-4">
+            <h2 className="text-base font-bold">Edit Profile</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+              <div>
+                <label className="block text-xs text-[#606060] dark:text-[#aaaaaa] mb-1">Display name</label>
+                <input
+                  type="text"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent outline-none"
+                />
               </div>
-              {ytConn.description && (
-                <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 line-clamp-2">{ytConn.description}</p>
+              <div>
+                <label className="block text-xs text-[#606060] dark:text-[#aaaaaa] mb-1">Username</label>
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs text-[#606060] dark:text-[#aaaaaa] mb-1">Avatar URL</label>
+                <input
+                  type="url"
+                  value={avatarUrl}
+                  onChange={(e) => setAvatarUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs text-[#606060] dark:text-[#aaaaaa] mb-1">Bio</label>
+                <textarea
+                  rows={2}
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent outline-none"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => updateProfileMutation.mutate()}
+              disabled={updateProfileMutation.isPending}
+              className="px-5 py-2 rounded-full bg-[#065fd4] text-white text-sm font-medium"
+            >
+              {updateProfileMutation.isPending ? 'Saving...' : 'Save Profile'}
+            </button>
+          </section>
+
+          <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-6 space-y-4">
+            <h2 className="text-base font-bold flex items-center gap-2">
+              <KeyRound className="w-4 h-4" />
+              <span>Account Security & Password</span>
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+              <div>
+                <label className="block text-xs text-[#606060] dark:text-[#aaaaaa] mb-1">
+                  Current password {user.authProvider === 'google' ? '(leave blank if Google-only)' : ''}
+                </label>
+                <input
+                  type="password"
+                  value={curPw}
+                  onChange={(e) => setCurPw(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[#606060] dark:text-[#aaaaaa] mb-1">New password (min 6 chars)</label>
+                <input
+                  type="password"
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent outline-none"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => changePasswordMutation.mutate()}
+              disabled={newPw.length < 6 || changePasswordMutation.isPending}
+              className="px-5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium disabled:opacity-50"
+            >
+              Update Password
+            </button>
+          </section>
+
+          <section className="rounded-2xl border border-red-500/30 bg-red-500/5 p-6">
+            <h2 className="text-base font-bold text-red-500 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4" />
+              <span>Danger Zone — Delete Account</span>
+            </h2>
+            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 mb-4">
+              Permanently deletes your TubePlus profile, uploaded videos, playlists, history, and connected YouTube tokens.
+            </p>
+            {!confirmDelete ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="px-4 py-2 rounded-full bg-red-600 text-white text-xs font-medium"
+              >
+                Delete My Account
+              </button>
+            ) : (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => deleteAccountMutation.mutate()}
+                  disabled={deleteAccountMutation.isPending}
+                  className="px-4 py-2 rounded-full bg-red-600 text-white text-xs font-medium"
+                >
+                  Confirm Permanent Deletion
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: Connected YouTube Channel */}
+      {activeTab === 'youtube' && (
+        <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-6 space-y-6">
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div>
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <Youtube className="w-5 h-5 text-[#ff0000]" />
+                <span>Connected YouTube Channel</span>
+              </h2>
+              <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 max-w-xl">
+                Separate OAuth consent requesting only read-only YouTube channel details (`youtube.readonly`). Connecting does not grant YouTube Premium or alter YouTube ads.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {ytConn && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => refreshYTMutation.mutate()}
+                    disabled={refreshYTMutation.isPending}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshYTMutation.isPending ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConnectYouTube}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-blue-600/15 text-blue-500"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Reconnect</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => disconnectYTMutation.mutate()}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-red-500/10 text-red-500 hover:bg-red-500/20"
+                  >
+                    <Unlink className="w-3.5 h-3.5" />
+                    <span>Disconnect</span>
+                  </button>
+                </>
+              )}
+              {!ytConn && (
+                <button
+                  type="button"
+                  onClick={handleConnectYouTube}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span>Connect YouTube Account</span>
+                </button>
               )}
             </div>
           </div>
-        )}
-      </section>
 
-      {/* TubePlus Preferences */}
-      {prefs && (
-        <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-6 space-y-5">
+          {ytDetails?.permissionNotes && ytDetails.permissionNotes.length > 0 && (
+            <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-600 dark:text-amber-300">
+              {ytDetails.permissionNotes.join(' ')}
+            </div>
+          )}
+
+          {ytConn && (
+            <div className="pt-4 border-t border-[#e5e5e5] dark:border-[#2e2e2e] space-y-6">
+              <div className="flex items-center gap-4">
+                {ytConn.thumbnailUrl && (
+                  <img src={ytConn.thumbnailUrl} alt={ytConn.channelTitle} className="w-16 h-16 rounded-full object-cover" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold text-lg">{ytConn.channelTitle}</div>
+                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                    {ytConn.channelHandle || ytConn.channelId} • {ytConn.channelId} • {ytConn.subscriberCount.toLocaleString()} subscribers •{' '}
+                    {ytConn.videoCount.toLocaleString()} videos
+                  </div>
+                  {ytConn.description && (
+                    <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 line-clamp-2">{ytConn.description}</p>
+                  )}
+                </div>
+              </div>
+
+              {ytDetails && ytDetails.videos.length > 0 && (
+                <div>
+                  <h3 className="text-sm font-bold mb-3">Your Connected YouTube Uploads (Read-Only)</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {ytDetails.videos.map((v) => (
+                      <VideoCard key={`ytmine-${v.id}`} video={v} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {ytDetails && ytDetails.playlists.length > 0 && (
+                <div>
+                  <h3 className="text-sm font-bold mb-3">Connected YouTube Playlists (Read-Only)</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {ytDetails.playlists.map((pl) => (
+                      <a
+                        key={pl.id}
+                        href={`https://www.youtube.com/playlist?list=${encodeURIComponent(pl.id.replace(/^ytpl_/, ''))}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-3 rounded-xl border border-[#e5e5e5] dark:border-[#303030] hover:bg-[#f9f9f9] dark:hover:bg-[#222] text-sm"
+                      >
+                        <div className="font-medium truncate">{pl.title}</div>
+                        <div className="text-xs text-[#888]">{pl.itemCount} videos</div>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 3: Settings, Privacy & Notifications */}
+      {activeTab === 'settings' && prefs && (
+        <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-6 space-y-6">
           <h2 className="text-base font-bold flex items-center gap-2">
             <Settings className="w-4 h-4" />
-            <span>TubePlus Preferences</span>
+            <span>Playback, Privacy & Notification Settings</span>
           </h2>
 
-          <div className="flex flex-wrap gap-6 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
@@ -224,15 +556,62 @@ export function ProfilePage() {
                 onChange={(e) => setPrefs({ ...prefs, aiPersonalizationEnabled: e.target.checked })}
                 className="accent-[#ff0000]"
               />
-              <span>Groq AI personalized recommendations</span>
+              <span>AI personalized recommendations</span>
             </label>
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="px-3 py-1 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
-            >
-              Theme: {theme === 'dark' ? 'Dark' : 'Light'}
-            </button>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={prefs.privacyPublicPlaylists ?? true}
+                onChange={(e) => setPrefs({ ...prefs, privacyPublicPlaylists: e.target.checked })}
+                className="accent-[#ff0000]"
+              />
+              <span>Show public playlists on my TubePlus channel</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={prefs.privacyShowSubscriptions ?? true}
+                onChange={(e) => setPrefs({ ...prefs, privacyShowSubscriptions: e.target.checked })}
+                className="accent-[#ff0000]"
+              />
+              <span>Show my TubePlus subscriptions</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={prefs.notifyComments ?? true}
+                onChange={(e) => setPrefs({ ...prefs, notifyComments: e.target.checked })}
+                className="accent-[#ff0000]"
+              />
+              <span>Notify on comments & replies</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={prefs.notifySubscriptions ?? true}
+                onChange={(e) => setPrefs({ ...prefs, notifySubscriptions: e.target.checked })}
+                className="accent-[#ff0000]"
+              />
+              <span>Notify on new TubePlus subscribers</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={prefs.notifyUploads ?? true}
+                onChange={(e) => setPrefs({ ...prefs, notifyUploads: e.target.checked })}
+                className="accent-[#ff0000]"
+              />
+              <span>Notify when video uploads finish processing</span>
+            </label>
+            <div>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="px-3 py-1 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+              >
+                Theme: {theme === 'dark' ? 'Dark' : 'Light'}
+              </button>
+            </div>
           </div>
 
           <div>

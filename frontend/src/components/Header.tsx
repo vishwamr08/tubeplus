@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
+  CheckCheck,
+  Clock,
   Menu,
   Mic,
   Moon,
@@ -9,13 +12,16 @@ import {
   Search,
   Sparkles,
   Sun,
+  Trash2,
   User,
   Users,
   X,
 } from 'lucide-react';
+import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
+import { formatRelativeTime } from '../utils/format';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -31,8 +37,11 @@ export function Header({
   onOpenWatchTogether,
 }: HeaderProps) {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(searchParams.get('q') || '');
+  const [debouncedQ, setDebouncedQ] = useState(searchParams.get('q') || '');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [aiSearch, setAiSearch] = useState(searchParams.get('ai') === 'true');
   const [listening, setListening] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -43,28 +52,84 @@ export function Header({
   const { showToast } = useToast();
   const notifRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setQuery(searchParams.get('q') || '');
   }, [searchParams]);
 
   useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedQ(query.trim()), 200);
+    return () => window.clearTimeout(id);
+  }, [query]);
+
+  useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) setNotifOpen(false);
       if (userRef.current && !userRef.current.contains(e.target as Node)) setUserMenuOpen(false);
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) setSearchFocused(false);
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = query.trim();
+  const suggestionsQ = useQuery({
+    queryKey: ['search-suggestions', debouncedQ, user?.id],
+    queryFn: () => api.getSearchSuggestions(debouncedQ),
+    enabled: searchFocused && (debouncedQ.length > 0 || Boolean(user)),
+  });
+
+  const searchHistoryQ = useQuery({
+    queryKey: ['search-history', user?.id],
+    queryFn: api.getSearchHistory,
+    enabled: Boolean(user) && searchFocused && debouncedQ.length === 0,
+  });
+
+  const clearSearchHistoryMutation = useMutation({
+    mutationFn: api.clearSearchHistory,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['search-history'] });
+      void qc.invalidateQueries({ queryKey: ['search-suggestions'] });
+      showToast('Search history cleared');
+    },
+  });
+
+  const notifQ = useQuery({
+    queryKey: ['notifications', user?.id],
+    queryFn: api.getNotifications,
+    enabled: Boolean(user),
+    refetchInterval: 30_000,
+  });
+
+  const markReadMutation = useMutation({
+    mutationFn: api.markNotificationRead,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['notifications'] }),
+  });
+
+  const markAllReadMutation = useMutation({
+    mutationFn: api.markAllNotificationsRead,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['notifications'] }),
+  });
+
+  const deleteNotifMutation = useMutation({
+    mutationFn: api.deleteNotification,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['notifications'] }),
+  });
+
+  const runSearch = (term: string) => {
+    const trimmed = term.trim();
     if (!trimmed) return;
+    setQuery(trimmed);
+    setSearchFocused(false);
+    setMobileSearchOpen(false);
     const qs = new URLSearchParams({ q: trimmed });
     if (aiSearch) qs.set('ai', 'true');
     navigate(`/search?${qs.toString()}`);
-    setMobileSearchOpen(false);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    runSearch(query);
   };
 
   const handleVoiceSearch = () => {
@@ -110,6 +175,15 @@ export function Header({
     rec.start();
   };
 
+  const recentItems = searchHistoryQ.data?.items || [];
+  const suggestionItems = suggestionsQ.data?.items || [];
+  const showDropdown =
+    searchFocused &&
+    ((debouncedQ.length === 0 && recentItems.length > 0) || (debouncedQ.length > 0 && suggestionItems.length > 0));
+
+  const unreadCount = notifQ.data?.unreadCount || 0;
+  const notifications = notifQ.data?.items || [];
+
   return (
     <header className="sticky top-0 z-40 h-14 px-3 sm:px-4 bg-white dark:bg-[#0f0f0f] flex items-center justify-between gap-2 border-b border-transparent">
       {mobileSearchOpen ? (
@@ -142,7 +216,6 @@ export function Header({
         </form>
       ) : (
         <>
-          {/* Left: Hamburger + TubePlus Logo */}
           <div className="flex items-center gap-2 sm:gap-4 shrink-0">
             <button
               type="button"
@@ -167,8 +240,7 @@ export function Header({
             </Link>
           </div>
 
-          {/* Center: Search bar + AI mode + Voice search */}
-          <div className="hidden md:flex items-center flex-1 max-w-[640px] mx-4 gap-2">
+          <div ref={searchBoxRef} className="hidden md:flex items-center flex-1 max-w-[640px] mx-4 gap-2 relative">
             <form
               onSubmit={handleSubmit}
               className="flex flex-1 items-center h-10 rounded-full border border-[#ccc] dark:border-[#303030] bg-white dark:bg-[#121212] focus-within:border-[#1c62b9] overflow-hidden"
@@ -176,6 +248,7 @@ export function Header({
               <input
                 type="text"
                 value={query}
+                onFocus={() => setSearchFocused(true)}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={aiSearch ? 'Natural language AI search (e.g. "beginner C tutorials")' : 'Search'}
                 className="w-full px-4 text-[15px] bg-transparent outline-none text-[#0f0f0f] dark:text-[#f1f1f1] placeholder:text-[#888]"
@@ -211,6 +284,49 @@ export function Header({
                 <Search className="w-5 h-5" />
               </button>
             </form>
+
+            {showDropdown && (
+              <div className="absolute left-0 right-12 top-11 rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl py-2 z-50">
+                {debouncedQ.length === 0 ? (
+                  <>
+                    <div className="px-4 py-1 flex items-center justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
+                      <span>Recent searches</span>
+                      <button
+                        type="button"
+                        onClick={() => clearSearchHistoryMutation.mutate()}
+                        className="text-blue-500 hover:underline"
+                      >
+                        Clear history
+                      </button>
+                    </div>
+                    {recentItems.slice(0, 8).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => runSearch(item.query)}
+                        className="w-full px-4 py-2 flex items-center gap-3 text-sm text-left hover:bg-[#f2f2f2] dark:hover:bg-[#303030]"
+                      >
+                        <Clock className="w-4 h-4 text-[#888] shrink-0" />
+                        <span className="truncate">{item.query}</span>
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                  suggestionItems.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => runSearch(s)}
+                      className="w-full px-4 py-2 flex items-center gap-3 text-sm text-left hover:bg-[#f2f2f2] dark:hover:bg-[#303030]"
+                    >
+                      <Search className="w-4 h-4 text-[#888] shrink-0" />
+                      <span className="truncate">{s}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+
             <button
               type="button"
               onClick={handleVoiceSearch}
@@ -226,7 +342,6 @@ export function Header({
             </button>
           </div>
 
-          {/* Right: Mobile search, AI Assistant, Watch Together, Upload, Theme, Notifications, Profile */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
@@ -291,17 +406,78 @@ export function Header({
                 aria-label="Notifications"
               >
                 <Bell className="w-5 h-5" />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#ff0000] text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl p-4 z-50">
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl p-3 z-50">
                   <div className="flex items-center justify-between pb-2 border-b border-[#e5e5e5] dark:border-[#3f3f3f]">
-                    <span className="font-medium text-sm">Notifications</span>
+                    <span className="font-medium text-sm">TubePlus Notifications</span>
+                    {user && unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => markAllReadMutation.mutate()}
+                        className="inline-flex items-center gap-1 text-xs text-blue-500 hover:underline"
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" />
+                        <span>Mark all read</span>
+                      </button>
+                    )}
                   </div>
-                  <div className="py-6 text-center text-sm text-[#606060] dark:text-[#aaaaaa]">
-                    {user
-                      ? 'Subscriptions and upload processing updates appear here.'
-                      : 'Sign in to receive updates from channels you follow.'}
-                  </div>
+                  {!user ? (
+                    <div className="py-6 text-center text-sm text-[#606060] dark:text-[#aaaaaa]">
+                      Sign in to receive TubePlus subscription, comment, and upload updates.
+                    </div>
+                  ) : notifications.length === 0 ? (
+                    <div className="py-6 text-center text-sm text-[#606060] dark:text-[#aaaaaa]">
+                      No notifications yet. Activity from your TubePlus channels appears here.
+                    </div>
+                  ) : (
+                    <div className="max-h-80 overflow-y-auto divide-y divide-[#e5e5e5] dark:divide-[#3a3a3a]">
+                      {notifications.map((n) => (
+                        <div
+                          key={n.id}
+                          className={`py-2.5 px-1.5 flex items-start gap-2 ${
+                            !n.isRead ? 'bg-blue-500/5' : ''
+                          }`}
+                        >
+                          <div className="flex-1 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!n.isRead) markReadMutation.mutate(n.id);
+                                setNotifOpen(false);
+                                if (n.link) navigate(n.link);
+                              }}
+                              className="text-left w-full"
+                            >
+                              <div className="text-xs font-semibold flex items-center gap-1.5">
+                                {!n.isRead && <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />}
+                                <span className="truncate">{n.title}</span>
+                              </div>
+                              {n.message && (
+                                <p className="text-xs text-[#606060] dark:text-[#aaaaaa] line-clamp-2 mt-0.5">
+                                  {n.message}
+                                </p>
+                              )}
+                              <div className="text-[10px] text-[#888] mt-1">{formatRelativeTime(n.createdAt)}</div>
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => deleteNotifMutation.mutate(n.id)}
+                            className="p-1 rounded hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-[#888]"
+                            aria-label="Delete notification"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -338,7 +514,7 @@ export function Header({
                       onClick={() => setUserMenuOpen(false)}
                       className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
                     >
-                      Your videos
+                      Creator Studio (Your videos)
                     </Link>
                     <Link
                       to="/library"
@@ -346,6 +522,13 @@ export function Header({
                       className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
                     >
                       Library & Playlists
+                    </Link>
+                    <Link
+                      to="/settings"
+                      onClick={() => setUserMenuOpen(false)}
+                      className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                    >
+                      Settings & Privacy
                     </Link>
                     <Link
                       to="/diagnostics"

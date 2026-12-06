@@ -4,14 +4,18 @@ import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
+type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
+
 export function AuthModal() {
   const { authModalOpen, closeAuthModal, login, register } = useAuth();
   const { showToast } = useToast();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [info, setInfo] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -20,14 +24,31 @@ export function AuthModal() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setInfo('');
     setSubmitting(true);
     try {
       if (mode === 'login') {
         await login(email.trim(), password);
         showToast('Signed in to TubePlus');
-      } else {
+      } else if (mode === 'register') {
         await register(username.trim(), email.trim(), password, displayName.trim() || username.trim());
         showToast('Account created');
+      } else if (mode === 'forgot') {
+        const res = await api.forgotPassword(email.trim());
+        setInfo(
+          res.devResetToken
+            ? `${res.message} Dev reset token: ${res.devResetToken}`
+            : res.message
+        );
+        if (res.devResetToken) {
+          setResetToken(res.devResetToken);
+        }
+        setMode('reset');
+      } else if (mode === 'reset') {
+        await api.resetPassword(resetToken.trim(), password);
+        showToast('Password updated. Sign in with your new password.');
+        setMode('login');
+        setPassword('');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed');
@@ -50,6 +71,15 @@ export function AuthModal() {
     }
   };
 
+  const heading =
+    mode === 'login'
+      ? 'Sign in to TubePlus'
+      : mode === 'register'
+      ? 'Create TubePlus account'
+      : mode === 'forgot'
+      ? 'Recover password'
+      : 'Reset password';
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-6 relative">
@@ -68,28 +98,38 @@ export function AuthModal() {
               <path d="M8 5v14l11-7z" />
             </svg>
           </div>
-          <h2 className="text-xl font-bold">{mode === 'login' ? 'Sign in to TubePlus' : 'Create TubePlus account'}</h2>
+          <h2 className="text-xl font-bold">{heading}</h2>
         </div>
 
-        <button
-          type="button"
-          onClick={handleGoogleSignIn}
-          className="w-full mb-4 flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-full border border-[#ccc] dark:border-[#444] hover:bg-[#f5f5f5] dark:hover:bg-[#2c2c2c] text-sm font-medium transition-colors"
-        >
-          <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              fill="#EA4335"
-              d="M12 10.2v3.9h5.4c-.2 1.3-1.6 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.5 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12S6.8 21.5 12 21.5c6.9 0 9.1-4.8 9.1-7.3 0-.5-.1-.9-.1-1.3H12z"
-            />
-          </svg>
-          <span>Continue with Google</span>
-        </button>
+        {(mode === 'login' || mode === 'register') && (
+          <>
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              className="w-full mb-4 flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-full border border-[#ccc] dark:border-[#444] hover:bg-[#f5f5f5] dark:hover:bg-[#2c2c2c] text-sm font-medium transition-colors"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#EA4335"
+                  d="M12 10.2v3.9h5.4c-.2 1.3-1.6 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.5 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12S6.8 21.5 12 21.5c6.9 0 9.1-4.8 9.1-7.3 0-.5-.1-.9-.1-1.3H12z"
+                />
+              </svg>
+              <span>Continue with Google</span>
+            </button>
 
-        <div className="relative flex py-1.5 items-center mb-4">
-          <div className="flex-grow border-t border-[#e5e5e5] dark:border-[#3f3f3f]" />
-          <span className="flex-shrink mx-3 text-xs text-[#888]">or with email</span>
-          <div className="flex-grow border-t border-[#e5e5e5] dark:border-[#3f3f3f]" />
-        </div>
+            <div className="relative flex py-1.5 items-center mb-4">
+              <div className="flex-grow border-t border-[#e5e5e5] dark:border-[#3f3f3f]" />
+              <span className="flex-shrink mx-3 text-xs text-[#888]">or with email</span>
+              <div className="flex-grow border-t border-[#e5e5e5] dark:border-[#3f3f3f]" />
+            </div>
+          </>
+        )}
+
+        {info && (
+          <div className="mb-4 rounded-lg bg-blue-500/10 border border-blue-500/30 px-3 py-2 text-xs text-blue-600 dark:text-blue-300 break-all">
+            {info}
+          </div>
+        )}
 
         {error && (
           <div className="mb-4 rounded-lg bg-red-500/10 border border-red-500/30 px-3 py-2 text-sm text-red-500">
@@ -124,37 +164,80 @@ export function AuthModal() {
             </>
           )}
 
-          <div>
-            <label className="block text-xs font-medium text-[#606060] dark:text-[#aaaaaa] mb-1">Email</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              className="w-full px-3.5 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-sm outline-none focus:border-blue-500"
-            />
-          </div>
+          {mode !== 'reset' && (
+            <div>
+              <label className="block text-xs font-medium text-[#606060] dark:text-[#aaaaaa] mb-1">Email</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full px-3.5 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-sm outline-none focus:border-blue-500"
+              />
+            </div>
+          )}
 
-          <div>
-            <label className="block text-xs font-medium text-[#606060] dark:text-[#aaaaaa] mb-1">Password</label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
-              className="w-full px-3.5 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-sm outline-none focus:border-blue-500"
-            />
-          </div>
+          {mode === 'reset' && (
+            <div>
+              <label className="block text-xs font-medium text-[#606060] dark:text-[#aaaaaa] mb-1">Reset token</label>
+              <input
+                type="text"
+                required
+                value={resetToken}
+                onChange={(e) => setResetToken(e.target.value)}
+                placeholder="Paste reset token"
+                className="w-full px-3.5 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-sm outline-none focus:border-blue-500"
+              />
+            </div>
+          )}
+
+          {mode !== 'forgot' && (
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-[#606060] dark:text-[#aaaaaa]">
+                  {mode === 'reset' ? 'New password' : 'Password'}
+                </label>
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('forgot');
+                      setError('');
+                      setInfo('');
+                    }}
+                    className="text-xs text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 6 characters"
+                className="w-full px-3.5 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-sm outline-none focus:border-blue-500"
+              />
+            </div>
+          )}
 
           <button
             type="submit"
             disabled={submitting}
             className="mt-2 w-full py-2.5 rounded-full bg-[#065fd4] hover:bg-[#0553ba] text-white font-medium text-sm disabled:opacity-60 transition-colors"
           >
-            {submitting ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}
+            {submitting
+              ? 'Please wait...'
+              : mode === 'login'
+              ? 'Sign in'
+              : mode === 'register'
+              ? 'Create account'
+              : mode === 'forgot'
+              ? 'Request reset token'
+              : 'Reset password'}
           </button>
         </form>
 
@@ -167,6 +250,7 @@ export function AuthModal() {
                 onClick={() => {
                   setMode('register');
                   setError('');
+                  setInfo('');
                 }}
                 className="text-[#065fd4] dark:text-[#3ea6ff] font-medium hover:underline"
               >
@@ -175,12 +259,13 @@ export function AuthModal() {
             </>
           ) : (
             <>
-              Already have an account?{' '}
+              Back to{' '}
               <button
                 type="button"
                 onClick={() => {
                   setMode('login');
                   setError('');
+                  setInfo('');
                 }}
                 className="text-[#065fd4] dark:text-[#3ea6ff] font-medium hover:underline"
               >

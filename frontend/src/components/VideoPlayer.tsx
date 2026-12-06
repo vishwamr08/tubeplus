@@ -518,12 +518,12 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     } else if (hlsSrc && el.canPlayType('application/vnd.apple.mpegurl')) {
       el.src = hlsSrc;
       el.addEventListener('loadedmetadata', applyInitialSeek, { once: true });
-      void el.play().catch(() => {});
+      void Promise.resolve(el.play()).catch(() => {});
     } else if (directSrc) {
       el.src = directSrc;
       el.load();
       el.addEventListener('loadedmetadata', applyInitialSeek, { once: true });
-      void el.play().catch(() => {});
+      void Promise.resolve(el.play()).catch(() => {});
     }
 
     return () => {

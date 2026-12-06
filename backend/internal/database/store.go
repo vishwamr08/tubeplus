@@ -16,6 +16,11 @@ type Store interface {
 	GetUserByID(ctx context.Context, id string) (*models.UserProfile, error)
 	GetUserByGoogleSub(ctx context.Context, googleSub string) (*models.UserProfile, error)
 	LinkGoogleAccount(ctx context.Context, userID, googleSub, avatarURL, displayName string) (*models.UserProfile, error)
+	UpdateUserProfile(ctx context.Context, userID, displayName, username, avatarURL, bio string) (*models.UserProfile, error)
+	UpdateUserPassword(ctx context.Context, userID, passwordHash string) error
+	DeleteUserAccount(ctx context.Context, userID string) error
+	CreatePasswordReset(ctx context.Context, userID, tokenHash string, expiresAt int64) error
+	ConsumePasswordReset(ctx context.Context, tokenHash string) (string, error)
 	GetUserPreferences(ctx context.Context, userID string) (*models.UserPreferences, error)
 	SaveUserPreferences(ctx context.Context, prefs models.UserPreferences) error
 
@@ -38,16 +43,24 @@ type Store interface {
 	GetVideo(ctx context.Context, id string, userID string) (*models.Video, error)
 	ListVideos(ctx context.Context, category string, source string, shortsOnly bool, userID string) ([]models.Video, error)
 	ListUserVideos(ctx context.Context, userID string) ([]models.Video, error)
+	UpdateVideoMetadata(ctx context.Context, userID, videoID, title, description, category string, tags []string, isPublic bool, status string) (*models.Video, error)
+	DeleteUserVideo(ctx context.Context, userID, videoID string) error
 	ToggleLike(ctx context.Context, userID, videoID string) (liked bool, likesCount int64, err error)
+	ToggleDislike(ctx context.Context, userID, videoID string) (disliked bool, likesCount, dislikesCount int64, err error)
 	ListLikedVideos(ctx context.Context, userID string) ([]models.Video, error)
 
 	// Comments
 	ListComments(ctx context.Context, videoID string) ([]models.Comment, error)
 	AddComment(ctx context.Context, c models.Comment) error
+	UpdateComment(ctx context.Context, userID, commentID, content string) (*models.Comment, error)
+	DeleteComment(ctx context.Context, userID, commentID string) error
+	ToggleCommentLike(ctx context.Context, userID, commentID string) (liked bool, count int64, err error)
+	ReportComment(ctx context.Context, commentID string) error
 
 	// History & Watch Later
 	RecordWatchHistory(ctx context.Context, userID, videoID string, positionSec int, completed bool) error
 	ListWatchHistory(ctx context.Context, userID string) ([]models.Video, error)
+	DeleteWatchHistoryItem(ctx context.Context, userID, videoID string) error
 	ClearWatchHistory(ctx context.Context, userID string) error
 	ToggleWatchLater(ctx context.Context, userID, videoID string) (saved bool, err error)
 	ListWatchLater(ctx context.Context, userID string) ([]models.Video, error)
@@ -56,8 +69,24 @@ type Store interface {
 	CreatePlaylist(ctx context.Context, pl models.Playlist) (*models.Playlist, error)
 	ListUserPlaylists(ctx context.Context, userID string) ([]models.Playlist, error)
 	GetPlaylist(ctx context.Context, playlistID string) (*models.Playlist, error)
+	UpdatePlaylist(ctx context.Context, userID, playlistID, title, description string, isPublic bool) (*models.Playlist, error)
+	DeletePlaylist(ctx context.Context, userID, playlistID string) error
 	AddPlaylistItem(ctx context.Context, userID, playlistID, videoID string) error
 	RemovePlaylistItem(ctx context.Context, userID, playlistID, videoID string) error
+	ReorderPlaylistItems(ctx context.Context, userID, playlistID string, videoIDs []string) error
+
+	// Notifications & Search History
+	CreateNotification(ctx context.Context, n models.Notification) error
+	ListNotifications(ctx context.Context, userID string, limit int) ([]models.Notification, int, error)
+	MarkNotificationRead(ctx context.Context, userID, notifID string) error
+	MarkAllNotificationsRead(ctx context.Context, userID string) error
+	DeleteNotification(ctx context.Context, userID, notifID string) error
+	RecordSearchQuery(ctx context.Context, userID, query, source string) error
+	ListSearchHistory(ctx context.Context, userID string, limit int) ([]models.SearchHistoryItem, error)
+	ClearSearchHistory(ctx context.Context, userID string) error
+
+	// Creator Analytics
+	GetCreatorDashboard(ctx context.Context, userID string) (*models.CreatorDashboard, error)
 
 	// Watch Together Sessions
 	SaveWatchSession(ctx context.Context, state models.WatchSyncState) error

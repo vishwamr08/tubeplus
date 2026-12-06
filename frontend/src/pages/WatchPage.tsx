@@ -4,10 +4,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Clock,
   Download,
+  Edit3,
+  Flag,
   ListPlus,
+  ListVideo,
+  MessageSquare,
   Share2,
   Sparkles,
+  ThumbsDown,
   ThumbsUp,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { api } from '../api/client';
@@ -15,7 +21,7 @@ import { VideoPlayer, type PlayerHandle } from '../components/VideoPlayer';
 import { VideoCard } from '../components/VideoCard';
 import { WatchTogetherPanel } from '../components/WatchTogetherPanel';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
-import type { VideoItem, VideoSummaryResponse } from '../types';
+import type { CommentItem, VideoItem, VideoSummaryResponse } from '../types';
 import {
   formatRelativeTime,
   formatSubscribers,
@@ -38,9 +44,16 @@ export function WatchPage() {
   const playerRef = useRef<PlayerHandle | null>(null);
 
   const initialRoom = searchParams.get('room') || '';
+  const listId = searchParams.get('list') || '';
   const [descExpanded, setDescExpanded] = useState(false);
   const [showWatchTogether, setShowWatchTogether] = useState(Boolean(initialRoom));
+  const [autoplay, setAutoplay] = useState(true);
   const [commentText, setCommentText] = useState('');
+  const [commentSort, setCommentSort] = useState<'newest' | 'top'>('newest');
+  const [replyTarget, setReplyTarget] = useState<CommentItem | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [summaryData, setSummaryData] = useState<VideoSummaryResponse | null>(null);
 
@@ -56,9 +69,15 @@ export function WatchPage() {
     enabled: Boolean(id),
   });
 
+  const playlistQuery = useQuery({
+    queryKey: ['playlist', listId],
+    queryFn: () => api.getPlaylist(listId),
+    enabled: Boolean(listId),
+  });
+
   const commentsQuery = useQuery({
-    queryKey: ['comments', id],
-    queryFn: () => api.getComments(id),
+    queryKey: ['comments', id, commentSort],
+    queryFn: () => api.getComments(id, commentSort),
     enabled: Boolean(id) && videoQuery.data?.sourceType !== 'youtube',
   });
 
@@ -67,9 +86,10 @@ export function WatchPage() {
   useEffect(() => {
     setSummaryData(null);
     setDescExpanded(false);
+    setReplyTarget(null);
+    setEditingCommentId(null);
   }, [id]);
 
-  // Record initial view in watch history when logged in
   useEffect(() => {
     if (user && video) {
       void api.recordHistory({ videoId: video.id, positionSeconds: video.watchProgressSeconds || 0 }).catch(() => {});
@@ -78,10 +98,14 @@ export function WatchPage() {
 
   const likeMutation = useMutation({
     mutationFn: () => api.toggleLike(id),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['video', id] });
-    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['video', id] }),
     onError: () => showToast('Sign in to like videos'),
+  });
+
+  const dislikeMutation = useMutation({
+    mutationFn: () => api.toggleDislike(id),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['video', id] }),
+    onError: () => showToast('Sign in to react to videos'),
   });
 
   const subscribeMutation = useMutation({
@@ -100,19 +124,46 @@ export function WatchPage() {
 
   const watchLaterMutation = useMutation({
     mutationFn: () => api.toggleWatchLater(id),
-    onSuccess: (res) => {
-      showToast(res.saved ? 'Saved to Watch later' : 'Removed from Watch later');
-    },
+    onSuccess: (res) => showToast(res.saved ? 'Saved to Watch later' : 'Removed from Watch later'),
   });
 
   const commentMutation = useMutation({
-    mutationFn: (content: string) => api.addComment(id, content),
+    mutationFn: ({ content, parentId }: { content: string; parentId?: string }) => api.addComment(id, content, parentId),
     onSuccess: () => {
       setCommentText('');
+      setReplyTarget(null);
+      setReplyText('');
       void qc.invalidateQueries({ queryKey: ['comments', id] });
       showToast('Comment posted');
     },
     onError: (err) => showToast(err instanceof Error ? err.message : 'Failed to post comment'),
+  });
+
+  const updateCommentMutation = useMutation({
+    mutationFn: ({ cid, content }: { cid: string; content: string }) => api.updateComment(cid, content),
+    onSuccess: () => {
+      setEditingCommentId(null);
+      void qc.invalidateQueries({ queryKey: ['comments', id] });
+      showToast('Comment updated');
+    },
+  });
+
+  const deleteCommentMutation = useMutation({
+    mutationFn: (cid: string) => api.deleteComment(cid),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['comments', id] });
+      showToast('Comment deleted');
+    },
+  });
+
+  const likeCommentMutation = useMutation({
+    mutationFn: (cid: string) => api.toggleCommentLike(cid),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['comments', id] }),
+  });
+
+  const reportCommentMutation = useMutation({
+    mutationFn: (cid: string) => api.reportComment(cid),
+    onSuccess: () => showToast('Comment reported for review'),
   });
 
   const summarizeMutation = useMutation({
@@ -128,7 +179,7 @@ export function WatchPage() {
       return;
     }
     if (!commentText.trim()) return;
-    commentMutation.mutate(commentText.trim());
+    commentMutation.mutate({ content: commentText.trim() });
   };
 
   if (videoQuery.isLoading) {
@@ -183,11 +234,29 @@ export function WatchPage() {
 
   const downloadUrl = resolveMediaUrl(video.streamUrl || video.mp4Url);
   const relatedList = relatedQuery.data?.items || [];
-  const nextVideo = relatedList[0];
+  const playlistItems = playlistQuery.data?.items || [];
+  const playlistIdx = playlistItems.findIndex((item) => item.id === video.id);
+  const nextPlaylistVideo = playlistIdx >= 0 && playlistIdx + 1 < playlistItems.length ? playlistItems[playlistIdx + 1] : undefined;
+  const nextVideo = nextPlaylistVideo || relatedList[0];
+  const nextTargetUrl = nextPlaylistVideo
+    ? `/watch/${encodeURIComponent(nextPlaylistVideo.id)}?list=${encodeURIComponent(listId)}`
+    : nextVideo
+    ? `/watch/${encodeURIComponent(nextVideo.id)}`
+    : '';
+
+  const allComments = commentsQuery.data?.items || [];
+  const topLevelComments = allComments.filter((c) => !c.parentId);
+  const repliesByParent = new Map<string, CommentItem[]>();
+  for (const c of allComments) {
+    if (c.parentId) {
+      const list = repliesByParent.get(c.parentId) || [];
+      list.push(c);
+      repliesByParent.set(c.parentId, list);
+    }
+  }
 
   return (
     <div className="max-w-[1640px] mx-auto px-3 sm:px-6 py-4 pb-12 grid grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_410px] gap-6">
-      {/* Primary Column */}
       <div className="min-w-0">
         <VideoPlayer
           ref={playerRef}
@@ -195,7 +264,7 @@ export function WatchPage() {
           initialTimeSeconds={video.watchProgressSeconds || 0}
           hasNext={Boolean(nextVideo)}
           hasPrevious={window.history.length > 1}
-          onNext={nextVideo ? () => navigate(`/watch/${encodeURIComponent(nextVideo.id)}`) : undefined}
+          onNext={autoplay && nextTargetUrl ? () => navigate(nextTargetUrl) : undefined}
           onPrevious={() => navigate(-1)}
           onProgress={(sec) => {
             if (user && sec > 3) {
@@ -254,24 +323,49 @@ export function WatchPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => {
-                if (!user) {
-                  openAuthModal();
-                  return;
-                }
-                likeMutation.mutate();
-              }}
-              className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-colors ${
-                video.likedByMe
-                  ? 'bg-blue-600/15 text-blue-500'
-                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-              }`}
-            >
-              <ThumbsUp className="w-4 h-4" />
-              <span>{video.likesCount > 0 ? video.likesCount.toLocaleString() : 'Like'}</span>
-            </button>
+            {/* Segmented Like / Dislike (TubePlus Reactions) */}
+            <div className="flex items-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user) {
+                    openAuthModal();
+                    return;
+                  }
+                  likeMutation.mutate();
+                }}
+                title="TubePlus Like"
+                className={`flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium transition-colors ${
+                  video.likedByMe
+                    ? 'bg-blue-600/15 text-blue-500'
+                    : 'hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                }`}
+              >
+                <ThumbsUp className="w-4 h-4" />
+                <span>{video.likesCount > 0 ? video.likesCount.toLocaleString() : 'Like'}</span>
+              </button>
+              <div className="w-px h-5 bg-[#ccc] dark:bg-[#3f3f3f]" />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user) {
+                    openAuthModal();
+                    return;
+                  }
+                  dislikeMutation.mutate();
+                }}
+                title="TubePlus Dislike"
+                aria-label="Dislike"
+                className={`flex items-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors ${
+                  video.dislikedByMe
+                    ? 'bg-red-600/15 text-red-500'
+                    : 'hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                }`}
+              >
+                <ThumbsDown className="w-4 h-4" />
+                {(video.dislikesCount || 0) > 0 && <span>{video.dislikesCount?.toLocaleString()}</span>}
+              </button>
+            </div>
 
             <button
               type="button"
@@ -309,10 +403,14 @@ export function WatchPage() {
                 }
                 watchLaterMutation.mutate();
               }}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium ${
+                video.inWatchLater
+                  ? 'bg-blue-600/15 text-blue-500'
+                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+              }`}
             >
               <Clock className="w-4 h-4" />
-              <span className="hidden sm:inline">Watch later</span>
+              <span className="hidden sm:inline">{video.inWatchLater ? 'Saved' : 'Watch later'}</span>
             </button>
 
             <button
@@ -405,13 +503,26 @@ export function WatchPage() {
           )}
         </div>
 
-        {/* Comments (owned/authorized content) */}
+        {/* Comments (TubePlus Native) */}
         <section className="mt-6">
-          <h2 className="text-lg font-bold mb-4">
-            {video.sourceType === 'youtube'
-              ? 'Comments are managed on YouTube for Source A videos'
-              : `${commentsQuery.data?.items.length ?? 0} Comments`}
-          </h2>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-bold">
+              {video.sourceType === 'youtube'
+                ? 'Comments are hosted natively on YouTube'
+                : `${allComments.length} TubePlus Comments`}
+            </h2>
+            {video.sourceType !== 'youtube' && (
+              <select
+                value={commentSort}
+                onChange={(e) => setCommentSort(e.target.value as 'newest' | 'top')}
+                aria-label="Sort comments"
+                className="px-2.5 py-1 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium outline-none"
+              >
+                <option value="newest">Newest first</option>
+                <option value="top">Top comments</option>
+              </select>
+            )}
+          </div>
 
           {video.sourceType !== 'youtube' && (
             <>
@@ -424,7 +535,7 @@ export function WatchPage() {
                     type="text"
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
-                    placeholder={user ? 'Add a comment...' : 'Sign in to add a comment...'}
+                    placeholder={user ? 'Add a TubePlus comment...' : 'Sign in to add a comment...'}
                     className="w-full border-b border-[#ccc] dark:border-[#3f3f3f] focus:border-[#0f0f0f] dark:focus:border-white bg-transparent py-1.5 text-sm outline-none"
                   />
                   {commentText.trim() && (
@@ -448,43 +559,225 @@ export function WatchPage() {
                 </div>
               </form>
 
-              <div className="flex flex-col gap-4">
-                {commentsQuery.data?.items.map((c) => (
-                  <div key={c.id} className="flex gap-3">
-                    <div className="w-9 h-9 rounded-full bg-[#3ea6ff] text-white flex items-center justify-center text-sm font-medium shrink-0">
-                      {c.authorName.charAt(0).toUpperCase()}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="font-medium">{c.authorName}</span>
-                        <span className="text-[#606060] dark:text-[#aaaaaa]">
-                          {formatRelativeTime(c.createdAt)}
-                        </span>
+              <div className="flex flex-col gap-5">
+                {topLevelComments.map((c) => {
+                  const replies = repliesByParent.get(c.id) || [];
+                  return (
+                    <div key={c.id} className="space-y-3">
+                      <div className="flex gap-3">
+                        <div className="w-9 h-9 rounded-full bg-[#3ea6ff] text-white flex items-center justify-center text-sm font-medium shrink-0">
+                          {c.authorName.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="font-medium">{c.authorName}</span>
+                            <span className="text-[#606060] dark:text-[#aaaaaa]">
+                              {formatRelativeTime(c.createdAt)}
+                              {c.updatedAt ? ' (edited)' : ''}
+                            </span>
+                          </div>
+                          {editingCommentId === c.id ? (
+                            <div className="mt-1.5 flex gap-2">
+                              <input
+                                type="text"
+                                value={editingText}
+                                onChange={(e) => setEditingText(e.target.value)}
+                                className="flex-1 px-3 py-1 rounded border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-sm"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => updateCommentMutation.mutate({ cid: c.id, content: editingText })}
+                                className="px-3 py-1 rounded-full bg-[#065fd4] text-white text-xs"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingCommentId(null)}
+                                className="px-3 py-1 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <p className="text-sm mt-1">{c.content}</p>
+                          )}
+
+                          <div className="flex items-center gap-3 mt-1.5 text-xs text-[#606060] dark:text-[#aaaaaa]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!user) return openAuthModal();
+                                likeCommentMutation.mutate(c.id);
+                              }}
+                              className="inline-flex items-center gap-1 hover:text-[#0f0f0f] dark:hover:text-white"
+                            >
+                              <ThumbsUp className="w-3.5 h-3.5" />
+                              <span>{c.likesCount}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!user) return openAuthModal();
+                                setReplyTarget(c);
+                                setReplyText('');
+                              }}
+                              className="inline-flex items-center gap-1 hover:text-[#0f0f0f] dark:hover:text-white"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              <span>Reply</span>
+                            </button>
+                            {user && user.id === c.userId && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCommentId(c.id);
+                                    setEditingText(c.content);
+                                  }}
+                                  className="inline-flex items-center gap-1 hover:text-blue-500"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteCommentMutation.mutate(c.id)}
+                                  className="inline-flex items-center gap-1 hover:text-red-500"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Delete</span>
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!user) return openAuthModal();
+                                reportCommentMutation.mutate(c.id);
+                              }}
+                              className="inline-flex items-center gap-1 hover:text-amber-500"
+                            >
+                              <Flag className="w-3.5 h-3.5" />
+                              <span>Report</span>
+                            </button>
+                          </div>
+
+                          {replyTarget?.id === c.id && (
+                            <div className="mt-2 flex gap-2">
+                              <input
+                                type="text"
+                                value={replyText}
+                                onChange={(e) => setReplyText(e.target.value)}
+                                placeholder={`Reply to ${c.authorName}...`}
+                                className="flex-1 px-3 py-1 rounded border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  commentMutation.mutate({ content: replyText.trim(), parentId: c.id })
+                                }
+                                disabled={!replyText.trim()}
+                                className="px-3 py-1 rounded-full bg-[#065fd4] text-white text-xs"
+                              >
+                                Reply
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setReplyTarget(null)}
+                                className="px-2 py-1 text-xs"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-sm mt-1">{c.content}</p>
+
+                      {replies.length > 0 && (
+                        <div className="pl-11 space-y-2.5 border-l border-[#e5e5e5] dark:border-[#303030] ml-4">
+                          {replies.map((r) => (
+                            <div key={r.id} className="flex gap-2.5 text-xs">
+                              <div className="w-7 h-7 rounded-full bg-[#272727] text-white flex items-center justify-center shrink-0">
+                                {r.authorName.charAt(0).toUpperCase()}
+                              </div>
+                              <div className="flex-1">
+                                <span className="font-medium">{r.authorName}</span>{' '}
+                                <span className="text-[#888]">{formatRelativeTime(r.createdAt)}</span>
+                                <p className="text-sm mt-0.5">{r.content}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
         </section>
       </div>
 
-      {/* Secondary Column: Watch Together + Up Next */}
-      <aside className="flex flex-col gap-4">
+      {/* Right Column: Playlist Queue + Watch Together + Related */}
+      <aside className="space-y-4">
+        {playlistQuery.data && playlistItems.length > 0 && (
+          <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-3">
+            <div className="flex items-center justify-between mb-2">
+              <div className="font-bold text-sm flex items-center gap-1.5">
+                <ListVideo className="w-4 h-4 text-blue-500" />
+                <span className="truncate">{playlistQuery.data.title}</span>
+              </div>
+              <span className="text-xs text-[#888]">
+                {playlistIdx >= 0 ? playlistIdx + 1 : 1}/{playlistItems.length}
+              </span>
+            </div>
+            <div className="max-h-60 overflow-y-auto space-y-1.5">
+              {playlistItems.map((item) => (
+                <Link
+                  key={`plq-${item.id}`}
+                  to={`/watch/${encodeURIComponent(item.id)}?list=${encodeURIComponent(listId)}`}
+                  className={`block px-2.5 py-1.5 rounded-lg text-xs truncate ${
+                    item.id === video.id
+                      ? 'bg-blue-600/15 text-blue-500 font-medium'
+                      : 'hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
+                  }`}
+                >
+                  {item.title}
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
         {showWatchTogether && (
           <WatchTogetherPanel
             video={video}
-            playerRef={playerRef}
             initialRoomCode={initialRoom}
-            onSyncRemoteVideo={(newId) => navigate(`/watch/${encodeURIComponent(newId)}?room=${initialRoom}`)}
+            playerRef={playerRef}
+            onSyncRemoteVideo={(targetVideoId) => {
+              if (targetVideoId && targetVideoId !== video.id) {
+                navigate(`/watch/${encodeURIComponent(targetVideoId)}?room=${encodeURIComponent(initialRoom)}`);
+              }
+            }}
           />
         )}
 
-        <div className="text-sm font-bold">Up next</div>
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold">Up next</h3>
+          <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoplay}
+              onChange={(e) => setAutoplay(e.target.checked)}
+              className="accent-[#ff0000]"
+            />
+            <span>Autoplay</span>
+          </label>
+        </div>
+
         <div className="flex flex-col gap-3">
-          {relatedQuery.data?.items.map((rel) => (
+          {relatedList.map((rel) => (
             <VideoCard key={rel.id} video={rel} layout="compact" onSaveToPlaylist={setPlaylistVideo} />
           ))}
         </div>

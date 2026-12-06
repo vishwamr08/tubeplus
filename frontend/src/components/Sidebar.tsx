@@ -8,6 +8,7 @@ import {
   Home,
   ListVideo,
   PlaySquare,
+  Settings,
   Sparkles,
   ThumbsUp,
   Tv,
@@ -25,7 +26,7 @@ interface SidebarProps {
 
 const primaryItems = [
   { to: '/', label: 'Home', icon: Home, end: true },
-  { to: '/shorts', label: 'Shorts', icon: Flame },
+  { to: '/shorts', label: 'Shorts', icon: Flame, badge: 'Unavailable' },
   { to: '/subscriptions', label: 'Subscriptions', icon: Tv },
 ];
 
@@ -63,7 +64,12 @@ export function Sidebar({
       {primaryItems.map((item) => (
         <NavLink key={item.to} to={item.to} end={item.end} className={linkClass} onClick={onCloseMobile}>
           <item.icon className="w-5 h-5 shrink-0" />
-          <span className="truncate">{item.label}</span>
+          <span className="truncate flex-1">{item.label}</span>
+          {item.badge && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              {item.badge}
+            </span>
+          )}
         </NavLink>
       ))}
 
@@ -91,6 +97,10 @@ export function Sidebar({
       <NavLink to="/profile" className={linkClass} onClick={onCloseMobile}>
         <UserCircle className="w-5 h-5 shrink-0" />
         <span className="truncate">Profile & YouTube</span>
+      </NavLink>
+      <NavLink to="/settings" className={linkClass} onClick={onCloseMobile}>
+        <Settings className="w-5 h-5 shrink-0" />
+        <span className="truncate">Settings</span>
       </NavLink>
       <NavLink to="/diagnostics" className={linkClass} onClick={onCloseMobile}>
         <Activity className="w-5 h-5 shrink-0" />
@@ -123,7 +133,6 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop Sidebar */}
       <aside
         className={`hidden md:block shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] overflow-y-auto bg-white dark:bg-[#0f0f0f] ${
           collapsed ? 'w-[72px]' : 'w-[240px]'
@@ -139,11 +148,11 @@ export function Sidebar({
             ))}
             <NavLink to="/library" className={miniLinkClass}>
               <Film className="w-5 h-5" />
-              <span>You</span>
+              <span>Library</span>
             </NavLink>
-            <NavLink to="/watch-later" className={miniLinkClass}>
-              <Clock className="w-5 h-5" />
-              <span>Later</span>
+            <NavLink to="/settings" className={miniLinkClass}>
+              <Settings className="w-5 h-5" />
+              <span>Settings</span>
             </NavLink>
           </nav>
         ) : (
@@ -151,7 +160,6 @@ export function Sidebar({
         )}
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div className="fixed inset-0 bg-black/50" onClick={onCloseMobile} />

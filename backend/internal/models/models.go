@@ -19,6 +19,7 @@ type UserProfile struct {
 	PasswordHash string    `json:"-"`
 	DisplayName  string    `json:"displayName"`
 	AvatarURL    string    `json:"avatarUrl"`
+	Bio          string    `json:"bio,omitempty"`
 	Role         string    `json:"role"`
 	GoogleSub    string    `json:"googleSub,omitempty"`
 	AuthProvider string    `json:"authProvider"`
@@ -42,12 +43,17 @@ type YouTubeConnection struct {
 }
 
 type UserPreferences struct {
-	UserID                  string   `json:"userId"`
-	Theme                   string   `json:"theme"`
-	PreferredCategories     []string `json:"preferredCategories"`
-	PreferredSources        []string `json:"preferredSources"`
-	AIPersonalizationEnable bool     `json:"aiPersonalizationEnabled"`
-	AutoplayEnabled         bool     `json:"autoplayEnabled"`
+	UserID                   string   `json:"userId"`
+	Theme                    string   `json:"theme"`
+	PreferredCategories      []string `json:"preferredCategories"`
+	PreferredSources         []string `json:"preferredSources"`
+	AIPersonalizationEnable  bool     `json:"aiPersonalizationEnabled"`
+	AutoplayEnabled          bool     `json:"autoplayEnabled"`
+	PrivacyPublicPlaylists   bool     `json:"privacyPublicPlaylists"`
+	PrivacyShowSubscriptions bool     `json:"privacyShowSubscriptions"`
+	NotifyComments           bool     `json:"notifyComments"`
+	NotifySubscriptions      bool     `json:"notifySubscriptions"`
+	NotifyUploads            bool     `json:"notifyUploads"`
 }
 
 type Category struct {
@@ -96,6 +102,7 @@ type Video struct {
 	DurationSeconds      int            `json:"durationSeconds"`
 	ViewsCount           int64          `json:"viewsCount"`
 	LikesCount           int64          `json:"likesCount"`
+	DislikesCount        int64          `json:"dislikesCount"`
 	PublishedAt          time.Time      `json:"publishedAt"`
 	ChannelID            string         `json:"channelId"`
 	ChannelName          string         `json:"channelName"`
@@ -123,6 +130,7 @@ type Video struct {
 	Tags                 []string       `json:"tags,omitempty"`
 	WatchProgressSeconds int            `json:"watchProgressSeconds,omitempty"`
 	LikedByMe            bool           `json:"likedByMe,omitempty"`
+	DislikedByMe         bool           `json:"dislikedByMe,omitempty"`
 	InWatchLater         bool           `json:"inWatchLater,omitempty"`
 	SubscribedToChannel  bool           `json:"subscribedToChannel,omitempty"`
 	LocalFilePath        string         `json:"-"`
@@ -145,14 +153,54 @@ type Playlist struct {
 }
 
 type Comment struct {
-	ID           string    `json:"id"`
-	VideoID      string    `json:"videoId"`
-	UserID       string    `json:"userId"`
-	AuthorName   string    `json:"authorName"`
-	AuthorAvatar string    `json:"authorAvatar"`
-	Content      string    `json:"content"`
-	LikesCount   int64     `json:"likesCount"`
-	CreatedAt    time.Time `json:"createdAt"`
+	ID            string    `json:"id"`
+	VideoID       string    `json:"videoId"`
+	UserID        string    `json:"userId"`
+	ParentID      string    `json:"parentId,omitempty"`
+	AuthorName    string    `json:"authorName"`
+	AuthorAvatar  string    `json:"authorAvatar"`
+	Content       string    `json:"content"`
+	LikesCount    int64     `json:"likesCount"`
+	LikedByMe     bool      `json:"likedByMe,omitempty"`
+	ReportedCount int       `json:"reportedCount,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
+}
+
+type Notification struct {
+	ID        string    `json:"id"`
+	UserID    string    `json:"userId"`
+	Type      string    `json:"type"`
+	Title     string    `json:"title"`
+	Message   string    `json:"message"`
+	Link      string    `json:"link,omitempty"`
+	IsRead    bool      `json:"isRead"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+type SearchHistoryItem struct {
+	ID         string    `json:"id"`
+	Query      string    `json:"query"`
+	Source     string    `json:"source"`
+	SearchedAt time.Time `json:"searchedAt"`
+}
+
+type CreatorDashboard struct {
+	TotalVideos           int64   `json:"totalVideos"`
+	TotalViews            int64   `json:"totalViews"`
+	TotalLikes            int64   `json:"totalLikes"`
+	TotalWatchTimeSeconds int64   `json:"totalWatchTimeSeconds"`
+	Videos                []Video `json:"videos"`
+}
+
+type YouTubeAccountDetails struct {
+	Connected       bool               `json:"connected"`
+	Channel         *YouTubeConnection `json:"channel,omitempty"`
+	Videos          []Video            `json:"videos"`
+	Playlists       []Playlist         `json:"playlists"`
+	Subscriptions   []Channel          `json:"subscriptions"`
+	PermissionNotes []string           `json:"permissionNotes,omitempty"`
+	ReconnectNeeded bool               `json:"reconnectNeeded,omitempty"`
 }
 
 type WatchHistoryEntry struct {

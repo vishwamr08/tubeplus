@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Share2 } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
-import { formatSubscribers, resolveMediaUrl } from '../utils/format';
+import { formatSubscribers, getSourceLabel, resolveMediaUrl } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
@@ -14,7 +15,7 @@ export function ChannelPage() {
   const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
-  const [tab, setTab] = useState<'videos' | 'playlists' | 'about'>('videos');
+  const [tab, setTab] = useState<'home' | 'videos' | 'shorts' | 'playlists' | 'about'>('home');
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
 
   const channelQuery = useQuery({
@@ -49,6 +50,8 @@ export function ChannelPage() {
     return <div className="py-16 text-center text-[#606060]">Channel not found.</div>;
   }
 
+  const featured = ch.videos[0];
+
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-12">
       {/* Banner */}
@@ -77,7 +80,7 @@ export function ChannelPage() {
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold">{ch.name}</h1>
             <div className="text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
-              {ch.handle} • {formatSubscribers(ch.subscribersCount)} • {ch.videosCount} videos
+              {ch.handle} • {formatSubscribers(ch.subscribersCount)} • {ch.videosCount} videos • {getSourceLabel(ch.sourceType)}
             </div>
             <p className="text-sm text-[#606060] dark:text-[#aaaaaa] line-clamp-2 mt-1 max-w-2xl">
               {ch.description}
@@ -85,33 +88,47 @@ export function ChannelPage() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!user) {
-              openAuthModal();
-              return;
-            }
-            subMutation.mutate();
-          }}
-          className={`px-5 py-2.5 rounded-full text-sm font-medium self-start sm:self-center ${
-            ch.subscribedByMe
-              ? 'bg-[#f2f2f2] dark:bg-[#272727]'
-              : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-          }`}
-        >
-          {ch.subscribedByMe ? 'Subscribed' : 'Subscribe'}
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-center">
+          <button
+            type="button"
+            onClick={async () => {
+              await navigator.clipboard.writeText(window.location.href);
+              showToast('Channel link copied');
+            }}
+            className="p-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+            title="Share channel"
+            aria-label="Share channel"
+          >
+            <Share2 className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!user) {
+                openAuthModal();
+                return;
+              }
+              subMutation.mutate();
+            }}
+            className={`px-5 py-2.5 rounded-full text-sm font-medium ${
+              ch.subscribedByMe
+                ? 'bg-[#f2f2f2] dark:bg-[#272727]'
+                : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+            }`}
+          >
+            {ch.subscribedByMe ? 'Subscribed (TubePlus)' : 'Subscribe'}
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-6 border-b border-[#e5e5e5] dark:border-[#303030] mb-6 text-sm font-medium">
-        {(['videos', 'playlists', 'about'] as const).map((t) => (
+      <div className="flex gap-6 overflow-x-auto border-b border-[#e5e5e5] dark:border-[#303030] mb-6 text-sm font-medium">
+        {(['home', 'videos', 'shorts', 'playlists', 'about'] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
-            className={`pb-3 capitalize border-b-2 transition-colors ${
+            className={`pb-3 capitalize border-b-2 whitespace-nowrap transition-colors ${
               tab === t
                 ? 'border-[#0f0f0f] dark:border-[#f1f1f1] text-[#0f0f0f] dark:text-[#f1f1f1]'
                 : 'border-transparent text-[#606060] dark:text-[#aaaaaa]'
@@ -122,11 +139,50 @@ export function ChannelPage() {
         ))}
       </div>
 
+      {tab === 'home' && (
+        <div className="space-y-8">
+          {featured && (
+            <section>
+              <h2 className="text-base font-bold mb-3">Latest Highlight</h2>
+              <div className="max-w-3xl">
+                <VideoCard video={featured} layout="row" onSaveToPlaylist={setPlaylistVideo} />
+              </div>
+            </section>
+          )}
+          <section>
+            <h2 className="text-base font-bold mb-3">Videos</h2>
+            {ch.videos.length === 0 ? (
+              <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">No videos indexed for this channel yet.</div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+                {ch.videos.slice(0, 8).map((v) => (
+                  <VideoCard key={v.id} video={v} onSaveToPlaylist={setPlaylistVideo} />
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
       {tab === 'videos' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
-          {ch.videos.map((v) => (
-            <VideoCard key={v.id} video={v} onSaveToPlaylist={setPlaylistVideo} />
-          ))}
+          {ch.videos.length === 0 ? (
+            <div className="text-sm text-[#606060] dark:text-[#aaaaaa] col-span-full">No videos on this channel.</div>
+          ) : (
+            ch.videos.map((v) => <VideoCard key={v.id} video={v} onSaveToPlaylist={setPlaylistVideo} />)
+          )}
+        </div>
+      )}
+
+      {tab === 'shorts' && (
+        <div className="py-12 px-4 rounded-2xl border border-[#e5e5e5] dark:border-[#303030] text-center max-w-lg">
+          <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase bg-amber-500/15 text-amber-600 dark:text-amber-400 mb-2">
+            Not Implemented
+          </span>
+          <h2 className="text-base font-bold mb-1">Shorts are not available yet.</h2>
+          <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+            Channel Shorts require an authorised vertical-video source. Standard channel videos are shown under the Videos tab.
+          </p>
         </div>
       )}
 
@@ -150,8 +206,11 @@ export function ChannelPage() {
       )}
 
       {tab === 'about' && (
-        <div className="max-w-2xl text-sm whitespace-pre-line text-[#0f0f0f] dark:text-[#f1f1f1]">
-          {ch.description || 'No channel description provided.'}
+        <div className="max-w-2xl space-y-3 text-sm text-[#0f0f0f] dark:text-[#f1f1f1]">
+          <p className="whitespace-pre-line">{ch.description || 'No channel description provided.'}</p>
+          <div className="text-xs text-[#606060] dark:text-[#aaaaaa] pt-3 border-t border-[#e5e5e5] dark:border-[#303030]">
+            Source platform: {getSourceLabel(ch.sourceType)} • Handle: {ch.handle || ch.id}
+          </div>
         </div>
       )}
 

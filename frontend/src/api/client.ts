@@ -4,9 +4,12 @@ import type {
   CategoryItem,
   ChannelDetail,
   CommentItem,
+  CreatorDashboard,
+  NotificationItem,
   PaginatedVideosResponse,
   Playlist,
   RecommendationsResponse,
+  SearchHistoryItem,
   SearchResponse,
   SourceHealth,
   SourcesStatus,
@@ -14,6 +17,7 @@ import type {
   UserProfile,
   VideoItem,
   VideoSummaryResponse,
+  YouTubeAccountDetails,
   YouTubeConnection,
 } from '../types';
 
@@ -132,18 +136,46 @@ export const api = {
 
   getRelatedVideos: (id: string) => request<{ items: VideoItem[] }>(`/api/videos/${encodeURIComponent(id)}/related`),
 
-  getComments: (id: string) => request<{ items: CommentItem[] }>(`/api/videos/${encodeURIComponent(id)}/comments`),
+  getComments: (id: string, sort: 'newest' | 'top' = 'newest') =>
+    request<{ items: CommentItem[] }>(`/api/videos/${encodeURIComponent(id)}/comments?sort=${sort}`),
 
-  addComment: (id: string, content: string) =>
+  addComment: (id: string, content: string, parentId?: string) =>
     request<CommentItem>(`/api/videos/${encodeURIComponent(id)}/comments`, {
       method: 'POST',
+      body: JSON.stringify({ content, parentId }),
+    }),
+
+  updateComment: (commentId: string, content: string) =>
+    request<CommentItem>(`/api/comments/${encodeURIComponent(commentId)}`, {
+      method: 'PATCH',
       body: JSON.stringify({ content }),
+    }),
+
+  deleteComment: (commentId: string) =>
+    request<{ ok: boolean }>(`/api/comments/${encodeURIComponent(commentId)}`, {
+      method: 'DELETE',
+    }),
+
+  toggleCommentLike: (commentId: string) =>
+    request<{ liked: boolean; likesCount: number }>(`/api/comments/${encodeURIComponent(commentId)}/like`, {
+      method: 'POST',
+    }),
+
+  reportComment: (commentId: string) =>
+    request<{ reported: boolean }>(`/api/comments/${encodeURIComponent(commentId)}/report`, {
+      method: 'POST',
     }),
 
   toggleLike: (id: string) =>
     request<{ liked: boolean; likesCount: number }>(`/api/videos/${encodeURIComponent(id)}/like`, {
       method: 'POST',
     }),
+
+  toggleDislike: (id: string) =>
+    request<{ disliked: boolean; likesCount: number; dislikesCount: number }>(
+      `/api/videos/${encodeURIComponent(id)}/dislike`,
+      { method: 'POST' }
+    ),
 
   summarizeVideo: (id: string) =>
     request<VideoSummaryResponse>(`/api/videos/${encodeURIComponent(id)}/summarize`, {
@@ -195,9 +227,39 @@ export const api = {
 
   getYouTubeAccount: () => request<{ connected: boolean; channel?: YouTubeConnection }>('/api/youtube/account'),
 
+  getYouTubeAccountDetails: () => request<YouTubeAccountDetails>('/api/youtube/account/details'),
+
+  refreshYouTubeAccount: () => request<YouTubeAccountDetails>('/api/youtube/refresh', { method: 'POST' }),
+
   disconnectYouTube: () => request<{ ok: boolean }>('/api/youtube/connect', { method: 'DELETE' }),
 
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean; message: string; devResetToken?: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  resetPassword: (token: string, newPassword: string) =>
+    request<{ ok: boolean }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, newPassword }),
+    }),
+
   getProfile: () => request<UserProfile>('/api/user/profile'),
+
+  updateProfile: (payload: { displayName?: string; username?: string; avatarUrl?: string; bio?: string }) =>
+    request<UserProfile>('/api/user/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>('/api/user/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  deleteAccount: () => request<{ ok: boolean }>('/api/user/account', { method: 'DELETE' }),
 
   getPreferences: () => request<UserPreferences>('/api/user/preferences'),
 
@@ -227,6 +289,18 @@ export const api = {
       method: 'DELETE',
     }),
 
+  deleteHistoryItem: (videoId: string) =>
+    request<{ ok: boolean }>(`/api/user/history/${encodeURIComponent(videoId)}`, {
+      method: 'DELETE',
+    }),
+
+  getSearchHistory: () => request<{ items: SearchHistoryItem[] }>('/api/search/history'),
+
+  clearSearchHistory: () => request<{ ok: boolean }>('/api/search/history', { method: 'DELETE' }),
+
+  getSearchSuggestions: (q: string) =>
+    request<{ items: string[] }>(`/api/search/suggestions?q=${encodeURIComponent(q)}`),
+
   getPlaylists: () => request<{ items: Playlist[] }>('/api/user/playlists'),
 
   createPlaylist: (payload: { title: string; description?: string; isPublic?: boolean }) =>
@@ -234,6 +308,47 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  updatePlaylist: (id: string, payload: { title: string; description?: string; isPublic: boolean }) =>
+    request<Playlist>(`/api/playlists/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deletePlaylist: (id: string) =>
+    request<{ ok: boolean }>(`/api/playlists/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  reorderPlaylist: (id: string, videoIds: string[]) =>
+    request<{ ok: boolean }>(`/api/playlists/${encodeURIComponent(id)}/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ videoIds }),
+    }),
+
+  getNotifications: () => request<{ items: NotificationItem[]; unreadCount: number }>('/api/notifications'),
+
+  markNotificationRead: (id: string) =>
+    request<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' }),
+
+  markAllNotificationsRead: () => request<{ ok: boolean }>('/api/notifications/read-all', { method: 'POST' }),
+
+  deleteNotification: (id: string) =>
+    request<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getCreatorDashboard: () => request<CreatorDashboard>('/api/creator/dashboard'),
+
+  updateCreatorVideo: (
+    id: string,
+    payload: { title: string; description: string; category: string; tags: string[]; isPublic: boolean; status: string }
+  ) =>
+    request<VideoItem>(`/api/creator/videos/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCreatorVideo: (id: string) =>
+    request<{ ok: boolean }>(`/api/creator/videos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   addToPlaylist: (playlistId: string, videoId: string) =>
     request<{ ok: boolean }>(`/api/user/playlists/${encodeURIComponent(playlistId)}/items`, {

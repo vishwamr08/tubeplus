@@ -19,44 +19,59 @@ var (
 )
 
 type MemoryStore struct {
-	mu            sync.RWMutex
-	users         map[string]models.UserProfile
-	usersByEmail  map[string]string
-	usersBySub    map[string]string
-	userPrefs     map[string]models.UserPreferences
-	ytConnections map[string]models.YouTubeConnection
-	sourceHealth  map[models.SourceType]models.SourceHealth
-	categories    []models.Category
-	channels      map[string]models.Channel
-	videos        map[string]models.Video
-	comments      map[string][]models.Comment
-	history       map[string]map[string]models.WatchHistoryEntry
-	watchLater    map[string]map[string]time.Time
-	likes         map[string]map[string]time.Time
-	subscriptions map[string]map[string]time.Time
-	playlists     map[string]models.Playlist
-	playlistItems map[string][]string
-	watchSessions map[string]models.WatchSyncState
+	mu             sync.RWMutex
+	users          map[string]models.UserProfile
+	usersByEmail   map[string]string
+	usersBySub     map[string]string
+	userPrefs      map[string]models.UserPreferences
+	ytConnections  map[string]models.YouTubeConnection
+	sourceHealth   map[models.SourceType]models.SourceHealth
+	categories     []models.Category
+	channels       map[string]models.Channel
+	videos         map[string]models.Video
+	comments       map[string][]models.Comment
+	history        map[string]map[string]models.WatchHistoryEntry
+	watchLater     map[string]map[string]time.Time
+	likes          map[string]map[string]time.Time
+	subscriptions  map[string]map[string]time.Time
+	playlists      map[string]models.Playlist
+	playlistItems  map[string][]string
+	watchSessions  map[string]models.WatchSyncState
+	dislikes       map[string]map[string]time.Time
+	commentLikes   map[string]map[string]time.Time
+	notifications  map[string][]models.Notification
+	searchHistory  map[string][]models.SearchHistoryItem
+	passwordResets map[string]passwordResetEntry
+}
+
+type passwordResetEntry struct {
+	UserID    string
+	ExpiresAt int64
 }
 
 func NewMemoryStore() *MemoryStore {
 	s := &MemoryStore{
-		users:         make(map[string]models.UserProfile),
-		usersByEmail:  make(map[string]string),
-		usersBySub:    make(map[string]string),
-		userPrefs:     make(map[string]models.UserPreferences),
-		ytConnections: make(map[string]models.YouTubeConnection),
-		sourceHealth:  make(map[models.SourceType]models.SourceHealth),
-		channels:      make(map[string]models.Channel),
-		videos:        make(map[string]models.Video),
-		comments:      make(map[string][]models.Comment),
-		history:       make(map[string]map[string]models.WatchHistoryEntry),
-		watchLater:    make(map[string]map[string]time.Time),
-		likes:         make(map[string]map[string]time.Time),
-		subscriptions: make(map[string]map[string]time.Time),
-		playlists:     make(map[string]models.Playlist),
-		playlistItems: make(map[string][]string),
-		watchSessions: make(map[string]models.WatchSyncState),
+		users:          make(map[string]models.UserProfile),
+		usersByEmail:   make(map[string]string),
+		usersBySub:     make(map[string]string),
+		userPrefs:      make(map[string]models.UserPreferences),
+		ytConnections:  make(map[string]models.YouTubeConnection),
+		sourceHealth:   make(map[models.SourceType]models.SourceHealth),
+		channels:       make(map[string]models.Channel),
+		videos:         make(map[string]models.Video),
+		comments:       make(map[string][]models.Comment),
+		history:        make(map[string]map[string]models.WatchHistoryEntry),
+		watchLater:     make(map[string]map[string]time.Time),
+		likes:          make(map[string]map[string]time.Time),
+		subscriptions:  make(map[string]map[string]time.Time),
+		playlists:      make(map[string]models.Playlist),
+		playlistItems:  make(map[string][]string),
+		watchSessions:  make(map[string]models.WatchSyncState),
+		dislikes:       make(map[string]map[string]time.Time),
+		commentLikes:   make(map[string]map[string]time.Time),
+		notifications:  make(map[string][]models.Notification),
+		searchHistory:  make(map[string][]models.SearchHistoryItem),
+		passwordResets: make(map[string]passwordResetEntry),
 	}
 	s.seed()
 	return s
@@ -258,12 +273,17 @@ func (s *MemoryStore) GetUserPreferences(_ context.Context, userID string) (*mod
 		return &p, nil
 	}
 	return &models.UserPreferences{
-		UserID:                  userID,
-		Theme:                   "dark",
-		PreferredCategories:     []string{},
-		PreferredSources:        []string{"own", "peertube", "archive", "wikimedia", "youtube"},
-		AIPersonalizationEnable: true,
-		AutoplayEnabled:         true,
+		UserID:                   userID,
+		Theme:                    "dark",
+		PreferredCategories:      []string{},
+		PreferredSources:         []string{"own", "peertube", "archive", "wikimedia", "youtube"},
+		AIPersonalizationEnable:  true,
+		AutoplayEnabled:          true,
+		PrivacyPublicPlaylists:   true,
+		PrivacyShowSubscriptions: true,
+		NotifyComments:           true,
+		NotifySubscriptions:      true,
+		NotifyUploads:            true,
 	}, nil
 }
 
@@ -552,6 +572,14 @@ func (s *MemoryStore) ToggleLike(_ context.Context, userID, videoID string) (boo
 		s.likes[userID][videoID] = time.Now().UTC()
 		v.LikesCount++
 		liked = true
+		if dm, ok := s.dislikes[userID]; ok {
+			if _, wasDisliked := dm[videoID]; wasDisliked {
+				delete(dm, videoID)
+				if v.DislikesCount > 0 {
+					v.DislikesCount--
+				}
+			}
+		}
 	}
 	s.videos[videoID] = v
 	return liked, v.LikesCount, nil
@@ -801,6 +829,9 @@ func (s *MemoryStore) decorateVideoLocked(v models.Video, userID string) models.
 	}
 	if m, ok := s.likes[userID]; ok {
 		_, v.LikedByMe = m[v.ID]
+	}
+	if m, ok := s.dislikes[userID]; ok {
+		_, v.DislikedByMe = m[v.ID]
 	}
 	if m, ok := s.watchLater[userID]; ok {
 		_, v.InWatchLater = m[v.ID]

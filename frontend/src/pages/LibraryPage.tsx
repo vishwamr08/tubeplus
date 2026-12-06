@@ -1,13 +1,26 @@
 import React, { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ListVideo, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Edit3,
+  ListVideo,
+  Play,
+  Plus,
+  Search,
+  Share2,
+  Trash2,
+  Youtube,
+} from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { formatDuration, formatViews } from '../utils/format';
 
 interface LibraryPageProps {
   section: 'library' | 'history' | 'playlists' | 'playlist-detail' | 'your-videos' | 'watch-later' | 'liked';
@@ -18,8 +31,26 @@ export function LibraryPage({ section }: LibraryPageProps) {
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
   const qc = useQueryClient();
+  const navigate = useNavigate();
+
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [newPlTitle, setNewPlTitle] = useState('');
+  const [historyFilter, setHistoryFilter] = useState('');
+
+  // Playlist edit state
+  const [editingPl, setEditingPl] = useState(false);
+  const [plTitle, setPlTitle] = useState('');
+  const [plDesc, setPlDesc] = useState('');
+  const [plPublic, setPlPublic] = useState(false);
+
+  // Creator Studio video edit state
+  const [editingVideo, setEditingVideo] = useState<VideoItem | null>(null);
+  const [vTitle, setVTitle] = useState('');
+  const [vDesc, setVDesc] = useState('');
+  const [vCat, setVCat] = useState('Technology');
+  const [vTags, setVTags] = useState('');
+  const [vPublic, setVPublic] = useState(true);
+  const [vStatus, setVStatus] = useState<'ready' | 'draft'>('ready');
 
   const historyQ = useQuery({
     queryKey: ['history', user?.id],
@@ -45,9 +76,15 @@ export function LibraryPage({ section }: LibraryPageProps) {
     enabled: Boolean(user) && (section === 'library' || section === 'playlists'),
   });
 
-  const myVideosQ = useQuery({
-    queryKey: ['my-videos', user?.id],
-    queryFn: api.getMyVideos,
+  const ytDetailsQ = useQuery({
+    queryKey: ['youtube-account-details', user?.id],
+    queryFn: api.getYouTubeAccountDetails,
+    enabled: Boolean(user) && section === 'playlists',
+  });
+
+  const creatorDashQ = useQuery({
+    queryKey: ['creator-dashboard', user?.id],
+    queryFn: api.getCreatorDashboard,
     enabled: Boolean(user) && (section === 'library' || section === 'your-videos'),
   });
 
@@ -65,6 +102,31 @@ export function LibraryPage({ section }: LibraryPageProps) {
     },
   });
 
+  const deleteHistoryItemMutation = useMutation({
+    mutationFn: (vid: string) => api.deleteHistoryItem(vid),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['history'] });
+      showToast('Removed from history');
+    },
+  });
+
+  const markWatchedMutation = useMutation({
+    mutationFn: (v: VideoItem) =>
+      api.recordHistory({ videoId: v.id, positionSeconds: v.durationSeconds || 1, completed: true }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['history'] });
+      showToast('Marked as watched');
+    },
+  });
+
+  const toggleWatchLaterMutation = useMutation({
+    mutationFn: (vid: string) => api.toggleWatchLater(vid),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['watch-later'] });
+      showToast('Updated Watch later');
+    },
+  });
+
   const createPlaylistMutation = useMutation({
     mutationFn: (title: string) => api.createPlaylist({ title, isPublic: false }),
     onSuccess: () => {
@@ -72,6 +134,30 @@ export function LibraryPage({ section }: LibraryPageProps) {
       void qc.invalidateQueries({ queryKey: ['user-playlists'] });
       showToast('Playlist created');
     },
+  });
+
+  const updatePlaylistMutation = useMutation({
+    mutationFn: () => api.updatePlaylist(id, { title: plTitle, description: plDesc, isPublic: plPublic }),
+    onSuccess: () => {
+      setEditingPl(false);
+      void qc.invalidateQueries({ queryKey: ['playlist', id] });
+      void qc.invalidateQueries({ queryKey: ['user-playlists'] });
+      showToast('Playlist updated');
+    },
+  });
+
+  const deletePlaylistMutation = useMutation({
+    mutationFn: () => api.deletePlaylist(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['user-playlists'] });
+      showToast('Playlist deleted');
+      navigate('/playlists');
+    },
+  });
+
+  const reorderPlaylistMutation = useMutation({
+    mutationFn: (videoIds: string[]) => api.reorderPlaylist(id, videoIds),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['playlist', id] }),
   });
 
   const removeItemMutation = useMutation({
@@ -83,12 +169,43 @@ export function LibraryPage({ section }: LibraryPageProps) {
     },
   });
 
+  const updateVideoMutation = useMutation({
+    mutationFn: () =>
+      api.updateCreatorVideo(editingVideo!.id, {
+        title: vTitle,
+        description: vDesc,
+        category: vCat,
+        tags: vTags
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+        isPublic: vPublic,
+        status: vStatus,
+      }),
+    onSuccess: () => {
+      setEditingVideo(null);
+      void qc.invalidateQueries({ queryKey: ['creator-dashboard'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      showToast('Video updated');
+    },
+    onError: () => showToast('Failed updating video'),
+  });
+
+  const deleteVideoMutation = useMutation({
+    mutationFn: (vid: string) => api.deleteCreatorVideo(vid),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['creator-dashboard'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      showToast('Video deleted');
+    },
+  });
+
   if (!user && section !== 'playlist-detail') {
     return (
       <div className="py-20 text-center px-4">
         <h1 className="text-xl font-bold mb-2">Enjoy your favorite videos</h1>
         <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-5">
-          Sign in to access your watch history, Watch later, liked videos, uploads, and playlists.
+          Sign in to access your watch history, Watch later, liked videos, Creator Studio uploads, and playlists.
         </p>
         <button
           type="button"
@@ -105,32 +222,144 @@ export function LibraryPage({ section }: LibraryPageProps) {
     const pl = playlistDetailQ.data;
     if (playlistDetailQ.isLoading) return <div className="p-6 text-sm text-[#606060]">Loading playlist...</div>;
     if (!pl) return <div className="p-6 text-sm text-[#606060]">Playlist not found.</div>;
+
+    const items = pl.items || [];
+    const isOwner = Boolean(user && user.id === pl.userId);
+    const moveItem = (idx: number, delta: -1 | 1) => {
+      const target = idx + delta;
+      if (target < 0 || target >= items.length) return;
+      const ids = items.map((x) => x.id);
+      const [moved] = ids.splice(idx, 1);
+      ids.splice(target, 0, moved);
+      reorderPlaylistMutation.mutate(ids);
+    };
+
     return (
       <div className="px-4 sm:px-6 py-4 pb-12 max-w-6xl mx-auto">
-        <div className="mb-6">
-          <h1 className="text-2xl font-bold">{pl.title}</h1>
-          <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
-            {pl.itemCount} videos {pl.description ? `• ${pl.description}` : ''}
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
+          <div>
+            <h1 className="text-2xl font-bold">{pl.title}</h1>
+            <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
+              {pl.itemCount} videos • {pl.isPublic ? 'Public' : 'Private'} {pl.description ? `• ${pl.description}` : ''}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {items.length > 0 && (
+              <Link
+                to={`/watch/${encodeURIComponent(items[0].id)}?list=${encodeURIComponent(pl.id)}`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Play all</span>
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                await navigator.clipboard.writeText(window.location.href);
+                showToast('Playlist link copied');
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Share</span>
+            </button>
+            {isOwner && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlTitle(pl.title);
+                    setPlDesc(pl.description || '');
+                    setPlPublic(pl.isPublic);
+                    setEditingPl((p) => !p);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deletePlaylistMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-red-500/10 text-red-500 text-xs font-medium"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
-        {!pl.items || pl.items.length === 0 ? (
+
+        {editingPl && isOwner && (
+          <div className="mb-6 p-4 rounded-xl border border-[#e5e5e5] dark:border-[#303030] space-y-3 text-sm">
+            <input
+              type="text"
+              value={plTitle}
+              onChange={(e) => setPlTitle(e.target.value)}
+              placeholder="Playlist title"
+              className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent"
+            />
+            <input
+              type="text"
+              value={plDesc}
+              onChange={(e) => setPlDesc(e.target.value)}
+              placeholder="Description"
+              className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent"
+            />
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={plPublic} onChange={(e) => setPlPublic(e.target.checked)} />
+              <span>Public playlist</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => updatePlaylistMutation.mutate()}
+              className="px-4 py-1.5 rounded-full bg-[#065fd4] text-white text-xs font-medium"
+            >
+              Save Playlist
+            </button>
+          </div>
+        )}
+
+        {items.length === 0 ? (
           <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">This playlist has no videos yet.</div>
         ) : (
           <div className="flex flex-col gap-4">
-            {pl.items.map((v) => (
+            {items.map((v, idx) => (
               <div key={v.id} className="flex items-start gap-2">
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                   <VideoCard video={v} layout="row" />
                 </div>
-                {user && user.id === pl.userId && (
-                  <button
-                    type="button"
-                    onClick={() => removeItemMutation.mutate({ playlistId: pl.id, videoId: v.id })}
-                    className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-red-500"
-                    title="Remove from playlist"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                {isOwner && (
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveItem(idx, -1)}
+                      className="p-1.5 rounded hover:bg-[#f2f2f2] dark:hover:bg-[#272727] disabled:opacity-30"
+                      title="Move up"
+                    >
+                      <ArrowUp className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === items.length - 1}
+                      onClick={() => moveItem(idx, 1)}
+                      className="p-1.5 rounded hover:bg-[#f2f2f2] dark:hover:bg-[#272727] disabled:opacity-30"
+                      title="Move down"
+                    >
+                      <ArrowDown className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeItemMutation.mutate({ playlistId: pl.id, videoId: v.id })}
+                      className="p-1.5 rounded hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-red-500"
+                      title="Remove from playlist"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 )}
               </div>
             ))}
@@ -159,9 +388,20 @@ export function LibraryPage({ section }: LibraryPageProps) {
     createPlaylistMutation.mutate(newPlTitle.trim());
   };
 
-  const continueWatching = (historyQ.data?.items || []).filter(
+  const allHistory = historyQ.data?.items || [];
+  const filteredHistory = historyFilter.trim()
+    ? allHistory.filter(
+        (v) =>
+          v.title.toLowerCase().includes(historyFilter.toLowerCase()) ||
+          v.channelName.toLowerCase().includes(historyFilter.toLowerCase())
+      )
+    : allHistory;
+
+  const continueWatching = allHistory.filter(
     (v) => (v.watchProgressSeconds || 0) > 0 && (v.durationSeconds === 0 || (v.watchProgressSeconds || 0) < v.durationSeconds - 5)
   );
+
+  const creatorDash = creatorDashQ.data;
 
   return (
     <div className="px-4 sm:px-6 py-4 pb-12 space-y-8">
@@ -174,21 +414,58 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
       {(section === 'library' || section === 'history') && (
         <section>
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <h1 className="text-xl font-bold">Watch history</h1>
-            {(historyQ.data?.items.length || 0) > 0 && (
-              <button
-                type="button"
-                onClick={() => clearHistoryMutation.mutate()}
-                className="px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
-              >
-                Clear watch history
-              </button>
-            )}
+            <div className="flex items-center gap-2 flex-wrap">
+              {section === 'history' && allHistory.length > 0 && (
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#ccc] dark:border-[#3f3f3f] text-xs">
+                  <Search className="w-3.5 h-3.5 text-[#888]" />
+                  <input
+                    type="text"
+                    value={historyFilter}
+                    onChange={(e) => setHistoryFilter(e.target.value)}
+                    placeholder="Search watch history..."
+                    className="bg-transparent outline-none w-40"
+                  />
+                </div>
+              )}
+              {allHistory.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => clearHistoryMutation.mutate()}
+                  className="px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+                >
+                  Clear watch history
+                </button>
+              )}
+            </div>
           </div>
-          {renderGrid(
-            section === 'library' ? historyQ.data?.items.slice(0, 4) : historyQ.data?.items,
-            'Videos you watch appear here.'
+
+          {section === 'history' ? (
+            filteredHistory.length === 0 ? (
+              <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-4">No matching history items.</div>
+            ) : (
+              <div className="space-y-4">
+                {filteredHistory.map((v) => (
+                  <div key={`hist-${v.id}`} className="flex items-start gap-2">
+                    <div className="flex-1 min-w-0">
+                      <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteHistoryItemMutation.mutate(v.id)}
+                      className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#888] hover:text-red-500"
+                      title="Remove from history"
+                      aria-label="Remove from history"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            renderGrid(allHistory.slice(0, 4), 'Videos you watch appear here.')
           )}
         </section>
       )}
@@ -196,34 +473,209 @@ export function LibraryPage({ section }: LibraryPageProps) {
       {(section === 'library' || section === 'watch-later') && (
         <section>
           <h1 className="text-xl font-bold mb-4">Watch later</h1>
-          {renderGrid(
-            section === 'library' ? watchLaterQ.data?.items.slice(0, 4) : watchLaterQ.data?.items,
-            'No videos saved to Watch later.'
+          {section === 'watch-later' ? (
+            !watchLaterQ.data?.items.length ? (
+              <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-4">No videos saved to Watch later.</div>
+            ) : (
+              <div className="space-y-4">
+                {watchLaterQ.data.items.map((v) => (
+                  <div key={`wl-${v.id}`} className="flex items-start gap-2">
+                    <div className="flex-1 min-w-0">
+                      <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <button
+                        type="button"
+                        onClick={() => markWatchedMutation.mutate(v)}
+                        className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-emerald-500"
+                        title="Mark as watched"
+                      >
+                        <Check className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleWatchLaterMutation.mutate(v.id)}
+                        className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-red-500"
+                        title="Remove from Watch later"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            renderGrid(watchLaterQ.data?.items.slice(0, 4), 'No videos saved to Watch later.')
           )}
         </section>
       )}
 
       {(section === 'library' || section === 'liked') && (
         <section>
-          <h1 className="text-xl font-bold mb-4">Liked videos</h1>
+          <h1 className="text-xl font-bold mb-4">Liked videos (TubePlus)</h1>
           {renderGrid(
             section === 'library' ? likedQ.data?.items.slice(0, 4) : likedQ.data?.items,
-            'Videos you like appear here.'
+            'Videos you like in TubePlus appear here.'
           )}
         </section>
       )}
 
       {(section === 'library' || section === 'your-videos') && (
-        <section>
-          <h1 className="text-xl font-bold mb-4">Your videos</h1>
-          {renderGrid(myVideosQ.data?.items, 'You have not uploaded any videos to TubePlus yet.')}
+        <section className="space-y-6">
+          <div>
+            <h1 className="text-xl font-bold">TubePlus Creator Studio — Your Videos</h1>
+            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+              Real metrics for TubePlus-hosted uploads only (separate from YouTube Studio analytics).
+            </p>
+          </div>
+
+          {creatorDash && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4">
+                <div className="text-lg font-bold">{creatorDash.totalVideos}</div>
+                <div className="text-xs text-[#888]">Uploaded videos</div>
+              </div>
+              <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4">
+                <div className="text-lg font-bold">{creatorDash.totalViews.toLocaleString()}</div>
+                <div className="text-xs text-[#888]">Total TubePlus views</div>
+              </div>
+              <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4">
+                <div className="text-lg font-bold">{creatorDash.totalLikes.toLocaleString()}</div>
+                <div className="text-xs text-[#888]">Total likes</div>
+              </div>
+              <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4">
+                <div className="text-lg font-bold">{formatDuration(creatorDash.totalWatchTimeSeconds)}</div>
+                <div className="text-xs text-[#888]">Recorded watch time</div>
+              </div>
+            </div>
+          )}
+
+          {editingVideo && (
+            <div className="rounded-2xl border border-blue-500/40 bg-white dark:bg-[#1c1c1c] p-5 space-y-3 text-sm">
+              <div className="font-bold">Edit Video Metadata: {editingVideo.title}</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={vTitle}
+                  onChange={(e) => setVTitle(e.target.value)}
+                  placeholder="Title"
+                  className="px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent"
+                />
+                <input
+                  type="text"
+                  value={vCat}
+                  onChange={(e) => setVCat(e.target.value)}
+                  placeholder="Category"
+                  className="px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent"
+                />
+                <textarea
+                  rows={2}
+                  value={vDesc}
+                  onChange={(e) => setVDesc(e.target.value)}
+                  placeholder="Description"
+                  className="sm:col-span-2 px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent"
+                />
+                <input
+                  type="text"
+                  value={vTags}
+                  onChange={(e) => setVTags(e.target.value)}
+                  placeholder="Tags (comma separated)"
+                  className="px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent"
+                />
+                <div className="flex items-center gap-4">
+                  <select
+                    value={vStatus}
+                    onChange={(e) => setVStatus(e.target.value as 'ready' | 'draft')}
+                    className="px-3 py-2 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs"
+                  >
+                    <option value="ready">Published (Ready)</option>
+                    <option value="draft">Draft</option>
+                  </select>
+                  <label className="flex items-center gap-1.5 text-xs">
+                    <input type="checkbox" checked={vPublic} onChange={(e) => setVPublic(e.target.checked)} />
+                    <span>Public visibility</span>
+                  </label>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => updateVideoMutation.mutate()}
+                  className="px-4 py-1.5 rounded-full bg-[#065fd4] text-white text-xs font-medium"
+                >
+                  Save Changes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingVideo(null)}
+                  className="px-4 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!creatorDash?.videos.length ? (
+            <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-4">
+              You have not uploaded any videos to TubePlus yet. Use Create in the top bar to upload!
+            </div>
+          ) : section === 'library' ? (
+            renderGrid(creatorDash.videos.slice(0, 4), '')
+          ) : (
+            <div className="space-y-3">
+              {creatorDash.videos.map((v) => (
+                <div
+                  key={v.id}
+                  className="p-3 rounded-xl border border-[#e5e5e5] dark:border-[#303030] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Link to={`/watch/${encodeURIComponent(v.id)}`} className="font-medium text-sm truncate hover:underline">
+                      {v.title}
+                    </Link>
+                    <span className="px-2 py-0.5 rounded text-[11px] bg-[#f2f2f2] dark:bg-[#272727]">
+                      {v.status} • {v.isPublic ? 'Public' : 'Private'}
+                    </span>
+                    <span className="text-xs text-[#888]">{formatViews(v.viewsCount)}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingVideo(v);
+                        setVTitle(v.title);
+                        setVDesc(v.description || '');
+                        setVCat(v.category || 'Technology');
+                        setVTags((v.tags || []).join(', '));
+                        setVPublic(v.isPublic ?? true);
+                        setVStatus(v.status === 'draft' ? 'draft' : 'ready');
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteVideoMutation.mutate(v.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-red-500/10 text-red-500 text-xs font-medium"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
       {(section === 'library' || section === 'playlists') && (
-        <section>
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <h1 className="text-xl font-bold">Playlists</h1>
+        <section className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-xl font-bold">TubePlus Playlists</h1>
             <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2">
               <input
                 type="text"
@@ -241,7 +693,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
             </form>
           </div>
           {!playlistsQ.data?.items.length ? (
-            <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">No playlists created yet.</div>
+            <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">No TubePlus playlists created yet.</div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
               {playlistsQ.data.items.map((pl) => (
@@ -255,10 +707,35 @@ export function LibraryPage({ section }: LibraryPageProps) {
                   </div>
                   <div className="min-w-0">
                     <div className="font-medium truncate">{pl.title}</div>
-                    <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">{pl.itemCount} videos</div>
+                    <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                      {pl.itemCount} videos • {pl.isPublic ? 'Public' : 'Private'}
+                    </div>
                   </div>
                 </Link>
               ))}
+            </div>
+          )}
+
+          {section === 'playlists' && ytDetailsQ.data?.connected && ytDetailsQ.data.playlists.length > 0 && (
+            <div className="pt-4 border-t border-[#e5e5e5] dark:border-[#303030]">
+              <h2 className="text-base font-bold flex items-center gap-2 mb-3">
+                <Youtube className="w-4 h-4 text-[#ff0000]" />
+                <span>Connected YouTube Playlists (Read-Only)</span>
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {ytDetailsQ.data.playlists.map((pl) => (
+                  <a
+                    key={pl.id}
+                    href={`https://www.youtube.com/playlist?list=${encodeURIComponent(pl.id.replace(/^ytpl_/, ''))}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="p-4 rounded-xl border border-[#e5e5e5] dark:border-[#303030] hover:bg-[#f9f9f9] dark:hover:bg-[#1e1e1e]"
+                  >
+                    <div className="font-medium text-sm truncate">{pl.title}</div>
+                    <div className="text-xs text-[#888] mt-1">{pl.itemCount} videos (YouTube)</div>
+                  </a>
+                ))}
+              </div>
             </div>
           )}
         </section>
