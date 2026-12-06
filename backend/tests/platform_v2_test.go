@@ -903,7 +903,7 @@ func TestCapacitorOriginAndNativeOAuthRedirect(t *testing.T) {
 	if enabled, _ := body["enabled"].(bool); !enabled {
 		t.Fatalf("expected google auth url enabled=true, got %+v", body)
 	}
-	authURL, _ := body["url"].(string)
+	authURL, _ := body["authUrl"].(string)
 	if !strings.Contains(authURL, "accounts.google.com") {
 		t.Fatalf("expected valid Google auth URL, got %q", authURL)
 	}
