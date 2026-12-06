@@ -16,7 +16,7 @@ import { VideoPlayer } from './components/VideoPlayer';
 import { UploadModal } from './components/UploadModal';
 import { VideoCard } from './components/VideoCard';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { ApiError, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
+import { ApiError, BACKEND_URL_STORAGE_KEY, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
 import type { VideoItem } from './types';
 
 function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
@@ -364,6 +364,8 @@ describe('TubePlus Platform UI', () => {
     setCustomBackendUrl('https://api.tubeplus.example.com/');
     expect(getApiBaseUrl()).toBe('https://api.tubeplus.example.com');
     setCustomBackendUrl('');
-    expect(getApiBaseUrl()).toBe('');
+    expect(localStorage.getItem(BACKEND_URL_STORAGE_KEY)).toBeNull();
+    const expectedDefault = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '') || '';
+    expect(getApiBaseUrl()).toBe(expectedDefault);
   });
 });
