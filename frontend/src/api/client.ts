@@ -51,19 +51,28 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    credentials: 'include',
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      credentials: 'include',
+      headers,
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'network error';
+    throw new ApiError(`Cannot connect to TubePlus backend (${detail})`, 0);
+  }
 
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message =
+      res.status >= 500
+        ? `TubePlus backend unavailable (HTTP ${res.status})`
+        : `Request failed (${res.status})`;
     try {
       const errData = (await res.json()) as { error?: string; message?: string };
       message = errData.error || errData.message || message;
     } catch {
-      // ignore non-json error body
+      // ignore non-json error body (e.g. Vite proxy ECONNREFUSED 500)
     }
     throw new ApiError(message, res.status);
   }

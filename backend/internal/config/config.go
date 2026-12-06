@@ -68,7 +68,7 @@ func Load() (*Config, error) {
 		}
 	}
 
-	originsRaw := getEnv("FRONTEND_ORIGINS", "http://localhost:5173,http://localhost:4173")
+	originsRaw := getEnv("FRONTEND_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173")
 	var origins []string
 	for _, o := range strings.Split(originsRaw, ",") {
 		o = strings.TrimSpace(o)

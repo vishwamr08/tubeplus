@@ -276,8 +276,13 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		end = total
 	}
 
+	items := all[start:end]
+	if items == nil {
+		items = []models.Video{}
+	}
+
 	writeJSON(w, http.StatusOK, models.PaginatedVideos{
-		Items:         all[start:end],
+		Items:         items,
 		Page:          page,
 		Limit:         limit,
 		Total:         total,

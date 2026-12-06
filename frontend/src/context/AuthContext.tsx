@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { api, getStoredToken, setStoredToken } from '../api/client';
+import { ApiError, api, getStoredToken, setStoredToken } from '../api/client';
 import type { UserProfile } from '../types';
 
 interface AuthContextValue {
@@ -26,9 +26,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const profile = await api.getProfile();
       setUser(profile);
-    } catch {
-      setStoredToken(null);
-      setUser(null);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setStoredToken(null);
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }

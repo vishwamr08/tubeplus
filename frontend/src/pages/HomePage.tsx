@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Flame, Sparkles } from 'lucide-react';
+import { Flame, RefreshCw, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
@@ -64,6 +64,14 @@ export function HomePage() {
   const trendingVideos = useMemo(() => {
     return [...videos].sort((a, b) => b.viewsCount - a.viewsCount).slice(0, 4);
   }, [videos]);
+
+  const handleRetry = async () => {
+    await Promise.allSettled([
+      homeQuery.refetch(),
+      categoriesQuery.isError ? categoriesQuery.refetch() : Promise.resolve(),
+      user && recQuery.isError ? recQuery.refetch() : Promise.resolve(),
+    ]);
+  };
 
   return (
     <div className="px-4 sm:px-6 pb-10">
@@ -170,22 +178,42 @@ export function HomePage() {
           ))}
         </div>
       ) : homeQuery.isError ? (
-        <div className="py-16 text-center">
+        <div className="py-16 text-center max-w-md mx-auto">
           <p className="text-base font-medium mb-2">Unable to load videos from TubePlus backend</p>
-          <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-4">
+          <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-2">
             Ensure the Go backend server is running and reachable.
           </p>
+          {homeQuery.error instanceof Error && homeQuery.error.message && (
+            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] bg-[#f2f2f2] dark:bg-[#1f1f1f] rounded-lg px-3 py-2 mb-4 break-words">
+              {homeQuery.error.message}
+            </p>
+          )}
           <button
             type="button"
-            onClick={() => void homeQuery.refetch()}
-            className="px-4 py-2 rounded-full bg-[#065fd4] text-white text-sm font-medium"
+            disabled={homeQuery.isFetching}
+            onClick={() => void handleRetry()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#065fd4] hover:bg-[#0556bf] disabled:opacity-60 text-white text-sm font-medium transition-opacity"
           >
-            Retry
+            <RefreshCw className={`w-4 h-4 ${homeQuery.isFetching ? 'animate-spin' : ''}`} />
+            {homeQuery.isFetching ? 'Retrying...' : 'Retry'}
           </button>
         </div>
       ) : videos.length === 0 ? (
         <div className="py-16 text-center text-[#606060] dark:text-[#aaaaaa]">
-          No videos found for this filter. Try another category or upload a video.
+          <p>No videos found for this filter. Try another category or upload a video.</p>
+          {(selectedCategory !== 'All' || selectedSource !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCategory('All');
+                setSelectedSource('all');
+                setPage(1);
+              }}
+              className="mt-4 px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-[#0f0f0f] dark:text-[#f1f1f1] text-sm font-medium"
+            >
+              Reset filters
+            </button>
+          )}
         </div>
       ) : (
         <>
