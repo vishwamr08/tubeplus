@@ -4,13 +4,20 @@
     "dockerfile": "Dockerfile"
   },
   "features": {
+    "ghcr.io/devcontainers/features/go:1": {
+      "version": "1.23"
+    },
     "ghcr.io/devcontainers/features/node:1": {
       "version": "22"
     }
   },
   "containerEnv": {
     "HOST": "0.0.0.0",
-    "PORT": "8080"
+    "PORT": "8080",
+    "GOPATH": "/go"
+  },
+  "remoteEnv": {
+    "PATH": "/usr/local/go/bin:/go/bin:${containerEnv:PATH}"
   },
   "forwardPorts": [8080, 5173],
   "portsAttributes": {

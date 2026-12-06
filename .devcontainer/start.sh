@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export GOPATH="${GOPATH:-/go}"
+case ":$PATH:" in
+  *:/usr/local/go/bin:*) ;;
+  *) export PATH="/usr/local/go/bin:${GOPATH}/bin:${PATH}" ;;
+esac
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKEND_LOG="/tmp/tubeplus-backend.log"
 FRONTEND_LOG="/tmp/tubeplus-frontend.log"
 
 export HOST="${HOST:-0.0.0.0}"
 export PORT="${PORT:-8080}"
-
-is_listening() {
-  local port="$1"
-  if command -v ss >/dev/null 2>&1; then
-    ss -ltn | grep -q ":${port} "
-  else
-    curl -fsS --max-time 1 "http://127.0.0.1:${port}/" >/dev/null 2>&1
-  fi
-}
 
 echo "==> Starting TubePlus Go backend on ${HOST}:${PORT}..."
 if curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then

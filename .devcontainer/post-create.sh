@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export GOPATH="${GOPATH:-/go}"
+case ":$PATH:" in
+  *:/usr/local/go/bin:*) ;;
+  *) export PATH="/usr/local/go/bin:${GOPATH}/bin:${PATH}" ;;
+esac
+
 echo "==> Checking toolchain versions..."
 go version
-node -v
-npm -v
+node --version
+npm --version
 ffmpeg -version | head -n 2
 ffprobe -version | head -n 2
 
