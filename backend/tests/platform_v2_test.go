@@ -412,6 +412,19 @@ func TestYouTubeOnlyDiscoverySchedulerAndR2PresignedURL(t *testing.T) {
 
 	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/search":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": map[string]string{"kind": "youtube#video", "videoId": "YT_POP_101"},
+						"snippet": map[string]any{
+							"title":        "Open Science Documentary",
+							"channelId":    "UC_OPEN_SCI",
+							"channelTitle": "Open Science YT",
+						},
+					},
+				},
+			})
 		case "/videos":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{

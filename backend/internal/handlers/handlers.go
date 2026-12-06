@@ -372,11 +372,6 @@ func ytResVideos(res *youtube.SearchResponse) []models.Video {
 }
 
 func (s *Server) Search(w http.ResponseWriter, r *http.Request) {
-	if s.YT != nil && s.YT.Enabled() {
-		s.YouTubeSearch(w, r)
-		return
-	}
-
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
@@ -386,6 +381,10 @@ func (s *Server) Search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	maxResults, _ := strconv.Atoi(r.URL.Query().Get("maxResults"))
+	if maxResults <= 0 || maxResults > 25 {
+		maxResults = 12
+	}
 	userID := currentUserID(r)
 	if userID != "" {
 		_ = s.Store.RecordSearchQuery(ctx, userID, q, "youtube")
@@ -398,9 +397,10 @@ func (s *Server) Search(w http.ResponseWriter, r *http.Request) {
 		Duration:   r.URL.Query().Get("duration"),
 		UploadDate: r.URL.Query().Get("uploadDate"),
 		PageToken:  r.URL.Query().Get("pageToken"),
+		Embeddable: r.URL.Query().Get("embeddable") == "true",
 		UseAI:      r.URL.Query().Get("ai") == "true",
 		Page:       page,
-		Limit:      12,
+		Limit:      maxResults,
 		UserID:     userID,
 	})
 	writeJSON(w, http.StatusOK, res)
@@ -440,6 +440,10 @@ func (s *Server) GetVideo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil || v == nil {
+		writeErr(w, http.StatusNotFound, "video not found")
+		return
+	}
+	if v.SourceType != models.SourceYouTube && v.SourceType != models.SourceOwn {
 		writeErr(w, http.StatusNotFound, "video not found")
 		return
 	}
@@ -633,6 +637,10 @@ func (s *Server) GetChannel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil || ch == nil {
+		writeErr(w, http.StatusNotFound, "channel not found")
+		return
+	}
+	if ch.SourceType != models.SourceYouTube && ch.SourceType != models.SourceOwn {
 		writeErr(w, http.StatusNotFound, "channel not found")
 		return
 	}
