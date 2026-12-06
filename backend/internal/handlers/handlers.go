@@ -1,0 +1,963 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/vishwamr08/tubeplus/backend/internal/auth"
+	"github.com/vishwamr08/tubeplus/backend/internal/config"
+	"github.com/vishwamr08/tubeplus/backend/internal/database"
+	"github.com/vishwamr08/tubeplus/backend/internal/history"
+	"github.com/vishwamr08/tubeplus/backend/internal/media"
+	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
+	"github.com/vishwamr08/tubeplus/backend/internal/models"
+	"github.com/vishwamr08/tubeplus/backend/internal/peertube"
+	"github.com/vishwamr08/tubeplus/backend/internal/playlists"
+	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
+	"github.com/vishwamr08/tubeplus/backend/internal/search"
+	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
+	"github.com/vishwamr08/tubeplus/backend/internal/websocket"
+	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
+)
+
+type Server struct {
+	Cfg       *config.Config
+	Store     database.Store
+	Logger    *slog.Logger
+	YT        *youtube.Client
+	PT        *peertube.Client
+	Media     *media.Pipeline
+	Streaming *streaming.Service
+	AI        *recommendations.Service
+	SearchSvc *search.Service
+	Playlists *playlists.Service
+	History   *history.Service
+	Hub       *websocket.Hub
+}
+
+func (s *Server) Router() http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware.StructuredLogger(s.Logger))
+	r.Use(middleware.CORS(s.Cfg.FrontendOrigins))
+	r.Use(middleware.RateLimit(s.Cfg.RateLimitRPS, s.Cfg.RateLimitBurst))
+	r.Use(middleware.OptionalAuth(s.Cfg.JWTSecret))
+
+	mountAPI := func(api chi.Router) {
+		api.Get("/health", s.Health)
+		api.Get("/home", s.Home)
+		api.Get("/search", s.Search)
+		api.Get("/categories", s.Categories)
+
+		api.Get("/videos/{id}", s.GetVideo)
+		api.Get("/videos/{id}/related", s.GetRelated)
+		api.Get("/videos/{id}/comments", s.GetComments)
+		api.Post("/videos/{id}/summarize", s.SummarizeVideo)
+
+		api.Get("/channels/{id}", s.GetChannel)
+		api.Get("/playlists/{id}", s.GetPlaylist)
+
+		api.Post("/auth/register", s.Register)
+		api.Post("/auth/login", s.Login)
+
+		api.Get("/recommendations", s.Recommendations)
+		api.Post("/ai/assistant", s.AIAssistant)
+
+		api.Get("/media/{id}", s.GetVideo)
+		api.Get("/media/{id}/stream", s.StreamMedia)
+		api.Get("/media/{id}/hls/{file}", s.StreamHLS)
+		api.Get("/media/{id}/thumb", s.ServeThumb)
+
+		api.Get("/ws/watch-together", s.Hub.ServeWS)
+
+		// Protected user & creator endpoints
+		api.Group(func(authR chi.Router) {
+			authR.Use(middleware.RequireAuth)
+
+			authR.Get("/user/profile", s.GetProfile)
+			authR.Get("/user/history", s.GetHistory)
+			authR.Post("/user/history", s.RecordHistory)
+			authR.Delete("/user/history", s.ClearHistory)
+
+			authR.Get("/user/playlists", s.GetUserPlaylists)
+			authR.Post("/user/playlists", s.CreatePlaylist)
+			authR.Post("/user/playlists/{id}/items", s.AddPlaylistItem)
+			authR.Delete("/user/playlists/{id}/items/{videoId}", s.RemovePlaylistItem)
+
+			authR.Get("/user/watch-later", s.GetWatchLater)
+			authR.Post("/user/watch-later", s.ToggleWatchLater)
+
+			authR.Get("/user/liked", s.GetLikedVideos)
+			authR.Get("/user/subscriptions", s.GetSubscriptions)
+			authR.Get("/user/videos", s.GetMyVideos)
+
+			authR.Post("/videos/{id}/like", s.ToggleLike)
+			authR.Post("/videos/{id}/comments", s.AddComment)
+			authR.Post("/channels/{id}/subscribe", s.ToggleSubscribe)
+
+			authR.Post("/media/upload", s.UploadMedia)
+			authR.Post("/watch-together/rooms", s.CreateWatchRoom)
+		})
+	}
+
+	r.Route("/api", mountAPI)
+	r.Route("/api/v1", mountAPI)
+
+	return r
+}
+
+func (s *Server) Health(w http.ResponseWriter, r *http.Request) {
+	dbStatus := "ok"
+	if err := s.Store.Ping(r.Context()); err != nil {
+		dbStatus = "degraded"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"version": "1.0.0",
+		"db":      dbStatus,
+		"sources": models.SourcesStatus{
+			YouTube:  s.YT.Enabled(),
+			PeerTube: s.PT.Enabled(),
+			Own:      true,
+			Groq:     s.AI.Enabled(),
+		},
+	})
+}
+
+func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	category := r.URL.Query().Get("category")
+	source := r.URL.Query().Get("source")
+	shortsOnly := r.URL.Query().Get("shorts") == "true"
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 40 {
+		limit = 16
+	}
+	userID := currentUserID(r)
+
+	// Hydrate external PeerTube & YouTube feeds in parallel when needed
+	if page == 1 && (source == "" || source == "all" || source == "peertube" || source == "youtube") {
+		var wg sync.WaitGroup
+		if (source == "" || source == "all" || source == "peertube") && s.PT.Enabled() {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if vids, err := s.PT.FetchTrending(ctx, 12); err == nil {
+					for _, v := range vids {
+						_ = s.Store.UpsertVideo(ctx, v)
+					}
+				}
+			}()
+		}
+		if (source == "" || source == "all" || source == "youtube") && s.YT.Enabled() {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if vids, err := s.YT.FetchPopular(ctx, 12); err == nil {
+					for _, v := range vids {
+						_ = s.Store.UpsertVideo(ctx, v)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	all, err := s.Store.ListVideos(ctx, category, source, shortsOnly, userID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed loading videos")
+		return
+	}
+
+	// Prioritize TubePlus own authorized video library as the primary source on Home
+	if source == "" || source == "all" {
+		sourceRank := func(st models.SourceType) int {
+			switch st {
+			case models.SourceOwn:
+				return 0
+			case models.SourcePeerTube:
+				return 1
+			default:
+				return 2
+			}
+		}
+		sort.SliceStable(all, func(i, j int) bool {
+			ri, rj := sourceRank(all[i].SourceType), sourceRank(all[j].SourceType)
+			if ri != rj {
+				return ri < rj
+			}
+			return all[i].PublishedAt.After(all[j].PublishedAt)
+		})
+	}
+
+	for i := range all {
+		s.Streaming.SignVideoURLs(&all[i])
+	}
+
+	total := len(all)
+	start := (page - 1) * limit
+	if start > total {
+		start = total
+	}
+	end := start + limit
+	if end > total {
+		end = total
+	}
+
+	writeJSON(w, http.StatusOK, models.PaginatedVideos{
+		Items:   all[start:end],
+		Page:    page,
+		Limit:   limit,
+		Total:   total,
+		HasMore: end < total,
+		SourcesActive: models.SourcesStatus{
+			YouTube:  s.YT.Enabled(),
+			PeerTube: s.PT.Enabled(),
+			Own:      true,
+			Groq:     s.AI.Enabled(),
+		},
+	})
+}
+
+func (s *Server) Search(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeErr(w, http.StatusBadRequest, "query parameter q is required")
+		return
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	res := s.SearchSvc.Search(ctx, search.SearchParams{
+		Query:    q,
+		Source:   r.URL.Query().Get("source"),
+		Sort:     r.URL.Query().Get("sort"),
+		Duration: r.URL.Query().Get("duration"),
+		UseAI:    r.URL.Query().Get("ai") == "true",
+		Page:     page,
+		Limit:    15,
+		UserID:   currentUserID(r),
+	})
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) Categories(w http.ResponseWriter, r *http.Request) {
+	items, err := s.Store.ListCategories(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed loading categories")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) GetVideo(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	userID := currentUserID(r)
+	v, err := s.Store.GetVideo(r.Context(), id, userID)
+	if errors.Is(err, database.ErrForbidden) {
+		writeErr(w, http.StatusForbidden, "this video is private")
+		return
+	}
+	if err != nil {
+		// On-demand fetch for cold yt_ or pt_ IDs if not yet cached
+		if strings.HasPrefix(id, "yt_") && s.YT.Enabled() {
+			if vids, yErr := s.YT.FetchVideosByIDs(r.Context(), []string{strings.TrimPrefix(id, "yt_")}); yErr == nil && len(vids) > 0 {
+				vids[0].IsPublic = true
+				_ = s.Store.UpsertVideo(r.Context(), vids[0])
+				v = &vids[0]
+				err = nil
+			}
+		} else if strings.HasPrefix(id, "pt_") && s.PT.Enabled() {
+			if ptVid, pErr := s.PT.FetchVideoByCompositeID(r.Context(), id); pErr == nil && ptVid != nil {
+				ptVid.IsPublic = true
+				_ = s.Store.UpsertVideo(r.Context(), *ptVid)
+				v = ptVid
+				err = nil
+			}
+		}
+	}
+	if err != nil || v == nil {
+		writeErr(w, http.StatusNotFound, "video not found")
+		return
+	}
+	s.Streaming.SignVideoURLs(v)
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) GetRelated(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	userID := currentUserID(r)
+	cur, err := s.Store.GetVideo(r.Context(), id, userID)
+	all, _ := s.Store.ListVideos(r.Context(), "", "", false, userID)
+	var related []models.Video
+	for _, v := range all {
+		if v.ID == id {
+			continue
+		}
+		if cur != nil && (strings.EqualFold(v.Category, cur.Category) || v.ChannelID == cur.ChannelID) {
+			s.Streaming.SignVideoURLs(&v)
+			related = append(related, v)
+		}
+	}
+	for _, v := range all {
+		if v.ID == id {
+			continue
+		}
+		already := false
+		for _, r := range related {
+			if r.ID == v.ID {
+				already = true
+				break
+			}
+		}
+		if !already {
+			s.Streaming.SignVideoURLs(&v)
+			related = append(related, v)
+		}
+		if len(related) >= 12 {
+			break
+		}
+	}
+	if err != nil && len(related) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []models.Video{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": related})
+}
+
+func (s *Server) GetComments(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	items, err := s.Store.ListComments(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed loading comments")
+		return
+	}
+	if items == nil {
+		items = []models.Comment{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) AddComment(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	id := chi.URLParam(r, "id")
+	v, err := s.Store.GetVideo(r.Context(), id, claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "video not found")
+		return
+	}
+	if v.SourceType == models.SourceYouTube {
+		writeErr(w, http.StatusForbidden, "comments are disabled for external YouTube embeds")
+		return
+	}
+	var req struct {
+		Content string `json:"content"`
+	}
+	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Content) == "" {
+		writeErr(w, http.StatusBadRequest, "comment content is required")
+		return
+	}
+	u, _ := s.Store.GetUserByID(r.Context(), claims.UserID)
+	name := claims.Username
+	avatar := ""
+	if u != nil {
+		name = u.DisplayName
+		avatar = u.AvatarURL
+	}
+	c := models.Comment{
+		ID:           uuid.NewString(),
+		VideoID:      id,
+		UserID:       claims.UserID,
+		AuthorName:   name,
+		AuthorAvatar: avatar,
+		Content:      strings.TrimSpace(req.Content),
+		CreatedAt:    time.Now().UTC(),
+	}
+	if err := s.Store.AddComment(r.Context(), c); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed adding comment")
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) SummarizeVideo(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	v, err := s.Store.GetVideo(r.Context(), id, currentUserID(r))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "video not found")
+		return
+	}
+	res := s.AI.SummarizeAuthorized(r.Context(), *v)
+	if !res.Authorized {
+		writeErr(w, http.StatusForbidden, res.Summary)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) GetChannel(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	userID := currentUserID(r)
+	ch, err := s.Store.GetChannel(r.Context(), id, userID)
+	if err != nil && strings.HasPrefix(id, "yt_") && s.YT.Enabled() {
+		if ytCh, yErr := s.YT.FetchChannel(r.Context(), strings.TrimPrefix(id, "yt_")); yErr == nil && ytCh != nil {
+			_ = s.Store.UpsertChannel(r.Context(), *ytCh)
+			ch, err = s.Store.GetChannel(r.Context(), id, userID)
+		}
+	}
+	if err != nil || ch == nil {
+		writeErr(w, http.StatusNotFound, "channel not found")
+		return
+	}
+	for i := range ch.Videos {
+		s.Streaming.SignVideoURLs(&ch.Videos[i])
+	}
+	if ch.Videos == nil {
+		ch.Videos = []models.Video{}
+	}
+	if ch.Playlists == nil {
+		ch.Playlists = []models.Playlist{}
+	}
+	writeJSON(w, http.StatusOK, ch)
+}
+
+func (s *Server) ToggleSubscribe(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	id := chi.URLParam(r, "id")
+	var meta struct {
+		Name       string            `json:"name"`
+		AvatarURL  string            `json:"avatarUrl"`
+		SourceType models.SourceType `json:"sourceType"`
+	}
+	_ = decodeJSON(r, &meta)
+	if meta.SourceType == "" {
+		meta.SourceType = models.SourceOwn
+	}
+	if meta.Name == "" {
+		meta.Name = id
+	}
+	sub, count, err := s.Store.ToggleSubscription(r.Context(), claims.UserID, models.Channel{
+		ID:         id,
+		SourceType: meta.SourceType,
+		SourceID:   id,
+		Name:       meta.Name,
+		AvatarURL:  meta.AvatarURL,
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed updating subscription")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subscribed": sub, "subscribersCount": count})
+}
+
+func (s *Server) ToggleLike(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	id := chi.URLParam(r, "id")
+	liked, count, err := s.Store.ToggleLike(r.Context(), claims.UserID, id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "video not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"liked": liked, "likesCount": count})
+}
+
+func (s *Server) GetPlaylist(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	pl, err := s.Playlists.Get(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "playlist not found")
+		return
+	}
+	claims, ok := middleware.ClaimsFromContext(r.Context())
+	if !pl.IsPublic && (!ok || claims.UserID != pl.UserID) {
+		writeErr(w, http.StatusForbidden, "this playlist is private")
+		return
+	}
+	for i := range pl.Items {
+		s.Streaming.SignVideoURLs(&pl.Items[i])
+	}
+	writeJSON(w, http.StatusOK, pl)
+}
+
+func (s *Server) Register(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username    string `json:"username"`
+		Email       string `json:"email"`
+		Password    string `json:"password"`
+		DisplayName string `json:"displayName"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	req.Email = strings.TrimSpace(strings.ToLower(req.Email))
+	if req.Username == "" || !strings.Contains(req.Email, "@") || len(req.Password) < 6 {
+		writeErr(w, http.StatusBadRequest, "valid username, email, and >=6 char password required")
+		return
+	}
+	if req.DisplayName == "" {
+		req.DisplayName = req.Username
+	}
+	hash, err := auth.HashPassword(req.Password)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	user := models.UserProfile{
+		ID:           uuid.NewString(),
+		Username:     req.Username,
+		Email:        req.Email,
+		PasswordHash: hash,
+		DisplayName:  req.DisplayName,
+		Role:         "user",
+		CreatedAt:    time.Now().UTC(),
+	}
+	if err := s.Store.CreateUser(r.Context(), user); err != nil {
+		if errors.Is(err, database.ErrConflict) {
+			writeErr(w, http.StatusConflict, "username or email already registered")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "could not register user")
+		return
+	}
+	tok, err := auth.GenerateJWT(s.Cfg.JWTSecret, user.ID, user.Username, user.Email, user.Role, s.Cfg.JWTTTL)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "token generation failed")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "user": user})
+}
+
+func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	user, err := s.Store.GetUserByEmail(r.Context(), req.Email)
+	if err != nil || !auth.CheckPassword(user.PasswordHash, req.Password) {
+		writeErr(w, http.StatusUnauthorized, "invalid email or password")
+		return
+	}
+	tok, err := auth.GenerateJWT(s.Cfg.JWTSecret, user.ID, user.Username, user.Email, user.Role, s.Cfg.JWTTTL)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "token generation failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "user": user})
+}
+
+func (s *Server) GetProfile(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	u, err := s.Store.GetUserByID(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) GetHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	items, err := s.History.List(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed loading history")
+		return
+	}
+	for i := range items {
+		s.Streaming.SignVideoURLs(&items[i])
+	}
+	if items == nil {
+		items = []models.Video{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) RecordHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	var req struct {
+		VideoID         string `json:"videoId"`
+		PositionSeconds int    `json:"positionSeconds"`
+		Completed       bool   `json:"completed"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	if err := s.History.Record(r.Context(), claims.UserID, req.VideoID, req.PositionSeconds, req.Completed); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) ClearHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	if err := s.History.Clear(r.Context(), claims.UserID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed clearing history")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) GetUserPlaylists(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	items, err := s.Playlists.ListMine(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed loading playlists")
+		return
+	}
+	if items == nil {
+		items = []models.Playlist{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	var req struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		IsPublic    bool   `json:"isPublic"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	pl, err := s.Playlists.Create(r.Context(), claims.UserID, req.Title, req.Description, req.IsPublic)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, pl)
+}
+
+func (s *Server) AddPlaylistItem(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	plID := chi.URLParam(r, "id")
+	var req struct {
+		VideoID string `json:"videoId"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+	if err := s.Playlists.AddItem(r.Context(), claims.UserID, plID, req.VideoID); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) RemovePlaylistItem(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	plID := chi.URLParam(r, "id")
+	vidID := chi.URLParam(r, "videoId")
+	if err := s.Playlists.RemoveItem(r.Context(), claims.UserID, plID, vidID); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) GetWatchLater(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	items, _ := s.Store.ListWatchLater(r.Context(), claims.UserID)
+	for i := range items {
+		s.Streaming.SignVideoURLs(&items[i])
+	}
+	if items == nil {
+		items = []models.Video{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) ToggleWatchLater(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	var req struct {
+		VideoID string `json:"videoId"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.VideoID == "" {
+		writeErr(w, http.StatusBadRequest, "videoId required")
+		return
+	}
+	saved, err := s.Store.ToggleWatchLater(r.Context(), claims.UserID, req.VideoID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed updating watch later")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"saved": saved})
+}
+
+func (s *Server) GetLikedVideos(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	items, _ := s.Store.ListLikedVideos(r.Context(), claims.UserID)
+	for i := range items {
+		s.Streaming.SignVideoURLs(&items[i])
+	}
+	if items == nil {
+		items = []models.Video{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) GetSubscriptions(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	channels, videos, _ := s.Store.ListSubscriptions(r.Context(), claims.UserID)
+	for i := range videos {
+		s.Streaming.SignVideoURLs(&videos[i])
+	}
+	if channels == nil {
+		channels = []models.Channel{}
+	}
+	if videos == nil {
+		videos = []models.Video{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"channels": channels, "videos": videos})
+}
+
+func (s *Server) GetMyVideos(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	items, _ := s.Store.ListUserVideos(r.Context(), claims.UserID)
+	for i := range items {
+		s.Streaming.SignVideoURLs(&items[i])
+	}
+	if items == nil {
+		items = []models.Video{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) Recommendations(w http.ResponseWriter, r *http.Request) {
+	userID := currentUserID(r)
+	candidates, _ := s.Store.ListVideos(r.Context(), "", "", false, userID)
+	for i := range candidates {
+		s.Streaming.SignVideoURLs(&candidates[i])
+	}
+	var hist, liked []models.Video
+	if userID != "" {
+		hist, _ = s.Store.ListWatchHistory(r.Context(), userID)
+		liked, _ = s.Store.ListLikedVideos(r.Context(), userID)
+	}
+	res := s.AI.RankPersonalized(r.Context(), hist, liked, candidates)
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) AIAssistant(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Message string `json:"message"`
+	}
+	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Message) == "" {
+		writeErr(w, http.StatusBadRequest, "message is required")
+		return
+	}
+	enhanced, _ := s.AI.EnhanceSearchQuery(r.Context(), req.Message)
+	searchRes := s.SearchSvc.Search(r.Context(), search.SearchParams{
+		Query:  enhanced,
+		UseAI:  false,
+		Page:   1,
+		Limit:  6,
+		UserID: currentUserID(r),
+	})
+	reply := s.AI.DiscoveryAssistant(r.Context(), req.Message, searchRes.Items, enhanced)
+	writeJSON(w, http.StatusOK, reply)
+}
+
+func (s *Server) UploadMedia(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, s.Cfg.MaxUploadBytes+(2<<20))
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, "file too large or invalid multipart upload")
+		return
+	}
+	file, header, err := r.FormFile("video")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "video file field is required")
+		return
+	}
+	defer file.Close()
+
+	u, err := s.Store.GetUserByID(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, "user not found")
+		return
+	}
+
+	title := strings.TrimSpace(r.FormValue("title"))
+	if title == "" {
+		title = strings.TrimSuffix(header.Filename, filepath.Ext(header.Filename))
+	}
+	category := r.FormValue("category")
+	if category == "" {
+		category = "Technology"
+	}
+
+	isPublic := r.FormValue("isPublic") != "false"
+	video, err := s.Media.ProcessUpload(r.Context(), media.UploadParams{
+		User:        *u,
+		Title:       title,
+		Description: r.FormValue("description"),
+		Category:    category,
+		Transcript:  r.FormValue("transcript"),
+		IsShort:     r.FormValue("isShort") == "true",
+		IsPublic:    isPublic,
+		File:        file,
+		Header:      header,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Streaming.SignVideoURLs(video)
+	writeJSON(w, http.StatusCreated, video)
+}
+
+func (s *Server) StreamMedia(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !s.Streaming.VerifyRequest(id, r) {
+		writeErr(w, http.StatusForbidden, "expired or invalid signed stream URL")
+		return
+	}
+	if _, err := s.Store.GetVideo(r.Context(), id, currentUserID(r)); errors.Is(err, database.ErrForbidden) {
+		writeErr(w, http.StatusForbidden, "this video is private")
+		return
+	}
+	path, err := s.Streaming.ResolveOriginalFile(id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "media stream not found")
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "media stream unavailable")
+		return
+	}
+	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "stat failed")
+		return
+	}
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	http.ServeContent(w, r, stat.Name(), stat.ModTime(), f)
+}
+
+func (s *Server) StreamHLS(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	file := chi.URLParam(r, "file")
+	if !s.Streaming.VerifyRequest(id, r) {
+		writeErr(w, http.StatusForbidden, "expired or invalid signed HLS URL")
+		return
+	}
+	if _, err := s.Store.GetVideo(r.Context(), id, currentUserID(r)); errors.Is(err, database.ErrForbidden) {
+		writeErr(w, http.StatusForbidden, "this video is private")
+		return
+	}
+	full, err := s.Streaming.ResolveHLSFile(id, file)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "HLS asset not found")
+		return
+	}
+	if strings.HasSuffix(file, ".m3u8") {
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed reading HLS playlist")
+			return
+		}
+		signed := s.Streaming.SignHLSPlaylist(id, raw, r.URL.Query().Get("exp"), r.URL.Query().Get("sig"))
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Cache-Control", "private, max-age=60")
+		_, _ = w.Write(signed)
+		return
+	}
+	if strings.HasSuffix(file, ".ts") {
+		w.Header().Set("Content-Type", "video/mp2t")
+		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
+	http.ServeFile(w, r, full)
+}
+
+func (s *Server) ServeThumb(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	v, err := s.Store.GetVideo(r.Context(), id, currentUserID(r))
+	if errors.Is(err, database.ErrForbidden) {
+		writeErr(w, http.StatusForbidden, "this video is private")
+		return
+	}
+	if path, err := s.Streaming.ResolveThumbnailFile(id); err == nil {
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		http.ServeFile(w, r, path)
+		return
+	}
+	title := "TubePlus Video"
+	if v != nil {
+		title = v.Title
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_, _ = w.Write(streaming.DefaultPosterSVG(title))
+}
+
+func (s *Server) CreateWatchRoom(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	var req struct {
+		VideoID    string            `json:"videoId"`
+		SourceType models.SourceType `json:"sourceType"`
+		SourceID   string            `json:"sourceId"`
+		VideoTitle string            `json:"videoTitle"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.VideoID == "" {
+		writeErr(w, http.StatusBadRequest, "videoId is required")
+		return
+	}
+	if req.SourceType == "" {
+		req.SourceType = models.SourceOwn
+	}
+	state := s.Hub.CreateRoom(r.Context(), claims.UserID, req.VideoID, req.SourceType, req.SourceID, req.VideoTitle)
+	writeJSON(w, http.StatusCreated, map[string]string{"roomCode": state.RoomCode})
+}
+
+func currentUserID(r *http.Request) string {
+	if c, ok := middleware.ClaimsFromContext(r.Context()); ok {
+		return c.UserID
+	}
+	return ""
+}
+
+func decodeJSON(r *http.Request, target any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	return dec.Decode(target)
+}
+
+func writeJSON(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}

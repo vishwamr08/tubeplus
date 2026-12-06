@@ -1,0 +1,226 @@
+import type {
+  AIAssistantReply,
+  AuthResponse,
+  CategoryItem,
+  ChannelDetail,
+  CommentItem,
+  PaginatedVideosResponse,
+  Playlist,
+  RecommendationsResponse,
+  SearchResponse,
+  UserProfile,
+  VideoItem,
+  VideoSummaryResponse,
+} from '../types';
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+
+export const TOKEN_STORAGE_KEY = 'tubeplus_auth_token';
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(init.headers);
+  if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+  });
+
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const errData = (await res.json()) as { error?: string; message?: string };
+      message = errData.error || errData.message || message;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new ApiError(message, res.status);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  health: () => request<{ status: string; version: string }>('/api/health'),
+
+  getHome: (params: { category?: string; source?: string; shorts?: boolean; page?: number; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.category && params.category !== 'All') qs.set('category', params.category);
+    if (params.source && params.source !== 'all') qs.set('source', params.source);
+    if (params.shorts) qs.set('shorts', 'true');
+    if (params.page) qs.set('page', String(params.page));
+    if (params.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request<PaginatedVideosResponse>(`/api/home${q ? `?${q}` : ''}`);
+  },
+
+  getCategories: () => request<{ items: CategoryItem[] }>('/api/categories'),
+
+  search: (params: { q: string; source?: string; sort?: string; duration?: string; ai?: boolean; page?: number }) => {
+    const qs = new URLSearchParams({ q: params.q });
+    if (params.source && params.source !== 'all') qs.set('source', params.source);
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.duration) qs.set('duration', params.duration);
+    if (params.ai) qs.set('ai', 'true');
+    if (params.page) qs.set('page', String(params.page));
+    return request<SearchResponse>(`/api/search?${qs.toString()}`);
+  },
+
+  getVideo: (id: string) => request<VideoItem>(`/api/videos/${encodeURIComponent(id)}`),
+
+  getRelatedVideos: (id: string) => request<{ items: VideoItem[] }>(`/api/videos/${encodeURIComponent(id)}/related`),
+
+  getComments: (id: string) => request<{ items: CommentItem[] }>(`/api/videos/${encodeURIComponent(id)}/comments`),
+
+  addComment: (id: string, content: string) =>
+    request<CommentItem>(`/api/videos/${encodeURIComponent(id)}/comments`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
+
+  toggleLike: (id: string) =>
+    request<{ liked: boolean; likesCount: number }>(`/api/videos/${encodeURIComponent(id)}/like`, {
+      method: 'POST',
+    }),
+
+  summarizeVideo: (id: string) =>
+    request<VideoSummaryResponse>(`/api/videos/${encodeURIComponent(id)}/summarize`, {
+      method: 'POST',
+    }),
+
+  getChannel: (id: string) => request<ChannelDetail>(`/api/channels/${encodeURIComponent(id)}`),
+
+  toggleSubscribe: (channelId: string, channelMeta?: { name?: string; avatarUrl?: string; sourceType?: string }) =>
+    request<{ subscribed: boolean; subscribersCount: number }>(
+      `/api/channels/${encodeURIComponent(channelId)}/subscribe`,
+      {
+        method: 'POST',
+        body: JSON.stringify(channelMeta || {}),
+      }
+    ),
+
+  getPlaylist: (id: string) => request<Playlist>(`/api/playlists/${encodeURIComponent(id)}`),
+
+  register: (payload: { username: string; email: string; password: string; displayName?: string }) =>
+    request<AuthResponse>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  login: (payload: { email: string; password: string }) =>
+    request<AuthResponse>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getProfile: () => request<UserProfile>('/api/user/profile'),
+
+  getHistory: () => request<{ items: VideoItem[] }>('/api/user/history'),
+
+  recordHistory: (payload: { videoId: string; positionSeconds: number; completed?: boolean }) =>
+    request<{ ok: boolean }>('/api/user/history', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  clearHistory: () =>
+    request<{ ok: boolean }>('/api/user/history', {
+      method: 'DELETE',
+    }),
+
+  getPlaylists: () => request<{ items: Playlist[] }>('/api/user/playlists'),
+
+  createPlaylist: (payload: { title: string; description?: string; isPublic?: boolean }) =>
+    request<Playlist>('/api/user/playlists', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  addToPlaylist: (playlistId: string, videoId: string) =>
+    request<{ ok: boolean }>(`/api/user/playlists/${encodeURIComponent(playlistId)}/items`, {
+      method: 'POST',
+      body: JSON.stringify({ videoId }),
+    }),
+
+  removeFromPlaylist: (playlistId: string, videoId: string) =>
+    request<{ ok: boolean }>(
+      `/api/user/playlists/${encodeURIComponent(playlistId)}/items/${encodeURIComponent(videoId)}`,
+      { method: 'DELETE' }
+    ),
+
+  getWatchLater: () => request<{ items: VideoItem[] }>('/api/user/watch-later'),
+
+  toggleWatchLater: (videoId: string) =>
+    request<{ saved: boolean }>('/api/user/watch-later', {
+      method: 'POST',
+      body: JSON.stringify({ videoId }),
+    }),
+
+  getLikedVideos: () => request<{ items: VideoItem[] }>('/api/user/liked'),
+
+  getSubscriptions: () => request<{ channels: ChannelDetail[]; videos: VideoItem[] }>('/api/user/subscriptions'),
+
+  getMyVideos: () => request<{ items: VideoItem[] }>('/api/user/videos'),
+
+  getRecommendations: (videoId?: string) =>
+    request<RecommendationsResponse>(
+      `/api/recommendations${videoId ? `?videoId=${encodeURIComponent(videoId)}` : ''}`
+    ),
+
+  aiAssistant: (message: string) =>
+    request<AIAssistantReply>('/api/ai/assistant', {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    }),
+
+  uploadMedia: (formData: FormData) =>
+    request<VideoItem>('/api/media/upload', {
+      method: 'POST',
+      body: formData,
+    }),
+
+  createWatchRoom: (payload: { videoId: string; sourceType: string; sourceId: string; videoTitle: string }) =>
+    request<{ roomCode: string }>('/api/watch-together/rooms', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+};
+
+export function getWatchTogetherWsUrl(roomCode: string): string {
+  const token = getStoredToken() || '';
+  const explicitWs = (import.meta.env.VITE_WS_BASE_URL as string | undefined)?.replace(/\/$/, '');
+  if (explicitWs) {
+    return `${explicitWs}/api/ws/watch-together?room=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(token)}`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/api/ws/watch-together?room=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(token)}`;
+}

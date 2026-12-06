@@ -1,0 +1,163 @@
+import { NavLink } from 'react-router-dom';
+import {
+  Clock,
+  Film,
+  Flame,
+  History,
+  Home,
+  ListVideo,
+  PlaySquare,
+  Sparkles,
+  ThumbsUp,
+  Tv,
+  Users,
+} from 'lucide-react';
+
+interface SidebarProps {
+  collapsed: boolean;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  onOpenAI: () => void;
+  onOpenWatchTogether: () => void;
+}
+
+const primaryItems = [
+  { to: '/', label: 'Home', icon: Home, end: true },
+  { to: '/shorts', label: 'Shorts', icon: Flame },
+  { to: '/subscriptions', label: 'Subscriptions', icon: Tv },
+];
+
+const libraryItems = [
+  { to: '/history', label: 'History', icon: History },
+  { to: '/playlists', label: 'Playlists', icon: ListVideo },
+  { to: '/your-videos', label: 'Your videos', icon: PlaySquare },
+  { to: '/watch-later', label: 'Watch later', icon: Clock },
+  { to: '/liked', label: 'Liked videos', icon: ThumbsUp },
+];
+
+export function Sidebar({
+  collapsed,
+  mobileOpen,
+  onCloseMobile,
+  onOpenAI,
+  onOpenWatchTogether,
+}: SidebarProps) {
+  const linkClass = ({ isActive }: { isActive: boolean }) =>
+    `flex items-center gap-5 px-3 py-2.5 rounded-xl text-sm transition-colors ${
+      isActive
+        ? 'bg-[#f2f2f2] dark:bg-[#272727] font-medium text-[#0f0f0f] dark:text-[#f1f1f1]'
+        : 'text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
+    }`;
+
+  const miniLinkClass = ({ isActive }: { isActive: boolean }) =>
+    `flex flex-col items-center justify-center gap-1 py-4 px-1 rounded-xl text-[10px] transition-colors ${
+      isActive
+        ? 'bg-[#f2f2f2] dark:bg-[#272727] font-medium'
+        : 'hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
+    }`;
+
+  const fullNav = (
+    <nav className="flex flex-col gap-1 p-3 select-none">
+      {primaryItems.map((item) => (
+        <NavLink key={item.to} to={item.to} end={item.end} className={linkClass} onClick={onCloseMobile}>
+          <item.icon className="w-5 h-5 shrink-0" />
+          <span className="truncate">{item.label}</span>
+        </NavLink>
+      ))}
+
+      <hr className="my-2.5 border-[#e5e5e5] dark:border-[#303030]" />
+
+      <div className="px-3 py-1 text-xs font-medium text-[#606060] dark:text-[#aaaaaa] uppercase tracking-wider">
+        You
+      </div>
+      {libraryItems.map((item) => (
+        <NavLink key={item.to} to={item.to} className={linkClass} onClick={onCloseMobile}>
+          <item.icon className="w-5 h-5 shrink-0" />
+          <span className="truncate">{item.label}</span>
+        </NavLink>
+      ))}
+
+      <hr className="my-2.5 border-[#e5e5e5] dark:border-[#303030]" />
+
+      <div className="px-3 py-1 text-xs font-medium text-[#606060] dark:text-[#aaaaaa] uppercase tracking-wider">
+        TubePlus
+      </div>
+      <NavLink to="/library" className={linkClass} onClick={onCloseMobile}>
+        <Film className="w-5 h-5 shrink-0" />
+        <span className="truncate">All Library</span>
+      </NavLink>
+      <button
+        type="button"
+        onClick={() => {
+          onCloseMobile();
+          onOpenWatchTogether();
+        }}
+        className="flex items-center gap-5 px-3 py-2.5 rounded-xl text-sm text-left hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
+      >
+        <Users className="w-5 h-5 shrink-0" />
+        <span className="truncate">Watch Together</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onCloseMobile();
+          onOpenAI();
+        }}
+        className="flex items-center gap-5 px-3 py-2.5 rounded-xl text-sm text-left hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
+      >
+        <Sparkles className="w-5 h-5 shrink-0 text-blue-500" />
+        <span className="truncate">AI Discovery</span>
+      </button>
+    </nav>
+  );
+
+  return (
+    <>
+      {/* Desktop Sidebar */}
+      <aside
+        className={`hidden md:block shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] overflow-y-auto bg-white dark:bg-[#0f0f0f] ${
+          collapsed ? 'w-[72px]' : 'w-[240px]'
+        }`}
+      >
+        {collapsed ? (
+          <nav className="flex flex-col gap-1 p-1.5 select-none">
+            {primaryItems.map((item) => (
+              <NavLink key={item.to} to={item.to} end={item.end} className={miniLinkClass}>
+                <item.icon className="w-5 h-5" />
+                <span className="truncate max-w-full">{item.label}</span>
+              </NavLink>
+            ))}
+            <NavLink to="/library" className={miniLinkClass}>
+              <Film className="w-5 h-5" />
+              <span>You</span>
+            </NavLink>
+            <NavLink to="/watch-later" className={miniLinkClass}>
+              <Clock className="w-5 h-5" />
+              <span>Later</span>
+            </NavLink>
+          </nav>
+        ) : (
+          fullNav
+        )}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex">
+          <div className="fixed inset-0 bg-black/50" onClick={onCloseMobile} />
+          <div className="relative w-64 max-w-[80vw] h-full bg-white dark:bg-[#0f0f0f] overflow-y-auto z-10 shadow-2xl">
+            <div className="h-14 px-4 flex items-center gap-3 border-b border-[#e5e5e5] dark:border-[#303030]">
+              <div className="w-7 h-5 rounded bg-[#ff0000] flex items-center justify-center">
+                <svg viewBox="0 0 24 24" className="w-3 h-3 fill-white ml-0.5">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              </div>
+              <span className="font-bold text-lg">TubePlus</span>
+            </div>
+            {fullNav}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

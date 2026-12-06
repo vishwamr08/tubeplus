@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Go binaries & test artifacts
+backend/bin/
+backend/tmp/
+*.exe
+*.test
+*.out
+coverage.out
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env
+
+# Local media uploads & transcoded HLS files
+storage/
+backend/storage/
+uploads/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

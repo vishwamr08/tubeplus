@@ -1,0 +1,161 @@
+import { useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../api/client';
+import { VideoCard } from '../components/VideoCard';
+import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
+import type { VideoItem } from '../types';
+import { formatSubscribers, resolveMediaUrl } from '../utils/format';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+
+export function ChannelPage() {
+  const { id = '' } = useParams();
+  const qc = useQueryClient();
+  const { user, openAuthModal } = useAuth();
+  const { showToast } = useToast();
+  const [tab, setTab] = useState<'videos' | 'playlists' | 'about'>('videos');
+  const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
+
+  const channelQuery = useQuery({
+    queryKey: ['channel', id],
+    queryFn: () => api.getChannel(id),
+    enabled: Boolean(id),
+  });
+
+  const subMutation = useMutation({
+    mutationFn: () =>
+      api.toggleSubscribe(id, {
+        name: channelQuery.data?.name,
+        avatarUrl: channelQuery.data?.avatarUrl,
+        sourceType: channelQuery.data?.sourceType,
+      }),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['channel', id] });
+      showToast(res.subscribed ? 'Subscribed' : 'Unsubscribed');
+    },
+  });
+
+  if (channelQuery.isLoading) {
+    return (
+      <div className="max-w-6xl mx-auto px-4 py-6 animate-pulse">
+        <div className="w-full h-44 rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
+      </div>
+    );
+  }
+
+  const ch = channelQuery.data;
+  if (!ch) {
+    return <div className="py-16 text-center text-[#606060]">Channel not found.</div>;
+  }
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-12">
+      {/* Banner */}
+      <div className="w-full h-36 sm:h-48 rounded-2xl overflow-hidden bg-[#272727] mt-2">
+        {ch.bannerUrl ? (
+          <img src={resolveMediaUrl(ch.bannerUrl)} alt={ch.name} className="w-full h-full object-cover" />
+        ) : (
+          <div className="w-full h-full bg-[#222]" />
+        )}
+      </div>
+
+      {/* Header Info */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-5">
+        <div className="flex items-center gap-5">
+          {ch.avatarUrl ? (
+            <img
+              src={resolveMediaUrl(ch.avatarUrl)}
+              alt={ch.name}
+              className="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover bg-[#272727]"
+            />
+          ) : (
+            <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-full bg-[#3ea6ff] text-white text-3xl font-bold flex items-center justify-center">
+              {ch.name.charAt(0).toUpperCase()}
+            </div>
+          )}
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold">{ch.name}</h1>
+            <div className="text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
+              {ch.handle} • {formatSubscribers(ch.subscribersCount)} • {ch.videosCount} videos
+            </div>
+            <p className="text-sm text-[#606060] dark:text-[#aaaaaa] line-clamp-2 mt-1 max-w-2xl">
+              {ch.description}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (!user) {
+              openAuthModal();
+              return;
+            }
+            subMutation.mutate();
+          }}
+          className={`px-5 py-2.5 rounded-full text-sm font-medium self-start sm:self-center ${
+            ch.subscribedByMe
+              ? 'bg-[#f2f2f2] dark:bg-[#272727]'
+              : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+          }`}
+        >
+          {ch.subscribedByMe ? 'Subscribed' : 'Subscribe'}
+        </button>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-6 border-b border-[#e5e5e5] dark:border-[#303030] mb-6 text-sm font-medium">
+        {(['videos', 'playlists', 'about'] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setTab(t)}
+            className={`pb-3 capitalize border-b-2 transition-colors ${
+              tab === t
+                ? 'border-[#0f0f0f] dark:border-[#f1f1f1] text-[#0f0f0f] dark:text-[#f1f1f1]'
+                : 'border-transparent text-[#606060] dark:text-[#aaaaaa]'
+            }`}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'videos' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+          {ch.videos.map((v) => (
+            <VideoCard key={v.id} video={v} onSaveToPlaylist={setPlaylistVideo} />
+          ))}
+        </div>
+      )}
+
+      {tab === 'playlists' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {ch.playlists.length === 0 ? (
+            <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">No public playlists on this channel.</div>
+          ) : (
+            ch.playlists.map((pl) => (
+              <Link
+                key={pl.id}
+                to={`/playlists/${encodeURIComponent(pl.id)}`}
+                className="p-4 rounded-xl border border-[#e5e5e5] dark:border-[#303030] hover:bg-[#f9f9f9] dark:hover:bg-[#1e1e1e]"
+              >
+                <div className="font-medium">{pl.title}</div>
+                <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1">{pl.itemCount} videos</div>
+              </Link>
+            ))
+          )}
+        </div>
+      )}
+
+      {tab === 'about' && (
+        <div className="max-w-2xl text-sm whitespace-pre-line text-[#0f0f0f] dark:text-[#f1f1f1]">
+          {ch.description || 'No channel description provided.'}
+        </div>
+      )}
+
+      <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
+    </div>
+  );
+}

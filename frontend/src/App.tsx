@@ -1,0 +1,146 @@
+import { Suspense, lazy, useState } from 'react';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AuthProvider } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
+import { ToastProvider } from './context/ToastContext';
+import { MiniPlayerProvider } from './context/MiniPlayerContext';
+import { Header } from './components/Header';
+import { Sidebar } from './components/Sidebar';
+import { AuthModal } from './components/AuthModal';
+import { UploadModal } from './components/UploadModal';
+import { AIDiscoveryModal } from './components/AIDiscoveryModal';
+import { WatchTogetherPanel } from './components/WatchTogetherPanel';
+import { MiniPlayerDock } from './components/MiniPlayerDock';
+import { X } from 'lucide-react';
+
+const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })));
+const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
+const ShortsPage = lazy(() => import('./pages/ShortsPage').then((m) => ({ default: m.ShortsPage })));
+const ChannelPage = lazy(() => import('./pages/ChannelPage').then((m) => ({ default: m.ChannelPage })));
+const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
+const LibraryPage = lazy(() => import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })));
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 60_000,
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
+function PageFallback() {
+  return (
+    <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 animate-pulse">
+      {Array.from({ length: 8 }).map((_, idx) => (
+        <div key={idx} className="space-y-3">
+          <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
+          <div className="h-4 w-3/4 rounded bg-[#e5e5e5] dark:bg-[#272727]" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AppShell() {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [wtModalOpen, setWtModalOpen] = useState(false);
+
+  const handleToggleSidebar = () => {
+    if (window.innerWidth < 768) {
+      setMobileMenuOpen((p) => !p);
+    } else {
+      setSidebarCollapsed((p) => !p);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-[#f1f1f1]">
+      <Header
+        onToggleSidebar={handleToggleSidebar}
+        onOpenUpload={() => setUploadOpen(true)}
+        onOpenAI={() => setAiOpen(true)}
+        onOpenWatchTogether={() => setWtModalOpen(true)}
+      />
+
+      <div className="flex">
+        <Sidebar
+          collapsed={sidebarCollapsed}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          onOpenAI={() => setAiOpen(true)}
+          onOpenWatchTogether={() => setWtModalOpen(true)}
+        />
+
+        <main className="flex-1 min-w-0">
+          <Suspense fallback={<PageFallback />}>
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/search" element={<SearchPage />} />
+              <Route path="/watch/:id" element={<WatchPage />} />
+              <Route path="/shorts" element={<ShortsPage />} />
+              <Route path="/channel/:id" element={<ChannelPage />} />
+              <Route path="/subscriptions" element={<SubscriptionsPage />} />
+              <Route path="/library" element={<LibraryPage section="library" />} />
+              <Route path="/history" element={<LibraryPage section="history" />} />
+              <Route path="/playlists" element={<LibraryPage section="playlists" />} />
+              <Route path="/playlists/:id" element={<LibraryPage section="playlist-detail" />} />
+              <Route path="/your-videos" element={<LibraryPage section="your-videos" />} />
+              <Route path="/watch-later" element={<LibraryPage section="watch-later" />} />
+              <Route path="/liked" element={<LibraryPage section="liked" />} />
+              <Route path="*" element={<HomePage />} />
+            </Routes>
+          </Suspense>
+        </main>
+      </div>
+
+      <AuthModal />
+      <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} />
+      <AIDiscoveryModal open={aiOpen} onClose={() => setAiOpen(false)} />
+      <MiniPlayerDock />
+
+      {wtModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 relative">
+            <button
+              type="button"
+              onClick={() => setWtModalOpen(false)}
+              className="absolute right-3 top-3 p-1.5 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+              aria-label="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <h3 className="font-bold text-base mb-3">Join a Watch Together Room</h3>
+            <WatchTogetherPanel />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <MiniPlayerProvider>
+              <BrowserRouter>
+                <AppShell />
+              </BrowserRouter>
+            </MiniPlayerProvider>
+          </AuthProvider>
+        </ToastProvider>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+}
+
+export default App;

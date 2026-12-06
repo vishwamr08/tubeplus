@@ -1,0 +1,190 @@
+package models
+
+import "time"
+
+type SourceType string
+
+const (
+	SourceYouTube  SourceType = "youtube"
+	SourcePeerTube SourceType = "peertube"
+	SourceOwn      SourceType = "own"
+)
+
+type UserProfile struct {
+	ID           string    `json:"id"`
+	Username     string    `json:"username"`
+	Email        string    `json:"email"`
+	PasswordHash string    `json:"-"`
+	DisplayName  string    `json:"displayName"`
+	AvatarURL    string    `json:"avatarUrl"`
+	Role         string    `json:"role"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+type UserPreferences struct {
+	UserID                  string   `json:"userId"`
+	Theme                   string   `json:"theme"`
+	PreferredCategories     []string `json:"preferredCategories"`
+	PreferredSources        []string `json:"preferredSources"`
+	AIPersonalizationEnable bool     `json:"aiPersonalizationEnabled"`
+	AutoplayEnabled         bool     `json:"autoplayEnabled"`
+}
+
+type Category struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+}
+
+type Channel struct {
+	ID               string     `json:"id"`
+	OwnerUserID      string     `json:"ownerUserId,omitempty"`
+	SourceType       SourceType `json:"sourceType"`
+	SourceID         string     `json:"sourceId"`
+	Name             string     `json:"name"`
+	Handle           string     `json:"handle"`
+	Description      string     `json:"description"`
+	AvatarURL        string     `json:"avatarUrl"`
+	BannerURL        string     `json:"bannerUrl"`
+	SubscribersCount int64      `json:"subscribersCount"`
+	VideosCount      int64      `json:"videosCount"`
+	SubscribedByMe   bool       `json:"subscribedByMe,omitempty"`
+	Videos           []Video    `json:"videos,omitempty"`
+	Playlists        []Playlist `json:"playlists,omitempty"`
+}
+
+type Video struct {
+	ID                   string     `json:"id"`
+	OwnerUserID          string     `json:"ownerUserId,omitempty"`
+	SourceType           SourceType `json:"sourceType"`
+	SourceID             string     `json:"sourceId"`
+	Title                string     `json:"title"`
+	Description          string     `json:"description"`
+	ThumbnailURL         string     `json:"thumbnailUrl"`
+	DurationSeconds      int        `json:"durationSeconds"`
+	ViewsCount           int64      `json:"viewsCount"`
+	LikesCount           int64      `json:"likesCount"`
+	PublishedAt          time.Time  `json:"publishedAt"`
+	ChannelID            string     `json:"channelId"`
+	ChannelName          string     `json:"channelName"`
+	ChannelAvatar        string     `json:"channelAvatar"`
+	ChannelHandle        string     `json:"channelHandle,omitempty"`
+	SubscribersCount     int64      `json:"subscribersCount,omitempty"`
+	Category             string     `json:"category"`
+	IsShort              bool       `json:"isShort"`
+	IsPublic             bool       `json:"isPublic"`
+	HLSURL               string     `json:"hlsUrl,omitempty"`
+	MP4URL               string     `json:"mp4Url,omitempty"`
+	StreamURL            string     `json:"streamUrl,omitempty"`
+	EmbedURL             string     `json:"embedUrl,omitempty"`
+	CaptionsURL          string     `json:"captionsUrl,omitempty"`
+	Downloadable         bool       `json:"downloadable"`
+	Status               string     `json:"status"`
+	Transcript           string     `json:"transcript,omitempty"`
+	Tags                 []string   `json:"tags,omitempty"`
+	WatchProgressSeconds int        `json:"watchProgressSeconds,omitempty"`
+	LikedByMe            bool       `json:"likedByMe,omitempty"`
+	InWatchLater         bool       `json:"inWatchLater,omitempty"`
+	SubscribedToChannel  bool       `json:"subscribedToChannel,omitempty"`
+	LocalFilePath        string     `json:"-"`
+	LocalHLSDir          string     `json:"-"`
+	LocalThumbPath       string     `json:"-"`
+	MimeType             string     `json:"-"`
+}
+
+type Playlist struct {
+	ID           string    `json:"id"`
+	UserID       string    `json:"userId"`
+	Title        string    `json:"title"`
+	Description  string    `json:"description"`
+	IsPublic     bool      `json:"isPublic"`
+	ThumbnailURL string    `json:"thumbnailUrl,omitempty"`
+	ItemCount    int       `json:"itemCount"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+	Items        []Video   `json:"items,omitempty"`
+}
+
+type Comment struct {
+	ID           string    `json:"id"`
+	VideoID      string    `json:"videoId"`
+	UserID       string    `json:"userId"`
+	AuthorName   string    `json:"authorName"`
+	AuthorAvatar string    `json:"authorAvatar"`
+	Content      string    `json:"content"`
+	LikesCount   int64     `json:"likesCount"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+type WatchHistoryEntry struct {
+	VideoID         string    `json:"videoId"`
+	PositionSeconds int       `json:"positionSeconds"`
+	Completed       bool      `json:"completed"`
+	WatchedAt       time.Time `json:"watchedAt"`
+}
+
+type SourcesStatus struct {
+	YouTube  bool `json:"youtube"`
+	PeerTube bool `json:"peertube"`
+	Own      bool `json:"own"`
+	Groq     bool `json:"groq"`
+}
+
+type PaginatedVideos struct {
+	Items         []Video       `json:"items"`
+	Page          int           `json:"page"`
+	Limit         int           `json:"limit"`
+	Total         int           `json:"total"`
+	HasMore       bool          `json:"hasMore"`
+	SourcesActive SourcesStatus `json:"sourcesActive"`
+}
+
+type SearchResult struct {
+	PaginatedVideos
+	Query         string    `json:"query"`
+	EnhancedQuery string    `json:"enhancedQuery,omitempty"`
+	AIUsed        bool      `json:"aiUsed"`
+	Channels      []Channel `json:"channels"`
+}
+
+type WatchRoomParticipant struct {
+	UserID      string `json:"userId"`
+	DisplayName string `json:"displayName"`
+	AvatarURL   string `json:"avatarUrl"`
+	IsHost      bool   `json:"isHost"`
+}
+
+type WatchSyncState struct {
+	RoomCode     string                 `json:"roomCode"`
+	HostUserID   string                 `json:"hostUserId"`
+	VideoID      string                 `json:"videoId"`
+	SourceType   SourceType             `json:"sourceType"`
+	SourceID     string                 `json:"sourceId"`
+	VideoTitle   string                 `json:"videoTitle"`
+	PositionMs   int64                  `json:"positionMs"`
+	AnchorMs     int64                  `json:"anchorMs"`
+	IsPlaying    bool                   `json:"isPlaying"`
+	PlaybackRate float64                `json:"playbackRate"`
+	Participants []WatchRoomParticipant `json:"participants"`
+}
+
+type RecommendationsResult struct {
+	Items     []Video `json:"items"`
+	Reason    string  `json:"reason"`
+	AIPowered bool    `json:"aiPowered"`
+}
+
+type AIAssistantReply struct {
+	Reply          string  `json:"reply"`
+	SuggestedQuery string  `json:"suggestedQuery,omitempty"`
+	Videos         []Video `json:"videos"`
+	AIPowered      bool    `json:"aiPowered"`
+}
+
+type VideoSummaryResult struct {
+	VideoID    string   `json:"videoId"`
+	Summary    string   `json:"summary"`
+	KeyPoints  []string `json:"keyPoints"`
+	Authorized bool     `json:"authorized"`
+	AIPowered  bool     `json:"aiPowered"`
+}
