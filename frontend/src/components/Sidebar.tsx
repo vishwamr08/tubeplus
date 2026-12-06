@@ -46,7 +46,7 @@ export function Sidebar({
   onOpenWatchTogether,
 }: SidebarProps) {
   const linkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-5 px-3 py-2.5 rounded-xl text-sm transition-colors ${
+    `flex items-center gap-5 px-3 min-h-[44px] py-2.5 rounded-xl text-sm transition-colors active:bg-[#e5e5e5] dark:active:bg-[#3f3f3f] ${
       isActive
         ? 'bg-[#f2f2f2] dark:bg-[#272727] font-medium text-[#0f0f0f] dark:text-[#f1f1f1]'
         : 'text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
@@ -161,16 +161,26 @@ export function Sidebar({
       </aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex">
-          <div className="fixed inset-0 bg-black/50" onClick={onCloseMobile} />
-          <div className="relative w-64 max-w-[80vw] h-full bg-white dark:bg-[#0f0f0f] overflow-y-auto z-10 shadow-2xl">
-            <div className="h-14 px-4 flex items-center gap-3 border-b border-[#e5e5e5] dark:border-[#303030]">
-              <div className="w-7 h-5 rounded bg-[#ff0000] flex items-center justify-center">
-                <svg viewBox="0 0 24 24" className="w-3 h-3 fill-white ml-0.5">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
+        <div className="fixed inset-0 z-50 md:hidden flex" role="dialog" aria-modal="true" aria-label="Navigation drawer">
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-[1px]" onClick={onCloseMobile} />
+          <div className="relative w-72 max-w-[85vw] h-full bg-white dark:bg-[#0f0f0f] overflow-y-auto z-10 shadow-2xl pt-safe pb-safe">
+            <div className="h-14 px-4 flex items-center justify-between gap-3 border-b border-[#e5e5e5] dark:border-[#303030]">
+              <div className="flex items-center gap-3">
+                <div className="w-7 h-5 rounded bg-[#ff0000] flex items-center justify-center">
+                  <svg viewBox="0 0 24 24" className="w-3 h-3 fill-white ml-0.5">
+                    <path d="M8 5v14l11-7z" />
+                  </svg>
+                </div>
+                <span className="font-bold text-lg">TubePlus</span>
               </div>
-              <span className="font-bold text-lg">TubePlus</span>
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+                aria-label="Close navigation menu"
+              >
+                <span className="text-lg leading-none">×</span>
+              </button>
             </div>
             {fullNav}
           </div>

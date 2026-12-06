@@ -125,16 +125,16 @@ export function HomePage() {
     'Unable to load videos from TubePlus backend. Ensure the Go backend server is running and reachable.';
 
   return (
-    <div className="px-4 sm:px-6 py-3 pb-12">
+    <div className="px-3 sm:px-6 py-2 sm:py-3 pb-24 md:pb-12">
       {/* Category & Discovery Sort Bar (YouTube-only) */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 sticky top-14 z-20 bg-white dark:bg-[#0f0f0f] py-2.5 border-b border-[#e5e5e5] dark:border-[#272727]">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3 sticky top-14 z-20 bg-white dark:bg-[#0f0f0f] py-2 sm:py-2.5 border-b border-[#e5e5e5] dark:border-[#272727]">
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
           {categories.map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${
+              className={`px-3.5 min-h-[38px] py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors active:scale-95 ${
                 selectedCategory === cat
                   ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
                   : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
@@ -145,7 +145,7 @@ export function HomePage() {
           ))}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 overflow-x-auto no-scrollbar">
           {[
             { id: 'popular', label: 'Trending' },
             { id: 'recent', label: 'Recent' },
@@ -155,7 +155,7 @@ export function HomePage() {
               key={opt.id}
               type="button"
               onClick={() => setSortBy(opt.id as 'popular' | 'recent' | 'recommended')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+              className={`px-3.5 min-h-[36px] py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors active:scale-95 ${
                 sortBy === opt.id
                   ? 'bg-[#065fd4] text-white'
                   : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
@@ -174,7 +174,7 @@ export function HomePage() {
             <PlayCircle className="w-4 h-4 text-[#065fd4]" />
             <h2 className="text-base font-bold">Continue watching</h2>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-4 gap-4">
             {continueWatching.map((video) => (
               <VideoCard key={`cw-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
             ))}
@@ -189,7 +189,7 @@ export function HomePage() {
             <Clock className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
             <h2 className="text-base font-bold">Recently watched</h2>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-4 gap-4">
             {historyItems.slice(0, 4).map((video) => (
               <VideoCard key={`rw-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
             ))}
@@ -200,12 +200,12 @@ export function HomePage() {
       {/* TubePlus Personalized Recommendations (grounded on public YouTube catalog + user activity) */}
       {user && selectedCategory === 'All' && recQuery.data && recQuery.data.items.length > 0 && (
         <section className="mt-5 mb-8">
-          <div className="flex items-center gap-2 mb-3">
+          <div className="flex items-center gap-2 mb-3 flex-wrap">
             <Sparkles className="w-4 h-4 text-blue-500" />
             <h2 className="text-base font-bold">Recommended for you</h2>
             <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">• {recQuery.data.reason}</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-4 gap-4">
             {recQuery.data.items.slice(0, 4).map((video) => (
               <VideoCard key={`rec-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
             ))}
@@ -220,7 +220,7 @@ export function HomePage() {
             <Flame className="w-4 h-4 text-[#ff0000]" />
             <h2 className="text-base font-bold">Popular on YouTube</h2>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-4 gap-4">
             {popularVideos.map((video) => (
               <VideoCard key={`pop-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
             ))}
@@ -230,7 +230,7 @@ export function HomePage() {
 
       {/* Main YouTube Video Grid */}
       <section className="mt-5">
-        <div className="flex items-center justify-between gap-2 mb-4">
+        <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
           <h2 className="text-base font-bold">
             {selectedCategory === 'All' ? 'Discover YouTube videos' : `${selectedCategory} videos`}
           </h2>
@@ -242,7 +242,7 @@ export function HomePage() {
         </div>
 
         {homeQuery.isLoading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6 sm:gap-y-8">
             {Array.from({ length: 12 }).map((_, i) => (
               <div key={i} className="animate-pulse">
                 <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
@@ -289,7 +289,7 @@ export function HomePage() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6 sm:gap-y-8">
             {videos.map((video) => (
               <VideoCard key={video.id} video={video} onSaveToPlaylist={setPlaylistVideo} />
             ))}

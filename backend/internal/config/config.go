@@ -85,6 +85,9 @@ func Load() (*Config, error) {
 	for _, o := range strings.Split(originsRaw, ",") {
 		addOrigin(o)
 	}
+	// Always allow native Capacitor mobile app WebView origins when connecting to hosted HTTPS backends
+	addOrigin("https://localhost")
+	addOrigin("capacitor://localhost")
 	if csName := strings.TrimSpace(os.Getenv("CODESPACE_NAME")); csName != "" {
 		csDomain := getEnv("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "app.github.dev")
 		addOrigin(fmt.Sprintf("https://%s-5173.%s", csName, csDomain))

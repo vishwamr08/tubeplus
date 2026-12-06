@@ -57,14 +57,14 @@ export function SaveToPlaylistModal({ video, onClose }: SaveToPlaylistModalProps
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 relative">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
+      <div className="w-full max-w-sm rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 pb-safe relative max-h-[85dvh] overflow-y-auto">
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-medium text-base">Save video to...</h3>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
             aria-label="Close"
           >
             <X className="w-5 h-5" />

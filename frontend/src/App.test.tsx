@@ -15,7 +15,8 @@ import { AuthModal } from './components/AuthModal';
 import { VideoPlayer } from './components/VideoPlayer';
 import { UploadModal } from './components/UploadModal';
 import { VideoCard } from './components/VideoCard';
-import { ApiError, api } from './api/client';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { ApiError, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
 import type { VideoItem } from './types';
 
 function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
@@ -348,5 +349,21 @@ describe('TubePlus Platform UI', () => {
       expect(forgotSpy).toHaveBeenCalledWith('user@example.com');
       expect(screen.getByDisplayValue('mock-reset-tok')).toBeInTheDocument();
     });
+  });
+
+  it('renders MobileBottomNav with 4 mobile-first links omitting Shorts and validates HTTPS backend overrides', () => {
+    renderWithProviders(<MobileBottomNav />, '/subscriptions');
+    expect(screen.getByRole('navigation', { name: /mobile bottom navigation/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Library' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Profile' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Shorts' })).not.toBeInTheDocument();
+
+    expect(() => setCustomBackendUrl('http://insecure.example.com')).toThrow(/https/i);
+    setCustomBackendUrl('https://api.tubeplus.example.com/');
+    expect(getApiBaseUrl()).toBe('https://api.tubeplus.example.com');
+    setCustomBackendUrl('');
+    expect(getApiBaseUrl()).toBe('');
   });
 });

@@ -48,7 +48,7 @@ export function SubscriptionsPage() {
   const ytDetails = ytDetailsQuery.data;
 
   return (
-    <div className="px-4 sm:px-6 py-4 pb-12 space-y-10">
+    <div className="px-3 sm:px-6 py-4 pb-24 md:pb-12 space-y-8 sm:space-y-10">
       <section>
         <h1 className="text-xl font-bold mb-1">TubePlus Subscriptions</h1>
         <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mb-4">

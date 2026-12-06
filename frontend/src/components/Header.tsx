@@ -185,29 +185,51 @@ export function Header({
   const notifications = notifQ.data?.items || [];
 
   return (
-    <header className="sticky top-0 z-40 h-14 px-3 sm:px-4 bg-white dark:bg-[#0f0f0f] flex items-center justify-between gap-2 border-b border-transparent">
+    <header className="sticky top-0 z-40 pt-safe min-h-[56px] px-2 sm:px-4 bg-white dark:bg-[#0f0f0f] flex items-center justify-between gap-1.5 sm:gap-2 border-b border-[#e5e5e5]/60 dark:border-[#272727]/60">
       {mobileSearchOpen ? (
-        <form onSubmit={handleSubmit} className="flex items-center w-full gap-2">
+        <form onSubmit={handleSubmit} className="flex items-center w-full gap-1.5 py-1.5 relative">
           <button
             type="button"
             onClick={() => setMobileSearchOpen(false)}
-            className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
             aria-label="Close search"
           >
             <X className="w-5 h-5" />
           </button>
-          <div className="flex flex-1 items-center border border-[#ccc] dark:border-[#303030] rounded-full overflow-hidden bg-white dark:bg-[#121212]">
+          <div className="flex flex-1 min-w-0 items-center h-11 border border-[#ccc] dark:border-[#303030] rounded-full overflow-hidden bg-white dark:bg-[#121212]">
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={aiSearch ? 'Ask AI: e.g. beginner C tutorials...' : 'Search'}
-              className="w-full px-4 py-1.5 text-sm bg-transparent outline-none"
+              placeholder={aiSearch ? 'Ask AI to find YouTube videos...' : 'Search YouTube videos'}
+              className="w-full min-w-0 px-3.5 py-2 text-sm bg-transparent outline-none"
               autoFocus
             />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
+                aria-label="Clear search"
+              >
+                <X className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAiSearch((prev) => !prev)}
+              className={`px-2.5 h-full flex items-center gap-1 text-xs font-medium border-l border-[#e5e5e5] dark:border-[#303030] shrink-0 ${
+                aiSearch
+                  ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
+                  : 'text-[#606060] dark:text-[#aaaaaa]'
+              }`}
+              aria-label="Toggle AI Search"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+            </button>
             <button
               type="submit"
-              className="px-4 py-2 bg-[#f8f8f8] dark:bg-[#222222] border-l border-[#ccc] dark:border-[#303030]"
+              className="px-3.5 h-full flex items-center justify-center bg-[#f8f8f8] dark:bg-[#222222] border-l border-[#ccc] dark:border-[#303030] shrink-0"
               aria-label="Search"
             >
               <Search className="w-5 h-5" />
@@ -216,22 +238,22 @@ export function Header({
         </form>
       ) : (
         <>
-          <div className="flex items-center gap-2 sm:gap-4 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
             <button
               type="button"
               onClick={onToggleSidebar}
-              className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
+              className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
               aria-label="Toggle navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <Link to="/" className="flex items-center gap-1.5 select-none" aria-label="TubePlus Home">
-              <div className="w-8 h-[22px] rounded-[6px] bg-[#ff0000] flex items-center justify-center">
+            <Link to="/" className="flex items-center gap-1.5 select-none min-h-[40px]" aria-label="TubePlus Home">
+              <div className="w-7 h-[20px] sm:w-8 sm:h-[22px] rounded-[6px] bg-[#ff0000] flex items-center justify-center shrink-0">
                 <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-white ml-0.5" aria-hidden="true">
                   <path d="M8 5v14l11-7z" />
                 </svg>
               </div>
-              <span className="text-[19px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
+              <span className="text-[17px] sm:text-[19px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
                 TubePlus
               </span>
               <span className="hidden sm:inline-block text-[10px] font-medium text-[#606060] dark:text-[#aaaaaa] self-start mt-0.5">
@@ -342,11 +364,11 @@ export function Header({
             </button>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-0.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setMobileSearchOpen(true)}
-              className="md:hidden p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+              className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
               aria-label="Open search"
             >
               <Search className="w-5 h-5" />
@@ -355,7 +377,7 @@ export function Header({
             <button
               type="button"
               onClick={onOpenAI}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
+              className="hidden sm:flex items-center gap-1.5 px-3 min-h-[40px] rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
               title="Open AI Discovery Assistant"
             >
               <Sparkles className="w-4 h-4 text-blue-500" />
@@ -365,7 +387,7 @@ export function Header({
             <button
               type="button"
               onClick={onOpenWatchTogether}
-              className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
+              className="hidden sm:flex min-w-[40px] min-h-[40px] items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
               title="Watch Together Room"
               aria-label="Watch Together"
             >
@@ -381,8 +403,9 @@ export function Header({
                 }
                 onOpenUpload();
               }}
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors text-sm font-medium"
+              className="flex items-center gap-1.5 px-2 sm:px-3 min-h-[40px] rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors text-sm font-medium"
               title="Create / Upload video"
+              aria-label="Create or upload video"
             >
               <PlusSquare className="w-5 h-5" />
               <span className="hidden lg:inline">Create</span>
@@ -391,7 +414,7 @@ export function Header({
             <button
               type="button"
               onClick={toggleTheme}
-              className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
+              className="hidden sm:flex min-w-[40px] min-h-[40px] items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
               title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               aria-label="Toggle theme"
             >
@@ -402,7 +425,7 @@ export function Header({
               <button
                 type="button"
                 onClick={() => setNotifOpen((p) => !p)}
-                className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors relative"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors relative"
                 aria-label="Notifications"
               >
                 <Bell className="w-5 h-5" />
@@ -413,7 +436,7 @@ export function Header({
                 )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl p-3 z-50">
+                <div className="fixed inset-x-3 top-14 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-96 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl p-3 z-50">
                   <div className="flex items-center justify-between pb-2 border-b border-[#e5e5e5] dark:border-[#3f3f3f]">
                     <span className="font-medium text-sm">TubePlus Notifications</span>
                     {user && unreadCount > 0 && (
@@ -565,10 +588,11 @@ export function Header({
               <button
                 type="button"
                 onClick={openAuthModal}
-                className="ml-1 flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#ccc] dark:border-[#3f3f3f] text-sm font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] transition-colors"
+                className="ml-0.5 sm:ml-1 flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-full border border-[#ccc] dark:border-[#3f3f3f] text-xs sm:text-sm font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] transition-colors whitespace-nowrap"
+                aria-label="Sign in"
               >
-                <User className="w-4 h-4" />
-                <span>Sign in</span>
+                <User className="w-4 h-4 shrink-0" />
+                <span className="hidden min-[360px]:inline">Sign in</span>
               </button>
             )}
           </div>

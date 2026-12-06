@@ -21,9 +21,36 @@ import type {
   YouTubeConnection,
 } from '../types';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+import { getOAuthRedirectOrigin, isNativeApp } from '../native/capacitor';
 
+export const BACKEND_URL_STORAGE_KEY = 'tubeplus_backend_url';
 export const TOKEN_STORAGE_KEY = 'tubeplus_auth_token';
+
+const BUILD_API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+
+export function getApiBaseUrl(): string {
+  try {
+    const custom = localStorage.getItem(BACKEND_URL_STORAGE_KEY)?.trim().replace(/\/$/, '');
+    if (custom && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(custom)) {
+      return custom;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return BUILD_API_BASE;
+}
+
+export function setCustomBackendUrl(url: string | null): void {
+  const cleaned = (url || '').trim().replace(/\/$/, '');
+  if (!cleaned) {
+    localStorage.removeItem(BACKEND_URL_STORAGE_KEY);
+    return;
+  }
+  if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(cleaned)) {
+    throw new Error('Production backend URL must start with https://');
+  }
+  localStorage.setItem(BACKEND_URL_STORAGE_KEY, cleaned);
+}
 
 export class ApiError extends Error {
   status: number;
@@ -55,9 +82,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
+  const apiBase = getApiBaseUrl();
+  if (isNativeApp() && !apiBase) {
+    throw new ApiError(
+      'No HTTPS backend server URL is configured for the Android app. Configure your deployed backend URL in Settings or build with VITE_API_BASE_URL.',
+      0
+    );
+  }
+
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetch(`${apiBase}${path}`, {
       ...init,
       credentials: 'include',
       headers,
@@ -229,7 +264,7 @@ export const api = {
 
   getGoogleAuthUrl: () =>
     request<{ enabled: boolean; authUrl?: string; error?: string }>(
-      `/api/auth/google/url?redirectOrigin=${encodeURIComponent(window.location.origin)}`
+      `/api/auth/google/url?redirectOrigin=${encodeURIComponent(getOAuthRedirectOrigin())}`
     ),
 
   exchangeOAuthCode: (code: string) =>
@@ -240,7 +275,7 @@ export const api = {
 
   getYouTubeConnectUrl: () =>
     request<{ enabled: boolean; authUrl?: string; error?: string }>(
-      `/api/youtube/connect/url?redirectOrigin=${encodeURIComponent(window.location.origin)}`
+      `/api/youtube/connect/url?redirectOrigin=${encodeURIComponent(getOAuthRedirectOrigin())}`
     ),
 
   getYouTubeAccount: () => request<{ connected: boolean; channel?: YouTubeConnection }>('/api/youtube/account'),
@@ -413,8 +448,18 @@ export const api = {
 
   uploadMediaWithProgress: (formData: FormData, onProgress?: (pct: number) => void): Promise<VideoItem> =>
     new Promise((resolve, reject) => {
+      const apiBase = getApiBaseUrl();
+      if (isNativeApp() && !apiBase) {
+        reject(
+          new ApiError(
+            'No HTTPS backend server URL is configured for the Android app. Configure your deployed backend URL in Settings or build with VITE_API_BASE_URL.',
+            0
+          )
+        );
+        return;
+      }
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE}/api/media/upload`);
+      xhr.open('POST', `${apiBase}/api/media/upload`);
       xhr.withCredentials = true;
       const token = getStoredToken();
       if (token) {
@@ -460,6 +505,11 @@ export function getWatchTogetherWsUrl(roomCode: string): string {
   const explicitWs = (import.meta.env.VITE_WS_BASE_URL as string | undefined)?.replace(/\/$/, '');
   if (explicitWs) {
     return `${explicitWs}/api/ws/watch-together?room=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(token)}`;
+  }
+  const apiBase = getApiBaseUrl();
+  if (apiBase) {
+    const wsBase = apiBase.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+    return `${wsBase}/api/ws/watch-together?room=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(token)}`;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/api/ws/watch-together?room=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(token)}`;

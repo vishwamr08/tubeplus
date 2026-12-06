@@ -24,6 +24,7 @@ import type { VideoItem } from '../types';
 import { formatDuration, resolveMediaUrl } from '../utils/format';
 import { TubePlusAudioEngine } from '../audio/AudioEngine';
 import { useMediaDiagnostics } from '../context/MediaDiagnosticsContext';
+import { isNativeApp, openExternalUrl } from '../native/capacitor';
 
 export function extractYouTubeVideoID(video: VideoItem): string {
   const candidates = [video.sourceId, video.embedUrl, video.sourceUrl, video.id].filter(Boolean) as string[];
@@ -321,6 +322,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         playerVars: {
           autoplay: 1,
           playsinline: 1,
+          fs: 1,
           controls: 1,
           rel: 0,
           modestbranding: 1,
@@ -736,18 +738,62 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     }
   };
 
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      const active = Boolean(
+        document.fullscreenElement ||
+          (document as unknown as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement
+      );
+      const orient = screen.orientation as unknown as {
+        lock?: (o: string) => Promise<void>;
+        unlock?: () => void;
+      } | undefined;
+      if (active) {
+        void orient?.lock?.('landscape').catch(() => {});
+      } else {
+        try {
+          orient?.unlock?.();
+        } catch {
+          // ignore unsupported orientation unlock
+        }
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+    };
+  }, []);
+
   const handleFullscreen = () => {
-    if (document.fullscreenElement) {
-      void document.exitFullscreen();
-    } else {
-      void containerRef.current?.requestFullscreen();
+    const doc = document as unknown as {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void>;
+    };
+    const target = containerRef.current as unknown as {
+      requestFullscreen?: () => Promise<void>;
+      webkitRequestFullscreen?: () => Promise<void>;
+    } | null;
+    if (document.fullscreenElement || doc.webkitFullscreenElement) {
+      if (document.exitFullscreen) {
+        void document.exitFullscreen();
+      } else {
+        void doc.webkitExitFullscreen?.();
+      }
+    } else if (target) {
+      if (target.requestFullscreen) {
+        void target.requestFullscreen();
+      } else {
+        void target.webkitRequestFullscreen?.();
+      }
     }
   };
 
   if (isYouTube) {
     return (
       <div className="space-y-1.5" ref={ytWrapperRef}>
-        <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black">
+        <div className="relative w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-black">
           {ytErrorMsg ? (
             <div className="w-full h-full flex flex-col items-center justify-center text-white p-6 text-center gap-3">
               <AlertCircle className="w-8 h-8 text-red-400" />
@@ -766,6 +812,12 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
                     href={`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (isNativeApp()) {
+                        e.preventDefault();
+                        void openExternalUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`);
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#ff0000] text-white text-sm font-medium"
                   >
                     <span>Watch on YouTube</span>
@@ -801,6 +853,12 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
               href={`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => {
+                if (isNativeApp()) {
+                  e.preventDefault();
+                  void openExternalUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`);
+                }
+              }}
               className="inline-flex items-center gap-1 hover:text-blue-500"
             >
               <span>Open on YouTube</span>
@@ -815,7 +873,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   return (
     <div
       ref={containerRef}
-      className="group relative w-full aspect-video rounded-xl overflow-hidden bg-black select-none"
+      className="group relative w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-black select-none"
     >
       <video
         key={`${video.id}-${forceNoCors ? 'nocors' : 'cors'}`}
@@ -1007,14 +1065,14 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             </span>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-2 relative">
+          <div className="flex items-center gap-0.5 sm:gap-2 relative">
             <button
               type="button"
               onClick={() => {
                 setShowDsp((p) => !p);
                 setShowSettings(false);
               }}
-              className={`p-1.5 rounded-full hover:bg-white/15 ${showDsp ? 'text-[#ff0000]' : ''}`}
+              className={`hidden sm:flex p-1.5 rounded-full hover:bg-white/15 ${showDsp ? 'text-[#ff0000]' : ''}`}
               title="Audio DSP & Equalizer"
               aria-label="Audio DSP"
             >
@@ -1044,7 +1102,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
               <a
                 href={directSrc}
                 download={`${video.title.replace(/[^a-z0-9_-]/gi, '_')}.mp4`}
-                className="p-1.5 rounded-full hover:bg-white/15"
+                className="hidden sm:flex p-1.5 rounded-full hover:bg-white/15"
                 title="Download authorized video"
                 aria-label="Download video"
               >
@@ -1056,7 +1114,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
               <button
                 type="button"
                 onClick={() => onMinimize(videoRef.current?.currentTime || 0)}
-                className="p-1.5 rounded-full hover:bg-white/15"
+                className="hidden sm:flex p-1.5 rounded-full hover:bg-white/15"
                 title="Miniplayer / Background playback"
                 aria-label="Miniplayer"
               >
@@ -1067,7 +1125,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             <button
               type="button"
               onClick={handlePiP}
-              className="p-1.5 rounded-full hover:bg-white/15"
+              className="hidden sm:flex p-1.5 rounded-full hover:bg-white/15"
               title="Picture-in-Picture"
               aria-label="Picture in Picture"
             >
@@ -1080,7 +1138,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
                 setShowSettings((p) => !p);
                 setShowDsp(false);
               }}
-              className="p-1.5 rounded-full hover:bg-white/15 flex items-center gap-1"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 rounded-full hover:bg-white/15 gap-1"
               title="Playback settings"
               aria-label="Playback settings"
             >
@@ -1090,7 +1148,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             <button
               type="button"
               onClick={handleFullscreen}
-              className="p-1.5 rounded-full hover:bg-white/15"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 rounded-full hover:bg-white/15"
               title="Fullscreen"
               aria-label="Fullscreen"
             >

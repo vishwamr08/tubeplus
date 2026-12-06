@@ -850,3 +850,61 @@ func TestYouTubeVideoHydrationEmbedStatusAndPeerTubeRejection(t *testing.T) {
 		t.Fatalf("expected availabilityStatus=embed_disabled, got %+v", ytNoEmbed)
 	}
 }
+
+func TestCapacitorOriginAndNativeOAuthRedirect(t *testing.T) {
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load failed: %v", err)
+	}
+	hasHttpsLocal := false
+	hasCapLocal := false
+	for _, o := range cfg.FrontendOrigins {
+		if o == "https://localhost" {
+			hasHttpsLocal = true
+		}
+		if o == "capacitor://localhost" {
+			hasCapLocal = true
+		}
+	}
+	if !hasHttpsLocal || !hasCapLocal {
+		t.Fatalf("expected FrontendOrigins to always allow https://localhost and capacitor://localhost, got %+v", cfg.FrontendOrigins)
+	}
+
+	_, srv := newFullTestServer(t, "")
+	srv.Cfg.FrontendOrigins = cfg.FrontendOrigins
+	srv.Cfg.GoogleClientID = "test-google-client-id"
+	srv.Cfg.GoogleClientSecret = "test-google-secret"
+	srv.Cfg.GoogleRedirectURI = "https://api.tubeplus.example.com/api/auth/google/callback"
+	ts := httptest.NewServer(srv.Router())
+	defer ts.Close()
+
+	// Verify CORS preflight/response permits Capacitor Android https://localhost origin
+	corsReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/home?page=1&limit=4", nil)
+	corsReq.Header.Set("Origin", "https://localhost")
+	corsResp, err := http.DefaultClient.Do(corsReq)
+	if err != nil {
+		t.Fatalf("capacitor origin CORS request failed: %v", err)
+	}
+	corsResp.Body.Close()
+	if got := corsResp.Header.Get("Access-Control-Allow-Origin"); got != "https://localhost" {
+		t.Fatalf("expected Access-Control-Allow-Origin=https://localhost, got %q", got)
+	}
+
+	// Verify Google OAuth state encodes native deep link redirectOrigin=com.tubeplus.app://app when requested
+	authResp, err := http.Get(ts.URL + "/api/auth/google/url?redirectOrigin=" + url.QueryEscape("com.tubeplus.app://app"))
+	if err != nil {
+		t.Fatalf("google auth url request failed: %v", err)
+	}
+	defer authResp.Body.Close()
+	var body map[string]any
+	if err := json.NewDecoder(authResp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode google auth url failed: %v", err)
+	}
+	if enabled, _ := body["enabled"].(bool); !enabled {
+		t.Fatalf("expected google auth url enabled=true, got %+v", body)
+	}
+	authURL, _ := body["url"].(string)
+	if !strings.Contains(authURL, "accounts.google.com") {
+		t.Fatalf("expected valid Google auth URL, got %q", authURL)
+	}
+}

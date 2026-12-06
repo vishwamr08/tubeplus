@@ -235,7 +235,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
     };
 
     return (
-      <div className="px-4 sm:px-6 py-4 pb-12 max-w-6xl mx-auto">
+      <div className="px-3 sm:px-6 py-4 pb-24 md:pb-12 max-w-6xl mx-auto">
         <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
           <div>
             <h1 className="text-2xl font-bold">{pl.title}</h1>
@@ -404,7 +404,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
   const creatorDash = creatorDashQ.data;
 
   return (
-    <div className="px-4 sm:px-6 py-4 pb-12 space-y-8">
+    <div className="px-3 sm:px-6 py-4 pb-24 md:pb-12 space-y-8">
       {section === 'library' && continueWatching.length > 0 && (
         <section>
           <h1 className="text-xl font-bold mb-4">Continue watching</h1>
@@ -418,14 +418,14 @@ export function LibraryPage({ section }: LibraryPageProps) {
             <h1 className="text-xl font-bold">Watch history</h1>
             <div className="flex items-center gap-2 flex-wrap">
               {section === 'history' && allHistory.length > 0 && (
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#ccc] dark:border-[#3f3f3f] text-xs">
-                  <Search className="w-3.5 h-3.5 text-[#888]" />
+                <div className="flex items-center gap-1.5 px-3 min-h-[40px] py-1.5 rounded-full border border-[#ccc] dark:border-[#3f3f3f] text-xs w-full sm:w-auto">
+                  <Search className="w-3.5 h-3.5 text-[#888] shrink-0" />
                   <input
                     type="text"
                     value={historyFilter}
                     onChange={(e) => setHistoryFilter(e.target.value)}
                     placeholder="Search watch history..."
-                    className="bg-transparent outline-none w-40"
+                    className="bg-transparent outline-none w-full sm:w-44"
                   />
                 </div>
               )}
@@ -433,7 +433,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
                 <button
                   type="button"
                   onClick={() => clearHistoryMutation.mutate()}
-                  className="px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+                  className="px-3.5 min-h-[40px] py-1.5 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
                 >
                   Clear watch history
                 </button>
@@ -676,17 +676,17 @@ export function LibraryPage({ section }: LibraryPageProps) {
         <section className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-xl font-bold">TubePlus Playlists</h1>
-            <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2">
+            <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2 w-full sm:w-auto">
               <input
                 type="text"
                 value={newPlTitle}
                 onChange={(e) => setNewPlTitle(e.target.value)}
                 placeholder="New playlist title..."
-                className="px-3 py-1.5 rounded-full border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-xs outline-none"
+                className="flex-1 sm:flex-initial min-w-0 px-3 min-h-[40px] py-1.5 rounded-full border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-xs outline-none"
               />
               <button
                 type="submit"
-                className="flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-[#065fd4] text-white text-xs font-medium"
+                className="flex items-center gap-1 px-3.5 min-h-[40px] py-1.5 rounded-full bg-[#065fd4] text-white text-xs font-medium shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" /> Create
               </button>

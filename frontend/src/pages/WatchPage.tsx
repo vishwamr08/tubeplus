@@ -262,51 +262,61 @@ export function WatchPage() {
   }
 
   return (
-    <div className="max-w-[1640px] mx-auto px-3 sm:px-6 py-4 pb-12 grid grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_410px] gap-6">
+    <div className="max-w-[1640px] mx-auto px-3 sm:px-6 py-0 sm:py-4 pb-24 md:pb-12 grid grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_410px] gap-6">
       <div className="min-w-0">
-        <VideoPlayer
-          ref={playerRef}
-          video={video}
-          initialTimeSeconds={video.watchProgressSeconds || 0}
-          hasNext={Boolean(nextVideo)}
-          hasPrevious={window.history.length > 1}
-          onNext={autoplay && nextTargetUrl ? () => navigate(nextTargetUrl) : undefined}
-          onPrevious={() => navigate(-1)}
-          onProgress={(sec) => {
-            if (user && sec > 3) {
-              void api.recordHistory({ videoId: video.id, positionSeconds: Math.floor(sec) }).catch(() => {});
-            }
-          }}
-          onMinimize={(sec) => {
-            setMiniPlayer(video, sec);
-            navigate('/');
-          }}
-        />
+        <div className="-mx-3 sm:mx-0">
+          <VideoPlayer
+            ref={playerRef}
+            video={video}
+            initialTimeSeconds={video.watchProgressSeconds || 0}
+            hasNext={Boolean(nextVideo)}
+            hasPrevious={window.history.length > 1}
+            onNext={autoplay && nextTargetUrl ? () => navigate(nextTargetUrl) : undefined}
+            onPrevious={() => {
+              if (document.fullscreenElement) {
+                void document.exitFullscreen();
+                return;
+              }
+              navigate(-1);
+            }}
+            onProgress={(sec) => {
+              if (user && sec > 3) {
+                void api.recordHistory({ videoId: video.id, positionSeconds: Math.floor(sec) }).catch(() => {});
+              }
+            }}
+            onMinimize={(sec) => {
+              setMiniPlayer(video, sec);
+              navigate('/');
+            }}
+          />
+        </div>
 
-        <h1 className="text-lg sm:text-xl font-bold mt-3.5 leading-snug">{video.title}</h1>
+        <h1 className="text-base sm:text-xl font-bold mt-3.5 leading-snug">{video.title}</h1>
 
         {/* Channel + Actions Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mt-3">
-          <div className="flex items-center gap-3">
-            <Link to={`/channel/${encodeURIComponent(video.channelId)}`} className="shrink-0">
-              {video.channelAvatar ? (
-                <img
-                  src={resolveMediaUrl(video.channelAvatar)}
-                  alt={video.channelName}
-                  className="w-10 h-10 rounded-full object-cover bg-[#272727]"
-                />
-              ) : (
-                <div className="w-10 h-10 rounded-full bg-[#3ea6ff] text-white font-medium flex items-center justify-center">
-                  {video.channelName.charAt(0).toUpperCase()}
-                </div>
-              )}
-            </Link>
-            <div className="mr-2">
-              <Link to={`/channel/${encodeURIComponent(video.channelId)}`} className="font-medium text-base block">
-                {video.channelName}
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 mt-3">
+          <div className="flex items-center justify-between sm:justify-start gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <Link to={`/channel/${encodeURIComponent(video.channelId)}`} className="shrink-0">
+                {video.channelAvatar ? (
+                  <img
+                    src={resolveMediaUrl(video.channelAvatar)}
+                    alt={video.channelName}
+                    className="w-10 h-10 rounded-full object-cover bg-[#272727]"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-full bg-[#3ea6ff] text-white font-medium flex items-center justify-center">
+                    {video.channelName.charAt(0).toUpperCase()}
+                  </div>
+                )}
               </Link>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                {video.subscribersCount ? formatSubscribers(video.subscribersCount) : getSourceLabel(video.sourceType)}
+              <div className="min-w-0 mr-1">
+                <Link to={`/channel/${encodeURIComponent(video.channelId)}`} className="font-medium text-sm sm:text-base block truncate">
+                  {video.channelName}
+                </Link>
+                <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">
+                  {video.subscribersCount ? formatSubscribers(video.subscribersCount) : getSourceLabel(video.sourceType)}
+                </div>
               </div>
             </div>
             <button
@@ -318,7 +328,7 @@ export function WatchPage() {
                 }
                 subscribeMutation.mutate();
               }}
-              className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${
+              className={`px-4 min-h-[40px] py-2 rounded-full text-sm font-medium transition-colors shrink-0 ${
                 video.subscribedToChannel
                   ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
                   : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90'
@@ -328,9 +338,9 @@ export function WatchPage() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap pb-1 sm:pb-0">
             {/* Segmented Like / Dislike (TubePlus Reactions) */}
-            <div className="flex items-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] overflow-hidden">
+            <div className="flex items-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] overflow-hidden shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -341,7 +351,7 @@ export function WatchPage() {
                   likeMutation.mutate();
                 }}
                 title="TubePlus Like"
-                className={`flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium transition-colors ${
+                className={`flex items-center gap-1.5 px-3.5 min-h-[40px] py-2 text-sm font-medium transition-colors ${
                   video.likedByMe
                     ? 'bg-blue-600/15 text-blue-500'
                     : 'hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
@@ -362,7 +372,7 @@ export function WatchPage() {
                 }}
                 title="TubePlus Dislike"
                 aria-label="Dislike"
-                className={`flex items-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors ${
+                className={`flex items-center gap-1.5 px-3 min-h-[40px] py-2 text-sm font-medium transition-colors ${
                   video.dislikedByMe
                     ? 'bg-red-600/15 text-red-500'
                     : 'hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
@@ -379,7 +389,7 @@ export function WatchPage() {
                 await navigator.clipboard.writeText(window.location.href);
                 showToast('Video link copied');
               }}
-              className="flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+              className="flex items-center gap-2 px-4 min-h-[40px] py-2 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
             >
               <Share2 className="w-4 h-4" />
               <span>Share</span>
@@ -394,7 +404,7 @@ export function WatchPage() {
                 }
                 setPlaylistVideo(video);
               }}
-              className="flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+              className="flex items-center gap-2 px-4 min-h-[40px] py-2 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
             >
               <ListPlus className="w-4 h-4" />
               <span>Save</span>
@@ -409,20 +419,20 @@ export function WatchPage() {
                 }
                 watchLaterMutation.mutate();
               }}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium ${
+              className={`flex items-center gap-2 px-3.5 min-h-[40px] py-2 rounded-full text-sm font-medium shrink-0 ${
                 video.inWatchLater
                   ? 'bg-blue-600/15 text-blue-500'
                   : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
               }`}
             >
               <Clock className="w-4 h-4" />
-              <span className="hidden sm:inline">{video.inWatchLater ? 'Saved' : 'Watch later'}</span>
+              <span>{video.inWatchLater ? 'Saved' : 'Watch later'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowWatchTogether((p) => !p)}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium ${
+              className={`flex items-center gap-2 px-3.5 min-h-[40px] py-2 rounded-full text-sm font-medium shrink-0 ${
                 showWatchTogether
                   ? 'bg-[#ff0000] text-white'
                   : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
@@ -436,7 +446,7 @@ export function WatchPage() {
               <a
                 href={downloadUrl}
                 download={`${video.title.replace(/[^a-z0-9_-]/gi, '_')}.mp4`}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+                className="flex items-center gap-2 px-3.5 min-h-[40px] py-2 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
               >
                 <Download className="w-4 h-4" />
                 <span>Download</span>
@@ -541,8 +551,12 @@ export function WatchPage() {
                     type="text"
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
+                    onFocus={(e) => {
+                      const el = e.currentTarget;
+                      window.setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
+                    }}
                     placeholder={user ? 'Add a TubePlus comment...' : 'Sign in to add a comment...'}
-                    className="w-full border-b border-[#ccc] dark:border-[#3f3f3f] focus:border-[#0f0f0f] dark:focus:border-white bg-transparent py-1.5 text-sm outline-none"
+                    className="w-full min-h-[42px] border-b border-[#ccc] dark:border-[#3f3f3f] focus:border-[#0f0f0f] dark:focus:border-white bg-transparent py-2 text-sm outline-none"
                   />
                   {commentText.trim() && (
                     <div className="flex justify-end gap-2 mt-2">

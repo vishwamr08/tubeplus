@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Clock, ListPlus, MoreVertical, Play, Share2 } from 'lucide-react';
@@ -20,7 +20,7 @@ interface VideoCardProps {
   onSaveToPlaylist?: (video: VideoItem) => void;
 }
 
-export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCardProps) {
+export const VideoCard = memo(function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
   const qc = useQueryClient();
@@ -173,7 +173,7 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
         <button
           type="button"
           onClick={() => setMenuOpen((p) => !p)}
-          className="absolute right-0 top-0 p-1 rounded-full opacity-0 group-hover:opacity-100 hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-opacity"
+          className="absolute right-0 top-0 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-opacity"
           aria-label="Video options"
         >
           <MoreVertical className="w-4 h-4" />
@@ -195,8 +195,9 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
               src={thumb}
               alt={video.title}
               loading="lazy"
+              decoding="async"
               onError={() => setThumbFailed(true)}
-              className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-200"
+              className="w-full h-full object-cover md:group-hover:scale-[1.01] transition-transform duration-200"
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center bg-[#181818] text-[#888]">
@@ -237,7 +238,7 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
         <button
           type="button"
           onClick={() => setMenuOpen((p) => !p)}
-          className="absolute right-0 top-0 p-1.5 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+          className="absolute right-0 top-0 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
           aria-label="Video options"
         >
           <MoreVertical className="w-4 h-4" />
@@ -258,8 +259,9 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
             src={thumb}
             alt={video.title}
             loading="lazy"
+            decoding="async"
             onError={() => setThumbFailed(true)}
-            className="w-full h-full object-cover group-hover:rounded-none transition-all duration-200"
+            className="w-full h-full object-cover md:group-hover:rounded-none transition-all duration-200"
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center bg-[#181818] text-[#888]">
@@ -279,13 +281,14 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
         )}
       </Link>
 
-      <div className="flex gap-3 mt-3 relative pr-6">
+      <div className="flex gap-3 mt-3 relative pr-9">
         <Link to={channelUrl} className="shrink-0 mt-0.5">
           {avatar ? (
             <img
               src={avatar}
               alt={video.channelName}
               loading="lazy"
+              decoding="async"
               className="w-9 h-9 rounded-full object-cover bg-[#272727]"
             />
           ) : (
@@ -318,7 +321,7 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
         <button
           type="button"
           onClick={() => setMenuOpen((p) => !p)}
-          className="absolute right-0 top-0 p-1 rounded-full opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-opacity"
+          className="absolute right-0 top-0 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 hover:bg-[#f2f2f2] dark:hover:bg-[#272727] active:bg-[#e5e5e5] dark:active:bg-[#3f3f3f] transition-opacity"
           aria-label="Video options"
         >
           <MoreVertical className="w-4 h-4" />
@@ -327,4 +330,4 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
       </div>
     </div>
   );
-}
+});

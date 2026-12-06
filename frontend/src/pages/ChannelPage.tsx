@@ -53,9 +53,9 @@ export function ChannelPage() {
   const featured = ch.videos[0];
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-12">
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 pb-24 md:pb-12">
       {/* Banner */}
-      <div className="w-full h-36 sm:h-48 rounded-2xl overflow-hidden bg-[#272727] mt-2">
+      <div className="w-full h-32 sm:h-48 rounded-xl sm:rounded-2xl overflow-hidden bg-[#272727] mt-2">
         {ch.bannerUrl ? (
           <img src={resolveMediaUrl(ch.bannerUrl)} alt={ch.name} className="w-full h-full object-cover" />
         ) : (
@@ -64,25 +64,25 @@ export function ChannelPage() {
       </div>
 
       {/* Header Info */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-5">
-        <div className="flex items-center gap-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-4 sm:py-5">
+        <div className="flex items-center gap-3.5 sm:gap-5 min-w-0">
           {ch.avatarUrl ? (
             <img
               src={resolveMediaUrl(ch.avatarUrl)}
               alt={ch.name}
-              className="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover bg-[#272727]"
+              className="w-16 h-16 sm:w-28 sm:h-28 rounded-full object-cover bg-[#272727] shrink-0"
             />
           ) : (
-            <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-full bg-[#3ea6ff] text-white text-3xl font-bold flex items-center justify-center">
+            <div className="w-16 h-16 sm:w-28 sm:h-28 rounded-full bg-[#3ea6ff] text-white text-2xl sm:text-3xl font-bold flex items-center justify-center shrink-0">
               {ch.name.charAt(0).toUpperCase()}
             </div>
           )}
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold">{ch.name}</h1>
-            <div className="text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-xl sm:text-3xl font-bold truncate">{ch.name}</h1>
+            <div className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
               {ch.handle} • {formatSubscribers(ch.subscribersCount)} • {ch.videosCount} videos • {getSourceLabel(ch.sourceType)}
             </div>
-            <p className="text-sm text-[#606060] dark:text-[#aaaaaa] line-clamp-2 mt-1 max-w-2xl">
+            <p className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa] line-clamp-2 mt-1 max-w-2xl">
               {ch.description}
             </p>
           </div>
@@ -95,7 +95,7 @@ export function ChannelPage() {
               await navigator.clipboard.writeText(window.location.href);
               showToast('Channel link copied');
             }}
-            className="p-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
             title="Share channel"
             aria-label="Share channel"
           >
@@ -110,7 +110,7 @@ export function ChannelPage() {
               }
               subMutation.mutate();
             }}
-            className={`px-5 py-2.5 rounded-full text-sm font-medium ${
+            className={`px-5 min-h-[44px] py-2.5 rounded-full text-sm font-medium ${
               ch.subscribedByMe
                 ? 'bg-[#f2f2f2] dark:bg-[#272727]'
                 : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
@@ -122,7 +122,7 @@ export function ChannelPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-6 overflow-x-auto border-b border-[#e5e5e5] dark:border-[#303030] mb-6 text-sm font-medium">
+      <div className="flex gap-5 sm:gap-6 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] dark:border-[#303030] mb-6 text-sm font-medium">
         {(['home', 'videos', 'shorts', 'playlists', 'about'] as const).map((t) => (
           <button
             key={t}

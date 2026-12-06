@@ -1,5 +1,5 @@
-import { Suspense, lazy, useState } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { BrowserRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -8,12 +8,14 @@ import { MiniPlayerProvider } from './context/MiniPlayerContext';
 import { MediaDiagnosticsProvider } from './context/MediaDiagnosticsContext';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { AuthModal } from './components/AuthModal';
 import { UploadModal } from './components/UploadModal';
 import { AIDiscoveryModal } from './components/AIDiscoveryModal';
 import { WatchTogetherPanel } from './components/WatchTogetherPanel';
 import { MiniPlayerDock } from './components/MiniPlayerDock';
-import { X } from 'lucide-react';
+import { initNativeShell } from './native/capacitor';
+import { WifiOff, X } from 'lucide-react';
 
 const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
 const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })));
@@ -50,11 +52,20 @@ function PageFallback() {
 }
 
 function AppShell() {
+  const navigate = useNavigate();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [wtModalOpen, setWtModalOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+
+  useEffect(() => {
+    return initNativeShell({
+      onNavigate: (path) => navigate(path),
+      onOnlineChange: (online) => setIsOnline(online),
+    });
+  }, [navigate]);
 
   const handleToggleSidebar = () => {
     if (window.innerWidth < 768) {
@@ -65,7 +76,16 @@ function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-[#f1f1f1]">
+    <div className="min-h-screen bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-[#f1f1f1] flex flex-col">
+      {!isOnline && (
+        <div
+          role="status"
+          className="bg-amber-600 text-white text-xs font-medium px-3 py-1.5 flex items-center justify-center gap-2 z-50"
+        >
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>You are offline — check your connection to stream YouTube videos.</span>
+        </div>
+      )}
       <Header
         onToggleSidebar={handleToggleSidebar}
         onOpenUpload={() => setUploadOpen(true)}
@@ -73,7 +93,7 @@ function AppShell() {
         onOpenWatchTogether={() => setWtModalOpen(true)}
       />
 
-      <div className="flex">
+      <div className="flex flex-1 min-w-0">
         <Sidebar
           collapsed={sidebarCollapsed}
           mobileOpen={mobileMenuOpen}
@@ -108,23 +128,24 @@ function AppShell() {
         </main>
       </div>
 
+      <MobileBottomNav />
       <AuthModal />
       <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} />
       <AIDiscoveryModal open={aiOpen} onClose={() => setAiOpen(false)} />
       <MiniPlayerDock />
 
       {wtModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 relative">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
+          <div className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 pb-safe relative max-h-[92dvh] overflow-y-auto">
             <button
               type="button"
               onClick={() => setWtModalOpen(false)}
-              className="absolute right-3 top-3 p-1.5 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+              className="absolute right-3 top-3 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
               aria-label="Close"
             >
               <X className="w-4 h-4" />
             </button>
-            <h3 className="font-bold text-base mb-3">Join a Watch Together Room</h3>
+            <h3 className="font-bold text-base mb-3 pr-10">Join a Watch Together Room</h3>
             <WatchTogetherPanel />
           </div>
         </div>

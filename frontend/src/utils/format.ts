@@ -69,6 +69,14 @@ export function resolveMediaUrl(url?: string): string {
   if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:') || url.startsWith('data:')) {
     return url;
   }
-  const base = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '';
+  let base = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+  try {
+    const custom = localStorage.getItem('tubeplus_backend_url')?.trim().replace(/\/$/, '');
+    if (custom && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(custom)) {
+      base = custom;
+    }
+  } catch {
+    // ignore storage errors
+  }
   return `${base}${url.startsWith('/') ? url : `/${url}`}`;
 }

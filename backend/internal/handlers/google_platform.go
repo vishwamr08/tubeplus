@@ -19,6 +19,9 @@ import (
 func (s *Server) primaryFrontendOrigin(r *http.Request) string {
 	origin := strings.TrimRight(r.URL.Query().Get("redirectOrigin"), "/")
 	if origin != "" {
+		if origin == "com.tubeplus.app://app" {
+			return origin
+		}
 		for _, allowed := range s.Cfg.FrontendOrigins {
 			if allowed == "*" || strings.TrimRight(allowed, "/") == origin {
 				return origin

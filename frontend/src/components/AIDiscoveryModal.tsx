@@ -58,9 +58,9 @@ export function AIDiscoveryModal({ open, onClose }: AIDiscoveryModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-2xl h-[80vh] flex flex-col rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#e5e5e5] dark:border-[#3f3f3f] flex items-center justify-between">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
+      <div className="w-full max-w-2xl h-[90dvh] sm:h-[80dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl overflow-hidden pb-safe">
+        <div className="px-4 sm:px-5 py-3 border-b border-[#e5e5e5] dark:border-[#3f3f3f] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-blue-500" />
             <div>

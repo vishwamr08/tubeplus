@@ -105,9 +105,9 @@ export function SearchPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 pb-12">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#e5e5e5] dark:border-[#303030]">
-        <div className="flex items-center gap-2 flex-wrap">
+    <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 pb-24 md:pb-12">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 pb-3 border-b border-[#e5e5e5] dark:border-[#303030]">
+        <div className="flex items-center gap-2 flex-wrap min-w-0">
           <span className="text-sm text-[#606060] dark:text-[#aaaaaa]">
             YouTube results for <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">"{q}"</strong>
           </span>
@@ -122,7 +122,7 @@ export function SearchPage() {
         <button
           type="button"
           onClick={() => setFiltersOpen((p) => !p)}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+          className="flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
         >
           <SlidersHorizontal className="w-4 h-4" />
           <span>Filters</span>
@@ -130,97 +130,115 @@ export function SearchPage() {
       </div>
 
       {filtersOpen && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 py-4 border-b border-[#e5e5e5] dark:border-[#303030] text-sm">
-          <div>
-            <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Category</div>
-            <select
-              value={category}
-              onChange={(e) => updateFilter('category', e.target.value)}
-              className="w-full px-3 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs outline-none"
-            >
-              {['All', 'Technology', 'Education', 'Gaming', 'Music', 'Entertainment', 'Science', 'Sports', 'News'].map(
-                (c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                )
-              )}
-            </select>
-          </div>
-
-          <div>
-            <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Sort by</div>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { id: 'relevance', label: 'Relevance' },
-                { id: 'date', label: 'Upload date' },
-                { id: 'viewCount', label: 'View count' },
-                { id: 'rating', label: 'Rating' },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => updateFilter('sort', opt.id)}
-                  className={`px-3 py-1 rounded-full text-xs ${
-                    sort === opt.id
-                      ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                      : 'bg-[#f2f2f2] dark:bg-[#272727]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-black/60 md:static md:inset-auto md:z-auto md:block md:bg-transparent md:border-b md:border-[#e5e5e5] md:dark:border-[#303030]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Search filters"
+        >
+          <div className="w-full max-h-[85dvh] overflow-y-auto rounded-t-2xl bg-white dark:bg-[#212121] p-4 pb-safe shadow-2xl space-y-4 md:space-y-0 md:max-h-none md:overflow-visible md:rounded-none md:bg-transparent md:dark:bg-transparent md:p-0 md:py-4 md:shadow-none md:grid md:grid-cols-2 lg:grid-cols-4 md:gap-4 text-sm">
+            <div className="flex items-center justify-between pb-2 border-b border-[#e5e5e5] dark:border-[#3f3f3f] md:hidden">
+              <span className="font-bold text-base">Search Filters</span>
+              <button
+                type="button"
+                onClick={() => setFiltersOpen(false)}
+                className="min-w-[44px] min-h-[44px] px-4 flex items-center justify-center rounded-full bg-[#f2f2f2] dark:bg-[#2f2f2f] text-sm font-medium"
+              >
+                Done
+              </button>
             </div>
-          </div>
 
-          <div>
-            <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Duration</div>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { id: 'all', label: 'Any' },
-                { id: 'short', label: 'Under 4 min' },
-                { id: 'medium', label: '4–20 min' },
-                { id: 'long', label: 'Over 20 min' },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => updateFilter('duration', opt.id)}
-                  className={`px-3 py-1 rounded-full text-xs ${
-                    duration === opt.id
-                      ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                      : 'bg-[#f2f2f2] dark:bg-[#272727]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            <div>
+              <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Category</div>
+              <select
+                value={category}
+                onChange={(e) => updateFilter('category', e.target.value)}
+                className="w-full min-h-[44px] md:min-h-0 px-3 py-2 rounded-xl md:rounded-lg bg-[#f2f2f2] dark:bg-[#2f2f2f] md:dark:bg-[#272727] text-sm md:text-xs outline-none"
+              >
+                {['All', 'Technology', 'Education', 'Gaming', 'Music', 'Entertainment', 'Science', 'Sports', 'News'].map(
+                  (c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  )
+                )}
+              </select>
             </div>
-          </div>
 
-          <div>
-            <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Upload date</div>
-            <select
-              value={uploadDate}
-              onChange={(e) => updateFilter('uploadDate', e.target.value)}
-              className="w-full px-3 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs outline-none mb-2"
-            >
-              <option value="any">Any time</option>
-              <option value="hour">Last hour</option>
-              <option value="today">Today</option>
-              <option value="week">This week</option>
-              <option value="month">This month</option>
-              <option value="year">This year</option>
-            </select>
-            <label className="flex items-center gap-2 text-xs cursor-pointer">
-              <input
-                type="checkbox"
-                checked={embeddable}
-                onChange={(e) => updateFilter('embeddable', e.target.checked ? 'true' : 'false')}
-                className="accent-[#ff0000]"
-              />
-              <span>Embeddable videos only</span>
-            </label>
+            <div>
+              <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Sort by</div>
+              <div className="flex flex-wrap gap-2 md:gap-1.5">
+                {[
+                  { id: 'relevance', label: 'Relevance' },
+                  { id: 'date', label: 'Upload date' },
+                  { id: 'viewCount', label: 'View count' },
+                  { id: 'rating', label: 'Rating' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateFilter('sort', opt.id)}
+                    className={`px-3.5 md:px-3 min-h-[40px] md:min-h-0 md:py-1 rounded-full text-xs font-medium md:font-normal ${
+                      sort === opt.id
+                        ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                        : 'bg-[#f2f2f2] dark:bg-[#2f2f2f] md:dark:bg-[#272727]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Duration</div>
+              <div className="flex flex-wrap gap-2 md:gap-1.5">
+                {[
+                  { id: 'all', label: 'Any' },
+                  { id: 'short', label: 'Under 4 min' },
+                  { id: 'medium', label: '4–20 min' },
+                  { id: 'long', label: 'Over 20 min' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateFilter('duration', opt.id)}
+                    className={`px-3.5 md:px-3 min-h-[40px] md:min-h-0 md:py-1 rounded-full text-xs font-medium md:font-normal ${
+                      duration === opt.id
+                        ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                        : 'bg-[#f2f2f2] dark:bg-[#2f2f2f] md:dark:bg-[#272727]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Upload date</div>
+              <select
+                value={uploadDate}
+                onChange={(e) => updateFilter('uploadDate', e.target.value)}
+                className="w-full min-h-[44px] md:min-h-0 px-3 py-2 rounded-xl md:rounded-lg bg-[#f2f2f2] dark:bg-[#2f2f2f] md:dark:bg-[#272727] text-sm md:text-xs outline-none mb-3 md:mb-2"
+              >
+                <option value="any">Any time</option>
+                <option value="hour">Last hour</option>
+                <option value="today">Today</option>
+                <option value="week">This week</option>
+                <option value="month">This month</option>
+                <option value="year">This year</option>
+              </select>
+              <label className="flex items-center gap-3 md:gap-2 min-h-[44px] md:min-h-0 text-sm md:text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={embeddable}
+                  onChange={(e) => updateFilter('embeddable', e.target.checked ? 'true' : 'false')}
+                  className="w-4 h-4 md:w-auto md:h-auto accent-[#ff0000]"
+                />
+                <span>Embeddable videos only</span>
+              </label>
+            </div>
           </div>
         </div>
       )}

@@ -13,10 +13,11 @@ import {
   User as UserIcon,
   Youtube,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, getApiBaseUrl, setCustomBackendUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
+import { isNativeApp, openOAuthUrl } from '../native/capacitor';
 import { VideoCard } from '../components/VideoCard';
 import type { UserPreferences } from '../types';
 
@@ -33,6 +34,17 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const [backendUrlInput, setBackendUrlInput] = useState(() => getApiBaseUrl());
+
+  const handleSaveBackendUrl = () => {
+    try {
+      setCustomBackendUrl(backendUrlInput);
+      void qc.invalidateQueries();
+      showToast(backendUrlInput.trim() ? 'Backend HTTPS URL updated' : 'Backend URL reset to default');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid HTTPS backend URL');
+    }
+  };
   const [activeTab, setActiveTab] = useState<'profile' | 'youtube' | 'settings'>(defaultTab);
 
   // Profile edit form state
@@ -170,7 +182,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         showToast(res.error || 'Google OAuth is not configured on backend');
         return;
       }
-      window.location.href = res.authUrl;
+      await openOAuthUrl(res.authUrl);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to start YouTube connection');
     }
@@ -178,7 +190,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
 
   if (!user) {
     return (
-      <div className="py-20 text-center px-4">
+      <div className="py-16 sm:py-20 text-center px-4 max-w-md mx-auto pb-24 md:pb-12">
         <h1 className="text-xl font-bold mb-2">Your TubePlus Profile & Settings</h1>
         <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-5">
           Sign in with Google or your TubePlus account to manage your profile, connected YouTube channel, and privacy settings.
@@ -186,10 +198,33 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         <button
           type="button"
           onClick={openAuthModal}
-          className="px-5 py-2 rounded-full bg-[#065fd4] text-white text-sm font-medium"
+          className="px-6 min-h-[44px] py-2.5 rounded-full bg-[#065fd4] text-white text-sm font-medium"
         >
           Sign in
         </button>
+
+        {isNativeApp() && (
+          <div className="mt-8 p-4 rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] text-left space-y-2">
+            <div className="text-sm font-bold">Android Backend Server (HTTPS)</div>
+            <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+              Enter your deployed TubePlus backend HTTPS URL (required unless baked in via VITE_API_BASE_URL).
+            </p>
+            <input
+              type="url"
+              value={backendUrlInput}
+              onChange={(e) => setBackendUrlInput(e.target.value)}
+              placeholder="https://tubeplus-backend.onrender.com"
+              className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-xs outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleSaveBackendUrl}
+              className="w-full min-h-[42px] py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+            >
+              Save Backend URL
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -198,20 +233,20 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const ytConn = ytDetails?.channel;
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 pb-12 space-y-6">
+    <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-24 md:pb-12 space-y-5 sm:space-y-6">
       {/* Header Account Banner */}
-      <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
+      <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
           {user.avatarUrl ? (
-            <img src={user.avatarUrl} alt={user.displayName} className="w-16 h-16 rounded-full object-cover" />
+            <img src={user.avatarUrl} alt={user.displayName} className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover shrink-0" />
           ) : (
-            <div className="w-16 h-16 rounded-full bg-[#ff0000] text-white text-2xl font-bold flex items-center justify-center">
-              {(user.displayName || user.username).charAt(0).toUpperCase()}
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-[#ff0000] text-white text-xl sm:text-2xl font-bold flex items-center justify-center shrink-0">
+              {(user.displayName || user.username || 'U').charAt(0).toUpperCase()}
             </div>
           )}
-          <div>
-            <h1 className="text-xl font-bold">{user.displayName || user.username}</h1>
-            <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">{user.email}</div>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-lg sm:text-xl font-bold truncate">{user.displayName || user.username}</h1>
+            <div className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa] truncate">{user.email}</div>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
               <span className="px-2 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727]">@{user.username}</span>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500">
@@ -219,16 +254,16 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                 {user.googleSub ? 'Google Identity Linked' : `Auth: ${user.authProvider || 'local'}`}
               </span>
               <span className="text-[#888]">
-                Joined {new Date(user.createdAt).toLocaleDateString()}
+                Joined {user.createdAt ? new Date(user.createdAt).toLocaleDateString() : '—'}
               </span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             to="/diagnostics"
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+            className="flex items-center gap-1.5 px-3.5 min-h-[40px] py-2 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
           >
             <Activity className="w-3.5 h-3.5" />
             <span>Media Diagnostics</span>
@@ -236,7 +271,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           <button
             type="button"
             onClick={logout}
-            className="px-4 py-2 rounded-full text-xs font-medium text-red-500 bg-red-500/10 hover:bg-red-500/20"
+            className="px-4 min-h-[40px] py-2 rounded-full text-xs font-medium text-red-500 bg-red-500/10 hover:bg-red-500/20"
           >
             Sign out
           </button>
@@ -244,23 +279,23 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
       </section>
 
       {/* Quick Activity Counters */}
-      <div className="grid grid-cols-3 gap-3">
-        <Link to="/playlists" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
+      <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2.5 sm:gap-3">
+        <Link to="/playlists" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-3.5 sm:p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
           <div className="text-lg font-bold">{playlistsSummaryQ.data?.items.length ?? 0}</div>
           <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">TubePlus Playlists</div>
         </Link>
-        <Link to="/history" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
+        <Link to="/history" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-3.5 sm:p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
           <div className="text-lg font-bold">{historySummaryQ.data?.items.length ?? 0}</div>
           <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">Watched Videos</div>
         </Link>
-        <Link to="/liked" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
+        <Link to="/liked" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-3.5 sm:p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
           <div className="text-lg font-bold">{likedSummaryQ.data?.items.length ?? 0}</div>
           <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">Liked Videos</div>
         </Link>
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-3 border-b border-[#e5e5e5] dark:border-[#303030] text-sm font-medium">
+      <div className="flex gap-4 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] dark:border-[#303030] text-sm font-medium">
         {[
           { id: 'profile', label: 'Profile & Security', icon: UserIcon },
           { id: 'youtube', label: 'Connected YouTube Channel', icon: Youtube },
@@ -270,13 +305,13 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
             key={t.id}
             type="button"
             onClick={() => setActiveTab(t.id as 'profile' | 'youtube' | 'settings')}
-            className={`pb-3 px-1 flex items-center gap-1.5 border-b-2 transition-colors ${
+            className={`pb-3 px-1 min-h-[44px] flex items-center gap-1.5 border-b-2 whitespace-nowrap transition-colors ${
               activeTab === t.id
                 ? 'border-[#0f0f0f] dark:border-[#f1f1f1] text-[#0f0f0f] dark:text-[#f1f1f1]'
                 : 'border-transparent text-[#606060] dark:text-[#aaaaaa]'
             }`}
           >
-            <t.icon className="w-4 h-4" />
+            <t.icon className="w-4 h-4 shrink-0" />
             <span>{t.label}</span>
           </button>
         ))}
@@ -669,12 +704,34 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
             </div>
           </div>
 
+          <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2e2e2e] space-y-2">
+            <div className="text-xs font-medium text-[#606060] dark:text-[#aaaaaa]">
+              Hosted Backend Server URL (HTTPS, optional override)
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="url"
+                value={backendUrlInput}
+                onChange={(e) => setBackendUrlInput(e.target.value)}
+                placeholder="https://your-tubeplus-backend.example.com"
+                className="flex-1 min-h-[40px] px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-xs outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleSaveBackendUrl}
+                className="px-4 min-h-[40px] py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium shrink-0"
+              >
+                Apply Server URL
+              </button>
+            </div>
+          </div>
+
           <div className="pt-2">
             <button
               type="button"
               onClick={() => savePrefsMutation.mutate({ ...prefs, theme })}
               disabled={savePrefsMutation.isPending}
-              className="px-5 py-2 rounded-full bg-[#065fd4] hover:bg-[#0553ba] text-white text-sm font-medium disabled:opacity-60"
+              className="px-5 min-h-[44px] py-2 rounded-full bg-[#065fd4] hover:bg-[#0553ba] text-white text-sm font-medium disabled:opacity-60"
             >
               {savePrefsMutation.isPending ? 'Saving...' : 'Save Preferences'}
             </button>
