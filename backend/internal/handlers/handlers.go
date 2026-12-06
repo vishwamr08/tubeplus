@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -200,7 +201,7 @@ func (s *Server) sourcesStatus() models.SourcesStatus {
 }
 
 func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 
 	category := strings.TrimSpace(r.URL.Query().Get("category"))
@@ -267,11 +268,23 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 			nextPageToken = ytRes.NextPageToken
 			prevPageToken = ytRes.PrevPageToken
 			for i := range ytRes.Videos {
-				v := ytRes.Videos[i]
-				if v.SourceType == models.SourceYouTube {
-					_ = s.Store.UpsertVideo(ctx, v)
-					liveItems = append(liveItems, v)
+				if ytRes.Videos[i].SourceType == models.SourceYouTube {
+					liveItems = append(liveItems, ytRes.Videos[i])
 				}
+			}
+			if len(liveItems) > 0 {
+				sem := make(chan struct{}, 5)
+				var wg sync.WaitGroup
+				for _, v := range liveItems {
+					wg.Add(1)
+					go func(vid models.Video) {
+						defer wg.Done()
+						sem <- struct{}{}
+						defer func() { <-sem }()
+						_ = s.Store.UpsertVideo(ctx, vid)
+					}(v)
+				}
+				wg.Wait()
 			}
 		}
 	}
@@ -282,8 +295,13 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	} else {
 		cachedYT, err := s.Store.ListVideos(ctx, category, string(models.SourceYouTube), false, userID)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "failed loading YouTube feed")
-			return
+			if len(liveItems) == 0 {
+				writeErr(w, http.StatusInternalServerError, "failed loading YouTube feed")
+				return
+			}
+			if s.Logger != nil {
+				s.Logger.Warn("home_list_videos_fallback", "error", err)
+			}
 		}
 		seen := make(map[string]bool)
 		for _, v := range liveItems {

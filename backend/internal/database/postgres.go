@@ -685,7 +685,7 @@ func (s *PostgresStore) ListVideos(ctx context.Context, category string, source 
 			AND ($2 = '' OR $2 = 'all' OR v.source_type = $2)
 			AND ($3 = FALSE OR v.is_short = TRUE)
 		ORDER BY v.published_at DESC
-		LIMIT 300`, category, source, shortsOnly, userID)
+		LIMIT 100`, category, source, shortsOnly, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -699,9 +699,7 @@ func (s *PostgresStore) ListVideos(ctx context.Context, category string, source 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for i := range out {
-		s.decoratePostgresVideo(ctx, &out[i], userID)
-	}
+	s.decoratePostgresVideosBatch(ctx, out, userID)
 	return out, nil
 }
 
@@ -719,9 +717,7 @@ func (s *PostgresStore) ListUserVideos(ctx context.Context, userID string) ([]mo
 		}
 	}
 	rows.Close()
-	for i := range out {
-		s.decoratePostgresVideo(ctx, &out[i], userID)
-	}
+	s.decoratePostgresVideosBatch(ctx, out, userID)
 	return out, rows.Err()
 }
 
@@ -1081,4 +1077,89 @@ func (s *PostgresStore) decoratePostgresVideo(ctx context.Context, v *models.Vid
 	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM watch_later WHERE user_id = $1::uuid AND video_id = $2)`, userID, v.ID).Scan(&v.InWatchLater)
 	_ = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE user_id = $1::uuid AND channel_id = $2)`, userID, v.ChannelID).Scan(&v.SubscribedToChannel)
 	_ = s.pool.QueryRow(ctx, `SELECT COALESCE(position_seconds, 0) FROM watch_history WHERE user_id = $1::uuid AND video_id = $2`, userID, v.ID).Scan(&v.WatchProgressSeconds)
+}
+
+func (s *PostgresStore) decoratePostgresVideosBatch(ctx context.Context, videos []models.Video, userID string) {
+	if userID == "" || len(videos) == 0 {
+		return
+	}
+	videoIDs := make([]string, 0, len(videos))
+	chanSet := make(map[string]struct{}, len(videos))
+	channelIDs := make([]string, 0, len(videos))
+	for _, v := range videos {
+		videoIDs = append(videoIDs, v.ID)
+		if v.ChannelID != "" {
+			if _, ok := chanSet[v.ChannelID]; !ok {
+				chanSet[v.ChannelID] = struct{}{}
+				channelIDs = append(channelIDs, v.ChannelID)
+			}
+		}
+	}
+
+	liked := make(map[string]bool)
+	if rows, err := s.pool.Query(ctx, `SELECT video_id FROM liked_videos WHERE user_id = $1::uuid AND video_id = ANY($2::text[])`, userID, videoIDs); err == nil {
+		for rows.Next() {
+			var vid string
+			if rows.Scan(&vid) == nil {
+				liked[vid] = true
+			}
+		}
+		rows.Close()
+	}
+
+	disliked := make(map[string]bool)
+	if rows, err := s.pool.Query(ctx, `SELECT video_id FROM video_reactions WHERE user_id = $1::uuid AND reaction = 'dislike' AND video_id = ANY($2::text[])`, userID, videoIDs); err == nil {
+		for rows.Next() {
+			var vid string
+			if rows.Scan(&vid) == nil {
+				disliked[vid] = true
+			}
+		}
+		rows.Close()
+	}
+
+	watchLater := make(map[string]bool)
+	if rows, err := s.pool.Query(ctx, `SELECT video_id FROM watch_later WHERE user_id = $1::uuid AND video_id = ANY($2::text[])`, userID, videoIDs); err == nil {
+		for rows.Next() {
+			var vid string
+			if rows.Scan(&vid) == nil {
+				watchLater[vid] = true
+			}
+		}
+		rows.Close()
+	}
+
+	subscribed := make(map[string]bool)
+	if len(channelIDs) > 0 {
+		if rows, err := s.pool.Query(ctx, `SELECT channel_id FROM subscriptions WHERE user_id = $1::uuid AND channel_id = ANY($2::text[])`, userID, channelIDs); err == nil {
+			for rows.Next() {
+				var cid string
+				if rows.Scan(&cid) == nil {
+					subscribed[cid] = true
+				}
+			}
+			rows.Close()
+		}
+	}
+
+	progress := make(map[string]int)
+	if rows, err := s.pool.Query(ctx, `SELECT video_id, COALESCE(position_seconds, 0) FROM watch_history WHERE user_id = $1::uuid AND video_id = ANY($2::text[])`, userID, videoIDs); err == nil {
+		for rows.Next() {
+			var vid string
+			var pos int
+			if rows.Scan(&vid, &pos) == nil {
+				progress[vid] = pos
+			}
+		}
+		rows.Close()
+	}
+
+	for i := range videos {
+		v := &videos[i]
+		v.LikedByMe = liked[v.ID]
+		v.DislikedByMe = disliked[v.ID]
+		v.InWatchLater = watchLater[v.ID]
+		v.SubscribedToChannel = subscribed[v.ChannelID]
+		v.WatchProgressSeconds = progress[v.ID]
+	}
 }
