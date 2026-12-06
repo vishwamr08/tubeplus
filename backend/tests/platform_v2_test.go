@@ -532,3 +532,51 @@ func TestFFprobeFullMetadataExtractionWhenInstalled(t *testing.T) {
 		t.Fatalf("incomplete probed media metadata: %+v", meta)
 	}
 }
+
+func TestCodespacesHostAndCORSConfig(t *testing.T) {
+	t.Setenv("HOST", "")
+	t.Setenv("PORT", "")
+	t.Setenv("CODESPACE_NAME", "animated-tubeplus-abc123")
+	t.Setenv("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "app.github.dev")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load failed: %v", err)
+	}
+	if cfg.Host != "0.0.0.0" || cfg.Port != "8080" {
+		t.Fatalf("expected default Host=0.0.0.0 and Port=8080, got %s:%s", cfg.Host, cfg.Port)
+	}
+	expectedOrigin := "https://animated-tubeplus-abc123-5173.app.github.dev"
+	foundCS := false
+	found127 := false
+	for _, o := range cfg.FrontendOrigins {
+		if o == expectedOrigin {
+			foundCS = true
+		}
+		if o == "http://127.0.0.1:5173" {
+			found127 = true
+		}
+	}
+	if !foundCS || !found127 {
+		t.Fatalf("expected FrontendOrigins to contain %s and http://127.0.0.1:5173, got %+v", expectedOrigin, cfg.FrontendOrigins)
+	}
+
+	_, srv := newFullTestServer(t, "")
+	srv.Cfg.FrontendOrigins = cfg.FrontendOrigins
+	ts := httptest.NewServer(srv.Router())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/home?page=1&limit=4", nil)
+	req.Header.Set("Origin", expectedOrigin)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("cors request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on /api/home, got %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != expectedOrigin {
+		t.Fatalf("expected Access-Control-Allow-Origin=%s, got %q", expectedOrigin, got)
+	}
+}

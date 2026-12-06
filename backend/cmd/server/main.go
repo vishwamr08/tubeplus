@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -102,7 +103,7 @@ func main() {
 	}
 
 	httpServer := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              net.JoinHostPort(cfg.Host, cfg.Port),
 		Handler:           srv.Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       5 * time.Minute,
@@ -112,7 +113,9 @@ func main() {
 
 	go func() {
 		logger.Info("tubeplus_server_listening",
+			"host", cfg.Host,
 			"port", cfg.Port,
+			"addr", httpServer.Addr,
 			"youtube_enabled", ytClient.Enabled(),
 			"peertube_enabled", ptClient.Enabled(),
 			"groq_enabled", aiSvc.Enabled(),

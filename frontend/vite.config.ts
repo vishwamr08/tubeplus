@@ -16,7 +16,9 @@ export default defineConfig({
     },
   },
   server: {
+    host: process.env.VITE_HOST || '0.0.0.0',
     port: 5173,
+    allowedHosts: ['.app.github.dev', '.githubpreview.dev', 'localhost', '127.0.0.1'],
     proxy: {
       '/api': {
         target: process.env.VITE_PROXY_TARGET || 'http://127.0.0.1:8080',

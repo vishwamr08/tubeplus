@@ -9,6 +9,7 @@ import (
 )
 
 type Config struct {
+	Host                 string
 	Port                 string
 	Env                  string
 	AppBaseURL           string
@@ -70,11 +71,24 @@ func Load() (*Config, error) {
 
 	originsRaw := getEnv("FRONTEND_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173")
 	var origins []string
-	for _, o := range strings.Split(originsRaw, ",") {
-		o = strings.TrimSpace(o)
-		if o != "" {
-			origins = append(origins, o)
+	originSeen := make(map[string]struct{})
+	addOrigin := func(raw string) {
+		trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+		if trimmed == "" {
+			return
 		}
+		if _, exists := originSeen[trimmed]; !exists {
+			originSeen[trimmed] = struct{}{}
+			origins = append(origins, trimmed)
+		}
+	}
+	for _, o := range strings.Split(originsRaw, ",") {
+		addOrigin(o)
+	}
+	if csName := strings.TrimSpace(os.Getenv("CODESPACE_NAME")); csName != "" {
+		csDomain := getEnv("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "app.github.dev")
+		addOrigin(fmt.Sprintf("https://%s-5173.%s", csName, csDomain))
+		addOrigin(fmt.Sprintf("https://%s-4173.%s", csName, csDomain))
 	}
 
 	ptRaw := getEnv("PEERTUBE_INSTANCES", "https://framatube.org,https://tilvids.com,https://peertube.tv")
@@ -103,6 +117,7 @@ func Load() (*Config, error) {
 	}
 
 	return &Config{
+		Host:                 getEnv("HOST", "0.0.0.0"),
 		Port:                 getEnv("PORT", "8080"),
 		Env:                  env,
 		AppBaseURL:           appBase,

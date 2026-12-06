@@ -43,3 +43,15 @@ npm run dev
 ```
 
 Open `http://localhost:5173`.
+
+## GitHub Codespaces Quick Start
+
+TubePlus includes a ready-to-run `.devcontainer` configuration (`Go 1.23`, `Node.js 22`, `FFmpeg`/`FFprobe`, and forwarded ports `8080` + `5173`):
+
+1. On GitHub, click **Code -> Codespaces -> Create codespace on main**.
+2. Container setup runs `.devcontainer/post-create.sh` (verifies `go`, `node`, `ffmpeg`, `ffprobe`, creates `.env` from `.env.example` if missing, installs Go modules & npm packages) and `.devcontainer/start.sh` (launches Go backend on `0.0.0.0:8080` and Vite on `0.0.0.0:5173`).
+3. Open the forwarded **port `5173`** URL in the **Ports** tab (`https://<codespace>-5173.app.github.dev`). All `/api/*` HTTP & WebSocket calls proxy automatically through Vite to `127.0.0.1:8080`.
+4. To verify toolchain, Go tests, frontend lint/build, and live proxy communication inside the Codespace terminal, run:
+   ```bash
+   bash .devcontainer/verify.sh
+   ```
