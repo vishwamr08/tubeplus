@@ -31,7 +31,13 @@ jobs:
           go vet ./...
       - name: Run Go Tests & Build
         run: |
-          go test -race -v ./...
+          set -o pipefail
+          go test -race -v ./... 2>&1 | tee /tmp/go-test.log || {
+            grep -E "(--- FAIL:|FAIL\t|panic:|WARNING: DATA RACE)" -B 1 -A 6 /tmp/go-test.log | head -n 40 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          }
           go build ./...
 
   frontend:
