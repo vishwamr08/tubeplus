@@ -355,15 +355,34 @@ func TestSearchPlaylistsHistoryLikesAndRecommendations(t *testing.T) {
 		t.Fatal("expected recommendations")
 	}
 
-	sumResp, err := http.Post(ts.URL+"/api/videos/"+videoID+"/summarize", "application/json", nil)
+	// Summarization must reject YouTube videos cleanly (403) and summarize authorized Creator Studio uploads (200)
+	ytSumResp, err := http.Post(ts.URL+"/api/videos/"+videoID+"/summarize", "application/json", nil)
+	if err != nil {
+		t.Fatalf("yt summarize req failed: %v", err)
+	}
+	ytSumResp.Body.Close()
+	if ytSumResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 summarizing YouTube video without scraping, got %d", ytSumResp.StatusCode)
+	}
+
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:          "own_summarize_demo",
+		SourceType:  models.SourceOwn,
+		SourceID:    "own_summarize_demo",
+		Title:       "Creator Studio Architecture Notes",
+		Description: "Detailed walkthrough of Go backend architecture and HLS packaging.",
+		IsPublic:    true,
+		Status:      "ready",
+	})
+	sumResp, err := http.Post(ts.URL+"/api/videos/own_summarize_demo/summarize", "application/json", nil)
 	if err != nil {
 		t.Fatalf("summarize failed: %v", err)
 	}
 	var sum models.VideoSummaryResult
 	_ = json.NewDecoder(sumResp.Body).Decode(&sum)
 	sumResp.Body.Close()
-	if !sum.Authorized || sum.Summary == "" {
-		t.Fatalf("expected authorized summary, got %+v", sum)
+	if sumResp.StatusCode != http.StatusOK || !sum.Authorized || sum.Summary == "" {
+		t.Fatalf("expected authorized summary, got status=%d %+v", sumResp.StatusCode, sum)
 	}
 }
 
@@ -683,7 +702,7 @@ func TestLikesSubscriptionsWatchLaterCommentsAndChannelPlaylists(t *testing.T) {
 	}
 
 	// Subscribe toggle
-	subResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/channels/"+channelID+"/subscribe", tok, map[string]string{"name": "TubePlus Open Cinema"}))
+	subResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/channels/"+channelID+"/subscribe", tok, map[string]string{"name": "TubePlus Creator Showcase", "sourceType": "youtube"}))
 	if err != nil || subResp.StatusCode != http.StatusOK {
 		t.Fatalf("subscribe toggle failed: %v", err)
 	}
