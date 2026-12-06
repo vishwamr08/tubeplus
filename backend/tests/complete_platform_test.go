@@ -64,7 +64,7 @@ func TestProfileUpdateChangePasswordResetAndDeleteAccount(t *testing.T) {
 	tok, _ := registerUser(t, ts.URL, "alice_v3", "alice.v3@example.com", "secret123")
 
 	// Update profile
-	updResp := doAuthed(t, ts.URL, http.MethodPatch, "/api/user/profile", tok, map[string]string{
+	updResp := doAuthed(t, ts.URL, http.MethodPut, "/api/user/profile", tok, map[string]string{
 		"displayName": "Alice Updated",
 		"username":    "alice_v3_new",
 		"bio":         "Creator & Open Film fan",
@@ -179,7 +179,7 @@ func TestYouTubeAccountDetailsRefreshAndNoChannelEdgeCase(t *testing.T) {
 		case r.URL.Path == "/playlistItems":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{"contentDetails": map[string]string{"videoId": "dQw4w9WgXcQ"}},
+					{"snippet": map[string]any{"resourceId": map[string]string{"videoId": "dQw4w9WgXcQ"}}},
 				},
 			})
 		case r.URL.Path == "/videos":
@@ -271,7 +271,7 @@ func TestYouTubeAccountDetailsRefreshAndNoChannelEdgeCase(t *testing.T) {
 
 	// Simulate account with no YouTube channel created
 	mockNoChannel = true
-	refResp := doAuthed(t, ts.URL, http.MethodPost, "/api/youtube/account/refresh", tok, nil)
+	refResp := doAuthed(t, ts.URL, http.MethodPost, "/api/youtube/refresh", tok, nil)
 	var noChDetails models.YouTubeAccountDetails
 	_ = json.NewDecoder(refResp.Body).Decode(&noChDetails)
 	refResp.Body.Close()
@@ -377,7 +377,7 @@ func TestEngagementNotificationsSearchHistoryPlaylistsAndCreatorStudio(t *testin
 	doAuthed(t, ts.URL, http.MethodPost, "/api/notifications/read-all", ownerTok, nil).Body.Close()
 
 	// Search history + suggestions + clear
-	doAuthed(t, ts.URL, http.MethodGet, "/api/search?q=Sintel", viewerTok, nil).Body.Close()
+	doAuthed(t, ts.URL, http.MethodGet, "/api/search?q=Sintel&source=own", viewerTok, nil).Body.Close()
 	sugResp := doAuthed(t, ts.URL, http.MethodGet, "/api/search/suggestions?q=Sin", viewerTok, nil)
 	var sugOut struct {
 		Items []string `json:"items"`
@@ -390,7 +390,7 @@ func TestEngagementNotificationsSearchHistoryPlaylistsAndCreatorStudio(t *testin
 	doAuthed(t, ts.URL, http.MethodDelete, "/api/search/history", viewerTok, nil).Body.Close()
 
 	// Playlist create -> add -> rename -> reorder -> delete
-	plCreate := doAuthed(t, ts.URL, http.MethodPost, "/api/playlists", viewerTok, map[string]any{
+	plCreate := doAuthed(t, ts.URL, http.MethodPost, "/api/user/playlists", viewerTok, map[string]any{
 		"title":       "Study Queue",
 		"description": "Original",
 		"isPublic":    true,
@@ -399,8 +399,8 @@ func TestEngagementNotificationsSearchHistoryPlaylistsAndCreatorStudio(t *testin
 	_ = json.NewDecoder(plCreate.Body).Decode(&createdPL)
 	plCreate.Body.Close()
 
-	doAuthed(t, ts.URL, http.MethodPost, "/api/playlists/"+createdPL.ID+"/items", viewerTok, map[string]string{"videoId": ownedVid.ID}).Body.Close()
-	doAuthed(t, ts.URL, http.MethodPost, "/api/playlists/"+createdPL.ID+"/items", viewerTok, map[string]string{"videoId": "tp-big-buck-bunny"}).Body.Close()
+	doAuthed(t, ts.URL, http.MethodPost, "/api/user/playlists/"+createdPL.ID+"/items", viewerTok, map[string]string{"videoId": ownedVid.ID}).Body.Close()
+	doAuthed(t, ts.URL, http.MethodPost, "/api/user/playlists/"+createdPL.ID+"/items", viewerTok, map[string]string{"videoId": "tp-big-buck-bunny"}).Body.Close()
 
 	plUpd := doAuthed(t, ts.URL, http.MethodPatch, "/api/playlists/"+createdPL.ID, viewerTok, map[string]any{
 		"title":       "Renamed Queue",
