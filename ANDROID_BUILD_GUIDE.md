@@ -29,7 +29,7 @@ Included Capacitor plugins (synced in `frontend/android`):
 
 ## 2. Prerequisites
 
-1. **Node.js 22+ & npm** (for building Vite React bundle and running `npx cap sync android`)
+1. **Node.js 24+ & npm** (for building Vite React bundle and running `npx cap sync android`; `@capacitor/cli@^9.1.0` requires NodeJS `>=24.0.0`)
 2. **Java Development Kit (JDK) 21** (required for Gradle `9.8.2` and Android Gradle Plugin `9.4.1`)
 3. **Android SDK** (`ANDROID_HOME` set, e.g., `%LOCALAPPDATA%\Android\Sdk` on Windows or `/usr/local/lib/android/sdk` on Linux) with Android SDK Platform `37` and Build-Tools `36.0.0`+
 
