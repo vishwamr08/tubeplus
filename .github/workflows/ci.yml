@@ -71,14 +71,27 @@ jobs:
       - name: Build Frontend & Sync Capacitor Android
         working-directory: frontend
         run: |
+          set -o pipefail
           npm ci
           npm run build
-          npx cap sync android
+          npx cap telemetry off || true
+          npx cap sync android 2>&1 | tee /tmp/cap-sync.log || {
+            tail -n 30 /tmp/cap-sync.log | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          }
       - name: Build Android Debug APK
         working-directory: frontend/android
         run: |
+          set -o pipefail
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log || {
+            tail -n 40 /tmp/gradle-build.log | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          }
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
