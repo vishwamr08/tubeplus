@@ -1,0 +1,534 @@
+package tests
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/vishwamr08/tubeplus/backend/internal/auth"
+	"github.com/vishwamr08/tubeplus/backend/internal/cache"
+	"github.com/vishwamr08/tubeplus/backend/internal/config"
+	"github.com/vishwamr08/tubeplus/backend/internal/database"
+	"github.com/vishwamr08/tubeplus/backend/internal/discovery"
+	"github.com/vishwamr08/tubeplus/backend/internal/handlers"
+	"github.com/vishwamr08/tubeplus/backend/internal/history"
+	"github.com/vishwamr08/tubeplus/backend/internal/media"
+	"github.com/vishwamr08/tubeplus/backend/internal/models"
+	"github.com/vishwamr08/tubeplus/backend/internal/peertube"
+	"github.com/vishwamr08/tubeplus/backend/internal/playlists"
+	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
+	"github.com/vishwamr08/tubeplus/backend/internal/search"
+	"github.com/vishwamr08/tubeplus/backend/internal/sources"
+	"github.com/vishwamr08/tubeplus/backend/internal/storage"
+	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
+	"github.com/vishwamr08/tubeplus/backend/internal/websocket"
+	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
+)
+
+func newFullTestServer(t *testing.T, ytKey string) (*httptest.Server, *handlers.Server) {
+	t.Helper()
+	tmpDir := t.TempDir()
+	cfg := &config.Config{
+		Port:                 "0",
+		Env:                  "development",
+		FrontendOrigins:      []string{"http://localhost:5173"},
+		JWTSecret:            "test-jwt-secret-key-at-least-32-chars",
+		MediaSigningSecret:   "test-media-secret-key-at-least-32-chars",
+		JWTTTL:               24 * time.Hour,
+		GoogleClientID:       "test-google-client-id.apps.googleusercontent.com",
+		GoogleClientSecret:   "test-google-client-secret",
+		GoogleRedirectURI:    "http://localhost/api/auth/google/callback",
+		YouTubeRedirectURI:   "http://localhost/api/youtube/connect/callback",
+		YouTubeAPIKey:        ytKey,
+		EnableArchive:        true,
+		EnableWikimedia:      true,
+		DiscoverySyncMinutes: 30,
+		MediaStorageDir:      tmpDir,
+		MaxUploadBytes:       10 * 1024 * 1024,
+		FFmpegPath:           "ffmpeg",
+		FFprobePath:          "ffprobe",
+		SignedURLTTL:         time.Hour,
+		CacheTTL:             time.Minute,
+		RateLimitRPS:         100,
+		RateLimitBurst:       200,
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	store := database.NewMemoryStore()
+	c := cache.New(cfg.CacheTTL)
+	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
+	yt := youtube.NewClient(cfg.YouTubeAPIKey, c)
+	pt := peertube.NewClient(nil, c)
+	arch := sources.NewArchiveClient(true, c)
+	wiki := sources.NewWikimediaClient(true, c)
+	obj := storage.NewFromConfig(cfg)
+	streamSvc := streaming.NewService(cfg)
+	pipe := media.NewPipeline(cfg, store, logger, obj)
+	ai := recommendations.NewService("", "", c)
+	searchSvc := search.NewService(store, yt, pt, ai, streamSvc, arch, wiki)
+	plSvc := playlists.NewService(store)
+	histSvc := history.NewService(store)
+	hub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
+	sched := discovery.NewScheduler(store, yt, pt, arch, wiki, 30*time.Minute, logger)
+
+	srv := &handlers.Server{
+		Cfg:        cfg,
+		Store:      store,
+		Logger:     logger,
+		Google:     googleSvc,
+		YT:         yt,
+		PT:         pt,
+		Archive:    arch,
+		Wikimedia:  wiki,
+		Scheduler:  sched,
+		ObjStorage: obj,
+		Media:      pipe,
+		Streaming:  streamSvc,
+		AI:         ai,
+		SearchSvc:  searchSvc,
+		Playlists:  plSvc,
+		History:    histSvc,
+		Hub:        hub,
+	}
+	ts := httptest.NewServer(srv.Router())
+	t.Cleanup(ts.Close)
+	return ts, srv
+}
+
+func TestGoogleOAuthPKCEAndAccountLinkingNoDuplicate(t *testing.T) {
+	ts, srv := newFullTestServer(t, "")
+
+	// Generate RSA test key for mock Google JWKS + OIDC ID token
+	privKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa generate failed: %v", err)
+	}
+	const kid = "test-google-kid-1"
+	nB64 := base64.RawURLEncoding.EncodeToString(privKey.PublicKey.N.Bytes())
+	eB64 := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(privKey.PublicKey.E)).Bytes())
+
+	signIDToken := func(issuer, email string, verified bool, exp time.Time) string {
+		claims := auth.GoogleIDClaims{
+			Sub:           "google-sub-123456",
+			Email:         email,
+			EmailVerified: verified,
+			Name:          "Linked Google User",
+			Picture:       "https://lh3.googleusercontent.com/avatar.png",
+			RegisteredClaims: jwt.RegisteredClaims{
+				Issuer:    issuer,
+				Audience:  jwt.ClaimStrings{srv.Cfg.GoogleClientID},
+				ExpiresAt: jwt.NewNumericDate(exp),
+				IssuedAt:  jwt.NewNumericDate(time.Now()),
+			},
+		}
+		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+		tok.Header["kid"] = kid
+		signed, _ := tok.SignedString(privKey)
+		return signed
+	}
+
+	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/certs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"keys": []map[string]string{
+					{"kid": kid, "kty": "RSA", "alg": "RS256", "n": nB64, "e": eB64},
+				},
+			})
+		case "/token":
+			_ = r.ParseForm()
+			if r.Form.Get("code_verifier") == "" {
+				http.Error(w, "missing pkce code_verifier", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "mock-access-token",
+				"expires_in":   3600,
+				"id_token":     signIDToken("https://accounts.google.com", "shared@example.com", true, time.Now().Add(time.Hour)),
+				"token_type":   "Bearer",
+			})
+		}
+	}))
+	defer mockGoogle.Close()
+
+	srv.Google.JWKSEndpoint = mockGoogle.URL + "/certs"
+	srv.Google.TokenEndpoint = mockGoogle.URL + "/token"
+
+	// Pre-create local TubePlus account with same email to verify linking without duplicate accounts
+	_, existingUser := registerUser(t, ts.URL, "shareduser", "shared@example.com", "secret123")
+
+	// Reject untrusted issuer & expired Google ID token directly
+	badIss := signIDToken("https://evil.example.com", "shared@example.com", true, time.Now().Add(time.Hour))
+	if _, err := srv.Google.VerifyGoogleIDToken(context.Background(), badIss); err == nil {
+		t.Fatal("expected untrusted issuer to fail Google ID token verification")
+	}
+	expiredID := signIDToken("https://accounts.google.com", "shared@example.com", true, time.Now().Add(-5*time.Minute))
+	if _, err := srv.Google.VerifyGoogleIDToken(context.Background(), expiredID); err == nil {
+		t.Fatal("expected expired Google ID token to fail verification")
+	}
+
+	// Step 1: Request Google Auth URL
+	urlResp, err := http.Get(ts.URL + "/api/auth/google/url?redirectOrigin=http://localhost:5173")
+	if err != nil || urlResp.StatusCode != http.StatusOK {
+		t.Fatalf("google url failed: %v / %d", err, urlResp.StatusCode)
+	}
+	var urlOut struct {
+		Enabled bool   `json:"enabled"`
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(urlResp.Body).Decode(&urlOut)
+	urlResp.Body.Close()
+	if !urlOut.Enabled || !strings.Contains(urlOut.AuthURL, "code_challenge_method=S256") {
+		t.Fatalf("expected PKCE Google auth URL, got %+v", urlOut)
+	}
+	parsedAuthURL, _ := url.Parse(urlOut.AuthURL)
+	state := parsedAuthURL.Query().Get("state")
+
+	// Step 2: Simulate callback without following redirect to localhost:5173
+	noRedirectClient := &http.Client{
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	cbResp, err := noRedirectClient.Get(ts.URL + "/api/auth/google/callback?state=" + url.QueryEscape(state) + "&code=mock-auth-code")
+	if err != nil {
+		t.Fatalf("callback failed: %v", err)
+	}
+	cbResp.Body.Close()
+	loc := cbResp.Header.Get("Location")
+	if cbResp.StatusCode != http.StatusFound || !strings.Contains(loc, "/auth/callback?code=") {
+		t.Fatalf("expected redirect to /auth/callback?code=..., got %d (%s)", cbResp.StatusCode, loc)
+	}
+	locURL, _ := url.Parse(loc)
+	oneTimeCode := locURL.Query().Get("code")
+
+	// Step 3: Exchange one-time code for JWT & linked profile
+	exResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/auth/oauth/exchange", "", map[string]string{"code": oneTimeCode}))
+	if err != nil || exResp.StatusCode != http.StatusOK {
+		t.Fatalf("oauth exchange failed: %v / %d", err, exResp.StatusCode)
+	}
+	var exOut struct {
+		Token string             `json:"token"`
+		User  models.UserProfile `json:"user"`
+	}
+	_ = json.NewDecoder(exResp.Body).Decode(&exOut)
+	exResp.Body.Close()
+
+	if exOut.User.ID != existingUser.ID {
+		t.Fatalf("expected Google login to link to existing account %s without duplicating, got %s", existingUser.ID, exOut.User.ID)
+	}
+	if exOut.User.GoogleSub != "google-sub-123456" {
+		t.Fatalf("expected linked googleSub, got %q", exOut.User.GoogleSub)
+	}
+}
+
+func TestYouTubeChannelConnectionFlow(t *testing.T) {
+	ts, srv := newFullTestServer(t, "")
+	tok, _ := registerUser(t, ts.URL, "ytlinker", "ytlinker@example.com", "secret123")
+
+	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "secret-yt-access-token",
+				"refresh_token": "secret-yt-refresh-token",
+				"expires_in":    3600,
+				"scope":         "https://www.googleapis.com/auth/youtube.readonly",
+			})
+		case "/channels":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": "UC_TEST_123",
+						"snippet": map[string]any{
+							"title":       "Vishwam Studio",
+							"customUrl":   "@vishwamstudio",
+							"description": "Creator channel",
+							"thumbnails":  map[string]any{"high": map[string]string{"url": "https://yt3.ggpht.com/test.jpg"}},
+						},
+						"statistics": map[string]string{"subscriberCount": "1250", "videoCount": "42"},
+					},
+				},
+			})
+		}
+	}))
+	defer mockYT.Close()
+	srv.Google.TokenEndpoint = mockYT.URL + "/token"
+	srv.Google.YouTubeAPIURL = mockYT.URL + "/channels"
+
+	// Unauthenticated user cannot initiate YouTube connect
+	unauthResp, _ := http.Get(ts.URL + "/api/youtube/connect/url")
+	unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on unauthenticated YouTube connect, got %d", unauthResp.StatusCode)
+	}
+
+	urlResp, err := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+"/api/youtube/connect/url?redirectOrigin=http://localhost:5173", tok, nil))
+	if err != nil || urlResp.StatusCode != http.StatusOK {
+		t.Fatalf("youtube connect url failed: %v / %d", err, urlResp.StatusCode)
+	}
+	var urlOut struct {
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(urlResp.Body).Decode(&urlOut)
+	urlResp.Body.Close()
+	if !strings.Contains(urlOut.AuthURL, "youtube.readonly") {
+		t.Fatalf("expected minimal youtube.readonly scope in %s", urlOut.AuthURL)
+	}
+	u, _ := url.Parse(urlOut.AuthURL)
+	state := u.Query().Get("state")
+
+	noRedirect := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	cbResp, err := noRedirect.Get(ts.URL + "/api/youtube/connect/callback?state=" + url.QueryEscape(state) + "&code=yt-code")
+	if err != nil || cbResp.StatusCode != http.StatusFound {
+		t.Fatalf("youtube connect callback failed: %v / %d", err, cbResp.StatusCode)
+	}
+	cbResp.Body.Close()
+
+	accResp, err := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+"/api/youtube/account", tok, nil))
+	if err != nil || accResp.StatusCode != http.StatusOK {
+		t.Fatalf("get youtube account failed: %v", err)
+	}
+	rawBytes, _ := io.ReadAll(accResp.Body)
+	accResp.Body.Close()
+	if strings.Contains(string(rawBytes), "secret-yt-access-token") || strings.Contains(string(rawBytes), "secret-yt-refresh-token") {
+		t.Fatal("OAuth access/refresh tokens must never be returned to frontend")
+	}
+	if !strings.Contains(string(rawBytes), "Vishwam Studio") {
+		t.Fatalf("expected connected channel details, got %s", string(rawBytes))
+	}
+
+	delResp, _ := http.DefaultClient.Do(authedReq(http.MethodDelete, ts.URL+"/api/youtube/connect", tok, nil))
+	delResp.Body.Close()
+	if delResp.StatusCode != http.StatusOK {
+		t.Fatalf("disconnect youtube failed: %d", delResp.StatusCode)
+	}
+}
+
+func TestYouTubeDiscoveryPaginationAndQuotaCooldown(t *testing.T) {
+	ts, srv := newFullTestServer(t, "test-yt-api-key")
+
+	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("q") == "trigger_quota" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"quotaExceeded"}]}}`))
+			return
+		}
+		switch r.URL.Path {
+		case "/search":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"nextPageToken": "PAGE_TOKEN_2",
+				"items": []map[string]any{
+					{
+						"id":      map[string]string{"kind": "youtube#video", "videoId": "dQw4w9WgXcQ"},
+						"snippet": map[string]any{"title": "Official API Test Video", "channelId": "UC_CHAN1", "channelTitle": "Test Channel"},
+					},
+					{
+						"id":      map[string]string{"kind": "youtube#channel", "channelId": "UC_CHAN1"},
+						"snippet": map[string]any{"title": "Test Channel", "description": "Official channel"},
+					},
+				},
+			})
+		case "/videos":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": "dQw4w9WgXcQ",
+						"snippet": map[string]any{
+							"title":        "Official API Test Video",
+							"channelId":    "UC_CHAN1",
+							"channelTitle": "Test Channel",
+							"publishedAt":  "2026-01-01T00:00:00Z",
+							"categoryId":   "28",
+							"thumbnails":   map[string]any{"high": map[string]string{"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"}},
+						},
+						"contentDetails": map[string]string{"duration": "PT3M33S"},
+						"statistics":     map[string]string{"viewCount": "50000", "likeCount": "1200"},
+					},
+				},
+			})
+		}
+	}))
+	defer mockYT.Close()
+	srv.YT.SetBaseURL(mockYT.URL)
+
+	res, err := srv.YT.Search(context.Background(), "go tutorial", "", "", 5)
+	if err != nil || len(res.Videos) != 1 || res.NextPageToken != "PAGE_TOKEN_2" {
+		t.Fatalf("expected YouTube video + nextPageToken, got err=%v res=%+v", err, res)
+	}
+	if res.Videos[0].DurationSeconds != 213 || res.Videos[0].PlaybackMethod != "youtube_iframe" {
+		t.Fatalf("unexpected mapped YouTube metadata: %+v", res.Videos[0])
+	}
+
+	// Quota exceeded should trigger graceful cooldown without crashing Search endpoint
+	_, qErr := srv.YT.Search(context.Background(), "trigger_quota", "", "", 5)
+	if qErr != youtube.ErrQuotaExceeded {
+		t.Fatalf("expected ErrQuotaExceeded, got %v", qErr)
+	}
+	sResp, err := http.Get(ts.URL + "/api/search?q=Big+Buck+Bunny")
+	if err != nil || sResp.StatusCode != http.StatusOK {
+		t.Fatalf("search should stay operational during YouTube quota cooldown, got %v / %d", err, sResp.StatusCode)
+	}
+	sResp.Body.Close()
+}
+
+func TestMultiSourceConnectorsLicenceAndDeduplication(t *testing.T) {
+	ts, srv := newFullTestServer(t, "")
+
+	mockArchive := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/advancedsearch.php":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"response": map[string]any{
+					"docs": []map[string]any{
+						{"identifier": "cc_open_item", "licenseurl": "https://creativecommons.org/licenses/by/4.0/"},
+						{"identifier": "restricted_item", "licenseurl": "https://example.com/all-rights-reserved"},
+					},
+				},
+			})
+		case "/metadata/cc_open_item":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"metadata": map[string]any{
+					"identifier": "cc_open_item",
+					"title":      "Open Science Documentary",
+					"creator":    "Open Lab",
+					"licenseurl": "https://creativecommons.org/licenses/by/4.0/",
+				},
+				"files": []map[string]string{
+					{"name": "open_science.mp4", "length": "180"},
+				},
+			})
+		}
+	}))
+	defer mockArchive.Close()
+	srv.Archive.SetBaseURL(mockArchive.URL)
+
+	mockWiki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"query": map[string]any{
+				"pages": map[string]any{
+					"101": map[string]any{
+						"pageid": 101,
+						"title":  "File:Solar_Eclipse.webm",
+						"imageinfo": []map[string]any{
+							{
+								"url":            "https://upload.wikimedia.org/solar.webm",
+								"thumburl":       "https://upload.wikimedia.org/solar.jpg",
+								"descriptionurl": "https://commons.wikimedia.org/wiki/File:Solar_Eclipse.webm",
+								"mime":           "video/webm",
+								"duration":       45.0,
+								"extmetadata": map[string]any{
+									"LicenseShortName": map[string]string{"value": "CC BY-SA 4.0"},
+									"LicenseUrl":       map[string]string{"value": "https://creativecommons.org/licenses/by-sa/4.0/"},
+									"Artist":           map[string]string{"value": "NASA / Commons"},
+								},
+							},
+						},
+					},
+					"102": map[string]any{
+						"pageid": 102,
+						"title":  "File:Restricted_Video.webm",
+						"imageinfo": []map[string]any{
+							{
+								"url":  "https://upload.wikimedia.org/restricted.webm",
+								"mime": "video/webm",
+								"extmetadata": map[string]any{
+									"LicenseShortName": map[string]string{"value": "Copyrighted"},
+									"LicenseUrl":       map[string]string{"value": ""},
+								},
+							},
+						},
+					},
+				},
+			},
+		})
+	}))
+	defer mockWiki.Close()
+	srv.Wikimedia.SetBaseURL(mockWiki.URL)
+
+	// Run background discovery scheduler synchronously once
+	srv.Scheduler.RunOnce(context.Background())
+
+	// Verify only licensed open items were admitted and health recorded
+	healthResp, err := http.Get(ts.URL + "/api/sources/health")
+	if err != nil || healthResp.StatusCode != http.StatusOK {
+		t.Fatalf("sources health failed: %v", err)
+	}
+	var hData struct {
+		Sources []models.SourceHealth `json:"sources"`
+	}
+	_ = json.NewDecoder(healthResp.Body).Decode(&hData)
+	healthResp.Body.Close()
+	if len(hData.Sources) < 2 {
+		t.Fatalf("expected source health entries, got %+v", hData.Sources)
+	}
+
+	// Verify restricted items rejected and open items searchable without duplicates
+	if _, err := srv.Store.GetVideo(context.Background(), "ia_restricted_item", ""); err == nil {
+		t.Fatal("restricted Internet Archive item must not be admitted")
+	}
+	if _, err := srv.Store.GetVideo(context.Background(), "wm_102", ""); err == nil {
+		t.Fatal("non-open-license Wikimedia item must not be admitted")
+	}
+
+	sResp, err := http.Get(ts.URL + "/api/search?q=Solar+OR+Open+Science")
+	if err != nil || sResp.StatusCode != http.StatusOK {
+		t.Fatalf("unified search failed: %v", err)
+	}
+	var sRes models.SearchResult
+	_ = json.NewDecoder(sResp.Body).Decode(&sRes)
+	sResp.Body.Close()
+	seen := make(map[string]bool)
+	for _, it := range sRes.Items {
+		if seen[it.ID] {
+			t.Fatalf("duplicate video returned in unified search: %s", it.ID)
+		}
+		seen[it.ID] = true
+	}
+
+	// Verify R2/S3 presigned URL generation format
+	r2 := storage.NewFromConfig(&config.Config{
+		S3Endpoint:  "https://acct123.r2.cloudflarestorage.com",
+		S3Region:    "auto",
+		S3Bucket:    "tubeplus-media",
+		S3AccessKey: "test-access",
+		S3SecretKey: "test-secret",
+	})
+	signed := r2.PresignedGetURL("hls/vid1/master.m3u8", time.Hour)
+	if !strings.Contains(signed, "X-Amz-Signature=") || !strings.Contains(signed, "X-Amz-Expires=3600") {
+		t.Fatalf("expected valid AWS SigV4 presigned URL, got %s", signed)
+	}
+}
+
+func TestFFprobeFullMetadataExtractionWhenInstalled(t *testing.T) {
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not installed on this host; runs in Linux CI")
+	}
+	_, srv := newFullTestServer(t, "")
+	tmpMP4 := filepath.Join(t.TempDir(), "probe_720p.mp4")
+	cmd := exec.Command("ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=duration=1:size=1280x720:rate=30", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", tmpMP4)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg sample failed: %v\n%s", err, string(out))
+	}
+	dur, meta, hasAudio := srv.Media.ProbeFullMetadata(context.Background(), tmpMP4)
+	if dur < 1 || !hasAudio || meta == nil {
+		t.Fatalf("expected full ffprobe metadata, got dur=%d hasAudio=%v meta=%+v", dur, hasAudio, meta)
+	}
+	if meta.Width != 1280 || meta.Height != 720 || meta.VideoCodec == "" || meta.AudioCodec == "" || meta.SampleRate == 0 {
+		t.Fatalf("incomplete probed media metadata: %+v", meta)
+	}
+}

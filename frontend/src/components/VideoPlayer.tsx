@@ -3,6 +3,7 @@ import Hls from 'hls.js';
 import {
   Captions,
   Download,
+  ExternalLink,
   Gauge,
   Maximize,
   Minimize2,
@@ -10,11 +11,16 @@ import {
   PictureInPicture2,
   Play,
   Settings,
+  SkipBack,
+  SkipForward,
+  Sliders,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { formatDuration, resolveMediaUrl } from '../utils/format';
+import { TubePlusAudioEngine } from '../audio/AudioEngine';
+import { useMediaDiagnostics } from '../context/MediaDiagnosticsContext';
 
 export interface PlayerHandle {
   play: () => void;
@@ -32,6 +38,10 @@ interface VideoPlayerProps {
   onPlayStateChange?: (playing: boolean, currentTimeSeconds: number) => void;
   onSeeked?: (currentTimeSeconds: number) => void;
   onMinimize?: (currentTimeSeconds: number) => void;
+  onNext?: () => void;
+  onPrevious?: () => void;
+  hasNext?: boolean;
+  hasPrevious?: boolean;
   syncLockedByGuest?: boolean;
 }
 
@@ -46,6 +56,7 @@ declare global {
           events?: {
             onReady?: (e: { target: YTPlayerInstance }) => void;
             onStateChange?: (e: { data: number; target: YTPlayerInstance }) => void;
+            onError?: (e: { data: number }) => void;
           };
         }
       ) => YTPlayerInstance;
@@ -74,6 +85,10 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     onPlayStateChange,
     onSeeked,
     onMinimize,
+    onNext,
+    onPrevious,
+    hasNext = false,
+    hasPrevious = false,
   },
   ref
 ) {
@@ -82,7 +97,10 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const ytContainerRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const audioEngineRef = useRef<TubePlusAudioEngine | null>(null);
   const suppressSyncEmitRef = useRef(false);
+
+  const { dsp, setDsp, resetDsp, setSnapshot } = useMediaDiagnostics();
 
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -94,6 +112,9 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const [qualities, setQualities] = useState<Array<{ index: number; label: string }>>([]);
   const [selectedQuality, setSelectedQuality] = useState<number>(-1);
   const [showSettings, setShowSettings] = useState(false);
+  const [showDsp, setShowDsp] = useState(false);
+  const [ytErrorCode, setYtErrorCode] = useState<number | null>(null);
+  const [outputDeviceLabel, setOutputDeviceLabel] = useState<string>('Unavailable');
 
   const isYouTube = video.sourceType === 'youtube';
   const hlsSrc = resolveMediaUrl(video.hlsUrl);
@@ -153,9 +174,23 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     },
   }));
 
+  // Enumerate audio output device name if exposed by browser
+  useEffect(() => {
+    if (navigator.mediaDevices?.enumerateDevices) {
+      void navigator.mediaDevices
+        .enumerateDevices()
+        .then((devs) => {
+          const out = devs.find((d) => d.kind === 'audiooutput' && d.label);
+          if (out?.label) setOutputDeviceLabel(out.label);
+        })
+        .catch(() => {});
+    }
+  }, []);
+
   // Official YouTube IFrame Player API integration (Source A)
   useEffect(() => {
     if (!isYouTube || !ytContainerRef.current) return;
+    setYtErrorCode(null);
 
     let destroyed = false;
     let progressTimer: number | undefined;
@@ -196,7 +231,12 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             } else if (e.data === 2) {
               setPlaying(false);
               onPlayStateChange?.(false, cur);
+            } else if (e.data === 0 && onNext) {
+              onNext();
             }
+          },
+          onError: (e) => {
+            setYtErrorCode(e.data);
           },
         },
       });
@@ -218,6 +258,39 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
       };
     }
 
+    setSnapshot({
+      videoId: video.id,
+      title: video.title,
+      sourceType: video.sourceType,
+      playbackMethod: 'Official YouTube IFrame Player API',
+      updatedAt: new Date().toISOString(),
+      audio: {
+        source: 'YouTube IFrame (cross-origin managed)',
+        codec: 'Unavailable',
+        bitrate: 'Unavailable',
+        sampleRate: 'Unavailable',
+        channels: 'Unavailable',
+        decoder: 'YouTube IFrame Sandbox',
+        pcmFormat: 'Unavailable',
+        resampler: 'Unavailable',
+        dspConfig: 'Unavailable (controlled by YouTube IFrame)',
+        bufferStatus: 'Unavailable',
+        outputDevice: outputDeviceLabel,
+      },
+      video: {
+        source: `YouTube (${video.sourceId})`,
+        container: 'Unavailable',
+        codec: 'Unavailable',
+        resolution: 'Unavailable',
+        frameRate: 'Unavailable',
+        bitrate: 'Unavailable',
+        selectedQuality: 'Auto (YouTube Player)',
+        bufferHealth: 'Unavailable',
+        droppedFrames: 'Unavailable',
+        decoder: 'YouTube IFrame Sandbox',
+      },
+    });
+
     return () => {
       destroyed = true;
       if (progressTimer) window.clearInterval(progressTimer);
@@ -230,7 +303,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     };
   }, [isYouTube, video.sourceId]);
 
-  // HTML5 + HLS.js Player (Source B PeerTube & Source C Own Library)
+  // HTML5 + HLS.js + Web Audio DSP Engine (TubePlus & Authorized Sources)
   useEffect(() => {
     if (isYouTube) return;
     const el = videoRef.current;
@@ -240,6 +313,11 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     hlsRef.current = null;
     setQualities([]);
     setSelectedQuality(-1);
+
+    if (!audioEngineRef.current) {
+      audioEngineRef.current = new TubePlusAudioEngine();
+    }
+    audioEngineRef.current.attach(el, dsp);
 
     const applyInitialSeek = () => {
       if (initialTimeSeconds > 1 && el.duration && initialTimeSeconds < el.duration - 2) {
@@ -284,6 +362,96 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     };
   }, [isYouTube, hlsSrc, directSrc, video.id]);
 
+  // Sync live DSP slider adjustments immediately
+  useEffect(() => {
+    audioEngineRef.current?.applySettings(dsp);
+  }, [dsp]);
+
+  // Clean up Web Audio context on unmount
+  useEffect(() => {
+    return () => {
+      audioEngineRef.current?.detach();
+      audioEngineRef.current = null;
+    };
+  }, []);
+
+  // Emit real runtime Media Pipeline Diagnostics every 2s for HTML5 / HLS playback
+  useEffect(() => {
+    if (isYouTube) return;
+    const emit = () => {
+      const el = videoRef.current;
+      if (!el) return;
+      const meta = video.mediaMetadata;
+      const audioTelem = audioEngineRef.current?.getTelemetry(dsp);
+
+      let bufferSec = 0;
+      if (el.buffered && el.buffered.length > 0) {
+        const end = el.buffered.end(el.buffered.length - 1);
+        bufferSec = Math.max(0, end - el.currentTime);
+      }
+      const qStats = typeof el.getVideoPlaybackQuality === 'function' ? el.getVideoPlaybackQuality() : null;
+      const dropped = qStats ? `${qStats.droppedVideoFrames} / ${qStats.totalVideoFrames}` : 'Unavailable';
+
+      const w = el.videoWidth || meta?.width || 0;
+      const h = el.videoHeight || meta?.height || 0;
+      const resStr = w > 0 && h > 0 ? `${w}x${h}` : 'Unavailable';
+
+      const activeLevel =
+        hlsRef.current && hlsRef.current.currentLevel >= 0
+          ? qualities.find((q) => q.index === hlsRef.current?.currentLevel)?.label || 'Auto'
+          : qualities.length > 0
+          ? 'Auto'
+          : h > 0
+          ? `${h}p (Direct)`
+          : 'Unavailable';
+
+      setSnapshot({
+        videoId: video.id,
+        title: video.title,
+        sourceType: video.sourceType,
+        playbackMethod: hlsSrc ? 'HLS.js Adaptive Streaming' : 'HTML5 Direct Media',
+        updatedAt: new Date().toISOString(),
+        audio: {
+          source: video.sourceType === 'own' ? 'TubePlus Library' : video.sourceType,
+          codec: meta?.audioCodec ? meta.audioCodec.toUpperCase() : 'Unavailable',
+          bitrate: meta?.bitrateKbps ? `${meta.bitrateKbps} kbps (Container)` : 'Unavailable',
+          sampleRate: audioTelem?.sampleRate
+            ? `${audioTelem.sampleRate} Hz`
+            : meta?.sampleRate
+            ? `${meta.sampleRate} Hz`
+            : 'Unavailable',
+          channels: audioTelem?.channelCount
+            ? `${audioTelem.channelCount} ch`
+            : meta?.channels
+            ? `${meta.channels} ch`
+            : 'Unavailable',
+          decoder: hlsSrc ? 'MSE / Browser Audio Decoder' : 'Browser Native Audio Decoder',
+          pcmFormat: audioTelem?.pcmFormat || 'Unavailable',
+          resampler: audioTelem?.resampler || 'Unavailable',
+          dspConfig: audioTelem?.dspSummary || 'Unavailable',
+          bufferStatus: `${bufferSec.toFixed(1)}s buffered`,
+          outputDevice: outputDeviceLabel,
+        },
+        video: {
+          source: video.sourceType === 'own' ? 'TubePlus Library' : video.sourceType,
+          container: meta?.container || (hlsSrc ? 'mpegts / hls' : 'Unavailable'),
+          codec: meta?.videoCodec ? meta.videoCodec.toUpperCase() : 'Unavailable',
+          resolution: resStr,
+          frameRate: meta?.fps ? `${meta.fps} fps` : 'Unavailable',
+          bitrate: meta?.bitrateKbps ? `${meta.bitrateKbps} kbps` : 'Unavailable',
+          selectedQuality: activeLevel,
+          bufferHealth: `${bufferSec.toFixed(1)}s ahead`,
+          droppedFrames: dropped,
+          decoder: hlsSrc ? 'HLS.js + MSE Video Decoder' : 'Browser Hardware/Software Video Decoder',
+        },
+      });
+    };
+
+    emit();
+    const timer = window.setInterval(emit, 2000);
+    return () => window.clearInterval(timer);
+  }, [isYouTube, video.id, dsp, qualities, outputDeviceLabel, hlsSrc]);
+
   // Keyboard shortcuts for HTML5 player
   useEffect(() => {
     if (isYouTube) return;
@@ -294,6 +462,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
       if (!el) return;
       if (e.key === ' ' || e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        audioEngineRef.current?.resume();
         if (el.paused) void el.play();
         else el.pause();
       } else if (e.key.toLowerCase() === 'j' || e.key === 'ArrowLeft') {
@@ -315,6 +484,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const handleTogglePlay = () => {
     const el = videoRef.current;
     if (!el) return;
+    audioEngineRef.current?.resume();
     if (el.paused) void el.play();
     else el.pause();
   };
@@ -373,8 +543,32 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
 
   if (isYouTube) {
     return (
-      <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black">
-        <div ref={ytContainerRef} className="w-full h-full [&>iframe]:w-full [&>iframe]:h-full" />
+      <div className="space-y-1.5">
+        <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black">
+          {ytErrorCode !== null ? (
+            <div className="w-full h-full flex flex-col items-center justify-center text-white p-6 text-center gap-3">
+              <p className="text-base font-medium">
+                {ytErrorCode === 101 || ytErrorCode === 150
+                  ? 'The video owner has disabled embedded playback on external sites.'
+                  : 'This YouTube video is unavailable or restricted.'}
+              </p>
+              <a
+                href={`https://www.youtube.com/watch?v=${encodeURIComponent(video.sourceId)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#ff0000] text-white text-sm font-medium"
+              >
+                <span>Watch on YouTube</span>
+                <ExternalLink className="w-4 h-4" />
+              </a>
+            </div>
+          ) : (
+            <div ref={ytContainerRef} className="w-full h-full [&>iframe]:w-full [&>iframe]:h-full" />
+          )}
+        </div>
+        <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] flex items-center justify-between px-1">
+          <span>Playing via official YouTube IFrame Player API • Standard YouTube ads & playback rules apply</span>
+        </div>
       </div>
     );
   }
@@ -391,6 +585,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         crossOrigin="anonymous"
         onClick={handleTogglePlay}
         onPlay={() => {
+          audioEngineRef.current?.resume();
           setPlaying(true);
           if (!suppressSyncEmitRef.current) {
             onPlayStateChange?.(true, videoRef.current?.currentTime || 0);
@@ -401,6 +596,9 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
           if (!suppressSyncEmitRef.current) {
             onPlayStateChange?.(false, videoRef.current?.currentTime || 0);
           }
+        }}
+        onEnded={() => {
+          if (onNext) onNext();
         }}
         onSeeked={() => {
           if (!suppressSyncEmitRef.current) {
@@ -441,7 +639,19 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         />
 
         <div className="flex items-center justify-between text-white text-xs gap-2">
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2.5">
+            {hasPrevious && onPrevious && (
+              <button
+                type="button"
+                onClick={onPrevious}
+                className="p-1.5 rounded-full hover:bg-white/15"
+                title="Previous video"
+                aria-label="Previous video"
+              >
+                <SkipBack className="w-4 h-4" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleTogglePlay}
@@ -450,6 +660,18 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             >
               {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
             </button>
+
+            {hasNext && onNext && (
+              <button
+                type="button"
+                onClick={onNext}
+                className="p-1.5 rounded-full hover:bg-white/15"
+                title="Next video"
+                aria-label="Next video"
+              >
+                <SkipForward className="w-4 h-4" />
+              </button>
+            )}
 
             <div className="flex items-center gap-1.5">
               <button
@@ -478,6 +700,19 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2 relative">
+            <button
+              type="button"
+              onClick={() => {
+                setShowDsp((p) => !p);
+                setShowSettings(false);
+              }}
+              className={`p-1.5 rounded-full hover:bg-white/15 ${showDsp ? 'text-[#ff0000]' : ''}`}
+              title="Audio DSP & Equalizer"
+              aria-label="Audio DSP"
+            >
+              <Sliders className="w-4 h-4" />
+            </button>
+
             {captionsSrc && (
               <button
                 type="button"
@@ -533,7 +768,10 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
 
             <button
               type="button"
-              onClick={() => setShowSettings((p) => !p)}
+              onClick={() => {
+                setShowSettings((p) => !p);
+                setShowDsp(false);
+              }}
               className="p-1.5 rounded-full hover:bg-white/15 flex items-center gap-1"
               title="Playback settings"
               aria-label="Playback settings"
@@ -551,13 +789,99 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
               <Maximize className="w-4 h-4" />
             </button>
 
+            {showDsp && (
+              <div className="absolute right-0 bottom-10 w-60 rounded-xl bg-[#1f1f1f] border border-white/10 shadow-xl p-3 text-xs z-30 space-y-2">
+                <div className="flex items-center justify-between font-medium">
+                  <span>Audio DSP</span>
+                  <button type="button" onClick={resetDsp} className="text-[11px] text-blue-400 hover:underline">
+                    Reset
+                  </button>
+                </div>
+                <label className="block">
+                  <div className="flex justify-between text-white/75">
+                    <span>Gain</span>
+                    <span>{dsp.gain.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    value={dsp.gain}
+                    onChange={(e) => setDsp((p) => ({ ...p, gain: Number(e.target.value) }))}
+                    className="w-full accent-[#ff0000]"
+                  />
+                </label>
+                <label className="block">
+                  <div className="flex justify-between text-white/75">
+                    <span>Bass</span>
+                    <span>{dsp.bassDb} dB</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-12}
+                    max={12}
+                    step={1}
+                    value={dsp.bassDb}
+                    onChange={(e) => setDsp((p) => ({ ...p, bassDb: Number(e.target.value) }))}
+                    className="w-full accent-[#ff0000]"
+                  />
+                </label>
+                <label className="block">
+                  <div className="flex justify-between text-white/75">
+                    <span>Mid EQ</span>
+                    <span>{dsp.midDb} dB</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-12}
+                    max={12}
+                    step={1}
+                    value={dsp.midDb}
+                    onChange={(e) => setDsp((p) => ({ ...p, midDb: Number(e.target.value) }))}
+                    className="w-full accent-[#ff0000]"
+                  />
+                </label>
+                <label className="block">
+                  <div className="flex justify-between text-white/75">
+                    <span>Treble</span>
+                    <span>{dsp.trebleDb} dB</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-12}
+                    max={12}
+                    step={1}
+                    value={dsp.trebleDb}
+                    onChange={(e) => setDsp((p) => ({ ...p, trebleDb: Number(e.target.value) }))}
+                    className="w-full accent-[#ff0000]"
+                  />
+                </label>
+                <label className="block">
+                  <div className="flex justify-between text-white/75">
+                    <span>Stereo Pan</span>
+                    <span>{dsp.pan.toFixed(1)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.1}
+                    value={dsp.pan}
+                    onChange={(e) => setDsp((p) => ({ ...p, pan: Number(e.target.value) }))}
+                    className="w-full accent-[#ff0000]"
+                  />
+                </label>
+              </div>
+            )}
+
             {showSettings && (
               <div className="absolute right-0 bottom-10 w-52 rounded-xl bg-[#1f1f1f] border border-white/10 shadow-xl p-2 text-xs z-30">
                 <div className="px-2 py-1 text-white/60 flex items-center gap-1.5">
                   <Gauge className="w-3.5 h-3.5" />
                   <span>Playback speed</span>
                 </div>
-                <div className="grid grid-cols-4 gap-1 px-1 pb-2">
+                <div className="grid grid-cols-5 gap-1 px-1 pb-2">
                   {[0.5, 1, 1.25, 1.5, 2].map((r) => (
                     <button
                       key={r}

@@ -327,6 +327,13 @@ export function Header({
                       <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">{user.email}</div>
                     </div>
                     <Link
+                      to="/profile"
+                      onClick={() => setUserMenuOpen(false)}
+                      className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                    >
+                      Profile & YouTube Account
+                    </Link>
+                    <Link
                       to="/your-videos"
                       onClick={() => setUserMenuOpen(false)}
                       className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
@@ -339,6 +346,13 @@ export function Header({
                       className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
                     >
                       Library & Playlists
+                    </Link>
+                    <Link
+                      to="/diagnostics"
+                      onClick={() => setUserMenuOpen(false)}
+                      className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                    >
+                      Media Diagnostics
                     </Link>
                     <button
                       type="button"

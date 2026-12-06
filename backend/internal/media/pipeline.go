@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/config"
 	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
+	"github.com/vishwamr08/tubeplus/backend/internal/storage"
 )
 
 var allowedExtensions = map[string]bool{
@@ -31,14 +33,21 @@ var allowedExtensions = map[string]bool{
 type Pipeline struct {
 	cfg    *config.Config
 	store  database.Store
+	obj    storage.ObjectStore
 	logger *slog.Logger
 }
 
-func NewPipeline(cfg *config.Config, store database.Store, logger *slog.Logger) *Pipeline {
+func NewPipeline(cfg *config.Config, store database.Store, logger *slog.Logger, obj ...storage.ObjectStore) *Pipeline {
 	_ = os.MkdirAll(filepath.Join(cfg.MediaStorageDir, "originals"), 0o755)
 	_ = os.MkdirAll(filepath.Join(cfg.MediaStorageDir, "hls"), 0o755)
 	_ = os.MkdirAll(filepath.Join(cfg.MediaStorageDir, "thumbs"), 0o755)
-	return &Pipeline{cfg: cfg, store: store, logger: logger}
+	var objStore storage.ObjectStore
+	if len(obj) > 0 && obj[0] != nil {
+		objStore = obj[0]
+	} else {
+		objStore = storage.NewFromConfig(cfg)
+	}
+	return &Pipeline{cfg: cfg, store: store, obj: objStore, logger: logger}
 }
 
 type UploadParams struct {
@@ -61,7 +70,6 @@ func ValidateMediaSignature(ext string, header []byte) (string, error) {
 	sniffed := http.DetectContentType(header)
 	switch ext {
 	case ".mp4", ".mov":
-		// ISO Base Media File Format: box size (4 bytes) followed by "ftyp"
 		if bytes.Equal(header[4:8], []byte("ftyp")) {
 			if ext == ".mov" {
 				return "video/quicktime", nil
@@ -73,7 +81,6 @@ func ValidateMediaSignature(ext string, header []byte) (string, error) {
 		}
 		return "", fmt.Errorf("invalid %s signature: missing ISO BMFF ftyp header (detected %s)", ext, sniffed)
 	case ".webm", ".mkv":
-		// Matroska / WebM EBML header: 0x1A 0x45 0xDF 0xA3
 		if header[0] == 0x1A && header[1] == 0x45 && header[2] == 0xDF && header[3] == 0xA3 {
 			if ext == ".webm" {
 				return "video/webm", nil
@@ -89,7 +96,7 @@ func ValidateMediaSignature(ext string, header []byte) (string, error) {
 	}
 }
 
-// ProcessUpload executes: VALIDATE -> STORE ORIGINAL -> PUBLISH METADATA -> ASYNC TRANSCODE & HLS & THUMBNAIL.
+// ProcessUpload executes: VALIDATE -> STORE ORIGINAL -> PUBLISH METADATA -> PROBE & TRANSCODE HLS -> SYNC STORAGE.
 func (p *Pipeline) ProcessUpload(ctx context.Context, params UploadParams) (*models.Video, error) {
 	ext := strings.ToLower(filepath.Ext(params.Header.Filename))
 	if !allowedExtensions[ext] {
@@ -144,30 +151,38 @@ func (p *Pipeline) ProcessUpload(ctx context.Context, params UploadParams) (*mod
 	thumbURL := fmt.Sprintf("/api/media/%s/thumb", videoID)
 	streamURL := fmt.Sprintf("/api/media/%s/stream", videoID)
 	video := models.Video{
-		ID:              videoID,
-		OwnerUserID:     params.User.ID,
-		SourceType:      models.SourceOwn,
-		SourceID:        videoID,
-		Title:           strings.TrimSpace(params.Title),
-		Description:     strings.TrimSpace(params.Description),
-		ThumbnailURL:    thumbURL,
-		DurationSeconds: 0,
-		PublishedAt:     time.Now().UTC(),
-		ChannelID:       channelID,
-		ChannelName:     params.User.DisplayName,
-		ChannelAvatar:   params.User.AvatarURL,
-		ChannelHandle:   "@" + params.User.Username,
-		Category:        params.Category,
-		IsShort:         params.IsShort,
-		IsPublic:        params.IsPublic,
-		MP4URL:          streamURL,
-		StreamURL:       streamURL,
-		Downloadable:    true,
-		Status:          "ready",
-		Transcript:      strings.TrimSpace(params.Transcript),
-		Tags:            []string{},
-		LocalFilePath:   origPath,
-		MimeType:        mimeType,
+		ID:                 videoID,
+		OwnerUserID:        params.User.ID,
+		SourceType:         models.SourceOwn,
+		SourceID:           videoID,
+		Title:              strings.TrimSpace(params.Title),
+		Description:        strings.TrimSpace(params.Description),
+		ThumbnailURL:       thumbURL,
+		DurationSeconds:    0,
+		PublishedAt:        time.Now().UTC(),
+		ChannelID:          channelID,
+		ChannelName:        params.User.DisplayName,
+		ChannelAvatar:      params.User.AvatarURL,
+		ChannelHandle:      "@" + params.User.Username,
+		Category:           params.Category,
+		IsShort:            params.IsShort,
+		IsPublic:           params.IsPublic,
+		MP4URL:             streamURL,
+		StreamURL:          streamURL,
+		License:            "TubePlus Creator Upload",
+		Attribution:        params.User.DisplayName,
+		PlaybackMethod:     "html5",
+		AvailabilityStatus: "available",
+		Downloadable:       true,
+		Status:             "ready",
+		Transcript:         strings.TrimSpace(params.Transcript),
+		Tags:               []string{},
+		LocalFilePath:      origPath,
+		MimeType:           mimeType,
+	}
+
+	if p.obj != nil && p.obj.Mode() != "local" {
+		_ = p.obj.PutFile(ctx, "originals/"+videoID+ext, origPath, mimeType)
 	}
 
 	if err := p.store.UpsertVideo(ctx, video); err != nil {
@@ -205,7 +220,6 @@ func SelectRenditions(inputHeight int) []rendition {
 		}
 	}
 	if len(chosen) == 0 {
-		// Keep native resolution when source is < 360p (never upscale)
 		chosen = append(chosen, rendition{
 			height:    inputHeight,
 			bandwidth: 600000,
@@ -220,9 +234,17 @@ func (p *Pipeline) transcodeAsync(video models.Video, origPath string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
-	dur, inputHeight, hasAudio := p.probeInfo(ctx, origPath)
+	dur, meta, hasAudio := p.ProbeFullMetadata(ctx, origPath)
 	if dur > 0 {
 		video.DurationSeconds = dur
+	}
+	if meta != nil {
+		video.MediaMetadata = meta
+	}
+
+	inputHeight := 0
+	if meta != nil {
+		inputHeight = meta.Height
 	}
 
 	thumbPath := filepath.Join(p.cfg.MediaStorageDir, "thumbs", video.ID+".jpg")
@@ -232,6 +254,9 @@ func (p *Pipeline) transcodeAsync(video models.Video, origPath string) {
 		)
 		if err := cmd.Run(); err == nil {
 			video.LocalThumbPath = thumbPath
+			if p.obj != nil && p.obj.Mode() != "local" {
+				_ = p.obj.PutFile(ctx, "thumbs/"+video.ID+".jpg", thumbPath, "image/jpeg")
+			}
 		}
 
 		hlsDir := filepath.Join(p.cfg.MediaStorageDir, "hls", video.ID)
@@ -278,6 +303,20 @@ func (p *Pipeline) transcodeAsync(video models.Video, origPath string) {
 			if err := os.WriteFile(masterPath, []byte(strings.Join(masterLines, "\n")+"\n"), 0o644); err == nil {
 				video.LocalHLSDir = hlsDir
 				video.HLSURL = fmt.Sprintf("/api/media/%s/hls/master.m3u8", video.ID)
+				video.PlaybackMethod = "hls"
+				if p.obj != nil && p.obj.Mode() != "local" {
+					if entries, err := os.ReadDir(hlsDir); err == nil {
+						for _, e := range entries {
+							if !e.IsDir() {
+								ct := "video/mp2t"
+								if strings.HasSuffix(e.Name(), ".m3u8") {
+									ct = "application/vnd.apple.mpegurl"
+								}
+								_ = p.obj.PutFile(ctx, fmt.Sprintf("hls/%s/%s", video.ID, e.Name()), filepath.Join(hlsDir, e.Name()), ct)
+							}
+						}
+					}
+				}
 				p.logger.Info("hls_multi_rendition_complete", "video_id", video.ID, "renditions", generatedCount)
 			}
 		} else {
@@ -291,31 +330,81 @@ func (p *Pipeline) transcodeAsync(video models.Video, origPath string) {
 	_ = p.store.UpsertVideo(context.Background(), video)
 }
 
-func (p *Pipeline) probeInfo(ctx context.Context, filePath string) (durationSec int, height int, hasAudio bool) {
+// ProbeFullMetadata runs ffprobe JSON output to extract container, codecs, resolution, fps, bitrate, sample rate, and channels.
+func (p *Pipeline) ProbeFullMetadata(ctx context.Context, filePath string) (int, *models.MediaMetadata, bool) {
 	if _, err := exec.LookPath(p.cfg.FFprobePath); err != nil {
-		return 0, 0, true
+		return 0, nil, true
 	}
-	if out, err := exec.CommandContext(ctx, p.cfg.FFprobePath,
-		"-v", "error", "-show_entries", "format=duration",
-		"-of", "default=noprint_wrappers=1:nokey=1", filePath,
-	).Output(); err == nil {
-		if f, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64); err == nil {
-			durationSec = int(f)
+	out, err := exec.CommandContext(ctx, p.cfg.FFprobePath,
+		"-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", filePath,
+	).Output()
+	if err != nil {
+		return 0, nil, true
+	}
+
+	var parsed struct {
+		Format struct {
+			FormatName string `json:"format_name"`
+			Duration   string `json:"duration"`
+			BitRate    string `json:"bit_rate"`
+		} `json:"format"`
+		Streams []struct {
+			CodecType    string `json:"codec_type"`
+			CodecName    string `json:"codec_name"`
+			Width        int    `json:"width"`
+			Height       int    `json:"height"`
+			AvgFrameRate string `json:"avg_frame_rate"`
+			SampleRate   string `json:"sample_rate"`
+			Channels     int    `json:"channels"`
+			BitRate      string `json:"bit_rate"`
+		} `json:"streams"`
+	}
+	if json.Unmarshal(out, &parsed) != nil {
+		return 0, nil, true
+	}
+
+	dur := 0
+	if f, err := strconv.ParseFloat(parsed.Format.Duration, 64); err == nil {
+		dur = int(f)
+	}
+	bitrateKbps := 0
+	if br, err := strconv.ParseInt(parsed.Format.BitRate, 10, 64); err == nil && br > 0 {
+		bitrateKbps = int(br / 1000)
+	}
+
+	meta := &models.MediaMetadata{
+		Container:   parsed.Format.FormatName,
+		BitrateKbps: bitrateKbps,
+	}
+	hasAudio := false
+	for _, st := range parsed.Streams {
+		switch st.CodecType {
+		case "video":
+			meta.VideoCodec = st.CodecName
+			meta.Width = st.Width
+			meta.Height = st.Height
+			meta.FPS = parseFPS(st.AvgFrameRate)
+		case "audio":
+			hasAudio = true
+			meta.AudioCodec = st.CodecName
+			meta.Channels = st.Channels
+			if sr, err := strconv.Atoi(st.SampleRate); err == nil {
+				meta.SampleRate = sr
+			}
 		}
 	}
-	if out, err := exec.CommandContext(ctx, p.cfg.FFprobePath,
-		"-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height",
-		"-of", "default=noprint_wrappers=1:nokey=1", filePath,
-	).Output(); err == nil {
-		if h, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
-			height = h
+	return dur, meta, hasAudio
+}
+
+func parseFPS(rate string) float64 {
+	parts := strings.Split(rate, "/")
+	if len(parts) == 2 {
+		num, err1 := strconv.ParseFloat(parts[0], 64)
+		den, err2 := strconv.ParseFloat(parts[1], 64)
+		if err1 == nil && err2 == nil && den > 0 {
+			return float64(int((num/den)*100)) / 100
 		}
 	}
-	if out, err := exec.CommandContext(ctx, p.cfg.FFprobePath,
-		"-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type",
-		"-of", "default=noprint_wrappers=1:nokey=1", filePath,
-	).Output(); err == nil {
-		hasAudio = strings.Contains(string(out), "audio")
-	}
-	return durationSec, height, hasAudio
+	f, _ := strconv.ParseFloat(rate, 64)
+	return f
 }

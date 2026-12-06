@@ -9,35 +9,43 @@ import (
 )
 
 type Config struct {
-	Port               string
-	Env                string
-	AppBaseURL         string
-	FrontendOrigins    []string
-	JWTSecret          string
-	MediaSigningSecret string
-	JWTTTL             time.Duration
-	DatabaseURL        string
-	SupabaseURL        string
-	SupabaseAnonKey    string
-	YouTubeAPIKey      string
-	PeerTubeInstances  []string
-	MediaStorageDir    string
-	MaxUploadBytes     int64
-	FFmpegPath         string
-	FFprobePath        string
-	SignedURLTTL       time.Duration
-	GroqAPIKey         string
-	GroqModel          string
-	CacheTTL           time.Duration
-	RedisURL           string
-	RateLimitRPS       float64
-	RateLimitBurst     int
-	S3Endpoint         string
-	S3Region           string
-	S3Bucket           string
-	S3AccessKey        string
-	S3SecretKey        string
-	S3PublicBaseURL    string
+	Port                 string
+	Env                  string
+	AppBaseURL           string
+	FrontendOrigins      []string
+	JWTSecret            string
+	MediaSigningSecret   string
+	JWTTTL               time.Duration
+	DatabaseURL          string
+	SupabaseURL          string
+	SupabaseAnonKey      string
+	GoogleClientID       string
+	GoogleClientSecret   string
+	GoogleRedirectURI    string
+	YouTubeRedirectURI   string
+	YouTubeAPIKey        string
+	PeerTubeInstances    []string
+	EnableArchive        bool
+	EnableWikimedia      bool
+	DiscoverySyncMinutes int
+	MediaStorageDir      string
+	MaxUploadBytes       int64
+	FFmpegPath           string
+	FFprobePath          string
+	SignedURLTTL         time.Duration
+	GroqAPIKey           string
+	GroqModel            string
+	CacheTTL             time.Duration
+	RedisURL             string
+	RateLimitRPS         float64
+	RateLimitBurst       int
+	R2AccountID          string
+	S3Endpoint           string
+	S3Region             string
+	S3Bucket             string
+	S3AccessKey          string
+	S3SecretKey          string
+	S3PublicBaseURL      string
 }
 
 func Load() (*Config, error) {
@@ -85,37 +93,63 @@ func Load() (*Config, error) {
 	rps := getEnvFloat("RATE_LIMIT_RPS", 20)
 	burst := getEnvInt("RATE_LIMIT_BURST", 40)
 
+	appBase := strings.TrimRight(getEnv("APP_BASE_URL", "http://localhost:8080"), "/")
+	googleRedirect := getEnv("GOOGLE_REDIRECT_URI", appBase+"/api/auth/google/callback")
+	ytRedirect := getEnv("YOUTUBE_REDIRECT_URI", appBase+"/api/youtube/connect/callback")
+	r2AccountID := strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID"))
+	s3Endpoint := strings.TrimSpace(firstNonEmpty(os.Getenv("R2_ENDPOINT"), os.Getenv("S3_ENDPOINT")))
+	if s3Endpoint == "" && r2AccountID != "" {
+		s3Endpoint = fmt.Sprintf("https://%s.r2.cloudflarestorage.com", r2AccountID)
+	}
+
 	return &Config{
-		Port:               getEnv("PORT", "8080"),
-		Env:                env,
-		AppBaseURL:         strings.TrimRight(getEnv("APP_BASE_URL", "http://localhost:8080"), "/"),
-		FrontendOrigins:    origins,
-		JWTSecret:          jwtSecret,
-		MediaSigningSecret: mediaSecret,
-		JWTTTL:             time.Duration(jwtHours) * time.Hour,
-		DatabaseURL:        os.Getenv("DATABASE_URL"),
-		SupabaseURL:        os.Getenv("SUPABASE_URL"),
-		SupabaseAnonKey:    os.Getenv("SUPABASE_ANON_KEY"),
-		YouTubeAPIKey:      os.Getenv("YOUTUBE_API_KEY"),
-		PeerTubeInstances:  ptInstances,
-		MediaStorageDir:    getEnv("MEDIA_STORAGE_DIR", "./storage"),
-		MaxUploadBytes:     int64(maxUploadMB) * 1024 * 1024,
-		FFmpegPath:         getEnv("FFMPEG_PATH", "ffmpeg"),
-		FFprobePath:        getEnv("FFPROBE_PATH", "ffprobe"),
-		SignedURLTTL:       time.Duration(signedTTLSec) * time.Second,
-		GroqAPIKey:         os.Getenv("GROQ_API_KEY"),
-		GroqModel:          getEnv("GROQ_MODEL", "llama-3.3-70b-versatile"),
-		CacheTTL:           time.Duration(cacheTTLSec) * time.Second,
-		RedisURL:           os.Getenv("REDIS_URL"),
-		RateLimitRPS:       rps,
-		RateLimitBurst:     burst,
-		S3Endpoint:         strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
-		S3Region:           getEnv("S3_REGION", "auto"),
-		S3Bucket:           strings.TrimSpace(os.Getenv("S3_BUCKET")),
-		S3AccessKey:        strings.TrimSpace(os.Getenv("S3_ACCESS_KEY")),
-		S3SecretKey:        strings.TrimSpace(os.Getenv("S3_SECRET_KEY")),
-		S3PublicBaseURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("S3_PUBLIC_BASE_URL")), "/"),
+		Port:                 getEnv("PORT", "8080"),
+		Env:                  env,
+		AppBaseURL:           appBase,
+		FrontendOrigins:      origins,
+		JWTSecret:            jwtSecret,
+		MediaSigningSecret:   mediaSecret,
+		JWTTTL:               time.Duration(jwtHours) * time.Hour,
+		DatabaseURL:          os.Getenv("DATABASE_URL"),
+		SupabaseURL:          os.Getenv("SUPABASE_URL"),
+		SupabaseAnonKey:      os.Getenv("SUPABASE_ANON_KEY"),
+		GoogleClientID:       strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:   strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		GoogleRedirectURI:    googleRedirect,
+		YouTubeRedirectURI:   ytRedirect,
+		YouTubeAPIKey:        os.Getenv("YOUTUBE_API_KEY"),
+		PeerTubeInstances:    ptInstances,
+		EnableArchive:        getEnv("ENABLE_ARCHIVE_SOURCE", "true") != "false",
+		EnableWikimedia:      getEnv("ENABLE_WIKIMEDIA_SOURCE", "true") != "false",
+		DiscoverySyncMinutes: getEnvInt("DISCOVERY_SYNC_MINUTES", 30),
+		MediaStorageDir:      getEnv("MEDIA_STORAGE_DIR", "./storage"),
+		MaxUploadBytes:       int64(maxUploadMB) * 1024 * 1024,
+		FFmpegPath:           getEnv("FFMPEG_PATH", "ffmpeg"),
+		FFprobePath:          getEnv("FFPROBE_PATH", "ffprobe"),
+		SignedURLTTL:         time.Duration(signedTTLSec) * time.Second,
+		GroqAPIKey:           os.Getenv("GROQ_API_KEY"),
+		GroqModel:            getEnv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+		CacheTTL:             time.Duration(cacheTTLSec) * time.Second,
+		RedisURL:             os.Getenv("REDIS_URL"),
+		RateLimitRPS:         rps,
+		RateLimitBurst:       burst,
+		R2AccountID:          r2AccountID,
+		S3Endpoint:           s3Endpoint,
+		S3Region:             getEnv("S3_REGION", "auto"),
+		S3Bucket:             strings.TrimSpace(firstNonEmpty(os.Getenv("R2_BUCKET_NAME"), os.Getenv("S3_BUCKET"))),
+		S3AccessKey:          strings.TrimSpace(firstNonEmpty(os.Getenv("R2_ACCESS_KEY_ID"), os.Getenv("S3_ACCESS_KEY"))),
+		S3SecretKey:          strings.TrimSpace(firstNonEmpty(os.Getenv("R2_SECRET_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"))),
+		S3PublicBaseURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("S3_PUBLIC_BASE_URL")), "/"),
 	}, nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func loadDotEnv(path string) {

@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Sparkles } from 'lucide-react';
+import { Flame, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
@@ -9,17 +10,20 @@ import { useAuth } from '../context/AuthContext';
 
 const DEFAULT_CATEGORIES = [
   'All',
-  'Programming',
-  'Education',
   'Music',
-  'Science',
-  'Gaming',
-  'Documentary',
+  'Education',
   'Technology',
+  'Gaming',
+  'Entertainment',
+  'Programming',
+  'Science',
+  'Documentary',
+  'Shorts',
 ];
 
 export function HomePage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedSource, setSelectedSource] = useState('all');
   const [page, setPage] = useState(1);
@@ -47,12 +51,19 @@ export function HomePage() {
     enabled: Boolean(user) && selectedCategory === 'All' && page === 1,
   });
 
-  const categories =
-    categoriesQuery.data?.items && categoriesQuery.data.items.length > 0
-      ? ['All', ...categoriesQuery.data.items.map((c) => c.name).filter((n) => n !== 'All')]
-      : DEFAULT_CATEGORIES;
+  const categories = useMemo(() => {
+    const set = new Set<string>(DEFAULT_CATEGORIES);
+    for (const c of categoriesQuery.data?.items || []) {
+      if (c.name && c.name !== 'All') set.add(c.name);
+    }
+    return Array.from(set);
+  }, [categoriesQuery.data?.items]);
 
   const videos = homeQuery.data?.items || [];
+
+  const trendingVideos = useMemo(() => {
+    return [...videos].sort((a, b) => b.viewsCount - a.viewsCount).slice(0, 4);
+  }, [videos]);
 
   return (
     <div className="px-4 sm:px-6 pb-10">
@@ -66,6 +77,10 @@ export function HomePage() {
                 key={cat}
                 type="button"
                 onClick={() => {
+                  if (cat === 'Shorts') {
+                    navigate('/shorts');
+                    return;
+                  }
                   setSelectedCategory(cat);
                   setPage(1);
                 }}
@@ -91,9 +106,11 @@ export function HomePage() {
           className="shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] border border-transparent focus:border-[#ccc] outline-none"
         >
           <option value="all">All sources</option>
-          <option value="youtube">YouTube</option>
-          <option value="peertube">PeerTube</option>
           <option value="own">TubePlus Library</option>
+          <option value="peertube">PeerTube</option>
+          <option value="archive">Internet Archive</option>
+          <option value="wikimedia">Wikimedia Commons</option>
+          <option value="youtube">YouTube</option>
         </select>
       </div>
 
@@ -114,7 +131,29 @@ export function HomePage() {
         </section>
       )}
 
-      {/* Main Video Grid */}
+      {/* Trending strip on All / Page 1 */}
+      {selectedCategory === 'All' && selectedSource === 'all' && page === 1 && trendingVideos.length > 0 && (
+        <section className="mb-8 mt-2">
+          <div className="flex items-center gap-2 mb-3">
+            <Flame className="w-4 h-4 text-[#ff0000]" />
+            <h2 className="text-base font-bold">Trending across authorised sources</h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
+            {trendingVideos.map((video) => (
+              <VideoCard key={`trend-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
+            ))}
+          </div>
+          <hr className="mt-8 border-[#e5e5e5] dark:border-[#303030]" />
+        </section>
+      )}
+
+      {/* Main / Recently Added Video Grid */}
+      <div className="flex items-center justify-between mb-3 mt-2">
+        <h2 className="text-base font-bold">
+          {selectedCategory === 'All' ? 'Recently added & TubePlus primary library' : selectedCategory}
+        </h2>
+      </div>
+
       {homeQuery.isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8 mt-2">
           {Array.from({ length: 12 }).map((_, idx) => (

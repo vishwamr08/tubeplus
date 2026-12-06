@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import {
+  Activity,
   Clock,
   Film,
   Flame,
@@ -10,6 +11,7 @@ import {
   Sparkles,
   ThumbsUp,
   Tv,
+  UserCircle,
   Users,
 } from 'lucide-react';
 
@@ -85,6 +87,14 @@ export function Sidebar({
       <NavLink to="/library" className={linkClass} onClick={onCloseMobile}>
         <Film className="w-5 h-5 shrink-0" />
         <span className="truncate">All Library</span>
+      </NavLink>
+      <NavLink to="/profile" className={linkClass} onClick={onCloseMobile}>
+        <UserCircle className="w-5 h-5 shrink-0" />
+        <span className="truncate">Profile & YouTube</span>
+      </NavLink>
+      <NavLink to="/diagnostics" className={linkClass} onClick={onCloseMobile}>
+        <Activity className="w-5 h-5 shrink-0" />
+        <span className="truncate">Pipeline Diagnostics</span>
       </NavLink>
       <button
         type="button"

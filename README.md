@@ -1,31 +1,31 @@
 # TubePlus
 
-An open-source, AI-powered hybrid video discovery and streaming platform built with **React + TypeScript + Vite + Tailwind CSS** and a **Go** backend backed by **Supabase PostgreSQL**, **YouTube Data API v3 / IFrame Player**, **PeerTube REST API v1**, **FFmpeg HLS**, **Groq AI**, and **WebSocket Watch Together**.
+An open-source, AI-powered hybrid video discovery and streaming platform built with **React + TypeScript + Vite + Tailwind CSS** and a **Go** backend backed by **Supabase PostgreSQL**, **Google OAuth 2.0 / OIDC**, **YouTube Data API v3 / IFrame Player**, **PeerTube / Internet Archive / Wikimedia Commons**, **FFmpeg multi-resolution HLS + Web Audio DSP**, **Cloudflare R2 (S3)**, **Groq AI**, and **WebSocket Watch Together**.
 
 ## Project Milestones
 
 - [x] **Milestone 1**: Workspace inspection & architectural planning
 - [x] **Milestone 2**: Architecture documentation & project structure
-- [x] **Milestone 3**: YouTube-style React frontend with full navigation (`Home`, `Shorts`, `Subscriptions`, `History`, `Playlists`, `Your videos`, `Watch later`, `Liked videos`, `Search`, `Channel`, `Watch`)
-- [x] **Milestone 4**: Go modular backend & Supabase PostgreSQL schema + RLS migrations (`15` tables)
-- [x] **Milestone 5**: Official YouTube Data API v3 / IFrame Player & federated PeerTube API discovery
-- [x] **Milestone 6**: Independent video upload, MIME/size validation, FFmpeg HLS transcoding & HMAC-signed byte-range streaming
+- [x] **Milestone 3**: YouTube-style React frontend with full navigation (`Home`, `Shorts`, `Subscriptions`, `History`, `Playlists`, `Your videos`, `Watch later`, `Liked videos`, `Search`, `Channel`, `Watch`, `Profile`, `Diagnostics`)
+- [x] **Milestone 4**: Go modular backend & incremental Supabase PostgreSQL schema + RLS migrations (`backend/migrations/001_init.sql`, `backend/migrations/002_platform_v2.sql`)
+- [x] **Milestone 5**: Google OAuth 2.0 / OIDC login, separate YouTube Channel connection (`youtube.readonly`), YouTube Data API v3 discovery & IFrame Player, plus PeerTube, Internet Archive & Wikimedia Commons open-license discovery
+- [x] **Milestone 6**: Independent video upload, MIME/magic-byte validation, FFmpeg `ffprobe` + multi-resolution HLS transcoding, Cloudflare R2 / local signed media storage, and Web Audio DSP (`TubePlusAudioEngine`)
 - [x] **Milestone 7**: Groq AI search query enhancement, personalized ranking, AI Discovery Assistant & authorized summaries
-- [x] **Milestone 8**: User accounts (JWT + bcrypt), playlists, watch later, likes, subscriptions, comments & watch history resume
+- [x] **Milestone 8**: User accounts (JWT + HTTP-only cookies + Google linking), playlists, watch later, likes, subscriptions, comments, preferences & watch history resume
 - [x] **Milestone 9**: BitChord-inspired Watch Together WebSocket rooms (6-char codes, NTP clock-offset anchor sync, host controls)
-- [x] **Milestone 10**: Automated tests, production frontend build & free-first deployment configs (Render, Cloudflare Pages / Vercel, Supabase)
+- [x] **Milestone 10**: Automated tests (`backend/tests`), production frontend build & free-first deployment configs (Render, Cloudflare Pages / Vercel, Cloudflare R2, Supabase)
 
 ## Architecture & Guides
 
 - [System Architecture](docs/ARCHITECTURE.md)
-- [Deployment Guide (Render + Vercel/Cloudflare Pages + Supabase)](docs/DEPLOYMENT.md)
+- [Deployment Guide (Render + Vercel/Cloudflare Pages + R2 + Supabase)](docs/DEPLOYMENT.md)
 - [Environment Template](.env.example)
-- [Database Schema & RLS Migrations](backend/migrations/001_init.sql)
+- [Database Schema & Migrations](backend/migrations/001_init.sql) ([v2 incremental migration](backend/migrations/002_platform_v2.sql))
 
 ## Local Quick Start
 
 ### 1. Configure Environment
-Copy `.env.example` to `.env` and set any optional keys (`DATABASE_URL`, `YOUTUBE_API_KEY`, `GROQ_API_KEY`). Without external keys, the backend runs with the embedded dev store, open-license Creative Commons catalog, PeerTube federation, and deterministic AI fallbacks.
+Copy `.env.example` to `.env` and set any optional keys (`DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `YOUTUBE_API_KEY`, `GROQ_API_KEY`, `R2_*`). Without external keys, the backend runs with the embedded dev store (`APP_ENV=development`), open-license PeerTube / Internet Archive / Wikimedia Commons connectors, and deterministic AI fallbacks.
 
 ### 2. Run Go Backend
 ```bash

@@ -3,53 +3,76 @@ package youtube
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vishwamr08/tubeplus/backend/internal/cache"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 )
 
-const apiBase = "https://www.googleapis.com/youtube/v3"
+const defaultAPIBase = "https://www.googleapis.com/youtube/v3"
+
+var ErrQuotaExceeded = errors.New("youtube API quota exceeded; cooling down")
+
+type SearchResponse struct {
+	Videos        []models.Video
+	Channels      []models.Channel
+	NextPageToken string
+	PrevPageToken string
+}
 
 type Client struct {
-	apiKey string
-	http   *http.Client
-	cache  *cache.Cache
+	apiKey            string
+	apiBase           string
+	http              *http.Client
+	cache             *cache.Cache
+	mu                sync.RWMutex
+	quotaBlockedUntil time.Time
 }
 
 func NewClient(apiKey string, c *cache.Cache) *Client {
 	return &Client{
-		apiKey: strings.TrimSpace(apiKey),
-		http:   &http.Client{Timeout: 8 * time.Second},
-		cache:  c,
+		apiKey:  strings.TrimSpace(apiKey),
+		apiBase: defaultAPIBase,
+		http:    &http.Client{Timeout: 8 * time.Second},
+		cache:   c,
 	}
+}
+
+// SetBaseURL overrides the YouTube API base URL (used in integration tests).
+func (c *Client) SetBaseURL(base string) {
+	c.apiBase = strings.TrimRight(base, "/")
 }
 
 func (c *Client) Enabled() bool {
 	return c.apiKey != ""
 }
 
-func (c *Client) SearchVideos(ctx context.Context, query string, maxResults int) ([]models.Video, error) {
-	if !c.Enabled() {
-		return nil, nil
-	}
-	if maxResults <= 0 || maxResults > 25 {
-		maxResults = 12
-	}
-	cacheKey := fmt.Sprintf("yt:search:%s:%d", strings.ToLower(query), maxResults)
-	if cached, ok := c.cache.Get(cacheKey); ok {
-		return cached.([]models.Video), nil
-	}
+func (c *Client) isQuotaBlocked() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return time.Now().Before(c.quotaBlockedUntil)
+}
 
-	u := fmt.Sprintf("%s/search?part=snippet&type=video&maxResults=%d&q=%s&key=%s",
-		apiBase, maxResults, url.QueryEscape(query), url.QueryEscape(c.apiKey))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+func (c *Client) markQuotaBlocked() {
+	c.mu.Lock()
+	c.quotaBlockedUntil = time.Now().Add(15 * time.Minute)
+	c.mu.Unlock()
+}
+
+func (c *Client) doGet(ctx context.Context, endpoint string) ([]byte, error) {
+	if c.isQuotaBlocked() {
+		return nil, ErrQuotaExceeded
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -58,21 +81,75 @@ func (c *Client) SearchVideos(ctx context.Context, query string, maxResults int)
 		return nil, err
 	}
 	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusTooManyRequests ||
+		(resp.StatusCode == http.StatusForbidden && (strings.Contains(string(body), "quotaExceeded") || strings.Contains(string(body), "dailyLimitExceeded"))) {
+		c.markQuotaBlocked()
+		return nil, ErrQuotaExceeded
+	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("youtube search error: %d", resp.StatusCode)
+		return nil, fmt.Errorf("youtube api error (%d)", resp.StatusCode)
+	}
+	return body, nil
+}
+
+func (c *Client) SearchVideos(ctx context.Context, query string, maxResults int) ([]models.Video, error) {
+	res, err := c.Search(ctx, query, "", "", maxResults)
+	if err != nil {
+		return nil, err
+	}
+	return res.Videos, nil
+}
+
+func (c *Client) Search(ctx context.Context, query, categoryID, pageToken string, maxResults int) (*SearchResponse, error) {
+	if !c.Enabled() {
+		return &SearchResponse{}, nil
+	}
+	if maxResults <= 0 || maxResults > 25 {
+		maxResults = 12
+	}
+	cacheKey := fmt.Sprintf("yt:search:%s:%s:%s:%d", strings.ToLower(query), categoryID, pageToken, maxResults)
+	if cached, ok := c.cache.Get(cacheKey); ok {
+		res := cached.(SearchResponse)
+		return &res, nil
 	}
 
-	var searchResp struct {
-		Items []struct {
+	q := url.Values{}
+	q.Set("part", "snippet")
+	q.Set("type", "video,channel")
+	q.Set("maxResults", strconv.Itoa(maxResults))
+	q.Set("q", query)
+	q.Set("key", c.apiKey)
+	if pageToken != "" {
+		q.Set("pageToken", pageToken)
+	}
+	if categoryID != "" {
+		q.Set("videoCategoryId", categoryID)
+		q.Set("type", "video")
+	}
+
+	body, err := c.doGet(ctx, c.apiBase+"/search?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+
+	var raw struct {
+		NextPageToken string `json:"nextPageToken"`
+		PrevPageToken string `json:"prevPageToken"`
+		Items         []struct {
 			ID struct {
-				VideoID string `json:"videoId"`
+				Kind      string `json:"kind"`
+				VideoID   string `json:"videoId"`
+				ChannelID string `json:"channelId"`
 			} `json:"id"`
 			Snippet struct {
 				Title        string `json:"title"`
 				Description  string `json:"description"`
 				ChannelID    string `json:"channelId"`
 				ChannelTitle string `json:"channelTitle"`
-				PublishedAt  string `json:"publishedAt"`
 				Thumbnails   struct {
 					High   struct{ URL string } `json:"high"`
 					Medium struct{ URL string } `json:"medium"`
@@ -80,43 +157,75 @@ func (c *Client) SearchVideos(ctx context.Context, query string, maxResults int)
 			} `json:"snippet"`
 		} `json:"items"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&searchResp); err != nil {
+	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, err
 	}
 
-	ids := make([]string, 0, len(searchResp.Items))
-	for _, it := range searchResp.Items {
+	var videoIDs []string
+	var channels []models.Channel
+	for _, it := range raw.Items {
 		if it.ID.VideoID != "" {
-			ids = append(ids, it.ID.VideoID)
+			videoIDs = append(videoIDs, it.ID.VideoID)
+		} else if it.ID.ChannelID != "" {
+			thumb := it.Snippet.Thumbnails.High.URL
+			if thumb == "" {
+				thumb = it.Snippet.Thumbnails.Medium.URL
+			}
+			channels = append(channels, models.Channel{
+				ID:          "yt_" + it.ID.ChannelID,
+				SourceType:  models.SourceYouTube,
+				SourceID:    it.ID.ChannelID,
+				Name:        it.Snippet.Title,
+				Description: it.Snippet.Description,
+				AvatarURL:   thumb,
+			})
 		}
 	}
-	if len(ids) == 0 {
-		return nil, nil
+
+	var videos []models.Video
+	if len(videoIDs) > 0 {
+		videos, err = c.FetchVideosByIDs(ctx, videoIDs)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	videos, err := c.FetchVideosByIDs(ctx, ids)
-	if err != nil {
-		return nil, err
+	out := SearchResponse{
+		Videos:        videos,
+		Channels:      channels,
+		NextPageToken: raw.NextPageToken,
+		PrevPageToken: raw.PrevPageToken,
 	}
-	c.cache.Set(cacheKey, videos, 10*time.Minute)
-	return videos, nil
+	c.cache.Set(cacheKey, out, 10*time.Minute)
+	return &out, nil
 }
 
 func (c *Client) FetchPopular(ctx context.Context, maxResults int) ([]models.Video, error) {
+	return c.FetchPopularByCategory(ctx, "", maxResults)
+}
+
+func (c *Client) FetchPopularByCategory(ctx context.Context, videoCategoryID string, maxResults int) ([]models.Video, error) {
 	if !c.Enabled() {
 		return nil, nil
 	}
 	if maxResults <= 0 || maxResults > 25 {
 		maxResults = 12
 	}
-	cacheKey := fmt.Sprintf("yt:popular:%d", maxResults)
+	cacheKey := fmt.Sprintf("yt:popular:%s:%d", videoCategoryID, maxResults)
 	if cached, ok := c.cache.Get(cacheKey); ok {
 		return cached.([]models.Video), nil
 	}
 
-	u := fmt.Sprintf("%s/videos?part=snippet,contentDetails,statistics&chart=mostPopular&regionCode=US&maxResults=%d&key=%s",
-		apiBase, maxResults, url.QueryEscape(c.apiKey))
-	videos, err := c.fetchVideosEndpoint(ctx, u)
+	q := url.Values{}
+	q.Set("part", "snippet,contentDetails,statistics")
+	q.Set("chart", "mostPopular")
+	q.Set("regionCode", "US")
+	q.Set("maxResults", strconv.Itoa(maxResults))
+	q.Set("key", c.apiKey)
+	if videoCategoryID != "" {
+		q.Set("videoCategoryId", videoCategoryID)
+	}
+	videos, err := c.fetchVideosEndpoint(ctx, c.apiBase+"/videos?"+q.Encode())
 	if err != nil {
 		return nil, err
 	}
@@ -128,9 +237,53 @@ func (c *Client) FetchVideosByIDs(ctx context.Context, ids []string) ([]models.V
 	if !c.Enabled() || len(ids) == 0 {
 		return nil, nil
 	}
-	u := fmt.Sprintf("%s/videos?part=snippet,contentDetails,statistics&id=%s&key=%s",
-		apiBase, url.QueryEscape(strings.Join(ids, ",")), url.QueryEscape(c.apiKey))
-	return c.fetchVideosEndpoint(ctx, u)
+	q := url.Values{}
+	q.Set("part", "snippet,contentDetails,statistics")
+	q.Set("id", strings.Join(ids, ","))
+	q.Set("key", c.apiKey)
+	return c.fetchVideosEndpoint(ctx, c.apiBase+"/videos?"+q.Encode())
+}
+
+func (c *Client) FetchCategories(ctx context.Context) ([]models.Category, error) {
+	if !c.Enabled() {
+		return nil, nil
+	}
+	if cached, ok := c.cache.Get("yt:categories"); ok {
+		return cached.([]models.Category), nil
+	}
+	q := url.Values{}
+	q.Set("part", "snippet")
+	q.Set("regionCode", "US")
+	q.Set("key", c.apiKey)
+	body, err := c.doGet(ctx, c.apiBase+"/videoCategories?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Snippet struct {
+				Title      string `json:"title"`
+				Assignable bool   `json:"assignable"`
+			} `json:"snippet"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, err
+	}
+	var out []models.Category
+	for _, it := range payload.Items {
+		if !it.Snippet.Assignable {
+			continue
+		}
+		out = append(out, models.Category{
+			ID:   it.ID,
+			Name: it.Snippet.Title,
+			Slug: strings.ToLower(strings.ReplaceAll(it.Snippet.Title, " ", "-")),
+		})
+	}
+	c.cache.Set("yt:categories", out, 24*time.Hour)
+	return out, nil
 }
 
 func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.Channel, error) {
@@ -142,19 +295,13 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 		ch := cached.(models.Channel)
 		return &ch, nil
 	}
-	u := fmt.Sprintf("%s/channels?part=snippet,statistics,brandingSettings&id=%s&key=%s",
-		apiBase, url.QueryEscape(ytChannelID), url.QueryEscape(c.apiKey))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	q := url.Values{}
+	q.Set("part", "snippet,statistics,brandingSettings")
+	q.Set("id", ytChannelID)
+	q.Set("key", c.apiKey)
+	body, err := c.doGet(ctx, c.apiBase+"/channels?"+q.Encode())
 	if err != nil {
 		return nil, err
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("youtube channel error: %d", resp.StatusCode)
 	}
 	var payload struct {
 		Items []struct {
@@ -178,7 +325,7 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 			} `json:"brandingSettings"`
 		} `json:"items"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil || len(payload.Items) == 0 {
+	if err := json.Unmarshal(body, &payload); err != nil || len(payload.Items) == 0 {
 		return nil, err
 	}
 	it := payload.Items[0]
@@ -201,17 +348,9 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 }
 
 func (c *Client) fetchVideosEndpoint(ctx context.Context, endpoint string) ([]models.Video, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	body, err := c.doGet(ctx, endpoint)
 	if err != nil {
 		return nil, err
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("youtube videos api status: %d", resp.StatusCode)
 	}
 	var payload struct {
 		Items []struct {
@@ -222,6 +361,7 @@ func (c *Client) fetchVideosEndpoint(ctx context.Context, endpoint string) ([]mo
 				ChannelID    string   `json:"channelId"`
 				ChannelTitle string   `json:"channelTitle"`
 				PublishedAt  string   `json:"publishedAt"`
+				CategoryID   string   `json:"categoryId"`
 				Tags         []string `json:"tags"`
 				Thumbnails   struct {
 					Maxres struct{ URL string } `json:"maxres"`
@@ -236,9 +376,12 @@ func (c *Client) fetchVideosEndpoint(ctx context.Context, endpoint string) ([]mo
 				ViewCount string `json:"viewCount"`
 				LikeCount string `json:"likeCount"`
 			} `json:"statistics"`
+			Status struct {
+				Embeddable bool `json:"embeddable"`
+			} `json:"status"`
 		} `json:"items"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
 	}
 
@@ -259,28 +402,50 @@ func (c *Client) fetchVideosEndpoint(ctx context.Context, endpoint string) ([]mo
 			pub = time.Now().UTC()
 		}
 		out = append(out, models.Video{
-			ID:              "yt_" + it.ID,
-			SourceType:      models.SourceYouTube,
-			SourceID:        it.ID,
-			Title:           it.Snippet.Title,
-			Description:     it.Snippet.Description,
-			ThumbnailURL:    thumb,
-			DurationSeconds: dur,
-			ViewsCount:      views,
-			LikesCount:      likes,
-			PublishedAt:     pub,
-			ChannelID:       "yt_" + it.Snippet.ChannelID,
-			ChannelName:     it.Snippet.ChannelTitle,
-			Category:        "Technology",
-			IsShort:         dur > 0 && dur <= 60,
-			IsPublic:        true,
-			EmbedURL:        fmt.Sprintf("https://www.youtube.com/embed/%s", it.ID),
-			Downloadable:    false,
-			Status:          "ready",
-			Tags:            it.Snippet.Tags,
+			ID:                 "yt_" + it.ID,
+			SourceType:         models.SourceYouTube,
+			SourceID:           it.ID,
+			Title:              it.Snippet.Title,
+			Description:        it.Snippet.Description,
+			ThumbnailURL:       thumb,
+			DurationSeconds:    dur,
+			ViewsCount:         views,
+			LikesCount:         likes,
+			PublishedAt:        pub,
+			ChannelID:          "yt_" + it.Snippet.ChannelID,
+			ChannelName:        it.Snippet.ChannelTitle,
+			Category:           mapYouTubeCategory(it.Snippet.CategoryID),
+			IsShort:            dur > 0 && dur <= 60,
+			IsPublic:           true,
+			EmbedURL:           fmt.Sprintf("https://www.youtube.com/embed/%s", it.ID),
+			SourceURL:          fmt.Sprintf("https://www.youtube.com/watch?v=%s", it.ID),
+			License:            "YouTube Standard / Creator License",
+			Attribution:        it.Snippet.ChannelTitle + " (YouTube)",
+			PlaybackMethod:     "youtube_iframe",
+			AvailabilityStatus: "available",
+			Downloadable:       false,
+			Status:             "ready",
+			Tags:               it.Snippet.Tags,
 		})
 	}
 	return out, nil
+}
+
+func mapYouTubeCategory(id string) string {
+	switch id {
+	case "10":
+		return "Music"
+	case "20":
+		return "Gaming"
+	case "24":
+		return "Entertainment"
+	case "27":
+		return "Education"
+	case "28":
+		return "Science"
+	default:
+		return "Technology"
+	}
 }
 
 var isoDurRe = regexp.MustCompile(`PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?`)

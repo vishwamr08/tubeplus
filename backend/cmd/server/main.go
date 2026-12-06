@@ -9,9 +9,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vishwamr08/tubeplus/backend/internal/auth"
 	"github.com/vishwamr08/tubeplus/backend/internal/cache"
 	"github.com/vishwamr08/tubeplus/backend/internal/config"
 	"github.com/vishwamr08/tubeplus/backend/internal/database"
+	"github.com/vishwamr08/tubeplus/backend/internal/discovery"
 	"github.com/vishwamr08/tubeplus/backend/internal/handlers"
 	"github.com/vishwamr08/tubeplus/backend/internal/history"
 	"github.com/vishwamr08/tubeplus/backend/internal/media"
@@ -19,6 +21,8 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/playlists"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
 	"github.com/vishwamr08/tubeplus/backend/internal/search"
+	"github.com/vishwamr08/tubeplus/backend/internal/sources"
+	"github.com/vishwamr08/tubeplus/backend/internal/storage"
 	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
 	"github.com/vishwamr08/tubeplus/backend/internal/websocket"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
@@ -58,29 +62,43 @@ func main() {
 	defer store.Close()
 
 	appCache := cache.New(cfg.CacheTTL)
+	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
 	ytClient := youtube.NewClient(cfg.YouTubeAPIKey, appCache)
 	ptClient := peertube.NewClient(cfg.PeerTubeInstances, appCache)
+	archiveClient := sources.NewArchiveClient(cfg.EnableArchive, appCache)
+	wikiClient := sources.NewWikimediaClient(cfg.EnableWikimedia, appCache)
+	objStorage := storage.NewFromConfig(cfg)
 	streamSvc := streaming.NewService(cfg)
-	mediaPipeline := media.NewPipeline(cfg, store, logger)
+	mediaPipeline := media.NewPipeline(cfg, store, logger, objStorage)
 	aiSvc := recommendations.NewService(cfg.GroqAPIKey, cfg.GroqModel, appCache)
-	searchSvc := search.NewService(store, ytClient, ptClient, aiSvc, streamSvc)
+	searchSvc := search.NewService(store, ytClient, ptClient, aiSvc, streamSvc, archiveClient, wikiClient)
 	playlistSvc := playlists.NewService(store)
 	historySvc := history.NewService(store)
 	wsHub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
+	scheduler := discovery.NewScheduler(store, ytClient, ptClient, archiveClient, wikiClient, time.Duration(cfg.DiscoverySyncMinutes)*time.Minute, logger)
+
+	schedCtx, cancelSched := context.WithCancel(context.Background())
+	defer cancelSched()
+	scheduler.Start(schedCtx)
 
 	srv := &handlers.Server{
-		Cfg:       cfg,
-		Store:     store,
-		Logger:    logger,
-		YT:        ytClient,
-		PT:        ptClient,
-		Media:     mediaPipeline,
-		Streaming: streamSvc,
-		AI:        aiSvc,
-		SearchSvc: searchSvc,
-		Playlists: playlistSvc,
-		History:   historySvc,
-		Hub:       wsHub,
+		Cfg:        cfg,
+		Store:      store,
+		Logger:     logger,
+		Google:     googleSvc,
+		YT:         ytClient,
+		PT:         ptClient,
+		Archive:    archiveClient,
+		Wikimedia:  wikiClient,
+		Scheduler:  scheduler,
+		ObjStorage: objStorage,
+		Media:      mediaPipeline,
+		Streaming:  streamSvc,
+		AI:         aiSvc,
+		SearchSvc:  searchSvc,
+		Playlists:  playlistSvc,
+		History:    historySvc,
+		Hub:        wsHub,
 	}
 
 	httpServer := &http.Server{

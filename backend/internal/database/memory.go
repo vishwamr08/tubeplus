@@ -22,6 +22,10 @@ type MemoryStore struct {
 	mu            sync.RWMutex
 	users         map[string]models.UserProfile
 	usersByEmail  map[string]string
+	usersBySub    map[string]string
+	userPrefs     map[string]models.UserPreferences
+	ytConnections map[string]models.YouTubeConnection
+	sourceHealth  map[models.SourceType]models.SourceHealth
 	categories    []models.Category
 	channels      map[string]models.Channel
 	videos        map[string]models.Video
@@ -39,6 +43,10 @@ func NewMemoryStore() *MemoryStore {
 	s := &MemoryStore{
 		users:         make(map[string]models.UserProfile),
 		usersByEmail:  make(map[string]string),
+		usersBySub:    make(map[string]string),
+		userPrefs:     make(map[string]models.UserPreferences),
+		ytConnections: make(map[string]models.YouTubeConnection),
+		sourceHealth:  make(map[models.SourceType]models.SourceHealth),
 		channels:      make(map[string]models.Channel),
 		videos:        make(map[string]models.Video),
 		comments:      make(map[string][]models.Comment),
@@ -61,6 +69,7 @@ func (s *MemoryStore) seed() {
 		{ID: "cat-sci", Name: "Science", Slug: "science"},
 		{ID: "cat-tech", Name: "Technology", Slug: "technology"},
 		{ID: "cat-music", Name: "Music", Slug: "music"},
+		{ID: "cat-ent", Name: "Entertainment", Slug: "entertainment"},
 		{ID: "cat-doc", Name: "Documentary", Slug: "documentary"},
 		{ID: "cat-gaming", Name: "Gaming", Slug: "gaming"},
 	}
@@ -83,76 +92,94 @@ func (s *MemoryStore) seed() {
 	now := time.Now().UTC()
 	seedVideos := []models.Video{
 		{
-			ID:              "own_big_buck_bunny",
-			SourceType:      models.SourceOwn,
-			SourceID:        "big_buck_bunny",
-			Title:           "Big Buck Bunny (Open Movie CC-BY)",
-			Description:     "Big Buck Bunny is an open-source 3D animated short film produced by the Blender Institute under Creative Commons Attribution 3.0.",
-			ThumbnailURL:    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/BigBuckBunny.jpg",
-			DurationSeconds: 596,
-			ViewsCount:      184500,
-			LikesCount:      9200,
-			PublishedAt:     now.Add(-72 * time.Hour),
-			ChannelID:       openChannel.ID,
-			ChannelName:     openChannel.Name,
-			ChannelAvatar:   openChannel.AvatarURL,
-			ChannelHandle:   openChannel.Handle,
-			Category:        "Documentary",
-			IsPublic:        true,
-			StreamURL:       "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
-			MP4URL:          "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
-			Downloadable:    true,
-			Status:          "ready",
-			Transcript:      "Big Buck Bunny awakens in a peaceful forest meadow. Three mischievous rodents torment the woodland creatures until Bunny constructs clever traps to teach them a gentle lesson.",
-			Tags:            []string{"blender", "open-source", "animation", "cc-by"},
+			ID:                 "own_big_buck_bunny",
+			SourceType:         models.SourceOwn,
+			SourceID:           "big_buck_bunny",
+			Title:              "Big Buck Bunny (Open Movie CC-BY)",
+			Description:        "Big Buck Bunny is an open-source 3D animated short film produced by the Blender Institute under Creative Commons Attribution 3.0.",
+			ThumbnailURL:       "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/BigBuckBunny.jpg",
+			DurationSeconds:    596,
+			ViewsCount:         184500,
+			LikesCount:         9200,
+			PublishedAt:        now.Add(-72 * time.Hour),
+			ChannelID:          openChannel.ID,
+			ChannelName:        openChannel.Name,
+			ChannelAvatar:      openChannel.AvatarURL,
+			ChannelHandle:      openChannel.Handle,
+			Category:           "Documentary",
+			IsPublic:           true,
+			License:            "CC-BY-3.0",
+			LicenseURL:         "https://creativecommons.org/licenses/by/3.0/",
+			Attribution:        "Blender Foundation / Peach Open Movie Project",
+			SourceURL:          "https://peach.blender.org/",
+			PlaybackMethod:     "html5",
+			AvailabilityStatus: "available",
+			StreamURL:          "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+			MP4URL:             "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+			Downloadable:       true,
+			Status:             "ready",
+			Transcript:         "Big Buck Bunny awakens in a peaceful forest meadow. Three mischievous rodents torment the woodland creatures until Bunny constructs clever traps to teach them a gentle lesson.",
+			Tags:               []string{"blender", "open-source", "animation", "cc-by"},
 		},
 		{
-			ID:              "own_sintel",
-			SourceType:      models.SourceOwn,
-			SourceID:        "sintel",
-			Title:           "Sintel — Blender Open Film Project",
-			Description:     "Sintel is an independently produced open movie by the Blender Foundation demonstrating open-source VFX, rendering, and storytelling.",
-			ThumbnailURL:    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/Sintel.jpg",
-			DurationSeconds: 888,
-			ViewsCount:      95200,
-			LikesCount:      6100,
-			PublishedAt:     now.Add(-120 * time.Hour),
-			ChannelID:       openChannel.ID,
-			ChannelName:     openChannel.Name,
-			ChannelAvatar:   openChannel.AvatarURL,
-			ChannelHandle:   openChannel.Handle,
-			Category:        "Technology",
-			IsPublic:        true,
-			StreamURL:       "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
-			MP4URL:          "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
-			Downloadable:    true,
-			Status:          "ready",
-			Transcript:      "A young wanderer named Sintel searches across harsh deserts and snowy peaks for her lost companion dragon Scales.",
-			Tags:            []string{"blender", "vfx", "open-movie"},
+			ID:                 "own_sintel",
+			SourceType:         models.SourceOwn,
+			SourceID:           "sintel",
+			Title:              "Sintel — Blender Open Film Project",
+			Description:        "Sintel is an independently produced open movie by the Blender Foundation demonstrating open-source VFX, rendering, and storytelling.",
+			ThumbnailURL:       "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/Sintel.jpg",
+			DurationSeconds:    888,
+			ViewsCount:         95200,
+			LikesCount:         6100,
+			PublishedAt:        now.Add(-120 * time.Hour),
+			ChannelID:          openChannel.ID,
+			ChannelName:        openChannel.Name,
+			ChannelAvatar:      openChannel.AvatarURL,
+			ChannelHandle:      openChannel.Handle,
+			Category:           "Technology",
+			IsPublic:           true,
+			License:            "CC-BY-3.0",
+			LicenseURL:         "https://creativecommons.org/licenses/by/3.0/",
+			Attribution:        "Blender Foundation / Durian Open Movie Project",
+			SourceURL:          "https://durian.blender.org/",
+			PlaybackMethod:     "html5",
+			AvailabilityStatus: "available",
+			StreamURL:          "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
+			MP4URL:             "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
+			Downloadable:       true,
+			Status:             "ready",
+			Transcript:         "A young wanderer named Sintel searches across harsh deserts and snowy peaks for her lost companion dragon Scales.",
+			Tags:               []string{"blender", "vfx", "open-movie"},
 		},
 		{
-			ID:              "own_tears_of_steel",
-			SourceType:      models.SourceOwn,
-			SourceID:        "tears_of_steel",
-			Title:           "Tears of Steel — Open Sci-Fi Short (4K Pipeline Demo)",
-			Description:     "Sci-fi open short created with Blender for motion tracking, compositing, and live-action integration under CC-BY.",
-			ThumbnailURL:    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/TearsOfSteel.jpg",
-			DurationSeconds: 734,
-			ViewsCount:      73400,
-			LikesCount:      4400,
-			PublishedAt:     now.Add(-168 * time.Hour),
-			ChannelID:       openChannel.ID,
-			ChannelName:     openChannel.Name,
-			ChannelAvatar:   openChannel.AvatarURL,
-			ChannelHandle:   openChannel.Handle,
-			Category:        "Science",
-			IsPublic:        true,
-			StreamURL:       "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
-			MP4URL:          "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
-			Downloadable:    true,
-			Status:          "ready",
-			Transcript:      "In a futuristic Amsterdam, a team of scientists and warriors confronts a robotic crisis tied to Thom and Celia's past.",
-			Tags:            []string{"sci-fi", "blender", "open-source"},
+			ID:                 "own_tears_of_steel",
+			SourceType:         models.SourceOwn,
+			SourceID:           "tears_of_steel",
+			Title:              "Tears of Steel — Open Sci-Fi Short (4K Pipeline Demo)",
+			Description:        "Sci-fi open short created with Blender for motion tracking, compositing, and live-action integration under CC-BY.",
+			ThumbnailURL:       "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/TearsOfSteel.jpg",
+			DurationSeconds:    734,
+			ViewsCount:         73400,
+			LikesCount:         4400,
+			PublishedAt:        now.Add(-168 * time.Hour),
+			ChannelID:          openChannel.ID,
+			ChannelName:        openChannel.Name,
+			ChannelAvatar:      openChannel.AvatarURL,
+			ChannelHandle:      openChannel.Handle,
+			Category:           "Science",
+			IsPublic:           true,
+			License:            "CC-BY-3.0",
+			LicenseURL:         "https://creativecommons.org/licenses/by/3.0/",
+			Attribution:        "Blender Foundation / Mango Open Movie Project",
+			SourceURL:          "https://mango.blender.org/",
+			PlaybackMethod:     "html5",
+			AvailabilityStatus: "available",
+			StreamURL:          "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
+			MP4URL:             "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
+			Downloadable:       true,
+			Status:             "ready",
+			Transcript:         "In a futuristic Amsterdam, a team of scientists and warriors confronts a robotic crisis tied to Thom and Celia's past.",
+			Tags:               []string{"sci-fi", "blender", "open-source"},
 		},
 	}
 
@@ -177,9 +204,116 @@ func (s *MemoryStore) CreateUser(_ context.Context, user models.UserProfile) err
 		}
 	}
 	user.Email = email
+	if user.AuthProvider == "" {
+		user.AuthProvider = "local"
+	}
 	s.users[user.ID] = user
 	s.usersByEmail[email] = user.ID
+	if user.GoogleSub != "" {
+		s.usersBySub[user.GoogleSub] = user.ID
+	}
 	return nil
+}
+
+func (s *MemoryStore) GetUserByGoogleSub(_ context.Context, googleSub string) (*models.UserProfile, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	id, ok := s.usersBySub[strings.TrimSpace(googleSub)]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	u := s.users[id]
+	return &u, nil
+}
+
+func (s *MemoryStore) LinkGoogleAccount(_ context.Context, userID, googleSub, avatarURL, displayName string) (*models.UserProfile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if u.GoogleSub != "" && u.GoogleSub != googleSub {
+		return nil, ErrConflict
+	}
+	u.GoogleSub = googleSub
+	if u.AuthProvider == "" || u.AuthProvider == "local" {
+		u.AuthProvider = "google+local"
+	}
+	if u.AvatarURL == "" && avatarURL != "" {
+		u.AvatarURL = avatarURL
+	}
+	if u.DisplayName == "" && displayName != "" {
+		u.DisplayName = displayName
+	}
+	s.users[userID] = u
+	s.usersBySub[googleSub] = userID
+	return &u, nil
+}
+
+func (s *MemoryStore) GetUserPreferences(_ context.Context, userID string) (*models.UserPreferences, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if p, ok := s.userPrefs[userID]; ok {
+		return &p, nil
+	}
+	return &models.UserPreferences{
+		UserID:                  userID,
+		Theme:                   "dark",
+		PreferredCategories:     []string{},
+		PreferredSources:        []string{"own", "peertube", "archive", "wikimedia", "youtube"},
+		AIPersonalizationEnable: true,
+		AutoplayEnabled:         true,
+	}, nil
+}
+
+func (s *MemoryStore) SaveUserPreferences(_ context.Context, prefs models.UserPreferences) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.userPrefs[prefs.UserID] = prefs
+	return nil
+}
+
+func (s *MemoryStore) SaveYouTubeConnection(_ context.Context, conn models.YouTubeConnection) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ytConnections[conn.UserID] = conn
+	return nil
+}
+
+func (s *MemoryStore) GetYouTubeConnection(_ context.Context, userID string) (*models.YouTubeConnection, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	c, ok := s.ytConnections[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &c, nil
+}
+
+func (s *MemoryStore) DeleteYouTubeConnection(_ context.Context, userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.ytConnections, userID)
+	return nil
+}
+
+func (s *MemoryStore) SaveSourceHealth(_ context.Context, h models.SourceHealth) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sourceHealth[h.Source] = h
+	return nil
+}
+
+func (s *MemoryStore) ListSourceHealth(_ context.Context) ([]models.SourceHealth, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]models.SourceHealth, 0, len(s.sourceHealth))
+	for _, h := range s.sourceHealth {
+		out = append(out, h)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Source < out[j].Source })
+	return out, nil
 }
 
 func (s *MemoryStore) GetUserByEmail(_ context.Context, email string) (*models.UserProfile, error) {

@@ -10,10 +10,19 @@ type Store interface {
 	Close()
 	Ping(ctx context.Context) error
 
-	// Users & Auth
+	// Users, Google Identity & Preferences
 	CreateUser(ctx context.Context, user models.UserProfile) error
 	GetUserByEmail(ctx context.Context, email string) (*models.UserProfile, error)
 	GetUserByID(ctx context.Context, id string) (*models.UserProfile, error)
+	GetUserByGoogleSub(ctx context.Context, googleSub string) (*models.UserProfile, error)
+	LinkGoogleAccount(ctx context.Context, userID, googleSub, avatarURL, displayName string) (*models.UserProfile, error)
+	GetUserPreferences(ctx context.Context, userID string) (*models.UserPreferences, error)
+	SaveUserPreferences(ctx context.Context, prefs models.UserPreferences) error
+
+	// Separate YouTube Channel OAuth Connection
+	SaveYouTubeConnection(ctx context.Context, conn models.YouTubeConnection) error
+	GetYouTubeConnection(ctx context.Context, userID string) (*models.YouTubeConnection, error)
+	DeleteYouTubeConnection(ctx context.Context, userID string) error
 
 	// Categories
 	ListCategories(ctx context.Context) ([]models.Category, error)
@@ -24,7 +33,7 @@ type Store interface {
 	ToggleSubscription(ctx context.Context, userID string, ch models.Channel) (subscribed bool, count int64, err error)
 	ListSubscriptions(ctx context.Context, userID string) ([]models.Channel, []models.Video, error)
 
-	// Videos
+	// Videos & Multi-Source Catalogue
 	UpsertVideo(ctx context.Context, v models.Video) error
 	GetVideo(ctx context.Context, id string, userID string) (*models.Video, error)
 	ListVideos(ctx context.Context, category string, source string, shortsOnly bool, userID string) ([]models.Video, error)
@@ -53,4 +62,8 @@ type Store interface {
 	// Watch Together Sessions
 	SaveWatchSession(ctx context.Context, state models.WatchSyncState) error
 	GetWatchSession(ctx context.Context, roomCode string) (*models.WatchSyncState, error)
+
+	// Discovery Source Health
+	SaveSourceHealth(ctx context.Context, h models.SourceHealth) error
+	ListSourceHealth(ctx context.Context) ([]models.SourceHealth, error)
 }

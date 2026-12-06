@@ -8,9 +8,13 @@ import type {
   Playlist,
   RecommendationsResponse,
   SearchResponse,
+  SourceHealth,
+  SourcesStatus,
+  UserPreferences,
   UserProfile,
   VideoItem,
   VideoSummaryResponse,
+  YouTubeConnection,
 } from '../types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
@@ -49,6 +53,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
+    credentials: 'include',
     headers,
   });
 
@@ -70,7 +75,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  health: () => request<{ status: string; version: string }>('/api/health'),
+  health: () => request<{ status: string; version: string; storage?: string; sources?: SourcesStatus }>('/api/health'),
 
   getHome: (params: { category?: string; source?: string; shorts?: boolean; page?: number; limit?: number } = {}) => {
     const qs = new URLSearchParams();
@@ -85,11 +90,22 @@ export const api = {
 
   getCategories: () => request<{ items: CategoryItem[] }>('/api/categories'),
 
-  search: (params: { q: string; source?: string; sort?: string; duration?: string; ai?: boolean; page?: number }) => {
+  search: (params: {
+    q: string;
+    source?: string;
+    category?: string;
+    sort?: string;
+    duration?: string;
+    pageToken?: string;
+    ai?: boolean;
+    page?: number;
+  }) => {
     const qs = new URLSearchParams({ q: params.q });
     if (params.source && params.source !== 'all') qs.set('source', params.source);
+    if (params.category && params.category !== 'All') qs.set('category', params.category);
     if (params.sort) qs.set('sort', params.sort);
     if (params.duration) qs.set('duration', params.duration);
+    if (params.pageToken) qs.set('pageToken', params.pageToken);
     if (params.ai) qs.set('ai', 'true');
     if (params.page) qs.set('page', String(params.page));
     return request<SearchResponse>(`/api/search?${qs.toString()}`);
@@ -142,7 +158,44 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  getGoogleAuthUrl: () =>
+    request<{ enabled: boolean; authUrl?: string; error?: string }>(
+      `/api/auth/google/url?redirectOrigin=${encodeURIComponent(window.location.origin)}`
+    ),
+
+  exchangeOAuthCode: (code: string) =>
+    request<AuthResponse>('/api/auth/oauth/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  getYouTubeConnectUrl: () =>
+    request<{ enabled: boolean; authUrl?: string; error?: string }>(
+      `/api/youtube/connect/url?redirectOrigin=${encodeURIComponent(window.location.origin)}`
+    ),
+
+  getYouTubeAccount: () => request<{ connected: boolean; channel?: YouTubeConnection }>('/api/youtube/account'),
+
+  disconnectYouTube: () => request<{ ok: boolean }>('/api/youtube/connect', { method: 'DELETE' }),
+
   getProfile: () => request<UserProfile>('/api/user/profile'),
+
+  getPreferences: () => request<UserPreferences>('/api/user/preferences'),
+
+  savePreferences: (prefs: UserPreferences) =>
+    request<UserPreferences>('/api/user/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(prefs),
+    }),
+
+  getSourcesHealth: () =>
+    request<{ sources: SourceHealth[]; sourcesActive: SourcesStatus; storageMode: string; syncMinutes: number }>(
+      '/api/sources/health'
+    ),
+
+  triggerDiscoverySync: () => request<{ ok: boolean; startedAt: string }>('/api/discovery/sync', { method: 'POST' }),
 
   getHistory: () => request<{ items: VideoItem[] }>('/api/user/history'),
 

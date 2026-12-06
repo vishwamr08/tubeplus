@@ -159,8 +159,19 @@ export function LibraryPage({ section }: LibraryPageProps) {
     createPlaylistMutation.mutate(newPlTitle.trim());
   };
 
+  const continueWatching = (historyQ.data?.items || []).filter(
+    (v) => (v.watchProgressSeconds || 0) > 0 && (v.durationSeconds === 0 || (v.watchProgressSeconds || 0) < v.durationSeconds - 5)
+  );
+
   return (
     <div className="px-4 sm:px-6 py-4 pb-12 space-y-8">
+      {section === 'library' && continueWatching.length > 0 && (
+        <section>
+          <h1 className="text-xl font-bold mb-4">Continue watching</h1>
+          {renderGrid(continueWatching.slice(0, 4), '')}
+        </section>
+      )}
+
       {(section === 'library' || section === 'history') && (
         <section>
           <div className="flex items-center justify-between mb-4">

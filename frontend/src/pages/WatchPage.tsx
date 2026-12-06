@@ -157,6 +157,8 @@ export function WatchPage() {
   }
 
   const downloadUrl = resolveMediaUrl(video.streamUrl || video.mp4Url);
+  const relatedList = relatedQuery.data?.items || [];
+  const nextVideo = relatedList[0];
 
   return (
     <div className="max-w-[1640px] mx-auto px-3 sm:px-6 py-4 pb-12 grid grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_410px] gap-6">
@@ -166,6 +168,10 @@ export function WatchPage() {
           ref={playerRef}
           video={video}
           initialTimeSeconds={video.watchProgressSeconds || 0}
+          hasNext={Boolean(nextVideo)}
+          hasPrevious={window.history.length > 1}
+          onNext={nextVideo ? () => navigate(`/watch/${encodeURIComponent(nextVideo.id)}`) : undefined}
+          onPrevious={() => navigate(-1)}
           onProgress={(sec) => {
             if (user && sec > 3) {
               void api.recordHistory({ videoId: video.id, positionSeconds: Math.floor(sec) }).catch(() => {});
@@ -313,13 +319,21 @@ export function WatchPage() {
         {/* Description & Authorized AI Summary Box */}
         <div className="mt-4 rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3.5 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-            <div className="font-medium flex items-center gap-2">
+            <div className="font-medium flex items-center gap-2 flex-wrap">
               <span>{formatViews(video.viewsCount)}</span>
               <span>•</span>
               <span>{formatRelativeTime(video.publishedAt)}</span>
               <span className="px-2 py-0.5 rounded text-[11px] bg-black/10 dark:bg-white/10">
                 Source: {getSourceLabel(video.sourceType)}
               </span>
+              {video.license && (
+                <span className="px-2 py-0.5 rounded text-[11px] bg-black/10 dark:bg-white/10">
+                  {video.license}
+                </span>
+              )}
+              <Link to="/diagnostics" className="text-xs text-blue-500 hover:underline">
+                Pipeline Diagnostics
+              </Link>
             </div>
 
             {video.sourceType !== 'youtube' && (

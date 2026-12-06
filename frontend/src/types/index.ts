@@ -1,4 +1,16 @@
-export type SourceType = 'youtube' | 'peertube' | 'own';
+export type SourceType = 'youtube' | 'peertube' | 'archive' | 'wikimedia' | 'own';
+
+export interface MediaMetadata {
+  container?: string;
+  videoCodec?: string;
+  audioCodec?: string;
+  width?: number;
+  height?: number;
+  fps?: number;
+  bitrateKbps?: number;
+  sampleRate?: number;
+  channels?: number;
+}
 
 export interface VideoItem {
   id: string;
@@ -18,11 +30,19 @@ export interface VideoItem {
   subscribersCount?: number;
   category: string;
   isShort: boolean;
+  isPublic?: boolean;
   hlsUrl?: string;
   mp4Url?: string;
   streamUrl?: string;
   embedUrl?: string;
   captionsUrl?: string;
+  sourceUrl?: string;
+  license?: string;
+  licenseUrl?: string;
+  attribution?: string;
+  playbackMethod?: string;
+  availabilityStatus?: string;
+  mediaMetadata?: MediaMetadata;
   downloadable: boolean;
   status: string;
   transcript?: string;
@@ -86,12 +106,55 @@ export interface UserProfile {
   displayName: string;
   avatarUrl: string;
   role: string;
+  googleSub?: string;
+  authProvider?: string;
   createdAt: string;
+}
+
+export interface YouTubeConnection {
+  userId: string;
+  channelId: string;
+  channelTitle: string;
+  channelHandle: string;
+  description: string;
+  thumbnailUrl: string;
+  subscriberCount: number;
+  videoCount: number;
+  scope: string;
+  connectedAt: string;
+}
+
+export interface UserPreferences {
+  userId: string;
+  theme: 'dark' | 'light';
+  preferredCategories: string[];
+  preferredSources: string[];
+  aiPersonalizationEnabled: boolean;
+  autoplayEnabled: boolean;
 }
 
 export interface AuthResponse {
   token: string;
   user: UserProfile;
+}
+
+export interface SourcesStatus {
+  youtube: boolean;
+  peertube: boolean;
+  archive?: boolean;
+  wikimedia?: boolean;
+  own: boolean;
+  groq: boolean;
+  google?: boolean;
+}
+
+export interface SourceHealth {
+  source: SourceType;
+  enabled: boolean;
+  healthy: boolean;
+  itemCount: number;
+  lastSyncAt?: string;
+  lastError?: string;
 }
 
 export interface PaginatedVideosResponse {
@@ -100,12 +163,8 @@ export interface PaginatedVideosResponse {
   limit: number;
   total: number;
   hasMore: boolean;
-  sourcesActive?: {
-    youtube: boolean;
-    peertube: boolean;
-    own: boolean;
-    groq: boolean;
-  };
+  nextPageToken?: string;
+  sourcesActive?: SourcesStatus;
 }
 
 export interface SearchResponse extends PaginatedVideosResponse {
@@ -155,4 +214,45 @@ export interface VideoSummaryResponse {
   keyPoints: string[];
   authorized: boolean;
   aiPowered: boolean;
+}
+
+export interface AudioDSPSettings {
+  gain: number;      // 0.0 to 2.0 (1.0 unity)
+  bassDb: number;    // -12 to +12 dB
+  midDb: number;     // -12 to +12 dB
+  trebleDb: number;  // -12 to +12 dB
+  pan: number;       // -1.0 (L) to +1.0 (R)
+}
+
+export interface MediaDiagnosticsSnapshot {
+  videoId: string;
+  title: string;
+  sourceType: SourceType | 'none';
+  playbackMethod: string;
+  updatedAt: string;
+  audio: {
+    source: string;
+    codec: string;
+    bitrate: string;
+    sampleRate: string;
+    channels: string;
+    decoder: string;
+    pcmFormat: string;
+    resampler: string;
+    dspConfig: string;
+    bufferStatus: string;
+    outputDevice: string;
+  };
+  video: {
+    source: string;
+    container: string;
+    codec: string;
+    resolution: string;
+    frameRate: string;
+    bitrate: string;
+    selectedQuality: string;
+    bufferHealth: string;
+    droppedFrames: string;
+    decoder: string;
+  };
 }

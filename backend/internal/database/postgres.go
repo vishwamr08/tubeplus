@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -49,10 +50,17 @@ func (s *PostgresStore) CreateUser(ctx context.Context, user models.UserProfile)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if user.AuthProvider == "" {
+		user.AuthProvider = "local"
+	}
+	var googleSub any
+	if user.GoogleSub != "" {
+		googleSub = user.GoogleSub
+	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO profiles (id, username, email, password_hash, display_name, avatar_url, role)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		user.ID, user.Username, strings.ToLower(strings.TrimSpace(user.Email)), user.PasswordHash, user.DisplayName, user.AvatarURL, user.Role,
+		INSERT INTO profiles (id, username, email, password_hash, display_name, avatar_url, role, google_sub, auth_provider)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		user.ID, user.Username, strings.ToLower(strings.TrimSpace(user.Email)), user.PasswordHash, user.DisplayName, user.AvatarURL, user.Role, googleSub, user.AuthProvider,
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate key") {
@@ -69,9 +77,9 @@ func (s *PostgresStore) CreateUser(ctx context.Context, user models.UserProfile)
 func (s *PostgresStore) GetUserByEmail(ctx context.Context, email string) (*models.UserProfile, error) {
 	var u models.UserProfile
 	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, username, email, password_hash, display_name, avatar_url, role, created_at
+		SELECT id::text, username, email, password_hash, display_name, avatar_url, role, COALESCE(google_sub, ''), COALESCE(auth_provider, 'local'), created_at
 		FROM profiles WHERE LOWER(email) = LOWER($1)`, strings.TrimSpace(email),
-	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Role, &u.CreatedAt)
+	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Role, &u.GoogleSub, &u.AuthProvider, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -81,13 +89,180 @@ func (s *PostgresStore) GetUserByEmail(ctx context.Context, email string) (*mode
 func (s *PostgresStore) GetUserByID(ctx context.Context, id string) (*models.UserProfile, error) {
 	var u models.UserProfile
 	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, username, email, password_hash, display_name, avatar_url, role, created_at
+		SELECT id::text, username, email, password_hash, display_name, avatar_url, role, COALESCE(google_sub, ''), COALESCE(auth_provider, 'local'), created_at
 		FROM profiles WHERE id = $1::uuid`, id,
-	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Role, &u.CreatedAt)
+	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Role, &u.GoogleSub, &u.AuthProvider, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return &u, err
+}
+
+func (s *PostgresStore) GetUserByGoogleSub(ctx context.Context, googleSub string) (*models.UserProfile, error) {
+	var u models.UserProfile
+	err := s.pool.QueryRow(ctx, `
+		SELECT id::text, username, email, password_hash, display_name, avatar_url, role, COALESCE(google_sub, ''), COALESCE(auth_provider, 'local'), created_at
+		FROM profiles WHERE google_sub = $1`, strings.TrimSpace(googleSub),
+	).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.AvatarURL, &u.Role, &u.GoogleSub, &u.AuthProvider, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &u, err
+}
+
+func (s *PostgresStore) LinkGoogleAccount(ctx context.Context, userID, googleSub, avatarURL, displayName string) (*models.UserProfile, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var curSub string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(google_sub, '') FROM profiles WHERE id = $1::uuid`, userID).Scan(&curSub); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if curSub != "" && curSub != googleSub {
+		return nil, ErrConflict
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE profiles SET
+			google_sub = $2,
+			auth_provider = CASE WHEN auth_provider = 'local' THEN 'google+local' ELSE auth_provider END,
+			avatar_url = CASE WHEN avatar_url = '' AND $3 <> '' THEN $3 ELSE avatar_url END,
+			display_name = CASE WHEN display_name = '' AND $4 <> '' THEN $4 ELSE display_name END,
+			updated_at = NOW()
+		WHERE id = $1::uuid`, userID, googleSub, avatarURL, displayName)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.GetUserByID(ctx, userID)
+}
+
+func (s *PostgresStore) GetUserPreferences(ctx context.Context, userID string) (*models.UserPreferences, error) {
+	var p models.UserPreferences
+	err := s.pool.QueryRow(ctx, `
+		SELECT user_id::text, theme, COALESCE(preferred_categories, '{}'), COALESCE(preferred_sources, '{}'), ai_personalization_enabled, autoplay_enabled
+		FROM user_preferences WHERE user_id = $1::uuid`, userID,
+	).Scan(&p.UserID, &p.Theme, &p.PreferredCategories, &p.PreferredSources, &p.AIPersonalizationEnable, &p.AutoplayEnabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &models.UserPreferences{
+			UserID:                  userID,
+			Theme:                   "dark",
+			PreferredCategories:     []string{},
+			PreferredSources:        []string{"own", "peertube", "archive", "wikimedia", "youtube"},
+			AIPersonalizationEnable: true,
+			AutoplayEnabled:         true,
+		}, nil
+	}
+	return &p, err
+}
+
+func (s *PostgresStore) SaveUserPreferences(ctx context.Context, prefs models.UserPreferences) error {
+	cats := prefs.PreferredCategories
+	if cats == nil {
+		cats = []string{}
+	}
+	srcs := prefs.PreferredSources
+	if srcs == nil {
+		srcs = []string{"own", "peertube", "archive", "wikimedia", "youtube"}
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO user_preferences (user_id, theme, preferred_categories, preferred_sources, ai_personalization_enabled, autoplay_enabled, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, NOW())
+		ON CONFLICT (user_id) DO UPDATE SET
+			theme = EXCLUDED.theme,
+			preferred_categories = EXCLUDED.preferred_categories,
+			preferred_sources = EXCLUDED.preferred_sources,
+			ai_personalization_enabled = EXCLUDED.ai_personalization_enabled,
+			autoplay_enabled = EXCLUDED.autoplay_enabled,
+			updated_at = NOW()`,
+		prefs.UserID, prefs.Theme, cats, srcs, prefs.AIPersonalizationEnable, prefs.AutoplayEnabled,
+	)
+	return err
+}
+
+func (s *PostgresStore) SaveYouTubeConnection(ctx context.Context, conn models.YouTubeConnection) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO youtube_connections (user_id, channel_id, channel_title, channel_handle, description, thumbnail_url, subscriber_count, video_count, scope, access_token, refresh_token, token_expiry, connected_at, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+		ON CONFLICT (user_id) DO UPDATE SET
+			channel_id = EXCLUDED.channel_id,
+			channel_title = EXCLUDED.channel_title,
+			channel_handle = EXCLUDED.channel_handle,
+			description = EXCLUDED.description,
+			thumbnail_url = EXCLUDED.thumbnail_url,
+			subscriber_count = EXCLUDED.subscriber_count,
+			video_count = EXCLUDED.video_count,
+			scope = EXCLUDED.scope,
+			access_token = EXCLUDED.access_token,
+			refresh_token = CASE WHEN EXCLUDED.refresh_token <> '' THEN EXCLUDED.refresh_token ELSE youtube_connections.refresh_token END,
+			token_expiry = EXCLUDED.token_expiry,
+			updated_at = NOW()`,
+		conn.UserID, conn.ChannelID, conn.ChannelTitle, conn.ChannelHandle, conn.Description, conn.ThumbnailURL,
+		conn.SubscriberCount, conn.VideoCount, conn.Scope, conn.AccessToken, conn.RefreshToken, conn.TokenExpiry,
+	)
+	return err
+}
+
+func (s *PostgresStore) GetYouTubeConnection(ctx context.Context, userID string) (*models.YouTubeConnection, error) {
+	var c models.YouTubeConnection
+	var expiry *time.Time
+	err := s.pool.QueryRow(ctx, `
+		SELECT user_id::text, channel_id, channel_title, channel_handle, description, thumbnail_url, subscriber_count, video_count, scope, connected_at, access_token, refresh_token, token_expiry
+		FROM youtube_connections WHERE user_id = $1::uuid`, userID,
+	).Scan(&c.UserID, &c.ChannelID, &c.ChannelTitle, &c.ChannelHandle, &c.Description, &c.ThumbnailURL, &c.SubscriberCount, &c.VideoCount, &c.Scope, &c.ConnectedAt, &c.AccessToken, &c.RefreshToken, &expiry)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if expiry != nil {
+		c.TokenExpiry = *expiry
+	}
+	return &c, err
+}
+
+func (s *PostgresStore) DeleteYouTubeConnection(ctx context.Context, userID string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM youtube_connections WHERE user_id = $1::uuid`, userID)
+	return err
+}
+
+func (s *PostgresStore) SaveSourceHealth(ctx context.Context, h models.SourceHealth) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO source_sync_status (source_type, healthy, item_count, last_sync_at, last_error)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (source_type) DO UPDATE SET
+			healthy = EXCLUDED.healthy,
+			item_count = EXCLUDED.item_count,
+			last_sync_at = EXCLUDED.last_sync_at,
+			last_error = EXCLUDED.last_error`,
+		string(h.Source), h.Healthy, h.ItemCount, h.LastSyncAt, h.LastError,
+	)
+	return err
+}
+
+func (s *PostgresStore) ListSourceHealth(ctx context.Context) ([]models.SourceHealth, error) {
+	rows, err := s.pool.Query(ctx, `SELECT source_type, healthy, item_count, last_sync_at, last_error FROM source_sync_status ORDER BY source_type ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []models.SourceHealth
+	for rows.Next() {
+		var h models.SourceHealth
+		var st string
+		if rows.Scan(&st, &h.Healthy, &h.ItemCount, &h.LastSyncAt, &h.LastError) == nil {
+			h.Source = models.SourceType(st)
+			h.Enabled = true
+			out = append(out, h)
+		}
+	}
+	return out, rows.Err()
 }
 
 func (s *PostgresStore) ListCategories(ctx context.Context) ([]models.Category, error) {
@@ -285,10 +460,28 @@ func (s *PostgresStore) UpsertVideo(ctx context.Context, v models.Video) error {
 	if tags == nil {
 		tags = []string{}
 	}
+	metaJSON := []byte("{}")
+	if v.MediaMetadata != nil {
+		if b, mErr := json.Marshal(v.MediaMetadata); mErr == nil {
+			metaJSON = b
+		}
+	}
+	playbackMethod := v.PlaybackMethod
+	if playbackMethod == "" {
+		if v.SourceType == models.SourceYouTube {
+			playbackMethod = "youtube_iframe"
+		} else {
+			playbackMethod = "html5"
+		}
+	}
+	avail := v.AvailabilityStatus
+	if avail == "" {
+		avail = "available"
+	}
 
 	_, err = tx.Exec(ctx, `
-		INSERT INTO videos (id, owner_user_id, channel_id, category_id, source_type, source_id, title, description, thumbnail_url, duration_seconds, views_count, likes_count, is_short, is_public, downloadable, status, transcript, tags, published_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+		INSERT INTO videos (id, owner_user_id, channel_id, category_id, source_type, source_id, title, description, thumbnail_url, duration_seconds, views_count, likes_count, is_short, is_public, downloadable, status, transcript, tags, published_at, source_url, license, license_url, attribution, playback_method, availability_status, media_metadata)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb)
 		ON CONFLICT (id) DO UPDATE SET
 			title = EXCLUDED.title,
 			description = EXCLUDED.description,
@@ -296,8 +489,16 @@ func (s *PostgresStore) UpsertVideo(ctx context.Context, v models.Video) error {
 			duration_seconds = GREATEST(videos.duration_seconds, EXCLUDED.duration_seconds),
 			is_public = EXCLUDED.is_public,
 			status = EXCLUDED.status,
+			source_url = CASE WHEN EXCLUDED.source_url <> '' THEN EXCLUDED.source_url ELSE videos.source_url END,
+			license = CASE WHEN EXCLUDED.license <> '' THEN EXCLUDED.license ELSE videos.license END,
+			license_url = CASE WHEN EXCLUDED.license_url <> '' THEN EXCLUDED.license_url ELSE videos.license_url END,
+			attribution = CASE WHEN EXCLUDED.attribution <> '' THEN EXCLUDED.attribution ELSE videos.attribution END,
+			playback_method = EXCLUDED.playback_method,
+			availability_status = EXCLUDED.availability_status,
+			media_metadata = CASE WHEN EXCLUDED.media_metadata <> '{}'::jsonb THEN EXCLUDED.media_metadata ELSE videos.media_metadata END,
 			updated_at = NOW()`,
 		v.ID, owner, v.ChannelID, catID, string(v.SourceType), v.SourceID, v.Title, v.Description, v.ThumbnailURL, v.DurationSeconds, v.ViewsCount, v.LikesCount, v.IsShort, v.IsPublic, v.Downloadable, v.Status, v.Transcript, tags, v.PublishedAt,
+		v.SourceURL, v.License, v.LicenseURL, v.Attribution, playbackMethod, avail, string(metaJSON),
 	)
 	if err != nil {
 		return err
@@ -320,7 +521,9 @@ const videoSelectBase = `
 	SELECT v.id, COALESCE(v.owner_user_id::text, ''), v.channel_id, c.name, c.avatar_url, c.handle, c.subscribers_count,
 		COALESCE(vc.name, ''), v.source_type, v.source_id, v.title, v.description, v.thumbnail_url,
 		v.duration_seconds, v.views_count, v.likes_count, v.is_short, v.is_public, v.downloadable, v.status, v.transcript,
-		COALESCE(v.tags, '{}'), v.published_at, COALESCE(vs.hls_path, ''), COALESCE(vs.mp4_path, ''), COALESCE(vs.captions_path, '')
+		COALESCE(v.tags, '{}'), v.published_at, COALESCE(vs.hls_path, ''), COALESCE(vs.mp4_path, ''), COALESCE(vs.captions_path, ''),
+		COALESCE(v.source_url, ''), COALESCE(v.license, ''), COALESCE(v.license_url, ''), COALESCE(v.attribution, ''),
+		COALESCE(v.playback_method, 'html5'), COALESCE(v.availability_status, 'available'), COALESCE(v.media_metadata::text, '{}')
 	FROM videos v
 	JOIN channels c ON c.id = v.channel_id
 	LEFT JOIN video_categories vc ON vc.id = v.category_id
@@ -330,11 +533,13 @@ const videoSelectBase = `
 func scanVideoRow(scanner interface{ Scan(dest ...any) error }) (models.Video, error) {
 	var v models.Video
 	var st string
+	var metaStr string
 	err := scanner.Scan(
 		&v.ID, &v.OwnerUserID, &v.ChannelID, &v.ChannelName, &v.ChannelAvatar, &v.ChannelHandle, &v.SubscribersCount,
 		&v.Category, &st, &v.SourceID, &v.Title, &v.Description, &v.ThumbnailURL,
 		&v.DurationSeconds, &v.ViewsCount, &v.LikesCount, &v.IsShort, &v.IsPublic, &v.Downloadable, &v.Status, &v.Transcript,
 		&v.Tags, &v.PublishedAt, &v.HLSURL, &v.MP4URL, &v.CaptionsURL,
+		&v.SourceURL, &v.License, &v.LicenseURL, &v.Attribution, &v.PlaybackMethod, &v.AvailabilityStatus, &metaStr,
 	)
 	if err != nil {
 		return v, err
@@ -343,6 +548,12 @@ func scanVideoRow(scanner interface{ Scan(dest ...any) error }) (models.Video, e
 	v.StreamURL = v.MP4URL
 	if v.Tags == nil {
 		v.Tags = []string{}
+	}
+	if metaStr != "" && metaStr != "{}" {
+		var mm models.MediaMetadata
+		if json.Unmarshal([]byte(metaStr), &mm) == nil {
+			v.MediaMetadata = &mm
+		}
 	}
 	return v, nil
 }

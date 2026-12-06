@@ -68,6 +68,10 @@ export function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCar
       ? 'bg-black/80 text-white'
       : video.sourceType === 'peertube'
       ? 'bg-orange-600/90 text-white'
+      : video.sourceType === 'archive'
+      ? 'bg-emerald-700/90 text-white'
+      : video.sourceType === 'wikimedia'
+      ? 'bg-teal-700/90 text-white'
       : 'bg-blue-600/90 text-white';
 
   const quickMenu = menuOpen && (

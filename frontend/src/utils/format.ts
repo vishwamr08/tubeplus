@@ -53,6 +53,10 @@ export function getSourceLabel(sourceType: SourceType): string {
       return 'YouTube';
     case 'peertube':
       return 'PeerTube';
+    case 'archive':
+      return 'Internet Archive';
+    case 'wikimedia':
+      return 'Wikimedia';
     case 'own':
       return 'TubePlus';
     default:

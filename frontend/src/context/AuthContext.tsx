@@ -10,6 +10,7 @@ interface AuthContextValue {
   closeAuthModal: () => void;
   login: (email: string, password: string) => Promise<void>;
   register: (username: string, email: string, password: string, displayName?: string) => Promise<void>;
+  setSession: (token: string, user: UserProfile) => void;
   logout: () => void;
   refreshProfile: () => Promise<void>;
 }
@@ -22,12 +23,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const refreshProfile = async () => {
-    const token = getStoredToken();
-    if (!token) {
-      setUser(null);
-      setLoading(false);
-      return;
-    }
     try {
       const profile = await api.getProfile();
       setUser(profile);
@@ -43,21 +38,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refreshProfile();
   }, []);
 
+  const setSession = (token: string, nextUser: UserProfile) => {
+    setStoredToken(token);
+    setUser(nextUser);
+    setAuthModalOpen(false);
+  };
+
   const login = async (email: string, password: string) => {
     const res = await api.login({ email, password });
-    setStoredToken(res.token);
-    setUser(res.user);
-    setAuthModalOpen(false);
+    setSession(res.token, res.user);
   };
 
   const register = async (username: string, email: string, password: string, displayName?: string) => {
     const res = await api.register({ username, email, password, displayName });
-    setStoredToken(res.token);
-    setUser(res.user);
-    setAuthModalOpen(false);
+    setSession(res.token, res.user);
   };
 
   const logout = () => {
+    void api.logout().catch(() => {});
     setStoredToken(null);
     setUser(null);
   };
@@ -72,6 +70,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         closeAuthModal: () => setAuthModalOpen(false),
         login,
         register,
+        setSession,
         logout,
         refreshProfile,
       }}

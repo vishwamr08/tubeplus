@@ -5,6 +5,7 @@ import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { MiniPlayerProvider } from './context/MiniPlayerContext';
+import { MediaDiagnosticsProvider } from './context/MediaDiagnosticsContext';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { AuthModal } from './components/AuthModal';
@@ -21,6 +22,9 @@ const ShortsPage = lazy(() => import('./pages/ShortsPage').then((m) => ({ defaul
 const ChannelPage = lazy(() => import('./pages/ChannelPage').then((m) => ({ default: m.ChannelPage })));
 const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
 const LibraryPage = lazy(() => import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const DiagnosticsPage = lazy(() => import('./pages/DiagnosticsPage').then((m) => ({ default: m.DiagnosticsPage })));
+const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -94,6 +98,9 @@ function AppShell() {
               <Route path="/your-videos" element={<LibraryPage section="your-videos" />} />
               <Route path="/watch-later" element={<LibraryPage section="watch-later" />} />
               <Route path="/liked" element={<LibraryPage section="liked" />} />
+              <Route path="/profile" element={<ProfilePage />} />
+              <Route path="/diagnostics" element={<DiagnosticsPage />} />
+              <Route path="/auth/callback" element={<AuthCallbackPage />} />
               <Route path="*" element={<HomePage />} />
             </Routes>
           </Suspense>
@@ -131,11 +138,13 @@ export function App() {
       <ThemeProvider>
         <ToastProvider>
           <AuthProvider>
-            <MiniPlayerProvider>
-              <BrowserRouter>
-                <AppShell />
-              </BrowserRouter>
-            </MiniPlayerProvider>
+            <MediaDiagnosticsProvider>
+              <MiniPlayerProvider>
+                <BrowserRouter>
+                  <AppShell />
+                </BrowserRouter>
+              </MiniPlayerProvider>
+            </MediaDiagnosticsProvider>
           </AuthProvider>
         </ToastProvider>
       </ThemeProvider>

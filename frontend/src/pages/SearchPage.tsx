@@ -13,19 +13,22 @@ export function SearchPage() {
   const q = searchParams.get('q') || '';
   const ai = searchParams.get('ai') === 'true';
   const [source, setSource] = useState(searchParams.get('source') || 'all');
+  const [category, setCategory] = useState(searchParams.get('category') || 'All');
   const [sort, setSort] = useState(searchParams.get('sort') || 'relevance');
   const [duration, setDuration] = useState(searchParams.get('duration') || 'all');
   const [page, setPage] = useState(1);
+  const [pageToken, setPageToken] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
 
   useEffect(() => {
     setPage(1);
+    setPageToken('');
   }, [q, ai]);
 
   const searchQuery = useQuery({
-    queryKey: ['search', q, source, sort, duration, ai, page],
-    queryFn: () => api.search({ q, source, sort, duration, ai, page }),
+    queryKey: ['search', q, source, category, sort, duration, ai, page, pageToken],
+    queryFn: () => api.search({ q, source, category, sort, duration, pageToken, ai, page }),
     enabled: q.trim().length > 0,
   });
 
@@ -34,12 +37,13 @@ export function SearchPage() {
     next.set(key, value);
     setSearchParams(next);
     setPage(1);
+    setPageToken('');
   };
 
   if (!q.trim()) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-16 text-center text-[#606060] dark:text-[#aaaaaa]">
-        Enter a search term in the bar above to discover videos across YouTube, PeerTube, and TubePlus Library.
+        Enter a search term in the bar above to discover videos across TubePlus, YouTube, PeerTube, Internet Archive, and Wikimedia Commons.
       </div>
     );
   }
@@ -70,15 +74,17 @@ export function SearchPage() {
       </div>
 
       {filtersOpen && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 py-4 border-b border-[#e5e5e5] dark:border-[#303030] text-sm">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 py-4 border-b border-[#e5e5e5] dark:border-[#303030] text-sm">
           <div>
             <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Source</div>
             <div className="flex flex-wrap gap-1.5">
               {[
                 { id: 'all', label: 'All' },
+                { id: 'own', label: 'TubePlus' },
                 { id: 'youtube', label: 'YouTube' },
                 { id: 'peertube', label: 'PeerTube' },
-                { id: 'own', label: 'TubePlus' },
+                { id: 'archive', label: 'Internet Archive' },
+                { id: 'wikimedia', label: 'Wikimedia' },
               ].map((opt) => (
                 <button
                   key={opt.id}
@@ -97,6 +103,26 @@ export function SearchPage() {
                 </button>
               ))}
             </div>
+          </div>
+
+          <div>
+            <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Category</div>
+            <select
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                updateFilter('category', e.target.value);
+              }}
+              className="w-full px-3 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs outline-none"
+            >
+              {['All', 'Music', 'Education', 'Technology', 'Gaming', 'Entertainment', 'Programming', 'Science', 'Documentary'].map(
+                (c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                )
+              )}
+            </select>
           </div>
 
           <div>
@@ -165,11 +191,17 @@ export function SearchPage() {
               to={`/channel/${encodeURIComponent(ch.id)}`}
               className="flex items-center gap-4 p-2 rounded-xl hover:bg-[#f9f9f9] dark:hover:bg-[#1a1a1a]"
             >
-              <img
-                src={resolveMediaUrl(ch.avatarUrl)}
-                alt={ch.name}
-                className="w-16 h-16 rounded-full object-cover bg-[#272727]"
-              />
+              {ch.avatarUrl ? (
+                <img
+                  src={resolveMediaUrl(ch.avatarUrl)}
+                  alt={ch.name}
+                  className="w-16 h-16 rounded-full object-cover bg-[#272727]"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-full bg-[#3ea6ff] text-white text-xl font-bold flex items-center justify-center">
+                  {ch.name.charAt(0).toUpperCase()}
+                </div>
+              )}
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-base">{ch.name}</div>
                 <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
@@ -217,7 +249,10 @@ export function SearchPage() {
           {page > 1 && (
             <button
               type="button"
-              onClick={() => setPage((p) => p - 1)}
+              onClick={() => {
+                setPage((p) => p - 1);
+                setPageToken('');
+              }}
               className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium"
             >
               Previous
@@ -226,7 +261,12 @@ export function SearchPage() {
           {searchQuery.data?.hasMore && (
             <button
               type="button"
-              onClick={() => setPage((p) => p + 1)}
+              onClick={() => {
+                if (searchQuery.data?.nextPageToken) {
+                  setPageToken(searchQuery.data.nextPageToken);
+                }
+                setPage((p) => p + 1);
+              }}
               className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium"
             >
               Next page

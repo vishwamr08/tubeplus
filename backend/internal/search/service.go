@@ -10,6 +10,7 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/peertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
+	"github.com/vishwamr08/tubeplus/backend/internal/sources"
 	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
 )
@@ -18,6 +19,8 @@ type Service struct {
 	store     database.Store
 	yt        *youtube.Client
 	pt        *peertube.Client
+	archive   *sources.ArchiveClient
+	wikimedia *sources.WikimediaClient
 	ai        *recommendations.Service
 	streaming *streaming.Service
 }
@@ -28,25 +31,40 @@ func NewService(
 	pt *peertube.Client,
 	ai *recommendations.Service,
 	stream *streaming.Service,
+	openSources ...any,
 ) *Service {
+	var arch *sources.ArchiveClient
+	var wiki *sources.WikimediaClient
+	for _, s := range openSources {
+		switch v := s.(type) {
+		case *sources.ArchiveClient:
+			arch = v
+		case *sources.WikimediaClient:
+			wiki = v
+		}
+	}
 	return &Service{
 		store:     store,
 		yt:        yt,
 		pt:        pt,
+		archive:   arch,
+		wikimedia: wiki,
 		ai:        ai,
 		streaming: stream,
 	}
 }
 
 type SearchParams struct {
-	Query    string
-	Source   string
-	Sort     string
-	Duration string
-	UseAI    bool
-	Page     int
-	Limit    int
-	UserID   string
+	Query     string
+	Source    string
+	Category  string
+	Sort      string
+	Duration  string
+	PageToken string
+	UseAI     bool
+	Page      int
+	Limit     int
+	UserID    string
 }
 
 func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResult {
@@ -69,13 +87,19 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 
 	var mu sync.Mutex
 	var combined []models.Video
+	var extraChannels []models.Channel
 	seen := make(map[string]bool)
+	seenSourceKey := make(map[string]bool)
+	var nextYTPageToken string
+
 	addUnique := func(list []models.Video) {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, v := range list {
-			if !seen[v.ID] {
+			srcKey := string(v.SourceType) + ":" + v.SourceID
+			if !seen[v.ID] && !seenSourceKey[srcKey] {
 				seen[v.ID] = true
+				seenSourceKey[srcKey] = true
 				_ = s.store.UpsertVideo(ctx, v)
 				s.streaming.SignVideoURLs(&v)
 				combined = append(combined, v)
@@ -83,9 +107,9 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 		}
 	}
 
-	// Query local Own Library first
+	// Query local Own Library & cached records
 	if p.Source == "" || p.Source == "all" || p.Source == "own" {
-		local, _ := s.store.ListVideos(ctx, "", "own", false, p.UserID)
+		local, _ := s.store.ListVideos(ctx, p.Category, "own", false, p.UserID)
 		var matched []models.Video
 		qLower := strings.ToLower(effectiveQuery)
 		tokens := strings.Fields(qLower)
@@ -99,30 +123,56 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 	}
 
 	var wg sync.WaitGroup
-	if (p.Source == "" || p.Source == "all" || p.Source == "peertube") && s.pt.Enabled() {
+	if (p.Source == "" || p.Source == "all" || p.Source == "peertube") && s.pt != nil && s.pt.Enabled() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if vids, err := s.pt.SearchVideos(ctx, effectiveQuery, 12); err == nil {
+			if vids, err := s.pt.SearchVideos(ctx, effectiveQuery, 10); err == nil {
 				addUnique(vids)
 			}
 		}()
 	}
 
-	if (p.Source == "" || p.Source == "all" || p.Source == "youtube") && s.yt.Enabled() {
+	if (p.Source == "" || p.Source == "all" || p.Source == "archive") && s.archive != nil && s.archive.Enabled() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if vids, err := s.yt.SearchVideos(ctx, effectiveQuery, 12); err == nil {
+			if vids, err := s.archive.SearchVideos(ctx, effectiveQuery, 6); err == nil {
 				addUnique(vids)
+			}
+		}()
+	}
+
+	if (p.Source == "" || p.Source == "all" || p.Source == "wikimedia") && s.wikimedia != nil && s.wikimedia.Enabled() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if vids, err := s.wikimedia.SearchVideos(ctx, effectiveQuery, 6); err == nil {
+				addUnique(vids)
+			}
+		}()
+	}
+
+	if (p.Source == "" || p.Source == "all" || p.Source == "youtube") && s.yt != nil && s.yt.Enabled() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ytRes, err := s.yt.Search(ctx, effectiveQuery, "", p.PageToken, 12); err == nil && ytRes != nil {
+				addUnique(ytRes.Videos)
+				mu.Lock()
+				extraChannels = append(extraChannels, ytRes.Channels...)
+				nextYTPageToken = ytRes.NextPageToken
+				mu.Unlock()
 			}
 		}()
 	}
 	wg.Wait()
 
-	// Filter by duration bucket
 	filtered := make([]models.Video, 0, len(combined))
 	for _, v := range combined {
+		if p.Category != "" && !strings.EqualFold(p.Category, "All") && !strings.EqualFold(v.Category, p.Category) {
+			continue
+		}
 		switch p.Duration {
 		case "short":
 			if v.DurationSeconds > 240 {
@@ -140,7 +190,6 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 		filtered = append(filtered, v)
 	}
 
-	// Sort results
 	switch p.Sort {
 	case "date":
 		sort.SliceStable(filtered, func(i, j int) bool {
@@ -151,7 +200,6 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 			return filtered[i].ViewsCount > filtered[j].ViewsCount
 		})
 	default:
-		// Relevance: prioritize title match, then views
 		qLower := strings.ToLower(effectiveQuery)
 		sort.SliceStable(filtered, func(i, j int) bool {
 			ti := strings.Contains(strings.ToLower(filtered[i].Title), qLower)
@@ -163,16 +211,21 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 		})
 	}
 
-	// Collect matching channels
 	var channels []models.Channel
 	seenCh := make(map[string]bool)
+	for _, ch := range extraChannels {
+		if !seenCh[ch.ID] {
+			seenCh[ch.ID] = true
+			channels = append(channels, ch)
+		}
+	}
 	for _, v := range filtered {
 		if !seenCh[v.ChannelID] && v.ChannelID != "" {
 			seenCh[v.ChannelID] = true
 			if ch, err := s.store.GetChannel(ctx, v.ChannelID, p.UserID); err == nil {
 				channels = append(channels, *ch)
 			}
-			if len(channels) >= 3 {
+			if len(channels) >= 4 {
 				break
 			}
 		}
@@ -190,16 +243,19 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 
 	return models.SearchResult{
 		PaginatedVideos: models.PaginatedVideos{
-			Items:   filtered[start:end],
-			Page:    p.Page,
-			Limit:   p.Limit,
-			Total:   total,
-			HasMore: end < total,
+			Items:         filtered[start:end],
+			Page:          p.Page,
+			Limit:         p.Limit,
+			Total:         total,
+			HasMore:       end < total || nextYTPageToken != "",
+			NextPageToken: nextYTPageToken,
 			SourcesActive: models.SourcesStatus{
-				YouTube:  s.yt.Enabled(),
-				PeerTube: s.pt.Enabled(),
-				Own:      true,
-				Groq:     s.ai.Enabled(),
+				YouTube:   s.yt != nil && s.yt.Enabled(),
+				PeerTube:  s.pt != nil && s.pt.Enabled(),
+				Archive:   s.archive != nil && s.archive.Enabled(),
+				Wikimedia: s.wikimedia != nil && s.wikimedia.Enabled(),
+				Own:       true,
+				Groq:      s.ai != nil && s.ai.Enabled(),
 			},
 		},
 		Query:         p.Query,
