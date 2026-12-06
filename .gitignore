@@ -21,9 +21,10 @@ backend/.env
 frontend/.env
 
 # Local media uploads & transcoded HLS files
-storage/
-backend/storage/
-uploads/
+/storage/
+/backend/storage/
+/uploads/
+/backend/uploads/
 
 # OS & editor files
 .DS_Store
