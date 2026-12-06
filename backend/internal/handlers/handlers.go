@@ -359,9 +359,24 @@ func (s *Server) GetVideo(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if v != nil && v.SourceType == models.SourcePeerTube && v.HLSURL == "" && v.MP4URL == "" && v.StreamURL == "" && s.PT != nil && s.PT.Enabled() {
+		if ptVid, pErr := s.PT.FetchVideoByCompositeID(r.Context(), id); pErr == nil && ptVid != nil {
+			ptVid.IsPublic = true
+			_ = s.Store.UpsertVideo(r.Context(), *ptVid)
+			v = ptVid
+		}
+	}
 	if err != nil || v == nil {
 		writeErr(w, http.StatusNotFound, "video not found")
 		return
+	}
+	if v.SourceType == models.SourceYouTube && v.SourceID != "" {
+		if v.EmbedURL == "" {
+			v.EmbedURL = "https://www.youtube.com/embed/" + v.SourceID
+		}
+		if v.PlaybackMethod == "" {
+			v.PlaybackMethod = "youtube_iframe"
+		}
 	}
 	s.Streaming.SignVideoURLs(v)
 	writeJSON(w, http.StatusOK, v)

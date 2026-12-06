@@ -65,15 +65,24 @@ export function ShortsPage() {
   }
 
   const directSrc = resolveMediaUrl(current.streamUrl || current.mp4Url);
+  const embedSrc = resolveMediaUrl(current.embedUrl);
 
   return (
     <div className="min-h-[calc(100vh-3.5rem)] flex items-center justify-center gap-6 px-4 py-4">
       <div className="relative w-full max-w-[380px] aspect-[9/16] max-h-[82vh] rounded-2xl overflow-hidden bg-black shadow-2xl">
         {current.sourceType === 'youtube' ? (
           <iframe
-            src={`https://www.youtube.com/embed/${encodeURIComponent(current.sourceId)}?autoplay=1&loop=1&playlist=${encodeURIComponent(current.sourceId)}`}
+            src={`https://www.youtube.com/embed/${encodeURIComponent(current.sourceId.replace(/^yt_/, ''))}?autoplay=1&loop=1&playlist=${encodeURIComponent(current.sourceId.replace(/^yt_/, ''))}`}
             title={current.title}
             allow="autoplay; encrypted-media; picture-in-picture"
+            allowFullScreen
+            className="w-full h-full border-0"
+          />
+        ) : !directSrc && current.sourceType === 'peertube' && embedSrc ? (
+          <iframe
+            src={embedSrc}
+            title={current.title}
+            allow="autoplay; fullscreen; picture-in-picture"
             allowFullScreen
             className="w-full h-full border-0"
           />

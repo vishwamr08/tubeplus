@@ -142,6 +142,31 @@ export function WatchPage() {
     );
   }
 
+  if (videoQuery.isError) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
+        <h1 className="text-xl font-bold mb-2">Unable to load video</h1>
+        <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-4">
+          {videoQuery.error instanceof Error
+            ? videoQuery.error.message
+            : 'Could not reach the TubePlus backend to load video metadata.'}
+        </p>
+        <div className="flex items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => void videoQuery.refetch()}
+            className="px-4 py-2 rounded-full bg-[#065fd4] text-white text-sm font-medium"
+          >
+            Retry
+          </button>
+          <Link to="/" className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium">
+            Back to Home
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   if (!video) {
     return (
       <div className="max-w-3xl mx-auto px-4 py-20 text-center">

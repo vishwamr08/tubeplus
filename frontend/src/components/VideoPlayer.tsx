@@ -1,15 +1,18 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
+  AlertCircle,
   Captions,
   Download,
   ExternalLink,
   Gauge,
+  Loader2,
   Maximize,
   Minimize2,
   Pause,
   PictureInPicture2,
   Play,
+  RefreshCw,
   Settings,
   SkipBack,
   SkipForward,
@@ -21,6 +24,58 @@ import type { VideoItem } from '../types';
 import { formatDuration, resolveMediaUrl } from '../utils/format';
 import { TubePlusAudioEngine } from '../audio/AudioEngine';
 import { useMediaDiagnostics } from '../context/MediaDiagnosticsContext';
+
+function extractYouTubeVideoID(video: VideoItem): string {
+  const candidates = [video.sourceId, video.embedUrl, video.sourceUrl].filter(Boolean) as string[];
+  for (const raw of candidates) {
+    const trimmed = raw.trim().replace(/^yt_/, '');
+    if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
+      return trimmed;
+    }
+    try {
+      const u = new URL(trimmed);
+      const vParam = u.searchParams.get('v');
+      if (vParam && /^[a-zA-Z0-9_-]{11}$/.test(vParam)) return vParam;
+      const parts = u.pathname.split('/').filter(Boolean);
+      const embedIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts' || p === 'live');
+      if (embedIdx >= 0 && parts[embedIdx + 1] && /^[a-zA-Z0-9_-]{11}$/.test(parts[embedIdx + 1])) {
+        return parts[embedIdx + 1];
+      }
+      if (u.hostname.includes('youtu.be') && parts[0] && /^[a-zA-Z0-9_-]{11}$/.test(parts[0])) {
+        return parts[0];
+      }
+    } catch {
+      // not a URL; inspect next candidate
+    }
+  }
+  return video.sourceId?.trim().replace(/^yt_/, '') || '';
+}
+
+function isSameOriginMedia(url: string): boolean {
+  if (!url) return false;
+  if (url.startsWith('/') || url.startsWith('blob:')) return true;
+  try {
+    return new URL(url, window.location.origin).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+function describeYouTubeError(code: number): string {
+  switch (code) {
+    case 2:
+      return 'Invalid YouTube video ID or playback parameter.';
+    case 5:
+      return 'The YouTube HTML5 player encountered an error in this browser.';
+    case 100:
+      return 'This YouTube video is unavailable (removed or set to private).';
+    case 101:
+    case 150:
+      return 'The video owner has disabled embedded playback on external sites.';
+    default:
+      return `This YouTube video is unavailable or restricted (code ${code}).`;
+  }
+}
 
 export interface PlayerHandle {
   play: () => void;
@@ -51,6 +106,8 @@ declare global {
       Player: new (
         el: HTMLElement | string,
         opts: {
+          width?: string | number;
+          height?: string | number;
           videoId: string;
           playerVars?: Record<string, string | number>;
           events?: {
@@ -60,6 +117,7 @@ declare global {
           };
         }
       ) => YTPlayerInstance;
+      ready?: (cb: () => void) => void;
       PlayerState?: { PLAYING: number; PAUSED: number; ENDED: number };
     };
     onYouTubeIframeAPIReady?: () => void;
@@ -74,6 +132,7 @@ interface YTPlayerInstance {
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
+  getIframe?: () => HTMLIFrameElement;
   destroy: () => void;
 }
 
@@ -113,13 +172,25 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const [selectedQuality, setSelectedQuality] = useState<number>(-1);
   const [showSettings, setShowSettings] = useState(false);
   const [showDsp, setShowDsp] = useState(false);
-  const [ytErrorCode, setYtErrorCode] = useState<number | null>(null);
+  const [ytErrorMsg, setYtErrorMsg] = useState<string | null>(null);
+  const [ytLoading, setYtLoading] = useState(false);
+  const [ytFallbackIframe, setYtFallbackIframe] = useState(false);
+  const [ytRetryKey, setYtRetryKey] = useState(0);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [forceNoCors, setForceNoCors] = useState(false);
+  const [preferDirect, setPreferDirect] = useState(false);
+  const [usePeerTubeEmbed, setUsePeerTubeEmbed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [outputDeviceLabel, setOutputDeviceLabel] = useState<string>('Unavailable');
 
   const isYouTube = video.sourceType === 'youtube';
-  const hlsSrc = resolveMediaUrl(video.hlsUrl);
+  const ytVideoId = isYouTube ? extractYouTubeVideoID(video) : '';
+  const hlsSrc = preferDirect ? '' : resolveMediaUrl(video.hlsUrl);
   const directSrc = resolveMediaUrl(video.streamUrl || video.mp4Url);
+  const embedSrc = resolveMediaUrl(video.embedUrl);
   const captionsSrc = resolveMediaUrl(video.captionsUrl);
+  const useCorsAnonymous = !forceNoCors && (isSameOriginMedia(hlsSrc || directSrc) || Boolean(hlsSrc && Hls.isSupported()));
 
   useImperativeHandle(ref, () => ({
     play: () => {
@@ -187,39 +258,82 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     }
   }, []);
 
+  // Reset playback fallback flags whenever switching videos
+  useEffect(() => {
+    setForceNoCors(false);
+    setPreferDirect(false);
+    setUsePeerTubeEmbed(false);
+    setMediaError(null);
+    setMediaLoading(!isYouTube);
+    setYtErrorMsg(null);
+    setYtFallbackIframe(false);
+    setPlaying(false);
+    setCurrentTime(initialTimeSeconds || 0);
+    setDuration(video.durationSeconds || 0);
+  }, [video.id, isYouTube]);
+
   // Official YouTube IFrame Player API integration (Source A)
   useEffect(() => {
-    if (!isYouTube || !ytContainerRef.current) return;
-    setYtErrorCode(null);
+    if (!isYouTube) return;
+    if (!ytVideoId) {
+      setYtLoading(false);
+      setYtErrorMsg('Missing or invalid YouTube video ID.');
+      return;
+    }
+    if (!ytContainerRef.current) return;
+
+    setYtErrorMsg(null);
+    setYtFallbackIframe(false);
+    setYtLoading(true);
 
     let destroyed = false;
     let progressTimer: number | undefined;
+    let readyPoll: number | undefined;
+    let loadTimeout: number | undefined;
 
     const initPlayer = () => {
-      if (destroyed || !ytContainerRef.current || !window.YT?.Player) return;
+      if (destroyed || !ytContainerRef.current || !window.YT?.Player || ytPlayerRef.current) return;
+      window.clearInterval(readyPoll);
+      window.clearTimeout(loadTimeout);
       ytContainerRef.current.innerHTML = '';
       const hostEl = document.createElement('div');
+      hostEl.className = 'w-full h-full';
       ytContainerRef.current.appendChild(hostEl);
 
       ytPlayerRef.current = new window.YT.Player(hostEl, {
-        videoId: video.sourceId,
+        width: '100%',
+        height: '100%',
+        videoId: ytVideoId,
         playerVars: {
           autoplay: 1,
+          playsinline: 1,
           rel: 0,
           modestbranding: 1,
+          enablejsapi: 1,
           start: Math.floor(initialTimeSeconds || 0),
           origin: window.location.origin,
         },
         events: {
           onReady: (e) => {
+            if (destroyed) return;
+            setYtLoading(false);
+            const iframe = e.target.getIframe?.();
+            if (iframe) {
+              iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+              iframe.className = 'w-full h-full border-0';
+            }
             const d = e.target.getDuration();
             if (d > 0) setDuration(d);
             progressTimer = window.setInterval(() => {
               if (destroyed || !ytPlayerRef.current) return;
-              const cur = ytPlayerRef.current.getCurrentTime();
-              const dur = ytPlayerRef.current.getDuration() || video.durationSeconds;
-              setCurrentTime(cur);
-              onProgress?.(cur, dur);
+              try {
+                const cur = ytPlayerRef.current.getCurrentTime();
+                const dur = ytPlayerRef.current.getDuration() || video.durationSeconds;
+                setCurrentTime(cur);
+                onProgress?.(cur, dur);
+              } catch {
+                // ignore destroyed iframe reads
+              }
             }, 5000);
           },
           onStateChange: (e) => {
@@ -227,6 +341,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             const cur = e.target.getCurrentTime();
             if (e.data === 1) {
               setPlaying(true);
+              setYtLoading(false);
               onPlayStateChange?.(true, cur);
             } else if (e.data === 2) {
               setPlaying(false);
@@ -236,7 +351,8 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             }
           },
           onError: (e) => {
-            setYtErrorCode(e.data);
+            setYtLoading(false);
+            setYtErrorMsg(describeYouTubeError(e.data));
           },
         },
       });
@@ -244,11 +360,20 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
 
     if (window.YT?.Player) {
       initPlayer();
+    } else if (window.YT?.ready) {
+      window.YT.ready(initPlayer);
     } else {
-      const existing = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
+      const existing = document.querySelector<HTMLScriptElement>('script[src="https://www.youtube.com/iframe_api"]');
       if (!existing) {
         const tag = document.createElement('script');
         tag.src = 'https://www.youtube.com/iframe_api';
+        tag.async = true;
+        tag.onerror = () => {
+          if (!destroyed) {
+            setYtLoading(false);
+            setYtFallbackIframe(true);
+          }
+        };
         document.head.appendChild(tag);
       }
       const prevCallback = window.onYouTubeIframeAPIReady;
@@ -256,6 +381,16 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         prevCallback?.();
         initPlayer();
       };
+      readyPoll = window.setInterval(() => {
+        if (window.YT?.Player) initPlayer();
+      }, 250);
+      loadTimeout = window.setTimeout(() => {
+        if (!destroyed && !ytPlayerRef.current) {
+          window.clearInterval(readyPoll);
+          setYtLoading(false);
+          setYtFallbackIframe(true);
+        }
+      }, 8000);
     }
 
     setSnapshot({
@@ -278,7 +413,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         outputDevice: outputDeviceLabel,
       },
       video: {
-        source: `YouTube (${video.sourceId})`,
+        source: `YouTube (${ytVideoId})`,
         container: 'Unavailable',
         codec: 'Unavailable',
         resolution: 'Unavailable',
@@ -293,7 +428,9 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
 
     return () => {
       destroyed = true;
-      if (progressTimer) window.clearInterval(progressTimer);
+      window.clearInterval(progressTimer);
+      window.clearInterval(readyPoll);
+      window.clearTimeout(loadTimeout);
       try {
         ytPlayerRef.current?.destroy();
       } catch {
@@ -301,11 +438,11 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
       }
       ytPlayerRef.current = null;
     };
-  }, [isYouTube, video.sourceId]);
+  }, [isYouTube, ytVideoId, ytRetryKey]);
 
   // HTML5 + HLS.js + Web Audio DSP Engine (TubePlus & Authorized Sources)
   useEffect(() => {
-    if (isYouTube) return;
+    if (isYouTube || usePeerTubeEmbed) return;
     const el = videoRef.current;
     if (!el) return;
 
@@ -313,13 +450,32 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     hlsRef.current = null;
     setQualities([]);
     setSelectedQuality(-1);
+    setMediaError(null);
 
-    if (!audioEngineRef.current) {
-      audioEngineRef.current = new TubePlusAudioEngine();
+    if (!hlsSrc && !directSrc) {
+      if (video.sourceType === 'peertube' && embedSrc) {
+        setUsePeerTubeEmbed(true);
+        setMediaLoading(false);
+        return;
+      }
+      setMediaLoading(false);
+      setMediaError('No playable stream URL returned for this video.');
+      return;
     }
-    audioEngineRef.current.attach(el, dsp);
+
+    setMediaLoading(true);
+
+    if (useCorsAnonymous) {
+      if (!audioEngineRef.current) {
+        audioEngineRef.current = new TubePlusAudioEngine();
+      }
+      audioEngineRef.current.attach(el, dsp);
+    } else {
+      audioEngineRef.current?.detach();
+    }
 
     const applyInitialSeek = () => {
+      setMediaLoading(false);
       if (initialTimeSeconds > 1 && el.duration && initialTimeSeconds < el.duration - 2) {
         el.currentTime = initialTimeSeconds;
       }
@@ -343,24 +499,38 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         void el.play().catch(() => {});
       });
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal && directSrc) {
-          hls.destroy();
-          el.src = directSrc;
+        if (!data.fatal) return;
+        hls.destroy();
+        hlsRef.current = null;
+        if (directSrc && !preferDirect) {
+          setForceNoCors(true);
+          setPreferDirect(true);
+          return;
         }
+        if (video.sourceType === 'peertube' && embedSrc) {
+          setUsePeerTubeEmbed(true);
+          setMediaLoading(false);
+          return;
+        }
+        setMediaLoading(false);
+        setMediaError('HLS adaptive stream failed to load from the media provider.');
       });
     } else if (hlsSrc && el.canPlayType('application/vnd.apple.mpegurl')) {
       el.src = hlsSrc;
       el.addEventListener('loadedmetadata', applyInitialSeek, { once: true });
+      void el.play().catch(() => {});
     } else if (directSrc) {
       el.src = directSrc;
+      el.load();
       el.addEventListener('loadedmetadata', applyInitialSeek, { once: true });
+      void el.play().catch(() => {});
     }
 
     return () => {
       hlsRef.current?.destroy();
       hlsRef.current = null;
     };
-  }, [isYouTube, hlsSrc, directSrc, video.id]);
+  }, [isYouTube, hlsSrc, directSrc, embedSrc, useCorsAnonymous, usePeerTubeEmbed, preferDirect, retryCount, video.id]);
 
   // Sync live DSP slider adjustments immediately
   useEffect(() => {
@@ -545,29 +715,85 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     return (
       <div className="space-y-1.5">
         <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black">
-          {ytErrorCode !== null ? (
+          {ytErrorMsg ? (
             <div className="w-full h-full flex flex-col items-center justify-center text-white p-6 text-center gap-3">
-              <p className="text-base font-medium">
-                {ytErrorCode === 101 || ytErrorCode === 150
-                  ? 'The video owner has disabled embedded playback on external sites.'
-                  : 'This YouTube video is unavailable or restricted.'}
-              </p>
-              <a
-                href={`https://www.youtube.com/watch?v=${encodeURIComponent(video.sourceId)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#ff0000] text-white text-sm font-medium"
-              >
-                <span>Watch on YouTube</span>
-                <ExternalLink className="w-4 h-4" />
-              </a>
+              <AlertCircle className="w-8 h-8 text-red-400" />
+              <p className="text-base font-medium">{ytErrorMsg}</p>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setYtRetryKey((k) => k + 1)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-sm font-medium"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Retry</span>
+                </button>
+                {ytVideoId && (
+                  <a
+                    href={`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#ff0000] text-white text-sm font-medium"
+                  >
+                    <span>Watch on YouTube</span>
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                )}
+              </div>
             </div>
+          ) : ytFallbackIframe && ytVideoId ? (
+            <iframe
+              src={`https://www.youtube.com/embed/${encodeURIComponent(ytVideoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1`}
+              title={video.title}
+              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+              allowFullScreen
+              className="w-full h-full border-0"
+            />
           ) : (
-            <div ref={ytContainerRef} className="w-full h-full [&>iframe]:w-full [&>iframe]:h-full" />
+            <>
+              {ytLoading && (
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/75 text-white gap-2 pointer-events-none">
+                  <Loader2 className="w-7 h-7 animate-spin" />
+                  <span className="text-xs text-white/80">Loading YouTube player...</span>
+                </div>
+              )}
+              <div ref={ytContainerRef} className="w-full h-full [&>iframe]:w-full [&>iframe]:h-full" />
+            </>
           )}
         </div>
         <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] flex items-center justify-between px-1">
           <span>Playing via official YouTube IFrame Player API • Standard YouTube ads & playback rules apply</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (usePeerTubeEmbed && embedSrc) {
+    return (
+      <div className="space-y-1.5">
+        <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black">
+          <iframe
+            src={embedSrc}
+            title={video.title}
+            allow="autoplay; fullscreen; picture-in-picture"
+            allowFullScreen
+            sandbox="allow-same-origin allow-scripts allow-popups allow-forms"
+            className="w-full h-full border-0"
+          />
+        </div>
+        <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] flex items-center justify-between px-1">
+          <span>Playing via authorised PeerTube embed player</span>
+          <button
+            type="button"
+            onClick={() => {
+              setUsePeerTubeEmbed(false);
+              setPreferDirect(false);
+              setRetryCount((c) => c + 1);
+            }}
+            className="text-blue-500 hover:underline"
+          >
+            Try native TubePlus player
+          </button>
         </div>
       </div>
     );
@@ -582,10 +808,21 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         ref={videoRef}
         poster={resolveMediaUrl(video.thumbnailUrl)}
         playsInline
-        crossOrigin="anonymous"
+        crossOrigin={useCorsAnonymous ? 'anonymous' : undefined}
         onClick={handleTogglePlay}
+        onLoadStart={() => {
+          setMediaLoading(true);
+          setMediaError(null);
+        }}
+        onWaiting={() => setMediaLoading(true)}
+        onLoadedMetadata={() => {
+          setMediaLoading(false);
+          if (videoRef.current?.duration) setDuration(videoRef.current.duration);
+        }}
+        onCanPlay={() => setMediaLoading(false)}
         onPlay={() => {
-          audioEngineRef.current?.resume();
+          setMediaLoading(false);
+          if (useCorsAnonymous) audioEngineRef.current?.resume();
           setPlaying(true);
           if (!suppressSyncEmitRef.current) {
             onPlayStateChange?.(true, videoRef.current?.currentTime || 0);
@@ -614,6 +851,30 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             onProgress?.(el.currentTime, el.duration || video.durationSeconds);
           }
         }}
+        onError={() => {
+          if (useCorsAnonymous && directSrc) {
+            // Retry external stream without crossOrigin attribute so non-CORS CDNs play cleanly
+            setForceNoCors(true);
+            setPreferDirect(true);
+            return;
+          }
+          if (video.sourceType === 'peertube' && embedSrc) {
+            setUsePeerTubeEmbed(true);
+            setMediaLoading(false);
+            return;
+          }
+          const code = videoRef.current?.error?.code;
+          const msg =
+            code === 2
+              ? 'Network error loading media stream.'
+              : code === 3
+              ? 'Media decoding failed in this browser.'
+              : code === 4
+              ? 'Video format or source URL could not be loaded.'
+              : 'Unable to play this video source.';
+          setMediaLoading(false);
+          setMediaError(msg);
+        }}
         className="w-full h-full object-contain cursor-pointer"
       >
         {captionsSrc && (
@@ -621,18 +882,59 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         )}
       </video>
 
+      {mediaLoading && !mediaError && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/50 text-white gap-2">
+          <Loader2 className="w-8 h-8 animate-spin" />
+          <span className="text-xs text-white/80">Buffering video...</span>
+        </div>
+      )}
+
+      {mediaError && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/85 text-white p-6 text-center gap-3">
+          <AlertCircle className="w-8 h-8 text-red-400" />
+          <p className="text-sm font-medium max-w-md">{mediaError}</p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMediaError(null);
+                setForceNoCors(false);
+                setPreferDirect(false);
+                setRetryCount((c) => c + 1);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#065fd4] hover:bg-[#0556bf] text-white text-sm font-medium"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Retry</span>
+            </button>
+            {video.sourceUrl && (
+              <a
+                href={video.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-sm font-medium"
+              >
+                <span>Open original source</span>
+                <ExternalLink className="w-4 h-4" />
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Bottom Controls Overlay */}
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-3 pb-2.5 pt-8 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
         <input
           type="range"
           min={0}
-          max={duration || 100}
+          max={duration > 0 ? duration : 100}
           step={0.5}
           value={currentTime}
           onChange={(e) => {
             const val = Number(e.target.value);
             if (videoRef.current) videoRef.current.currentTime = val;
             setCurrentTime(val);
+            onSeeked?.(val);
           }}
           className="w-full h-1 accent-[#ff0000] cursor-pointer mb-2"
           aria-label="Seek video"

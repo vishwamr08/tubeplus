@@ -752,3 +752,94 @@ func TestYouTubeSearchEndpointErrorHandling(t *testing.T) {
 		t.Fatalf("expected sanitized 429 on quotaExceeded, got %d body=%s", qResp.StatusCode, string(qBody))
 	}
 }
+
+func TestPeerTubeVideoHydrationOnWatchDetail(t *testing.T) {
+	const ptUUID = "9122bffc-9a51-428d-a3f3-d7e81d30faba"
+	var ptBase string
+	mockPT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/videos/"+ptUUID {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"uuid":      ptUUID,
+				"shortUUID": "short123",
+				"name":      "Mock Federated Film",
+				"duration":  180,
+				"embedPath": "/videos/embed/" + ptUUID,
+				"streamingPlaylists": []map[string]any{
+					{
+						"playlistUrl": ptBase + "/static/hls/master.m3u8",
+						"files": []map[string]string{
+							{"fileUrl": ptBase + "/static/mp4/720p.mp4"},
+						},
+					},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer mockPT.Close()
+	ptBase = mockPT.URL
+
+	store := database.NewMemoryStore()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := &config.Config{
+		Port:               "8080",
+		Env:                "development",
+		AppBaseURL:         "http://localhost:8080",
+		FrontendOrigins:    []string{"http://localhost:5173"},
+		JWTSecret:          "test-jwt-secret-key-at-least-32-chars",
+		MediaSigningSecret: "test-media-signing-secret-at-least-32",
+		JWTTTL:             time.Hour,
+		PeerTubeInstances:  []string{mockPT.URL},
+		MediaStorageDir:    t.TempDir(),
+		SignedURLTTL:       time.Hour,
+		RateLimitRPS:       100,
+		RateLimitBurst:     200,
+	}
+	appCache := cache.New(time.Minute)
+	pt := peertube.NewClient(cfg.PeerTubeInstances, appCache)
+	stream := streaming.NewService(cfg)
+
+	host := strings.TrimPrefix(strings.TrimPrefix(mockPT.URL, "https://"), "http://")
+	ptCompositeID := "pt_" + strings.ReplaceAll(host, ".", "_") + "_" + ptUUID
+
+	// Simulate Home/Search list cache storing a PeerTube entry without stream URLs
+	_ = store.UpsertVideo(context.Background(), models.Video{
+		ID:             ptCompositeID,
+		SourceType:     models.SourcePeerTube,
+		SourceID:       mockPT.URL + "|" + ptUUID,
+		Title:          "Mock Federated Film",
+		IsPublic:       true,
+		PlaybackMethod: "html5",
+		Status:         "ready",
+	})
+
+	srv := &handlers.Server{
+		Cfg:       cfg,
+		Store:     store,
+		Logger:    logger,
+		PT:        pt,
+		Streaming: stream,
+		Playlists: playlists.NewService(store),
+		History:   history.NewService(store),
+		Hub:       websocket.NewHub(store, logger, cfg.FrontendOrigins),
+	}
+	ts := httptest.NewServer(srv.Router())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/api/videos/" + url.PathEscape(ptCompositeID))
+	if err != nil {
+		t.Fatalf("get video failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", resp.StatusCode)
+	}
+	var out models.Video
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if out.HLSURL == "" || out.MP4URL == "" || out.StreamURL == "" || out.EmbedURL == "" {
+		t.Fatalf("expected hydrated hlsUrl, mp4Url, streamUrl, and embedUrl, got %+v", out)
+	}
+}

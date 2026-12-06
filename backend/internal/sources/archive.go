@@ -146,16 +146,25 @@ func (c *ArchiveClient) FetchItem(ctx context.Context, identifier string) (*mode
 		return nil, fmt.Errorf("archive item %s lacks verified open license", identifier)
 	}
 
-	var mp4File string
-	var durSec int
+	var mp4File, fallbackWebm string
+	var durSec, webmDur int
 	for _, f := range meta.Files {
 		lower := strings.ToLower(f.Name)
-		if (strings.HasSuffix(lower, ".mp4") || strings.HasSuffix(lower, ".webm")) && mp4File == "" {
+		if strings.HasSuffix(lower, ".mp4") && mp4File == "" {
 			mp4File = f.Name
 			if d, err := strconv.ParseFloat(f.Length, 64); err == nil {
 				durSec = int(d)
 			}
+		} else if strings.HasSuffix(lower, ".webm") && fallbackWebm == "" {
+			fallbackWebm = f.Name
+			if d, err := strconv.ParseFloat(f.Length, 64); err == nil {
+				webmDur = int(d)
+			}
 		}
+	}
+	if mp4File == "" {
+		mp4File = fallbackWebm
+		durSec = webmDur
 	}
 	if mp4File == "" {
 		return nil, fmt.Errorf("no HTML5 playable video file found for archive item %s", identifier)
@@ -174,7 +183,7 @@ func (c *ArchiveClient) FetchItem(ctx context.Context, identifier string) (*mode
 		pub = time.Now().UTC()
 	}
 
-	streamURL := fmt.Sprintf("%s/download/%s/%s", c.baseURL, url.PathEscape(identifier), url.PathEscape(mp4File))
+	streamURL := fmt.Sprintf("%s/download/%s/%s", c.baseURL, url.PathEscape(identifier), escapeArchiveFilePath(mp4File))
 	return &models.Video{
 		ID:                 "ia_" + identifier,
 		SourceType:         models.SourceArchive,
@@ -264,4 +273,12 @@ func sanitizeID(s string) string {
 		return "open_creator"
 	}
 	return b.String()
+}
+
+func escapeArchiveFilePath(p string) string {
+	parts := strings.Split(p, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
 }
