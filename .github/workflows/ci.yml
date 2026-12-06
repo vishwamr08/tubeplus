@@ -47,8 +47,8 @@ jobs:
       run:
         working-directory: frontend
     env:
-      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-      VITE_WS_BASE_URL: ${{ vars.VITE_WS_BASE_URL }}
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://tubeplus-backend.onrender.com' }}
+      VITE_WS_BASE_URL: ${{ vars.VITE_WS_BASE_URL || 'wss://tubeplus-backend.onrender.com' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,8 +62,8 @@ jobs:
   android:
     runs-on: ubuntu-latest
     env:
-      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-      VITE_WS_BASE_URL: ${{ vars.VITE_WS_BASE_URL }}
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://tubeplus-backend.onrender.com' }}
+      VITE_WS_BASE_URL: ${{ vars.VITE_WS_BASE_URL || 'wss://tubeplus-backend.onrender.com' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
