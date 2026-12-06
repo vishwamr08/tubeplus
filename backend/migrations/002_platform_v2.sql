@@ -67,7 +67,12 @@ CREATE INDEX IF NOT EXISTS idx_videos_availability ON videos(availability_status
 ALTER TABLE youtube_connections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE source_sync_status ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users manage own youtube connection" ON youtube_connections;
 CREATE POLICY "Users manage own youtube connection" ON youtube_connections FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Public read source health" ON source_sync_status;
 CREATE POLICY "Public read source health" ON source_sync_status FOR SELECT USING (TRUE);
 
-REVOKE SELECT (access_token, refresh_token) ON youtube_connections FROM anon, authenticated;
+DO $$ BEGIN
+    REVOKE SELECT (access_token, refresh_token) ON youtube_connections FROM anon, authenticated;
+EXCEPTION WHEN undefined_object THEN NULL;
+END $$;

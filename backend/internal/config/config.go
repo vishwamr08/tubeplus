@@ -77,6 +77,9 @@ func Load() (*Config, error) {
 		if trimmed == "" {
 			return
 		}
+		if trimmed != "*" && !strings.Contains(trimmed, "://") {
+			trimmed = "https://" + trimmed
+		}
 		if _, exists := originSeen[trimmed]; !exists {
 			originSeen[trimmed] = struct{}{}
 			origins = append(origins, trimmed)
@@ -85,6 +88,7 @@ func Load() (*Config, error) {
 	for _, o := range strings.Split(originsRaw, ",") {
 		addOrigin(o)
 	}
+	addOrigin(os.Getenv("FRONTEND_URL"))
 	// Always allow native Capacitor mobile app WebView origins when connecting to hosted HTTPS backends
 	addOrigin("https://localhost")
 	addOrigin("capacitor://localhost")
@@ -110,7 +114,11 @@ func Load() (*Config, error) {
 	rps := getEnvFloat("RATE_LIMIT_RPS", 20)
 	burst := getEnvInt("RATE_LIMIT_BURST", 40)
 
-	appBase := strings.TrimRight(getEnv("APP_BASE_URL", "http://localhost:8080"), "/")
+	defaultAppBase := firstNonEmpty(os.Getenv("RENDER_EXTERNAL_URL"), "http://localhost:8080")
+	appBase := strings.TrimRight(getEnv("APP_BASE_URL", defaultAppBase), "/")
+	if !strings.Contains(appBase, "://") {
+		appBase = "https://" + appBase
+	}
 	googleRedirect := getEnv("GOOGLE_REDIRECT_URI", appBase+"/api/auth/google/callback")
 	ytRedirect := getEnv("YOUTUBE_REDIRECT_URI", appBase+"/api/youtube/connect/callback")
 	r2AccountID := strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID"))

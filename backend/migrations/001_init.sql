@@ -232,35 +232,58 @@ ALTER TABLE watch_session_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE video_categories ENABLE ROW LEVEL SECURITY;
 
 -- Public read policies for catalog data
+DROP POLICY IF EXISTS "Public read categories" ON video_categories;
 CREATE POLICY "Public read categories" ON video_categories FOR SELECT USING (TRUE);
+DROP POLICY IF EXISTS "Public read channels" ON channels;
 CREATE POLICY "Public read channels" ON channels FOR SELECT USING (TRUE);
+DROP POLICY IF EXISTS "Public read ready videos" ON videos;
 CREATE POLICY "Public read ready videos" ON videos FOR SELECT USING ((status = 'ready' AND is_public = TRUE) OR owner_user_id = auth.uid());
+DROP POLICY IF EXISTS "Public read video sources" ON video_sources;
 CREATE POLICY "Public read video sources" ON video_sources FOR SELECT USING (
     EXISTS (SELECT 1 FROM videos v WHERE v.id = video_id AND ((v.status = 'ready' AND v.is_public = TRUE) OR v.owner_user_id = auth.uid()))
 );
+DROP POLICY IF EXISTS "Public read comments" ON comments;
 CREATE POLICY "Public read comments" ON comments FOR SELECT USING (TRUE);
 
 -- Protect password_hash from ever being queried via Supabase PostgREST anon/authenticated roles
-REVOKE SELECT (password_hash) ON profiles FROM anon, authenticated;
+DO $$ BEGIN
+    REVOKE SELECT (password_hash) ON profiles FROM anon, authenticated;
+EXCEPTION WHEN undefined_object THEN NULL;
+END $$;
 
 -- Note on auth.uid(): TubePlus Go backend authenticates users via bcrypt + JWT
 -- and connects server-side using DATABASE_URL (postgres/service role). Direct
 -- PostgREST access remains restricted by the RLS policies above.
 
 -- User-scoped RLS policies
+DROP POLICY IF EXISTS "Users read own profile" ON profiles;
 CREATE POLICY "Users read own profile" ON profiles FOR SELECT USING (id = auth.uid());
+DROP POLICY IF EXISTS "Users update own profile" ON profiles;
 CREATE POLICY "Users update own profile" ON profiles FOR UPDATE USING (id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own preferences" ON user_preferences;
 CREATE POLICY "Users manage own preferences" ON user_preferences FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own videos" ON videos;
 CREATE POLICY "Users manage own videos" ON videos FOR ALL USING (owner_user_id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own watch history" ON watch_history;
 CREATE POLICY "Users manage own watch history" ON watch_history FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Users read public or own playlists" ON playlists;
 CREATE POLICY "Users read public or own playlists" ON playlists FOR SELECT USING (is_public = TRUE OR user_id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own playlists" ON playlists;
 CREATE POLICY "Users manage own playlists" ON playlists FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own playlist items" ON playlist_items;
 CREATE POLICY "Users manage own playlist items" ON playlist_items FOR ALL
     USING (EXISTS (SELECT 1 FROM playlists p WHERE p.id = playlist_id AND p.user_id = auth.uid()));
+DROP POLICY IF EXISTS "Users manage own subscriptions" ON subscriptions;
 CREATE POLICY "Users manage own subscriptions" ON subscriptions FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own liked videos" ON liked_videos;
 CREATE POLICY "Users manage own liked videos" ON liked_videos FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own watch later" ON watch_later;
 CREATE POLICY "Users manage own watch later" ON watch_later FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own comments" ON comments;
 CREATE POLICY "Users manage own comments" ON comments FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Users read watch sessions" ON watch_sessions;
 CREATE POLICY "Users read watch sessions" ON watch_sessions FOR SELECT USING (TRUE);
+DROP POLICY IF EXISTS "Hosts manage watch sessions" ON watch_sessions;
 CREATE POLICY "Hosts manage watch sessions" ON watch_sessions FOR ALL USING (host_user_id = auth.uid());
+DROP POLICY IF EXISTS "Members manage watch membership" ON watch_session_members;
 CREATE POLICY "Members manage watch membership" ON watch_session_members FOR ALL USING (user_id = auth.uid());

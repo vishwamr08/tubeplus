@@ -908,3 +908,42 @@ func TestCapacitorOriginAndNativeOAuthRedirect(t *testing.T) {
 		t.Fatalf("expected valid Google auth URL, got %q", authURL)
 	}
 }
+
+func TestRenderEnvNormalizationAndRootHealth(t *testing.T) {
+	t.Setenv("FRONTEND_URL", "tubeplus-frontend.onrender.com")
+	t.Setenv("RENDER_EXTERNAL_URL", "https://tubeplus-backend.onrender.com")
+	t.Setenv("APP_BASE_URL", "")
+	t.Setenv("GOOGLE_REDIRECT_URI", "")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load failed: %v", err)
+	}
+	if cfg.AppBaseURL != "https://tubeplus-backend.onrender.com" {
+		t.Fatalf("expected RENDER_EXTERNAL_URL fallback for AppBaseURL, got %q", cfg.AppBaseURL)
+	}
+	if cfg.GoogleRedirectURI != "https://tubeplus-backend.onrender.com/api/auth/google/callback" {
+		t.Fatalf("unexpected GoogleRedirectURI: %q", cfg.GoogleRedirectURI)
+	}
+
+	_, srv := newFullTestServer(t, "")
+	srv.Cfg.FrontendOrigins = cfg.FrontendOrigins
+	ts := httptest.NewServer(srv.Router())
+	defer ts.Close()
+
+	for _, path := range []string{"/", "/healthz", "/api/health"} {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+path, nil)
+		req.Header.Set("Origin", "https://tubeplus-frontend.onrender.com")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s failed: %v", path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 on %s, got %d", path, resp.StatusCode)
+		}
+		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "https://tubeplus-frontend.onrender.com" {
+			t.Fatalf("expected normalized HTTPS origin CORS header on %s, got %q", path, got)
+		}
+	}
+}

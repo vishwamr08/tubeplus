@@ -3,6 +3,7 @@ name: TubePlus CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -45,6 +46,9 @@ jobs:
     defaults:
       run:
         working-directory: frontend
+    env:
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+      VITE_WS_BASE_URL: ${{ vars.VITE_WS_BASE_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,6 +61,9 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    env:
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+      VITE_WS_BASE_URL: ${{ vars.VITE_WS_BASE_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -81,19 +88,47 @@ jobs:
             done
             exit 1
           }
-      - name: Build Android Debug APK
+      - name: Build Android Debug & Release APKs
         working-directory: frontend/android
+        env:
+          TUBEPLUS_KEYSTORE_BASE64: ${{ secrets.TUBEPLUS_KEYSTORE_BASE64 }}
+          TUBEPLUS_KEYSTORE_PASSWORD: ${{ secrets.TUBEPLUS_KEYSTORE_PASSWORD }}
+          TUBEPLUS_KEY_ALIAS: ${{ secrets.TUBEPLUS_KEY_ALIAS }}
+          TUBEPLUS_KEY_PASSWORD: ${{ secrets.TUBEPLUS_KEY_PASSWORD }}
         run: |
           set -o pipefail
+          if [ -n "$TUBEPLUS_KEYSTORE_BASE64" ]; then
+            echo "$TUBEPLUS_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/tubeplus-release.jks"
+            export TUBEPLUS_KEYSTORE_PATH="${RUNNER_TEMP}/tubeplus-release.jks"
+          fi
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log || {
+          ./gradlew assembleDebug assembleRelease --no-daemon 2>&1 | tee /tmp/gradle-build.log || {
             tail -n 40 /tmp/gradle-build.log | while IFS= read -r line; do
               echo "::error::${line}"
             done
             exit 1
           }
+      - name: Prepare Release APK Output
+        run: |
+          mkdir -p apk-dist
+          cp frontend/android/app/build/outputs/apk/debug/app-debug.apk apk-dist/tubeplus-debug.apk
+          if [ -f frontend/android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp frontend/android/app/build/outputs/apk/release/app-release.apk apk-dist/tubeplus-release.apk
+          else
+            cp frontend/android/app/build/outputs/apk/release/app-release-unsigned.apk apk-dist/tubeplus-release-unsigned.apk
+          fi
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: tubeplus-debug-apk
-          path: frontend/android/app/build/outputs/apk/debug/app-debug.apk
+          path: apk-dist/tubeplus-debug.apk
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tubeplus-release-apk
+          path: apk-dist/tubeplus-release*.apk
+      - name: Publish GitHub Release on Version Tag
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: apk-dist/*.apk

@@ -164,6 +164,8 @@ func (s *Server) Router() http.Handler {
 		})
 	}
 
+	r.Get("/", s.Health)
+	r.Get("/healthz", s.Health)
 	r.Route("/api", mountAPI)
 	r.Route("/api/v1", mountAPI)
 

@@ -35,6 +35,10 @@ func (s *Server) primaryFrontendOrigin(r *http.Request) string {
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, token string) {
+	sameSite := http.SameSiteLaxMode
+	if s.Cfg.Env == "production" {
+		sameSite = http.SameSiteNoneMode
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "tubeplus_token",
 		Value:    token,
@@ -42,11 +46,15 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, token string) {
 		MaxAge:   int(s.Cfg.JWTTTL.Seconds()),
 		HttpOnly: true,
 		Secure:   s.Cfg.Env == "production",
-		SameSite: http.SameSiteLaxMode,
+		SameSite: sameSite,
 	})
 }
 
 func (s *Server) Logout(w http.ResponseWriter, _ *http.Request) {
+	sameSite := http.SameSiteLaxMode
+	if s.Cfg.Env == "production" {
+		sameSite = http.SameSiteNoneMode
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "tubeplus_token",
 		Value:    "",
@@ -54,7 +62,7 @@ func (s *Server) Logout(w http.ResponseWriter, _ *http.Request) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   s.Cfg.Env == "production",
-		SameSite: http.SameSiteLaxMode,
+		SameSite: sameSite,
 	})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

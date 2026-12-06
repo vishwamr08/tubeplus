@@ -17,18 +17,29 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
-      - key: YOUTUBE_API_KEY
-        sync: false
       - key: GROQ_API_KEY
         sync: false
+      - key: FRONTEND_URL
+        fromService:
+          type: web
+          name: tubeplus-frontend
+          property: host
       - key: FRONTEND_ORIGINS
         sync: false
-      - key: PEERTUBE_INSTANCES
-        value: https://framatube.org,https://tilvids.com,https://peertube.tv
+      - key: APP_BASE_URL
+        sync: false
       - key: R2_ACCOUNT_ID
         sync: false
       - key: R2_ENDPOINT
@@ -43,3 +54,34 @@ services:
         value: auto
       - key: S3_PUBLIC_BASE_URL
         sync: false
+
+  - type: web
+    name: tubeplus-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /sw.js
+        name: Cache-Control
+        value: no-cache
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_API_BASE_URL
+        fromService:
+          type: web
+          name: tubeplus-backend
+          property: host
+      - key: VITE_WS_BASE_URL
+        fromService:
+          type: web
+          name: tubeplus-backend
+          property: host

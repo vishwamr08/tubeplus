@@ -81,7 +81,11 @@ ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE search_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE password_resets ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users manage own reactions" ON video_reactions;
 CREATE POLICY "Users manage own reactions" ON video_reactions FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own comment likes" ON comment_likes;
 CREATE POLICY "Users manage own comment likes" ON comment_likes FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own notifications" ON notifications;
 CREATE POLICY "Users manage own notifications" ON notifications FOR ALL USING (user_id = auth.uid());
+DROP POLICY IF EXISTS "Users manage own search history" ON search_history;
 CREATE POLICY "Users manage own search history" ON search_history FOR ALL USING (user_id = auth.uid());

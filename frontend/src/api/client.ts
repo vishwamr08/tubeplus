@@ -26,7 +26,14 @@ import { getOAuthRedirectOrigin, isNativeApp } from '../native/capacitor';
 export const BACKEND_URL_STORAGE_KEY = 'tubeplus_backend_url';
 export const TOKEN_STORAGE_KEY = 'tubeplus_auth_token';
 
-const BUILD_API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+function normalizeBuildBase(raw: string | undefined, defaultScheme: 'https' | 'wss'): string {
+  const trimmed = (raw || '').trim().replace(/\/$/, '');
+  if (!trimmed) return '';
+  if (/^[a-z]+:\/\//i.test(trimmed)) return trimmed;
+  return `${defaultScheme}://${trimmed}`;
+}
+
+const BUILD_API_BASE = normalizeBuildBase(import.meta.env.VITE_API_BASE_URL as string | undefined, 'https');
 
 export function getApiBaseUrl(): string {
   try {
@@ -502,7 +509,7 @@ export const api = {
 
 export function getWatchTogetherWsUrl(roomCode: string): string {
   const token = getStoredToken() || '';
-  const explicitWs = (import.meta.env.VITE_WS_BASE_URL as string | undefined)?.replace(/\/$/, '');
+  const explicitWs = normalizeBuildBase(import.meta.env.VITE_WS_BASE_URL as string | undefined, 'wss');
   if (explicitWs) {
     return `${explicitWs}/api/ws/watch-together?room=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(token)}`;
   }

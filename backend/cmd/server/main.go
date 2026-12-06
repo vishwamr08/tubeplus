@@ -50,6 +50,19 @@ func main() {
 			store = database.NewMemoryStore()
 		} else {
 			logger.Info("database_connected", "driver", "supabase_postgres")
+			migDir := os.Getenv("MIGRATIONS_DIR")
+			if migDir == "" {
+				migDir = "./migrations"
+			}
+			if err := pgStore.EnsureSchema(context.Background(), migDir); err != nil {
+				if cfg.Env == "production" {
+					logger.Error("postgres_migration_failed", "error", err)
+					os.Exit(1)
+				}
+				logger.Warn("postgres_migration_warning", "error", err)
+			} else {
+				logger.Info("database_schema_verified", "migrations_dir", migDir)
+			}
 			store = pgStore
 		}
 	} else {
