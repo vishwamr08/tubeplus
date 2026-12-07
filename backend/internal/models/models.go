@@ -306,3 +306,20 @@ type VideoSummaryResult struct {
 	Authorized bool     `json:"authorized"`
 	AIPowered  bool     `json:"aiPowered"`
 }
+
+type DownloadOption struct {
+	Quality       string `json:"quality"`
+	Label         string `json:"label"`
+	URL           string `json:"url"`
+	MimeType      string `json:"mimeType,omitempty"`
+	FileSizeBytes int64  `json:"fileSizeBytes,omitempty"`
+	Width         int    `json:"width,omitempty"`
+	Height        int    `json:"height,omitempty"`
+	IsOriginal    bool   `json:"isOriginal"`
+}
+
+type DownloadOptionsResponse struct {
+	Downloadable bool             `json:"downloadable"`
+	Reason       string           `json:"reason,omitempty"`
+	Options      []DownloadOption `json:"options"`
+}

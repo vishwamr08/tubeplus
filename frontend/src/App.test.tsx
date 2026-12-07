@@ -121,11 +121,47 @@ describe('TubePlus Platform UI', () => {
     vi.spyOn(api, 'getProfile').mockRejectedValue(new ApiError('Unauthorized', 401));
   });
 
-  it('enforces honest NOT IMPLEMENTED notice on ShortsPage without fake videos', () => {
+  it('renders vertical 9:16 ShortsPage with real short-form discovery and Watch on YouTube fallback', async () => {
+    vi.spyOn(api, 'getHome').mockResolvedValue({
+      items: [
+        {
+          ...sampleYouTubeVideo,
+          id: 'yt_short1',
+          sourceId: 'short111111',
+          title: 'Vertical Go Tip #shorts',
+          durationSeconds: 32,
+          isShort: true,
+        },
+        {
+          ...sampleYouTubeVideo,
+          id: 'yt_short2',
+          sourceId: 'short222222',
+          title: 'Second Short Tip #shorts',
+          durationSeconds: 45,
+          isShort: true,
+        },
+      ],
+      page: 1,
+      limit: 10,
+      total: 2,
+      hasMore: false,
+    });
+
     renderWithProviders(<ShortsPage />, '/shorts');
-    expect(screen.getByText('Not Implemented')).toBeInTheDocument();
-    expect(screen.getByText('Shorts are not available yet.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to Home' })).toHaveAttribute('href', '/');
+    await waitFor(() => {
+      expect(screen.getByText('Vertical Go Tip #shorts')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Like Short' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Comments' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Watch on YouTube' })).toHaveAttribute(
+      'href',
+      'https://www.youtube.com/watch?v=short111111'
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next Short' }));
+    await waitFor(() => {
+      expect(screen.getByText('Second Short Tip #shorts')).toBeInTheDocument();
+    });
   });
 
   it('links normal VideoCard items to /watch/:id even if flagged short', () => {
@@ -250,13 +286,15 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getAllByText('Building Scalable APIs with Go and YouTube Data API v3').length).toBe(1);
   });
 
-  it('renders embed_disabled state with Watch on YouTube fallback in VideoPlayer and centered Play overlay for creator uploads', () => {
+  it('renders embed_disabled state with thumbnail, title, channel, and Watch on YouTube fallback in VideoPlayer', () => {
     const disabledYT: VideoItem = {
       ...sampleYouTubeVideo,
       availabilityStatus: 'embed_disabled',
     };
     const { unmount } = renderWithProviders(<VideoPlayer video={disabledYT} />);
     expect(screen.getByText(/Embedding is disabled by the YouTube video owner/i)).toBeInTheDocument();
+    expect(screen.getByText(disabledYT.title)).toBeInTheDocument();
+    expect(screen.getByText(disabledYT.channelName)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Watch on YouTube/i })).toHaveAttribute(
       'href',
       'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
@@ -357,14 +395,14 @@ describe('TubePlus Platform UI', () => {
     });
   });
 
-  it('renders MobileBottomNav with 4 mobile-first links omitting Shorts and validates HTTPS backend overrides', () => {
+  it('renders MobileBottomNav with 5 mobile-first links including Shorts and validates HTTPS backend overrides', () => {
     renderWithProviders(<MobileBottomNav />, '/subscriptions');
     expect(screen.getByRole('navigation', { name: /mobile bottom navigation/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Library' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Profile' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Shorts' })).not.toBeInTheDocument();
 
     expect(() => setCustomBackendUrl('http://insecure.example.com')).toThrow(/https/i);
     setCustomBackendUrl('https://api.tubeplus.example.com/');
@@ -381,6 +419,11 @@ describe('TubePlus Platform UI', () => {
 
     vi.spyOn(api, 'getVideo').mockResolvedValue(sampleYouTubeVideo);
     vi.spyOn(api, 'getRelatedVideos').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getDownloadOptions').mockResolvedValue({
+      downloadable: false,
+      reason: 'Offline downloads are unavailable for standard YouTube-hosted videos.',
+      options: [],
+    });
     vi.spyOn(api, 'getComments').mockResolvedValue({
       items: [
         {

@@ -27,7 +27,7 @@ interface SidebarProps {
 
 const primaryItems = [
   { to: '/', label: 'Home', icon: Home, end: true },
-  { to: '/shorts', label: 'Shorts', icon: Flame, badge: 'Unavailable' },
+  { to: '/shorts', label: 'Shorts', icon: Flame },
   { to: '/subscriptions', label: 'Subscriptions', icon: Tv },
 ];
 
@@ -67,11 +67,6 @@ export function Sidebar({
         <NavLink key={item.to} to={item.to} end={item.end} className={linkClass} onClick={onCloseMobile}>
           <item.icon className="w-5 h-5 shrink-0" />
           <span className="truncate flex-1">{item.label}</span>
-          {item.badge && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
-              {item.badge}
-            </span>
-          )}
         </NavLink>
       ))}
 

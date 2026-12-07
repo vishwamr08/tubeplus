@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { api } from '../api/client';
 import {
+  cancelNativeDownload,
   convertNativeFileSrc,
   deleteNativeDownload,
   getNativeStorageStats,
@@ -26,6 +28,7 @@ export interface DownloadedVideoRecord {
   progress: number;
   bytesDownloaded: number;
   totalBytes: number;
+  speedBytesPerSec?: number;
   fileUri?: string;
   error?: string;
   updatedAt: string;
@@ -165,6 +168,7 @@ function ensureNativeListener() {
       progress: ev.progress,
       bytesDownloaded: ev.bytesDownloaded || cur.bytesDownloaded,
       totalBytes: ev.totalBytes || cur.totalBytes,
+      speedBytesPerSec: ev.speedBytesPerSec ?? 0,
       quality: ev.quality || cur.quality,
       fileUri: ev.fileUri || cur.fileUri,
       error: ev.error || undefined,
@@ -173,43 +177,46 @@ function ensureNativeListener() {
   });
 }
 
-export async function getAvailableDownloadQualities(video: VideoItem): Promise<Array<{ label: string; url: string }>> {
-  const direct = resolveMediaUrl(video.streamUrl || video.mp4Url);
-  const options: Array<{ label: string; url: string }> = [];
-  if (!video.downloadable || !direct) return options;
+export async function getAvailableDownloadQualities(
+  video: VideoItem
+): Promise<{ downloadable: boolean; reason?: string; options: Array<{ label: string; url: string; fileSizeBytes?: number }> }> {
+  try {
+    const res = await api.getDownloadOptions(video.id);
+    if (!res.downloadable) {
+      return { downloadable: false, reason: res.reason, options: [] };
+    }
+    const opts = (res.options || [])
+      .filter((o) => Boolean(o.url))
+      .map((o) => ({
+        label: o.label || o.quality,
+        url: resolveMediaUrl(o.url),
+        fileSizeBytes: o.fileSizeBytes,
+      }));
+    if (opts.length > 0) {
+      return { downloadable: true, options: opts };
+    }
+  } catch {
+    // Fallback to verified local video metadata if endpoint unreachable
+  }
 
-  const hlsUrl = resolveMediaUrl(video.hlsUrl);
-  if (hlsUrl) {
-    try {
-      const resp = await fetch(hlsUrl, { credentials: 'include' });
-      if (resp.ok) {
-        const text = await resp.text();
-        const lines = text.split('\n');
-        const heights = new Set<number>();
-        for (const line of lines) {
-          const match = line.match(/RESOLUTION=\d+x(\d+)/i);
-          if (match) heights.add(Number(match[1]));
-        }
-        const sorted = Array.from(heights).sort((a, b) => b - a);
-        for (const h of sorted) {
-          options.push({ label: `${h}p (Authorized MP4)`, url: direct });
-        }
-      }
-    } catch {
-      // ignore HLS manifest inspect errors; fall back to direct source
-    }
+  const direct = resolveMediaUrl(video.streamUrl || video.mp4Url);
+  if (!video.downloadable || !direct) {
+    return {
+      downloadable: false,
+      reason: 'Offline downloads are unavailable for standard YouTube-hosted videos.',
+      options: [],
+    };
   }
-  if (options.length === 0) {
-    const h = video.mediaMetadata?.height;
-    if (h && h >= 1080) {
-      options.push({ label: '1080p (Original)', url: direct }, { label: '720p', url: direct }, { label: '480p', url: direct }, { label: '360p', url: direct });
-    } else if (h && h >= 720) {
-      options.push({ label: '720p (Original)', url: direct }, { label: '480p', url: direct }, { label: '360p', url: direct });
-    } else {
-      options.push({ label: h ? `${h}p (Original)` : 'Original Quality', url: direct });
-    }
-  }
-  return options;
+  const h = video.mediaMetadata?.height;
+  const label =
+    h && h >= 1080
+      ? '1080p Full HD (Original)'
+      : h && h >= 720
+      ? '720p HD (Original)'
+      : h && h > 0
+      ? `${h}p (Original)`
+      : 'Original Quality';
+  return { downloadable: true, options: [{ label, url: direct }] };
 }
 
 export async function startAuthorizedDownload(
@@ -311,17 +318,22 @@ export async function startAuthorizedDownload(
     }
 
     const reader = resp.body.getReader();
-    let lastEmit = 0;
+    let lastEmit = Date.now();
+    let bytesSinceEmit = 0;
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       if (value) {
         chunks.push(value);
         downloaded += value.byteLength;
+        bytesSinceEmit += value.byteLength;
         webPartialChunks.set(video.id, { chunks, downloaded, total });
         const now = Date.now();
-        if (now - lastEmit > 200) {
+        const elapsed = now - lastEmit;
+        if (elapsed >= 250) {
+          const speedBytesPerSec = Math.round((bytesSinceEmit * 1000) / Math.max(1, elapsed));
           lastEmit = now;
+          bytesSinceEmit = 0;
           const pct = total > 0 ? Math.min(99, Math.round((downloaded / total) * 100)) : 50;
           upsertRecord({
             ...initialRecord,
@@ -329,6 +341,7 @@ export async function startAuthorizedDownload(
             progress: pct,
             bytesDownloaded: downloaded,
             totalBytes: total,
+            speedBytesPerSec,
             updatedAt: new Date().toISOString(),
           });
         }
@@ -368,7 +381,7 @@ export async function startAuthorizedDownload(
 export async function pauseAuthorizedDownload(videoId: string): Promise<void> {
   const cur = getDownloadRecord(videoId);
   if (!cur) return;
-  upsertRecord({ ...cur, status: 'paused', updatedAt: new Date().toISOString() });
+  upsertRecord({ ...cur, status: 'paused', speedBytesPerSec: 0, updatedAt: new Date().toISOString() });
   if (isNativeApp()) {
     await pauseNativeDownload(videoId);
     return;
@@ -376,6 +389,19 @@ export async function pauseAuthorizedDownload(videoId: string): Promise<void> {
   const ctrl = activeWebControllers.get(videoId);
   ctrl?.abort();
   activeWebControllers.delete(videoId);
+}
+
+export async function cancelAuthorizedDownload(videoId: string): Promise<void> {
+  const ctrl = activeWebControllers.get(videoId);
+  ctrl?.abort();
+  activeWebControllers.delete(videoId);
+  webPartialChunks.delete(videoId);
+  if (isNativeApp()) {
+    await cancelNativeDownload(videoId);
+  } else {
+    await deleteBlobIDB(videoId);
+  }
+  saveAllRecords(listAllDownloadRecords().filter((r) => r.videoId !== videoId));
 }
 
 export async function deleteAuthorizedDownload(videoId: string): Promise<void> {

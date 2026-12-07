@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Download, ExternalLink, ListPlus, Pause, Play, ShieldCheck, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Clock, Download, ExternalLink, HardDrive, ListPlus, Pause, Play, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { formatBytes, resolveMediaUrl } from '../utils/format';
 import {
+  cancelAuthorizedDownload,
   deleteAuthorizedDownload,
   getAvailableDownloadQualities,
+  getDownloadStorageUsage,
   pauseAuthorizedDownload,
   startAuthorizedDownload,
   useDownloads,
@@ -26,34 +28,47 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
   const { showToast } = useToast();
   const [settings] = useDeviceSettings();
   const downloads = useDownloads(user?.id);
-  const [qualities, setQualities] = useState<Array<{ label: string; url: string }>>([]);
+  const [qualities, setQualities] = useState<Array<{ label: string; url: string; fileSizeBytes?: number }>>([]);
+  const [blockedReason, setBlockedReason] = useState<string>('');
   const [selectedQuality, setSelectedQuality] = useState<string>('');
   const [loadingQualities, setLoadingQualities] = useState(false);
+  const [remainingBytes, setRemainingBytes] = useState<number | null>(null);
 
   const existing = video ? downloads.find((d) => d.videoId === video.id) : undefined;
   const directUrl = video ? resolveMediaUrl(video.streamUrl || video.mp4Url) : '';
   const isAuthorized = Boolean(video?.downloadable && directUrl);
 
   useEffect(() => {
-    if (!video || !isAuthorized) {
+    if (!video) return;
+    void getDownloadStorageUsage(user?.id).then((st) => setRemainingBytes(st.availableBytes));
+    if (!isAuthorized) {
       setQualities([]);
       setSelectedQuality('');
+      setBlockedReason(
+        'Offline downloads are unavailable for standard YouTube-hosted videos in compliance with YouTube Terms of Service. Offline downloading is supported only for TubePlus Creator uploads and explicitly authorized media.'
+      );
       return;
     }
     setLoadingQualities(true);
     void getAvailableDownloadQualities(video)
-      .then((opts) => {
-        setQualities(opts);
-        const preferred = opts.find((o) => o.label.toLowerCase().includes(settings.downloadQuality));
-        setSelectedQuality(preferred?.label || opts[0]?.label || 'Original Quality');
+      .then((res) => {
+        if (!res.downloadable || res.options.length === 0) {
+          setQualities([]);
+          setBlockedReason(res.reason || 'This video does not have an authorized downloadable source.');
+          return;
+        }
+        setBlockedReason('');
+        setQualities(res.options);
+        const preferred = res.options.find((o) => o.label.toLowerCase().includes(settings.downloadQuality));
+        setSelectedQuality(preferred?.label || res.options[0]?.label || 'Original Quality');
       })
       .finally(() => setLoadingQualities(false));
-  }, [video?.id, isAuthorized, settings.downloadQuality]);
+  }, [video?.id, isAuthorized, settings.downloadQuality, user?.id]);
 
   if (!video) return null;
 
   const handleStart = async () => {
-    const target = qualities.find((q) => q.label === selectedQuality) || qualities[0] || { label: 'Original', url: directUrl };
+    const target = qualities.find((q) => q.label === selectedQuality) || qualities[0] || { label: 'Original Quality', url: directUrl };
     try {
       await startAuthorizedDownload(video, target.label, target.url, user?.id || 'guest');
       showToast('Authorized download started');
@@ -61,6 +76,8 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
       showToast(err instanceof Error ? err.message : 'Unable to start download');
     }
   };
+
+  const canDownload = isAuthorized && qualities.length > 0 && !blockedReason;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4" onClick={onClose}>
@@ -81,20 +98,20 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
           <div className="w-9 h-9 rounded-full bg-[#ff0000]/15 text-[#ff0000] flex items-center justify-center shrink-0">
             <Download className="w-5 h-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h2 className="text-base font-bold">Download Video</h2>
-            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate max-w-[260px]">{video.title}</p>
+            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">{video.title}</p>
           </div>
         </div>
 
-        {!isAuthorized ? (
+        {!canDownload && !loadingQualities && !existing ? (
           <div className="space-y-4">
             <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-[#e5e5e5] dark:border-[#303030] p-4 space-y-2 text-sm">
               <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
                 Offline downloads are unavailable for this YouTube video
               </div>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-                Standard YouTube-hosted videos cannot be downloaded offline through TubePlus in compliance with YouTube Terms of Service and creator copyright controls. Offline downloading is enabled only for TubePlus Creator uploads and explicitly authorized media.
+                {blockedReason}
               </p>
             </div>
 
@@ -146,10 +163,19 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>Authorized TubePlus media — available for offline playback in Library → Downloads.</span>
+            <div className="flex items-center justify-between gap-2 text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>Authorized TubePlus media — plays offline in Library → Downloads.</span>
+              </div>
             </div>
+
+            {remainingBytes !== null && (
+              <div className="flex items-center gap-1.5 text-xs text-[#606060] dark:text-[#aaaaaa]">
+                <HardDrive className="w-3.5 h-3.5" />
+                <span>Remaining device storage: {formatBytes(remainingBytes)}</span>
+              </div>
+            )}
 
             {existing ? (
               <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4 space-y-3">
@@ -157,7 +183,14 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                   <span className="font-semibold capitalize">{existing.status}</span>
                   <span className="tabular-nums">
                     {existing.progress}%
-                    {existing.totalBytes > 0 ? ` • ${formatBytes(existing.bytesDownloaded)} / ${formatBytes(existing.totalBytes)}` : ''}
+                    {existing.totalBytes > 0
+                      ? ` • ${formatBytes(existing.bytesDownloaded)} / ${formatBytes(existing.totalBytes)}`
+                      : existing.bytesDownloaded > 0
+                      ? ` • ${formatBytes(existing.bytesDownloaded)}`
+                      : ''}
+                    {existing.status === 'downloading' && existing.speedBytesPerSec
+                      ? ` • ${formatBytes(existing.speedBytesPerSec)}/s`
+                      : ''}
                   </span>
                 </div>
                 <div className="w-full h-2 rounded-full bg-[#e5e5e5] dark:bg-[#333] overflow-hidden">
@@ -173,7 +206,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                     <button
                       type="button"
                       onClick={() => void pauseAuthorizedDownload(video.id)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
                     >
                       <Pause className="w-3.5 h-3.5" />
                       <span>Pause</span>
@@ -183,10 +216,23 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                     <button
                       type="button"
                       onClick={() => void handleStart()}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#ff0000] text-white text-xs font-medium"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#ff0000] text-white text-xs font-medium"
                     >
                       <Play className="w-3.5 h-3.5" />
                       <span>{existing.status === 'paused' ? 'Resume' : 'Retry'}</span>
+                    </button>
+                  )}
+                  {(existing.status === 'downloading' || existing.status === 'paused') && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await cancelAuthorizedDownload(video.id);
+                        showToast('Download cancelled');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
                     </button>
                   )}
                   {existing.status === 'completed' && (
@@ -199,7 +245,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                     type="button"
                     onClick={async () => {
                       await deleteAuthorizedDownload(video.id);
-                      showToast('Download removed');
+                      showToast('Download deleted');
                     }}
                     className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-red-500/10 text-red-500 text-xs font-medium"
                   >
@@ -212,10 +258,10 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
               <>
                 <div>
                   <div className="text-xs font-medium text-[#606060] dark:text-[#aaaaaa] mb-2">
-                    Select authorized quality
+                    Available authorized resolution{qualities.length > 1 ? 's' : ''}
                   </div>
                   {loadingQualities ? (
-                    <div className="text-xs text-[#888]">Inspecting available resolutions...</div>
+                    <div className="text-xs text-[#888]">Inspecting available source resolutions...</div>
                   ) : (
                     <div className="space-y-1.5">
                       {qualities.map((q) => (
@@ -227,7 +273,14 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                               : 'border-[#e5e5e5] dark:border-[#303030]'
                           }`}
                         >
-                          <span>{q.label}</span>
+                          <div>
+                            <span>{q.label}</span>
+                            {q.fileSizeBytes ? (
+                              <span className="ml-2 text-xs text-[#606060] dark:text-[#aaaaaa]">
+                                ({formatBytes(q.fileSizeBytes)})
+                              </span>
+                            ) : null}
+                          </div>
                           <input
                             type="radio"
                             name="dl-quality"
@@ -243,8 +296,9 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
 
                 <button
                   type="button"
+                  disabled={loadingQualities || qualities.length === 0}
                   onClick={() => void handleStart()}
-                  className="w-full py-2.5 px-4 rounded-full bg-[#ff0000] hover:bg-[#cc0000] text-white text-sm font-medium flex items-center justify-center gap-2"
+                  className="w-full py-2.5 px-4 rounded-full bg-[#ff0000] hover:bg-[#cc0000] disabled:opacity-50 text-white text-sm font-medium flex items-center justify-center gap-2"
                 >
                   <Download className="w-4 h-4" />
                   <span>Start Offline Download</span>

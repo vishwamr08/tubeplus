@@ -195,7 +195,7 @@ public class TubePlusNativePlugin extends Plugin {
                 StatFs stat = new StatFs(getDownloadsDir().getAbsolutePath());
                 long availBytes = stat.getAvailableBytes();
                 if (availBytes < 20L * 1024L * 1024L) {
-                    emitDownloadEvent(videoId, "failed", 0, existingBytes, 0, quality, "", "Insufficient device storage space.");
+                    emitDownloadEvent(videoId, "failed", 0, existingBytes, 0, 0L, quality, "", "Insufficient device storage space.");
                     return;
                 }
 
@@ -218,7 +218,7 @@ public class TubePlusNativePlugin extends Plugin {
                     code = conn.getResponseCode();
                 }
                 if (code >= 400) {
-                    emitDownloadEvent(videoId, "failed", 0, existingBytes, 0, quality, "", "Server returned HTTP " + code);
+                    emitDownloadEvent(videoId, "failed", 0, existingBytes, 0, 0L, quality, "", "Server returned HTTP " + code);
                     return;
                 }
 
@@ -226,7 +226,7 @@ public class TubePlusNativePlugin extends Plugin {
                 long contentLen = conn.getContentLengthLong();
                 long totalBytes = contentLen > 0 ? (append ? existingBytes + contentLen : contentLen) : 0L;
                 if (totalBytes > 0 && availBytes < (totalBytes - existingBytes) + (10L * 1024L * 1024L)) {
-                    emitDownloadEvent(videoId, "failed", 0, existingBytes, totalBytes, quality, "", "Insufficient storage for this video.");
+                    emitDownloadEvent(videoId, "failed", 0, existingBytes, totalBytes, 0L, quality, "", "Insufficient storage for this video.");
                     return;
                 }
 
@@ -235,25 +235,30 @@ public class TubePlusNativePlugin extends Plugin {
                      FileOutputStream out = new FileOutputStream(partFile, append)) {
                     byte[] buf = new byte[16384];
                     int n;
-                    long lastEmit = 0L;
+                    long lastEmit = System.currentTimeMillis();
+                    long bytesSinceLastEmit = 0L;
                     while ((n = in.read(buf)) != -1) {
                         if (cancelled.get()) {
                             partFile.delete();
-                            emitDownloadEvent(videoId, "cancelled", 0, 0, totalBytes, quality, "", "Download cancelled");
+                            emitDownloadEvent(videoId, "cancelled", 0, 0, totalBytes, 0L, quality, "", "Download cancelled");
                             return;
                         }
                         if (paused.get()) {
                             int pct = totalBytes > 0 ? (int) Math.min(99, (downloaded * 100L) / totalBytes) : 0;
-                            emitDownloadEvent(videoId, "paused", pct, downloaded, totalBytes, quality, "", "");
+                            emitDownloadEvent(videoId, "paused", pct, downloaded, totalBytes, 0L, quality, "", "");
                             return;
                         }
                         out.write(buf, 0, n);
                         downloaded += n;
+                        bytesSinceLastEmit += n;
                         long now = System.currentTimeMillis();
-                        if (now - lastEmit > 250) {
+                        long elapsed = now - lastEmit;
+                        if (elapsed >= 300) {
+                            long speedBps = (bytesSinceLastEmit * 1000L) / Math.max(1L, elapsed);
                             lastEmit = now;
+                            bytesSinceLastEmit = 0L;
                             int pct = totalBytes > 0 ? (int) Math.min(99, (downloaded * 100L) / totalBytes) : 0;
-                            emitDownloadEvent(videoId, "downloading", pct, downloaded, totalBytes, quality, "", "");
+                            emitDownloadEvent(videoId, "downloading", pct, downloaded, totalBytes, speedBps, quality, "", "");
                         }
                     }
                     out.flush();
@@ -263,26 +268,27 @@ public class TubePlusNativePlugin extends Plugin {
                     target.delete();
                 }
                 if (!partFile.renameTo(target)) {
-                    emitDownloadEvent(videoId, "failed", 0, downloaded, totalBytes, quality, "", "Failed finalizing downloaded file");
+                    emitDownloadEvent(videoId, "failed", 0, downloaded, totalBytes, 0L, quality, "", "Failed finalizing downloaded file");
                     return;
                 }
                 String fileUri = "file://" + target.getAbsolutePath();
-                emitDownloadEvent(videoId, "completed", 100, downloaded, downloaded, quality, fileUri, "");
+                emitDownloadEvent(videoId, "completed", 100, downloaded, downloaded, 0L, quality, fileUri, "");
             } catch (Exception ex) {
-                emitDownloadEvent(videoId, "failed", 0, 0, 0, quality, "", ex.getMessage() != null ? ex.getMessage() : "Network interruption");
+                emitDownloadEvent(videoId, "failed", 0, 0, 0, 0L, quality, "", ex.getMessage() != null ? ex.getMessage() : "Network interruption");
             } finally {
                 if (conn != null) conn.disconnect();
             }
         });
     }
 
-    private void emitDownloadEvent(String videoId, String status, int progress, long bytes, long total, String quality, String fileUri, String error) {
+    private void emitDownloadEvent(String videoId, String status, int progress, long bytes, long total, long speedBytesPerSec, String quality, String fileUri, String error) {
         JSObject ev = new JSObject();
         ev.put("videoId", videoId);
         ev.put("status", status);
         ev.put("progress", progress);
         ev.put("bytesDownloaded", bytes);
         ev.put("totalBytes", total);
+        ev.put("speedBytesPerSec", speedBytesPerSec);
         ev.put("quality", quality);
         ev.put("fileUri", fileUri);
         ev.put("error", error);
@@ -296,6 +302,22 @@ public class TubePlusNativePlugin extends Plugin {
         if (flag != null) {
             flag.set(true);
         }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void cancelDownload(PluginCall call) {
+        String videoId = call.getString("videoId", "");
+        String safeId = videoId.replaceAll("[^a-zA-Z0-9_-]", "_");
+        AtomicBoolean cFlag = cancelledFlags.get(safeId);
+        if (cFlag != null) {
+            cFlag.set(true);
+        }
+        File target = new File(getDownloadsDir(), safeId + ".mp4");
+        File part = new File(getDownloadsDir(), safeId + ".mp4.part");
+        if (target.exists()) target.delete();
+        if (part.exists()) part.delete();
+        emitDownloadEvent(videoId, "cancelled", 0, 0, 0, 0L, "", "", "");
         call.resolve();
     }
 

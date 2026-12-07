@@ -190,6 +190,26 @@ func (s *Server) GoogleIDTokenLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"token": jwtTok, "user": user})
 }
 
+func (s *Server) RefreshSession(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.ClaimsFromContext(r.Context())
+	if !ok || claims.UserID == "" {
+		writeErr(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	user, err := s.Store.GetUserByID(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, "user session invalid")
+		return
+	}
+	jwtTok, err := auth.GenerateJWT(s.Cfg.JWTSecret, user.ID, user.Username, user.Email, user.Role, s.Cfg.JWTTTL)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "session refresh failed")
+		return
+	}
+	s.setSessionCookie(w, jwtTok)
+	writeJSON(w, http.StatusOK, map[string]any{"token": jwtTok, "user": user})
+}
+
 func (s *Server) YouTubeConnectURL(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	if s.Google == nil || !s.Google.Enabled() {

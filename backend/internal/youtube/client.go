@@ -449,6 +449,53 @@ func (c *Client) FetchPopularPaged(ctx context.Context, categoryOrID, pageToken 
 	return res, nil
 }
 
+// FetchShortFormCandidates discovers short-form (<= 60s) embeddable YouTube videos via official Data API v3 search + videos.list.
+func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string, maxResults int) (*SearchResponse, error) {
+	if !c.Enabled() {
+		return nil, ErrNotConfigured
+	}
+	if maxResults <= 0 || maxResults > 25 {
+		maxResults = 12
+	}
+	cacheKey := fmt.Sprintf("yt:shorts:v1:%s:%d", pageToken, maxResults)
+	if c.cache != nil {
+		if cached, ok := c.cache.Get(cacheKey); ok {
+			res := cached.(SearchResponse)
+			return &res, nil
+		}
+	}
+
+	res, err := c.SearchWithOptions(ctx, SearchOptions{
+		Query:      "#shorts",
+		Order:      "viewCount",
+		Duration:   "short",
+		PageToken:  pageToken,
+		MaxResults: maxResults,
+		Embeddable: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	shortVids := make([]models.Video, 0, len(res.Videos))
+	for _, v := range res.Videos {
+		if v.DurationSeconds > 0 && v.DurationSeconds <= 60 {
+			v.IsShort = true
+			shortVids = append(shortVids, v)
+		}
+	}
+	out := SearchResponse{
+		Videos:        shortVids,
+		NextPageToken: res.NextPageToken,
+		PrevPageToken: res.PrevPageToken,
+		TotalResults:  int64(len(shortVids)),
+	}
+	if c.cache != nil {
+		c.cache.Set(cacheKey, out, 10*time.Minute)
+	}
+	return &out, nil
+}
+
 func (c *Client) FetchVideosByIDs(ctx context.Context, ids []string) ([]models.Video, error) {
 	if !c.Enabled() || len(ids) == 0 {
 		return nil, nil
@@ -985,14 +1032,22 @@ func (c *Client) fetchVideosPagedEndpoint(ctx context.Context, endpoint string) 
 				} `json:"thumbnails"`
 			} `json:"snippet"`
 			ContentDetails struct {
-				Duration string `json:"duration"`
+				Duration      string `json:"duration"`
+				ContentRating struct {
+					YTRating string `json:"ytRating"`
+				} `json:"contentRating"`
+				RegionRestriction *struct {
+					Blocked []string `json:"blocked"`
+					Allowed []string `json:"allowed"`
+				} `json:"regionRestriction"`
 			} `json:"contentDetails"`
 			Statistics struct {
 				ViewCount string `json:"viewCount"`
 				LikeCount string `json:"likeCount"`
 			} `json:"statistics"`
 			Status *struct {
-				Embeddable bool `json:"embeddable"`
+				Embeddable    bool   `json:"embeddable"`
+				PrivacyStatus string `json:"privacyStatus"`
 			} `json:"status"`
 		} `json:"items"`
 	}
@@ -1020,8 +1075,12 @@ func (c *Client) fetchVideosPagedEndpoint(ctx context.Context, endpoint string) 
 			pub = time.Now().UTC()
 		}
 		avail := "available"
-		if it.Status != nil && !it.Status.Embeddable {
+		if it.Status != nil && strings.EqualFold(it.Status.PrivacyStatus, "private") {
+			avail = "private"
+		} else if it.Status != nil && !it.Status.Embeddable {
 			avail = "embed_disabled"
+		} else if strings.EqualFold(it.ContentDetails.ContentRating.YTRating, "ytAgeRestricted") {
+			avail = "age_restricted"
 		}
 		out = append(out, models.Video{
 			ID:                 "yt_" + it.ID,

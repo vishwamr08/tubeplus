@@ -224,4 +224,59 @@ func TestYouTubeChannelStatsCommentsAndOAuthCancel(t *testing.T) {
 	if !strings.HasPrefix(loc, "com.tubeplus.app://app/auth/callback?error=access_denied") {
 		t.Fatalf("expected redirect back to Android deep link, got %q", loc)
 	}
+
+	// 7. Download options: blocked for YouTube video, allowed for own downloadable video
+	ytDlResp, err := http.Get(ts.URL + "/api/media/yt_vid12345678/download-options")
+	if err != nil {
+		t.Fatalf("download-options for yt failed: %v", err)
+	}
+	var ytDl models.DownloadOptionsResponse
+	_ = json.NewDecoder(ytDlResp.Body).Decode(&ytDl)
+	ytDlResp.Body.Close()
+	if ytDl.Downloadable || len(ytDl.Options) != 0 || ytDl.Reason == "" {
+		t.Fatalf("expected YouTube video download to be blocked with explanation, got %+v", ytDl)
+	}
+
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:                 "own_dl_test",
+		SourceType:         models.SourceOwn,
+		SourceID:           "own_dl_test",
+		Title:              "Authorized Creator Video",
+		ChannelID:          "ch_own_1",
+		ChannelName:        "Creator",
+		IsPublic:           true,
+		Downloadable:       true,
+		Status:             "ready",
+		MP4URL:             "/api/media/own_dl_test/stream",
+		StreamURL:          "/api/media/own_dl_test/stream",
+		MediaMetadata:      &models.MediaMetadata{Width: 1280, Height: 720},
+		PlaybackMethod:     "html5",
+		AvailabilityStatus: "available",
+	})
+	ownDlResp, err := http.Get(ts.URL + "/api/media/own_dl_test/download-options")
+	if err != nil {
+		t.Fatalf("download-options for own failed: %v", err)
+	}
+	var ownDl models.DownloadOptionsResponse
+	_ = json.NewDecoder(ownDlResp.Body).Decode(&ownDl)
+	ownDlResp.Body.Close()
+	if !ownDl.Downloadable || len(ownDl.Options) != 1 || ownDl.Options[0].Quality != "720p" {
+		t.Fatalf("expected 1 authorized 720p option, got %+v", ownDl)
+	}
+
+	// 8. Session refresh endpoint
+	tok, _ := registerUser(t, ts.URL, "refresh_tester", "refresh@example.com", "secret123")
+	refResp := doAuthed(t, ts.URL, http.MethodPost, "/api/auth/refresh", tok, nil)
+	if refResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from /api/auth/refresh, got %d", refResp.StatusCode)
+	}
+	var refOut struct {
+		Token string             `json:"token"`
+		User  models.UserProfile `json:"user"`
+	}
+	_ = json.NewDecoder(refResp.Body).Decode(&refOut)
+	refResp.Body.Close()
+	if refOut.Token == "" || refOut.User.Email != "refresh@example.com" {
+		t.Fatalf("unexpected refresh session response: %+v", refOut)
+	}
 }

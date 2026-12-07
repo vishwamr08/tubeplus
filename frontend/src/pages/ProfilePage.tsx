@@ -511,8 +511,17 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           </div>
 
           {ytDetails?.permissionNotes && ytDetails.permissionNotes.length > 0 && (
-            <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-600 dark:text-amber-300">
-              {ytDetails.permissionNotes.join(' ')}
+            <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-600 dark:text-amber-300 flex flex-wrap items-center justify-between gap-2">
+              <span>{ytDetails.permissionNotes.join(' ')}</span>
+              {ytDetails.reconnectNeeded && (
+                <button
+                  type="button"
+                  onClick={handleConnectYouTube}
+                  className="px-3 py-1 rounded-full bg-amber-500 text-black font-semibold text-xs"
+                >
+                  Reconnect YouTube Account
+                </button>
+              )}
             </div>
           )}
 

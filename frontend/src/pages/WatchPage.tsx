@@ -47,7 +47,7 @@ export function WatchPage() {
   const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
-  const { setMiniPlayer } = useMiniPlayer();
+  const { setMiniPlayer, closeMiniPlayer } = useMiniPlayer();
   const playerRef = useRef<PlayerHandle | null>(null);
 
   const [deviceSettings] = useDeviceSettings();
@@ -142,6 +142,10 @@ export function WatchPage() {
     }
     return out;
   }, [commentPages]);
+
+  useEffect(() => {
+    closeMiniPlayer();
+  }, [id]);
 
   useEffect(() => {
     setSummaryData(null);

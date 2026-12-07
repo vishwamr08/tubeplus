@@ -96,6 +96,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/ai/assistant", s.AIAssistant)
 
 		api.Get("/media/{id}", s.GetVideo)
+		api.Get("/media/{id}/download-options", s.GetDownloadOptions)
 		api.Get("/media/{id}/stream", s.StreamMedia)
 		api.Get("/media/{id}/hls/{file}", s.StreamHLS)
 		api.Get("/media/{id}/thumb", s.ServeThumb)
@@ -106,6 +107,7 @@ func (s *Server) Router() http.Handler {
 		api.Group(func(authR chi.Router) {
 			authR.Use(middleware.RequireAuth)
 
+			authR.Post("/auth/refresh", s.RefreshSession)
 			authR.Get("/user/profile", s.GetProfile)
 			authR.Put("/user/profile", s.UpdateProfile)
 			authR.Post("/user/change-password", s.ChangePassword)
@@ -208,19 +210,6 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	sortBy := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort")))
 	pageToken := strings.TrimSpace(r.URL.Query().Get("pageToken"))
 	shortsOnly := r.URL.Query().Get("shorts") == "true"
-	if shortsOnly {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"items":         []models.Video{},
-			"page":          1,
-			"limit":         16,
-			"total":         0,
-			"hasMore":       false,
-			"available":     false,
-			"message":       "Shorts are not available yet.",
-			"sourcesActive": s.sourcesStatus(),
-		})
-		return
-	}
 
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	if page < 1 {
@@ -231,6 +220,43 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		limit = 16
 	}
 	userID := currentUserID(r)
+
+	if shortsOnly {
+		var shortItems []models.Video
+		var nextTok, prevTok string
+		if s.YT != nil && s.YT.Enabled() {
+			if ytRes, err := s.YT.FetchShortFormCandidates(ctx, pageToken, limit); err == nil && ytRes != nil {
+				shortItems = ytRes.Videos
+				nextTok = ytRes.NextPageToken
+				prevTok = ytRes.PrevPageToken
+			}
+		}
+		if len(shortItems) == 0 && pageToken == "" {
+			cachedShorts, _ := s.Store.ListVideos(ctx, category, string(models.SourceYouTube), true, userID)
+			for _, v := range cachedShorts {
+				if v.DurationSeconds > 0 && v.DurationSeconds <= 60 {
+					v.IsShort = true
+					shortItems = append(shortItems, v)
+				}
+			}
+		}
+		if shortItems == nil {
+			shortItems = []models.Video{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"items":         shortItems,
+			"page":          page,
+			"limit":         limit,
+			"total":         len(shortItems),
+			"hasMore":       nextTok != "",
+			"nextPageToken": nextTok,
+			"prevPageToken": prevTok,
+			"available":     true,
+			"source":        "youtube_short_form",
+			"sourcesActive": s.sourcesStatus(),
+		})
+		return
+	}
 
 	var nextPageToken, prevPageToken string
 	var liveItems []models.Video
@@ -1198,6 +1224,97 @@ func (s *Server) UploadMedia(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusCreated, video)
+}
+
+func (s *Server) GetDownloadOptions(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	userID := currentUserID(r)
+
+	if extractRawYouTubeID(id) != "" {
+		writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
+			Downloadable: false,
+			Reason:       "Offline downloads are unavailable for standard YouTube-hosted videos in compliance with YouTube Terms of Service. Only TubePlus Creator uploads and explicitly authorized media can be downloaded.",
+			Options:      []models.DownloadOption{},
+		})
+		return
+	}
+
+	v, err := s.Store.GetVideo(r.Context(), id, userID)
+	if errors.Is(err, database.ErrForbidden) {
+		writeErr(w, http.StatusForbidden, "this video is private")
+		return
+	}
+	if err != nil || v == nil {
+		writeErr(w, http.StatusNotFound, "video not found")
+		return
+	}
+	if !v.Downloadable || v.SourceType != models.SourceOwn {
+		writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
+			Downloadable: false,
+			Reason:       "This video does not have an authorized downloadable source.",
+			Options:      []models.DownloadOption{},
+		})
+		return
+	}
+
+	s.Streaming.SignVideoURLs(v)
+	streamURL := v.StreamURL
+	if streamURL == "" {
+		streamURL = v.MP4URL
+	}
+	if streamURL == "" {
+		writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
+			Downloadable: false,
+			Reason:       "No downloadable media stream is currently available for this video.",
+			Options:      []models.DownloadOption{},
+		})
+		return
+	}
+
+	var sizeBytes int64
+	if origPath, pErr := s.Streaming.ResolveOriginalFile(v.ID); pErr == nil {
+		if st, stErr := os.Stat(origPath); stErr == nil {
+			sizeBytes = st.Size()
+		}
+	}
+
+	wVal, hVal := 0, 0
+	if v.MediaMetadata != nil {
+		wVal = v.MediaMetadata.Width
+		hVal = v.MediaMetadata.Height
+	}
+	qual := "Original"
+	label := "Original Quality"
+	switch {
+	case hVal >= 1080:
+		qual = "1080p"
+		label = "1080p Full HD (Original)"
+	case hVal >= 720:
+		qual = "720p"
+		label = "720p HD (Original)"
+	case hVal >= 480:
+		qual = "480p"
+		label = "480p (Original)"
+	case hVal > 0:
+		qual = fmt.Sprintf("%dp", hVal)
+		label = fmt.Sprintf("%dp (Original)", hVal)
+	}
+
+	writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
+		Downloadable: true,
+		Options: []models.DownloadOption{
+			{
+				Quality:       qual,
+				Label:         label,
+				URL:           streamURL,
+				MimeType:      "video/mp4",
+				FileSizeBytes: sizeBytes,
+				Width:         wVal,
+				Height:        hVal,
+				IsOriginal:    true,
+			},
+		},
+	})
 }
 
 func (s *Server) StreamMedia(w http.ResponseWriter, r *http.Request) {

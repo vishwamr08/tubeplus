@@ -35,7 +35,8 @@ func doAuthed(t *testing.T, baseURL, method, path, token string, body any) *http
 }
 
 func TestShortsUnavailableAndNoFakeShortsFeed(t *testing.T) {
-	ts, _ := newFullTestServer(t, "")
+	ts, srv := newFullTestServer(t, "")
+	// When no Shorts are cached and YouTube API key is unconfigured, returns empty list cleanly without fake videos
 	resp, err := http.Get(ts.URL + "/api/home?shorts=true")
 	if err != nil {
 		t.Fatalf("home?shorts=true request failed: %v", err)
@@ -45,17 +46,43 @@ func TestShortsUnavailableAndNoFakeShortsFeed(t *testing.T) {
 		t.Fatalf("expected 200 for home?shorts=true, got %d", resp.StatusCode)
 	}
 	var out struct {
-		Items   []models.Video `json:"items"`
-		Message string         `json:"message"`
+		Items     []models.Video `json:"items"`
+		Available bool           `json:"available"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
 	if len(out.Items) != 0 {
-		t.Fatalf("expected empty shorts items when Shorts are unimplemented, got %d", len(out.Items))
+		t.Fatalf("expected 0 shorts when no short-form videos exist, got %d", len(out.Items))
 	}
-	if !strings.Contains(out.Message, "Shorts are not available yet.") {
-		t.Fatalf("expected 'Shorts are not available yet.' message, got %q", out.Message)
+
+	// When a real <=60s YouTube short-form video is present, returns it cleanly
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:                 "yt_shortDemo1",
+		SourceType:         models.SourceYouTube,
+		SourceID:           "shortDemo11",
+		Title:              "Vertical Short Demo",
+		DurationSeconds:    35,
+		IsShort:            true,
+		IsPublic:           true,
+		Status:             "ready",
+		ChannelID:          "yt_UC_SHORT",
+		ChannelName:        "Short Creator",
+		PlaybackMethod:     "youtube_iframe",
+		AvailabilityStatus: "available",
+	})
+	resp2, err := http.Get(ts.URL + "/api/home?shorts=true")
+	if err != nil {
+		t.Fatalf("home?shorts=true second request failed: %v", err)
+	}
+	defer resp2.Body.Close()
+	var out2 struct {
+		Items     []models.Video `json:"items"`
+		Available bool           `json:"available"`
+	}
+	_ = json.NewDecoder(resp2.Body).Decode(&out2)
+	if !out2.Available || len(out2.Items) != 1 || out2.Items[0].ID != "yt_shortDemo1" {
+		t.Fatalf("expected 1 real short-form video, got %+v", out2)
 	}
 }
 

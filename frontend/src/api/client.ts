@@ -353,6 +353,27 @@ export const api = {
       body: JSON.stringify({ idToken }),
     }),
 
+  refreshSession: () =>
+    request<AuthResponse>('/api/auth/refresh', {
+      method: 'POST',
+    }),
+
+  getDownloadOptions: (videoId: string) =>
+    request<{
+      downloadable: boolean;
+      reason?: string;
+      options: Array<{
+        quality: string;
+        label: string;
+        url: string;
+        mimeType?: string;
+        fileSizeBytes?: number;
+        width?: number;
+        height?: number;
+        isOriginal: boolean;
+      }>;
+    }>(`/api/media/${encodeURIComponent(videoId)}/download-options`),
+
   getYouTubeConnectUrl: () =>
     request<{ enabled: boolean; authUrl?: string; error?: string }>(
       `/api/youtube/connect/url?redirectOrigin=${encodeURIComponent(getOAuthRedirectOrigin())}`

@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { Home, ListVideo, Tv, UserCircle } from 'lucide-react';
+import { Flame, Home, ListVideo, Tv, UserCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export function MobileBottomNav() {
@@ -21,6 +21,10 @@ export function MobileBottomNav() {
         <NavLink to="/" end className={linkClass}>
           <Home className="w-5 h-5" />
           <span className="truncate">Home</span>
+        </NavLink>
+        <NavLink to="/shorts" className={linkClass}>
+          <Flame className="w-5 h-5" />
+          <span className="truncate">Shorts</span>
         </NavLink>
         <NavLink to="/subscriptions" className={linkClass}>
           <Tv className="w-5 h-5" />

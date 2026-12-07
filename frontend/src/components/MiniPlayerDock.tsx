@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Maximize2, X } from 'lucide-react';
 import type HlsType from 'hls.js';
@@ -8,6 +8,18 @@ import { resolveMediaUrl } from '../utils/format';
 export function MiniPlayerDock() {
   const { miniVideo, miniTime, closeMiniPlayer } = useMiniPlayer();
   const videoRef = useRef<HTMLVideoElement>(null);
+  const miniId = useId();
+
+  useEffect(() => {
+    const onOtherPlayer = (e: Event) => {
+      const custom = e as CustomEvent<{ id?: string }>;
+      if (custom.detail?.id && custom.detail.id !== miniId && videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+      }
+    };
+    window.addEventListener('tubeplus-active-player', onOtherPlayer);
+    return () => window.removeEventListener('tubeplus-active-player', onOtherPlayer);
+  }, [miniId]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -56,7 +68,15 @@ export function MiniPlayerDock() {
   return (
     <div className="fixed bottom-16 inset-x-3 md:inset-x-auto md:bottom-4 md:right-4 z-50 md:w-80 rounded-xl overflow-hidden bg-[#181818] text-white shadow-2xl border border-white/10">
       <div className="relative aspect-video bg-black">
-        <video ref={videoRef} controls playsInline className="w-full h-full object-contain" />
+        <video
+          ref={videoRef}
+          controls
+          playsInline
+          onPlay={() =>
+            window.dispatchEvent(new CustomEvent('tubeplus-active-player', { detail: { id: miniId } }))
+          }
+          className="w-full h-full object-contain"
+        />
         <div className="absolute top-2 right-2 flex gap-1">
           <Link
             to={`/watch/${encodeURIComponent(miniVideo.id)}`}
