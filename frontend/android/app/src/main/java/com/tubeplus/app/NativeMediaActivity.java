@@ -13,6 +13,7 @@ import androidx.annotation.OptIn;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
@@ -37,6 +38,8 @@ public class NativeMediaActivity extends AppCompatActivity {
     private TextView errorView;
     private View controlsBar;
     private boolean pipSupported = false;
+    private int videoAspectW = 16;
+    private int videoAspectH = 9;
 
     @OptIn(markerClass = UnstableApi.class)
     @Override
@@ -150,6 +153,23 @@ public class NativeMediaActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onVideoSizeChanged(VideoSize videoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    double ratio = (double) videoSize.width / (double) videoSize.height;
+                    if (ratio < 0.45) {
+                        videoAspectW = 9;
+                        videoAspectH = 19;
+                    } else if (ratio > 2.35) {
+                        videoAspectW = 21;
+                        videoAspectH = 9;
+                    } else {
+                        videoAspectW = videoSize.width;
+                        videoAspectH = videoSize.height;
+                    }
+                }
+            }
+
+            @Override
             public void onPlayerError(PlaybackException error) {
                 loadingIndicator.setVisibility(View.GONE);
                 errorView.setText("Playback error: " + (error.getMessage() != null ? error.getMessage() : "Unable to play media"));
@@ -178,7 +198,7 @@ public class NativeMediaActivity extends AppCompatActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 PictureInPictureParams params = new PictureInPictureParams.Builder()
-                    .setAspectRatio(new Rational(16, 9))
+                    .setAspectRatio(new Rational(videoAspectW > 0 ? videoAspectW : 16, videoAspectH > 0 ? videoAspectH : 9))
                     .build();
                 enterPictureInPictureMode(params);
             } catch (Exception ignored) {

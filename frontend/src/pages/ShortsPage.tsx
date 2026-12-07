@@ -11,10 +11,12 @@ import {
   RefreshCw,
   Share2,
   ThumbsUp,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { VideoPlayer } from '../components/VideoPlayer';
+import { VideoPlayer, type PlayerHandle } from '../components/VideoPlayer';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatRelativeTime, formatViews, resolveMediaUrl } from '../utils/format';
@@ -26,8 +28,11 @@ export function ShortsPage() {
   const { showToast } = useToast();
   const [activeIndex, setActiveIndex] = useState(0);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [descOpen, setDescOpen] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [subIds, setSubIds] = useState<Record<string, boolean>>({});
+  const playerRef = useRef<PlayerHandle | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const wheelLockRef = useRef(0);
 
@@ -91,6 +96,7 @@ export function ShortsPage() {
     if (nextIdx < 0 || nextIdx >= shorts.length) return;
     setActiveIndex(nextIdx);
     setCommentsOpen(false);
+    setDescOpen(false);
     if (nextIdx >= shorts.length - 3 && shortsQuery.hasNextPage && !shortsQuery.isFetchingNextPage) {
       void shortsQuery.fetchNextPage();
     }
@@ -208,6 +214,7 @@ export function ShortsPage() {
         <div className="relative w-full max-w-[390px] aspect-[9/16] max-h-[calc(100dvh-10rem)] rounded-2xl overflow-hidden bg-black shadow-2xl border border-white/10">
           <div className="w-full h-full flex items-center justify-center bg-black">
             <VideoPlayer
+              ref={playerRef}
               key={currentVideo.id}
               video={currentVideo}
               hasNext={activeIndex + 1 < shorts.length}
@@ -217,8 +224,8 @@ export function ShortsPage() {
             />
           </div>
 
-          {/* Bottom Channel & Title Overlay */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/60 to-transparent p-3.5 pr-16 text-white space-y-2">
+          {/* Bottom Channel, Title & Description Overlay (positioned above player control bar) */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-11 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-3.5 pr-16 text-white space-y-1.5">
             <div className="pointer-events-auto flex items-center gap-2 flex-wrap">
               <Link to={`/channel/${encodeURIComponent(currentVideo.channelId)}`} className="flex items-center gap-2 min-w-0">
                 {currentVideo.channelAvatar ? (
@@ -251,11 +258,36 @@ export function ShortsPage() {
               </button>
             </div>
             <p className="text-xs font-medium line-clamp-2 leading-snug">{currentVideo.title}</p>
+            {currentVideo.description && (
+              <div className="pointer-events-auto">
+                <p
+                  onClick={() => setDescOpen((d) => !d)}
+                  className={`text-[11px] text-white/80 cursor-pointer ${descOpen ? 'max-h-24 overflow-y-auto whitespace-pre-line' : 'line-clamp-1'}`}
+                >
+                  {currentVideo.description}
+                </p>
+              </div>
+            )}
             <div className="text-[11px] text-white/75">{formatViews(currentVideo.viewsCount)}</div>
           </div>
 
           {/* Right-side Shorts Action Rail */}
-          <div className="absolute right-2 bottom-20 flex flex-col items-center gap-3 text-white z-20">
+          <div className="absolute right-2 bottom-20 flex flex-col items-center gap-2.5 text-white z-20">
+            <button
+              type="button"
+              onClick={() => {
+                const nextMuted = !muted;
+                setMuted(nextMuted);
+                playerRef.current?.setMuted(nextMuted);
+              }}
+              aria-label={muted ? 'Unmute Short' : 'Mute Short'}
+              className="flex flex-col items-center gap-0.5"
+            >
+              <div className="w-10 h-10 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur flex items-center justify-center">
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </div>
+              <span className="text-[10px] font-medium">{muted ? 'Muted' : 'Sound'}</span>
+            </button>
             <button
               type="button"
               onClick={() => {

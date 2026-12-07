@@ -105,6 +105,8 @@ export interface PlayerHandle {
   pause: () => void;
   seekTo: (seconds: number) => void;
   setPlaybackRate: (rate: number) => void;
+  setMuted: (mute: boolean) => void;
+  isMuted: () => boolean;
   getCurrentTime: () => number;
   isPaused: () => boolean;
 }
@@ -302,6 +304,19 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
       } else if (videoRef.current) {
         videoRef.current.playbackRate = rate;
       }
+    },
+    setMuted: (mute: boolean) => {
+      setMuted(mute);
+      if (isYouTube) {
+        if (mute) ytPlayerRef.current?.mute?.();
+        else ytPlayerRef.current?.unMute?.();
+      } else if (videoRef.current) {
+        videoRef.current.muted = mute;
+      }
+    },
+    isMuted: () => {
+      if (isYouTube) return ytPlayerRef.current?.isMuted?.() ?? muted;
+      return videoRef.current?.muted ?? muted;
     },
     getCurrentTime: () => {
       if (isYouTube) return ytPlayerRef.current?.getCurrentTime() || 0;
