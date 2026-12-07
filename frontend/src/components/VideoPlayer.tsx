@@ -24,7 +24,14 @@ import type { VideoItem } from '../types';
 import { formatDuration, resolveMediaUrl } from '../utils/format';
 import { TubePlusAudioEngine } from '../audio/AudioEngine';
 import { useMediaDiagnostics } from '../context/MediaDiagnosticsContext';
-import { isNativeApp, openExternalUrl } from '../native/capacitor';
+import {
+  enterNativePiP,
+  isNativeApp,
+  openExternalUrl,
+  openNativeMedia3Player,
+  setNativePiPState,
+} from '../native/capacitor';
+import { useDeviceSettings } from '../utils/settings';
 
 export function extractYouTubeVideoID(video: VideoItem): string {
   const candidates = [video.sourceId, video.embedUrl, video.sourceUrl, video.id].filter(Boolean) as string[];
@@ -89,6 +96,7 @@ export interface PlayerHandle {
 
 interface VideoPlayerProps {
   video: VideoItem;
+  offlineSrc?: string | null;
   initialTimeSeconds?: number;
   onProgress?: (seconds: number, duration: number) => void;
   onPlayStateChange?: (playing: boolean, currentTimeSeconds: number) => void;
@@ -145,6 +153,7 @@ interface YTPlayerInstance {
 export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function VideoPlayer(
   {
     video,
+    offlineSrc = null,
     initialTimeSeconds = 0,
     onProgress,
     onPlayStateChange,
@@ -157,6 +166,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   },
   ref
 ) {
+  const [deviceSettings] = useDeviceSettings();
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const ytWrapperRef = useRef<HTMLDivElement>(null);
@@ -181,6 +191,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const [showDsp, setShowDsp] = useState(false);
 
   const [ytErrorMsg, setYtErrorMsg] = useState<string | null>(null);
+  const [ytPermanentError, setYtPermanentError] = useState(false);
   const [ytLoading, setYtLoading] = useState(false);
   const [ytFallbackIframe, setYtFallbackIframe] = useState(false);
   const [ytRetryKey, setYtRetryKey] = useState(0);
@@ -192,12 +203,12 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const [retryCount, setRetryCount] = useState(0);
   const [outputDeviceLabel, setOutputDeviceLabel] = useState<string>('Unavailable');
 
-  const isYouTube = video.sourceType === 'youtube';
+  const isYouTube = !offlineSrc && video.sourceType === 'youtube';
   const ytVideoId = isYouTube ? extractYouTubeVideoID(video) : '';
-  const hlsSrc = preferDirect ? '' : resolveMediaUrl(video.hlsUrl);
-  const directSrc = resolveMediaUrl(video.streamUrl || video.mp4Url);
+  const hlsSrc = offlineSrc || preferDirect ? '' : resolveMediaUrl(video.hlsUrl);
+  const directSrc = offlineSrc || resolveMediaUrl(video.streamUrl || video.mp4Url);
   const captionsSrc = resolveMediaUrl(video.captionsUrl);
-  const useCorsAnonymous = !forceNoCors && isSameOriginMedia(hlsSrc || directSrc);
+  const useCorsAnonymous = !offlineSrc && !forceNoCors && isSameOriginMedia(hlsSrc || directSrc);
 
   useImperativeHandle(ref, () => ({
     play: () => {
@@ -265,14 +276,30 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     }
   }, []);
 
+  // Sync native Android PiP eligibility state
+  useEffect(() => {
+    const activeSupportedPlayback = playing && !ytErrorMsg && !mediaError && (!isYouTube || Boolean(ytVideoId));
+    void setNativePiPState({
+      enabled: deviceSettings.pipEnabled,
+      playing: activeSupportedPlayback,
+      aspectWidth: 16,
+      aspectHeight: 9,
+    });
+    return () => {
+      void setNativePiPState({ enabled: deviceSettings.pipEnabled, playing: false });
+    };
+  }, [deviceSettings.pipEnabled, playing, ytErrorMsg, mediaError, isYouTube, ytVideoId]);
+
   // Reset state whenever video changes
   useEffect(() => {
+    const permanentlyBlocked = isYouTube && video.availabilityStatus === 'embed_disabled';
     setForceNoCors(false);
     setPreferDirect(false);
     setMediaError(null);
     setMediaLoading(!isYouTube);
+    setYtPermanentError(permanentlyBlocked);
     setYtErrorMsg(
-      isYouTube && video.availabilityStatus === 'embed_disabled'
+      permanentlyBlocked
         ? 'Embedding is disabled by the YouTube video owner for external sites.'
         : null
     );
@@ -372,6 +399,9 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
           },
           onError: (e) => {
             setYtLoading(false);
+            if (e.data === 100 || e.data === 101 || e.data === 150) {
+              setYtPermanentError(true);
+            }
             setYtErrorMsg(describeYouTubeError(e.data));
           },
         },
@@ -725,7 +755,25 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   };
 
   const handlePiP = async () => {
+    if (!deviceSettings.pipEnabled) {
+      return;
+    }
     const el = videoRef.current;
+    if (isNativeApp()) {
+      const mediaUrl = directSrc || hlsSrc;
+      if (!isYouTube && mediaUrl) {
+        el?.pause();
+        const launched = await openNativeMedia3Player({
+          url: mediaUrl,
+          title: video.title,
+          positionSeconds: el?.currentTime || 0,
+          enterPip: true,
+        });
+        if (launched) return;
+      }
+      await enterNativePiP(16, 9);
+      return;
+    }
     if (!el) return;
     try {
       if (document.pictureInPictureElement) {
@@ -799,14 +847,16 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
               <AlertCircle className="w-8 h-8 text-red-400" />
               <p className="text-base font-medium max-w-md">{ytErrorMsg}</p>
               <div className="flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setYtRetryKey((k) => k + 1)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-sm font-medium"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  <span>Retry</span>
-                </button>
+                {!ytPermanentError && (
+                  <button
+                    type="button"
+                    onClick={() => setYtRetryKey((k) => k + 1)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-sm font-medium"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>Retry</span>
+                  </button>
+                )}
                 {ytVideoId && (
                   <a
                     href={`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`}
@@ -1122,15 +1172,17 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={handlePiP}
-              className="hidden sm:flex p-1.5 rounded-full hover:bg-white/15"
-              title="Picture-in-Picture"
-              aria-label="Picture in Picture"
-            >
-              <PictureInPicture2 className="w-4 h-4" />
-            </button>
+            {deviceSettings.pipEnabled && (
+              <button
+                type="button"
+                onClick={handlePiP}
+                className="flex p-1.5 rounded-full hover:bg-white/15"
+                title={isNativeApp() ? 'Picture-in-Picture (Media3)' : 'Picture-in-Picture'}
+                aria-label="Picture in Picture"
+              >
+                <PictureInPicture2 className="w-4 h-4" />
+              </button>
+            )}
 
             <button
               type="button"

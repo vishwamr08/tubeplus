@@ -266,7 +266,7 @@ export function SearchPage() {
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-base">{ch.name}</div>
                 <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                  {ch.handle || 'YouTube Channel'} • {formatSubscribers(ch.subscribersCount)}
+                  {ch.handle || 'YouTube Channel'} • {formatSubscribers(ch.subscribersCount, ch.hiddenSubscriberCount)}
                 </div>
                 <div className="text-xs text-[#606060] dark:text-[#aaaaaa] line-clamp-1 mt-1">{ch.description}</div>
               </div>

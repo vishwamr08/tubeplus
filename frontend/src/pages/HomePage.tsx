@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Clock, Flame, Loader2, PlayCircle, RefreshCw, Sparkles } from 'lucide-react';
+import { Clock, Loader2, PlayCircle, RefreshCw, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
+
+const HOME_CATEGORY_KEY = 'tubeplus_home_category';
+const HOME_SORT_KEY = 'tubeplus_home_sort';
 
 const DEFAULT_CATEGORIES = [
   'All',
@@ -22,10 +25,42 @@ const DEFAULT_CATEGORIES = [
 
 export function HomePage() {
   const { user } = useAuth();
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [sortBy, setSortBy] = useState<'popular' | 'recent' | 'recommended'>('popular');
+  const [selectedCategory, setSelectedCategory] = useState(() => {
+    try {
+      return localStorage.getItem(HOME_CATEGORY_KEY) || 'All';
+    } catch {
+      return 'All';
+    }
+  });
+  const [sortBy, setSortBy] = useState<'popular' | 'recent' | 'recommended'>(() => {
+    try {
+      const saved = localStorage.getItem(HOME_SORT_KEY);
+      if (saved === 'recent' || saved === 'recommended') return saved;
+      return 'popular';
+    } catch {
+      return 'popular';
+    }
+  });
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  const handleSelectCategory = (cat: string) => {
+    setSelectedCategory(cat);
+    try {
+      localStorage.setItem(HOME_CATEGORY_KEY, cat);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSelectSort = (nextSort: 'popular' | 'recent' | 'recommended') => {
+    setSortBy(nextSort);
+    try {
+      localStorage.setItem(HOME_SORT_KEY, nextSort);
+    } catch {
+      // ignore
+    }
+  };
 
   const categoriesQuery = useQuery({
     queryKey: ['categories'],
@@ -95,14 +130,6 @@ export function HomePage() {
     return out;
   }, [homeQuery.data?.pages]);
 
-  const popularVideos = useMemo(() => {
-    return [...videos].sort((a, b) => b.viewsCount - a.viewsCount).slice(0, 4);
-  }, [videos]);
-
-  const newVideos = useMemo(() => {
-    return [...videos].sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()).slice(0, 4);
-  }, [videos]);
-
   const historyItems = historyQuery.data?.items || [];
   const continueWatching = useMemo(
     () =>
@@ -133,10 +160,10 @@ export function HomePage() {
             <button
               key={cat}
               type="button"
-              onClick={() => setSelectedCategory(cat)}
+              onClick={() => handleSelectCategory(cat)}
               className={`px-3.5 min-h-[38px] py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors active:scale-95 ${
                 selectedCategory === cat
-                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                  ? 'bg-[#ff0000] text-white'
                   : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
               }`}
             >
@@ -149,29 +176,50 @@ export function HomePage() {
           {[
             { id: 'popular', label: 'Trending' },
             { id: 'recent', label: 'Recent' },
-            { id: 'recommended', label: 'For you' },
+            { id: 'recommended', label: 'For You' },
           ].map((opt) => (
             <button
               key={opt.id}
               type="button"
-              onClick={() => setSortBy(opt.id as 'popular' | 'recent' | 'recommended')}
+              onClick={() => handleSelectSort(opt.id as 'popular' | 'recent' | 'recommended')}
               className={`px-3.5 min-h-[36px] py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors active:scale-95 ${
                 sortBy === opt.id
-                  ? 'bg-[#065fd4] text-white'
+                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
                   : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
               }`}
             >
               {opt.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => void homeQuery.refetch()}
+            disabled={homeQuery.isFetching}
+            title="Refresh feed"
+            aria-label="Refresh feed"
+            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${homeQuery.isFetching ? 'animate-spin' : ''}`} />
+          </button>
         </div>
       </div>
+
+      {sortBy === 'recommended' && (
+        <div className="mt-3 px-3.5 py-2 rounded-xl bg-[#f2f2f2] dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#2a2a2a] text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center gap-2">
+          <Sparkles className="w-3.5 h-3.5 text-[#ff0000] shrink-0" />
+          <span>
+            {user
+              ? 'For You uses your TubePlus watch history and preferences (separate from YouTube’s proprietary recommendations).'
+              : 'Sign in to personalize For You using your TubePlus watch history and preferred categories.'}
+          </span>
+        </div>
+      )}
 
       {/* Continue Watching */}
       {user && selectedCategory === 'All' && continueWatching.length > 0 && (
         <section className="mt-5 mb-8">
           <div className="flex items-center gap-2 mb-3">
-            <PlayCircle className="w-4 h-4 text-[#065fd4]" />
+            <PlayCircle className="w-4 h-4 text-[#ff0000]" />
             <h2 className="text-base font-bold">Continue watching</h2>
           </div>
           <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -198,11 +246,11 @@ export function HomePage() {
       )}
 
       {/* TubePlus Personalized Recommendations (grounded on public YouTube catalog + user activity) */}
-      {user && selectedCategory === 'All' && recQuery.data && recQuery.data.items.length > 0 && (
+      {user && selectedCategory === 'All' && recQuery.data && recQuery.data.items.length > 0 && sortBy === 'recommended' && (
         <section className="mt-5 mb-8">
           <div className="flex items-center gap-2 mb-3 flex-wrap">
-            <Sparkles className="w-4 h-4 text-blue-500" />
-            <h2 className="text-base font-bold">Recommended for you</h2>
+            <Sparkles className="w-4 h-4 text-[#ff0000]" />
+            <h2 className="text-base font-bold">Recommended for you (TubePlus)</h2>
             <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">• {recQuery.data.reason}</span>
           </div>
           <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -213,28 +261,19 @@ export function HomePage() {
         </section>
       )}
 
-      {/* Popular YouTube Discovery */}
-      {selectedCategory === 'All' && popularVideos.length > 0 && (
-        <section className="mt-5 mb-8">
-          <div className="flex items-center gap-2 mb-3">
-            <Flame className="w-4 h-4 text-[#ff0000]" />
-            <h2 className="text-base font-bold">Popular on YouTube</h2>
-          </div>
-          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-4 gap-4">
-            {popularVideos.map((video) => (
-              <VideoCard key={`pop-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
-            ))}
-          </div>
-        </section>
-      )}
-
       {/* Main YouTube Video Grid */}
       <section className="mt-5">
         <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
           <h2 className="text-base font-bold">
-            {selectedCategory === 'All' ? 'Discover YouTube videos' : `${selectedCategory} videos`}
+            {selectedCategory === 'All'
+              ? sortBy === 'recent'
+                ? 'Recent YouTube videos'
+                : sortBy === 'recommended'
+                ? 'For You on TubePlus'
+                : 'Trending on YouTube'
+              : `${selectedCategory} videos`}
           </h2>
-          {newVideos.length > 0 && selectedCategory === 'All' && (
+          {videos.length > 0 && (
             <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">
               Powered by YouTube Data API v3
             </span>

@@ -49,6 +49,7 @@ type oneTimeSession struct {
 type GoogleService struct {
 	ClientID           string
 	ClientSecret       string
+	AndroidClientID    string
 	GoogleRedirectURI  string
 	YouTubeRedirectURI string
 	AuthEndpoint       string
@@ -81,6 +82,10 @@ func NewGoogleService(clientID, clientSecret, googleRedirectURI, youtubeRedirect
 		otCodes:            make(map[string]oneTimeSession),
 		jwksCache:          make(map[string]*rsa.PublicKey),
 	}
+}
+
+func (g *GoogleService) SetAndroidClientID(id string) {
+	g.AndroidClientID = strings.TrimSpace(id)
 }
 
 func (g *GoogleService) Enabled() bool {
@@ -164,6 +169,18 @@ func (g *GoogleService) saveState(state string, entry oauthPendingState) {
 		}
 	}
 	g.states[state] = entry
+}
+
+func (g *GoogleService) PeekStateFrontendBase(state string) string {
+	if state == "" {
+		return ""
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if entry, ok := g.states[state]; ok {
+		return entry.FrontendBase
+	}
+	return ""
 }
 
 func (g *GoogleService) ConsumeState(state, expectedPurpose string) (oauthPendingState, error) {
@@ -254,8 +271,15 @@ func (g *GoogleService) ExchangeCode(ctx context.Context, code, codeVerifier, re
 }
 
 func (g *GoogleService) VerifyGoogleIDToken(ctx context.Context, idToken string) (*GoogleIDClaims, error) {
-	if g.ClientID == "" {
+	if g.ClientID == "" && g.AndroidClientID == "" {
 		return nil, errors.New("GOOGLE_CLIENT_ID not configured")
+	}
+	var allowedAud []string
+	if g.ClientID != "" {
+		allowedAud = append(allowedAud, g.ClientID)
+	}
+	if g.AndroidClientID != "" && g.AndroidClientID != g.ClientID {
+		allowedAud = append(allowedAud, g.AndroidClientID)
 	}
 	tok, err := jwt.ParseWithClaims(idToken, &GoogleIDClaims{}, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
@@ -266,13 +290,25 @@ func (g *GoogleService) VerifyGoogleIDToken(ctx context.Context, idToken string)
 			return nil, errors.New("missing kid header in Google ID token")
 		}
 		return g.getPublicKey(ctx, kid)
-	}, jwt.WithAudience(g.ClientID), jwt.WithExpirationRequired())
+	}, jwt.WithExpirationRequired())
 	if err != nil {
 		return nil, fmt.Errorf("google ID token verification failed: %w", err)
 	}
 	claims, ok := tok.Claims.(*GoogleIDClaims)
 	if !ok || !tok.Valid {
 		return nil, errors.New("invalid Google ID token claims")
+	}
+	audMatch := false
+	for _, allowed := range allowedAud {
+		for _, actual := range claims.Audience {
+			if actual == allowed {
+				audMatch = true
+				break
+			}
+		}
+	}
+	if !audMatch {
+		return nil, errors.New("Google ID token audience mismatch")
 	}
 	if claims.Issuer != "https://accounts.google.com" && claims.Issuer != "accounts.google.com" {
 		return nil, fmt.Errorf("untrusted Google issuer: %s", claims.Issuer)
@@ -417,8 +453,10 @@ func (g *GoogleService) FetchAuthorizedYouTubeChannel(ctx context.Context, userI
 				} `json:"thumbnails"`
 			} `json:"snippet"`
 			Statistics struct {
-				SubscriberCount string `json:"subscriberCount"`
-				VideoCount      string `json:"videoCount"`
+				SubscriberCount       string `json:"subscriberCount"`
+				HiddenSubscriberCount bool   `json:"hiddenSubscriberCount"`
+				ViewCount             string `json:"viewCount"`
+				VideoCount            string `json:"videoCount"`
 			} `json:"statistics"`
 		} `json:"items"`
 	}
@@ -429,7 +467,11 @@ func (g *GoogleService) FetchAuthorizedYouTubeChannel(ctx context.Context, userI
 		return nil, errors.New("no YouTube channel found on this Google account")
 	}
 	ch := payload.Items[0]
-	subs, _ := strconv.ParseInt(ch.Statistics.SubscriberCount, 10, 64)
+	var subs int64
+	if !ch.Statistics.HiddenSubscriberCount {
+		subs, _ = strconv.ParseInt(ch.Statistics.SubscriberCount, 10, 64)
+	}
+	views, _ := strconv.ParseInt(ch.Statistics.ViewCount, 10, 64)
 	vids, _ := strconv.ParseInt(ch.Statistics.VideoCount, 10, 64)
 	thumb := ch.Snippet.Thumbnails.High.URL
 	if thumb == "" {
@@ -437,19 +479,21 @@ func (g *GoogleService) FetchAuthorizedYouTubeChannel(ctx context.Context, userI
 	}
 	expiry := time.Now().UTC().Add(time.Duration(tok.ExpiresIn) * time.Second)
 	return &models.YouTubeConnection{
-		UserID:          userID,
-		ChannelID:       ch.ID,
-		ChannelTitle:    ch.Snippet.Title,
-		ChannelHandle:   ch.Snippet.CustomURL,
-		Description:     ch.Snippet.Description,
-		ThumbnailURL:    thumb,
-		SubscriberCount: subs,
-		VideoCount:      vids,
-		Scope:           tok.Scope,
-		ConnectedAt:     time.Now().UTC(),
-		AccessToken:     tok.AccessToken,
-		RefreshToken:    tok.RefreshToken,
-		TokenExpiry:     expiry,
+		UserID:                userID,
+		ChannelID:             ch.ID,
+		ChannelTitle:          ch.Snippet.Title,
+		ChannelHandle:         ch.Snippet.CustomURL,
+		Description:           ch.Snippet.Description,
+		ThumbnailURL:          thumb,
+		SubscriberCount:       subs,
+		HiddenSubscriberCount: ch.Statistics.HiddenSubscriberCount,
+		ViewCount:             views,
+		VideoCount:            vids,
+		Scope:                 tok.Scope,
+		ConnectedAt:           time.Now().UTC(),
+		AccessToken:           tok.AccessToken,
+		RefreshToken:          tok.RefreshToken,
+		TokenExpiry:           expiry,
 	}, nil
 }
 
@@ -563,8 +607,10 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn 
 				} `json:"thumbnails"`
 			} `json:"snippet"`
 			Statistics struct {
-				SubscriberCount string `json:"subscriberCount"`
-				VideoCount      string `json:"videoCount"`
+				SubscriberCount       string `json:"subscriberCount"`
+				HiddenSubscriberCount bool   `json:"hiddenSubscriberCount"`
+				ViewCount             string `json:"viewCount"`
+				VideoCount            string `json:"videoCount"`
 			} `json:"statistics"`
 			ContentDetails struct {
 				RelatedPlaylists struct {
@@ -582,7 +628,11 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn 
 	var uploadsPlaylistID string
 	if err == nil && len(chResp.Items) > 0 {
 		ch := chResp.Items[0]
-		subs, _ := strconv.ParseInt(ch.Statistics.SubscriberCount, 10, 64)
+		var subs int64
+		if !ch.Statistics.HiddenSubscriberCount {
+			subs, _ = strconv.ParseInt(ch.Statistics.SubscriberCount, 10, 64)
+		}
+		views, _ := strconv.ParseInt(ch.Statistics.ViewCount, 10, 64)
 		vids, _ := strconv.ParseInt(ch.Statistics.VideoCount, 10, 64)
 		thumb := ch.Snippet.Thumbnails.High.URL
 		if thumb == "" {
@@ -597,6 +647,8 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn 
 			cpy.ThumbnailURL = thumb
 		}
 		cpy.SubscriberCount = subs
+		cpy.HiddenSubscriberCount = ch.Statistics.HiddenSubscriberCount
+		cpy.ViewCount = views
 		cpy.VideoCount = vids
 		updatedConn = &cpy
 		details.Channel = &cpy

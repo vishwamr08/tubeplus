@@ -8,11 +8,20 @@ export function formatViews(views: number): string {
   return `${views} view${views === 1 ? '' : 's'}`;
 }
 
-export function formatSubscribers(count: number): string {
+export function formatSubscribers(count: number, hidden?: boolean): string {
+  if (hidden) return 'Hidden';
   if (!count || count <= 0) return '0 subscribers';
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(2).replace(/\.00$/, '')}M subscribers`;
   if (count >= 1_000) return `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}K subscribers`;
   return `${count} subscriber${count === 1 ? '' : 's'}`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
 }
 
 export function formatDuration(seconds: number): string {

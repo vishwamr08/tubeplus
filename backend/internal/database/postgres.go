@@ -217,12 +217,14 @@ func (s *PostgresStore) GetUserPreferences(ctx context.Context, userID string) (
 	err := s.pool.QueryRow(ctx, `
 		SELECT user_id::text, theme, COALESCE(preferred_categories, '{}'), COALESCE(preferred_sources, '{}'),
 			ai_personalization_enabled, autoplay_enabled,
+			COALESCE(pip_enabled, TRUE), COALESCE(NULLIF(default_quality, ''), 'auto'), COALESCE(NULLIF(download_quality, ''), '720p'),
 			COALESCE(privacy_public_playlists, TRUE), COALESCE(privacy_show_subscriptions, FALSE),
 			COALESCE(notify_comments, TRUE), COALESCE(notify_subscriptions, TRUE), COALESCE(notify_uploads, TRUE)
 		FROM user_preferences WHERE user_id = $1::uuid`, userID,
 	).Scan(
 		&p.UserID, &p.Theme, &p.PreferredCategories, &p.PreferredSources,
 		&p.AIPersonalizationEnable, &p.AutoplayEnabled,
+		&p.PictureInPictureEnabled, &p.DefaultPlaybackQuality, &p.DownloadQuality,
 		&p.PrivacyPublicPlaylists, &p.PrivacyShowSubscriptions,
 		&p.NotifyComments, &p.NotifySubscriptions, &p.NotifyUploads,
 	)
@@ -234,6 +236,9 @@ func (s *PostgresStore) GetUserPreferences(ctx context.Context, userID string) (
 			PreferredSources:         []string{"youtube"},
 			AIPersonalizationEnable:  true,
 			AutoplayEnabled:          true,
+			PictureInPictureEnabled:  true,
+			DefaultPlaybackQuality:   "auto",
+			DownloadQuality:          "720p",
 			PrivacyPublicPlaylists:   true,
 			PrivacyShowSubscriptions: true,
 			NotifyComments:           true,
@@ -253,18 +258,30 @@ func (s *PostgresStore) SaveUserPreferences(ctx context.Context, prefs models.Us
 	if srcs == nil {
 		srcs = []string{"youtube"}
 	}
+	defQ := strings.TrimSpace(prefs.DefaultPlaybackQuality)
+	if defQ == "" {
+		defQ = "auto"
+	}
+	dlQ := strings.TrimSpace(prefs.DownloadQuality)
+	if dlQ == "" {
+		dlQ = "720p"
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO user_preferences (
 			user_id, theme, preferred_categories, preferred_sources, ai_personalization_enabled, autoplay_enabled,
+			pip_enabled, default_quality, download_quality,
 			privacy_public_playlists, privacy_show_subscriptions, notify_comments, notify_subscriptions, notify_uploads, updated_at
 		)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
 		ON CONFLICT (user_id) DO UPDATE SET
 			theme = EXCLUDED.theme,
 			preferred_categories = EXCLUDED.preferred_categories,
 			preferred_sources = EXCLUDED.preferred_sources,
 			ai_personalization_enabled = EXCLUDED.ai_personalization_enabled,
 			autoplay_enabled = EXCLUDED.autoplay_enabled,
+			pip_enabled = EXCLUDED.pip_enabled,
+			default_quality = EXCLUDED.default_quality,
+			download_quality = EXCLUDED.download_quality,
 			privacy_public_playlists = EXCLUDED.privacy_public_playlists,
 			privacy_show_subscriptions = EXCLUDED.privacy_show_subscriptions,
 			notify_comments = EXCLUDED.notify_comments,
@@ -272,6 +289,7 @@ func (s *PostgresStore) SaveUserPreferences(ctx context.Context, prefs models.Us
 			notify_uploads = EXCLUDED.notify_uploads,
 			updated_at = NOW()`,
 		prefs.UserID, prefs.Theme, cats, srcs, prefs.AIPersonalizationEnable, prefs.AutoplayEnabled,
+		prefs.PictureInPictureEnabled, defQ, dlQ,
 		prefs.PrivacyPublicPlaylists, prefs.PrivacyShowSubscriptions, prefs.NotifyComments, prefs.NotifySubscriptions, prefs.NotifyUploads,
 	)
 	return err
@@ -279,8 +297,8 @@ func (s *PostgresStore) SaveUserPreferences(ctx context.Context, prefs models.Us
 
 func (s *PostgresStore) SaveYouTubeConnection(ctx context.Context, conn models.YouTubeConnection) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO youtube_connections (user_id, channel_id, channel_title, channel_handle, description, thumbnail_url, subscriber_count, video_count, scope, access_token, refresh_token, token_expiry, connected_at, updated_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+		INSERT INTO youtube_connections (user_id, channel_id, channel_title, channel_handle, description, thumbnail_url, subscriber_count, hidden_subscriber_count, view_count, video_count, scope, access_token, refresh_token, token_expiry, connected_at, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
 		ON CONFLICT (user_id) DO UPDATE SET
 			channel_id = EXCLUDED.channel_id,
 			channel_title = EXCLUDED.channel_title,
@@ -288,6 +306,8 @@ func (s *PostgresStore) SaveYouTubeConnection(ctx context.Context, conn models.Y
 			description = EXCLUDED.description,
 			thumbnail_url = EXCLUDED.thumbnail_url,
 			subscriber_count = EXCLUDED.subscriber_count,
+			hidden_subscriber_count = EXCLUDED.hidden_subscriber_count,
+			view_count = EXCLUDED.view_count,
 			video_count = EXCLUDED.video_count,
 			scope = EXCLUDED.scope,
 			access_token = EXCLUDED.access_token,
@@ -295,7 +315,7 @@ func (s *PostgresStore) SaveYouTubeConnection(ctx context.Context, conn models.Y
 			token_expiry = EXCLUDED.token_expiry,
 			updated_at = NOW()`,
 		conn.UserID, conn.ChannelID, conn.ChannelTitle, conn.ChannelHandle, conn.Description, conn.ThumbnailURL,
-		conn.SubscriberCount, conn.VideoCount, conn.Scope, conn.AccessToken, conn.RefreshToken, conn.TokenExpiry,
+		conn.SubscriberCount, conn.HiddenSubscriberCount, conn.ViewCount, conn.VideoCount, conn.Scope, conn.AccessToken, conn.RefreshToken, conn.TokenExpiry,
 	)
 	return err
 }
@@ -304,9 +324,9 @@ func (s *PostgresStore) GetYouTubeConnection(ctx context.Context, userID string)
 	var c models.YouTubeConnection
 	var expiry *time.Time
 	err := s.pool.QueryRow(ctx, `
-		SELECT user_id::text, channel_id, channel_title, channel_handle, description, thumbnail_url, subscriber_count, video_count, scope, connected_at, access_token, refresh_token, token_expiry
+		SELECT user_id::text, channel_id, channel_title, channel_handle, description, thumbnail_url, subscriber_count, COALESCE(hidden_subscriber_count, FALSE), COALESCE(view_count, 0), video_count, scope, connected_at, access_token, refresh_token, token_expiry
 		FROM youtube_connections WHERE user_id = $1::uuid`, userID,
-	).Scan(&c.UserID, &c.ChannelID, &c.ChannelTitle, &c.ChannelHandle, &c.Description, &c.ThumbnailURL, &c.SubscriberCount, &c.VideoCount, &c.Scope, &c.ConnectedAt, &c.AccessToken, &c.RefreshToken, &expiry)
+	).Scan(&c.UserID, &c.ChannelID, &c.ChannelTitle, &c.ChannelHandle, &c.Description, &c.ThumbnailURL, &c.SubscriberCount, &c.HiddenSubscriberCount, &c.ViewCount, &c.VideoCount, &c.Scope, &c.ConnectedAt, &c.AccessToken, &c.RefreshToken, &expiry)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -377,14 +397,20 @@ func (s *PostgresStore) UpsertChannel(ctx context.Context, ch models.Channel) er
 		owner = ch.OwnerUserID
 	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO channels (id, owner_user_id, source_type, source_id, name, handle, description, avatar_url, banner_url, subscribers_count, videos_count)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		INSERT INTO channels (id, owner_user_id, source_type, source_id, name, handle, description, avatar_url, banner_url, subscribers_count, hidden_subscriber_count, view_count, videos_count)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (id) DO UPDATE SET
-			name = EXCLUDED.name,
+			name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE channels.name END,
 			handle = CASE WHEN EXCLUDED.handle <> '' THEN EXCLUDED.handle ELSE channels.handle END,
+			description = CASE WHEN EXCLUDED.description <> '' THEN EXCLUDED.description ELSE channels.description END,
 			avatar_url = CASE WHEN EXCLUDED.avatar_url <> '' THEN EXCLUDED.avatar_url ELSE channels.avatar_url END,
+			banner_url = CASE WHEN EXCLUDED.banner_url <> '' THEN EXCLUDED.banner_url ELSE channels.banner_url END,
+			subscribers_count = CASE WHEN EXCLUDED.hidden_subscriber_count THEN 0 WHEN EXCLUDED.subscribers_count > 0 THEN EXCLUDED.subscribers_count ELSE channels.subscribers_count END,
+			hidden_subscriber_count = EXCLUDED.hidden_subscriber_count OR channels.hidden_subscriber_count,
+			view_count = CASE WHEN EXCLUDED.view_count > 0 THEN EXCLUDED.view_count ELSE channels.view_count END,
+			videos_count = CASE WHEN EXCLUDED.videos_count > 0 THEN EXCLUDED.videos_count ELSE channels.videos_count END,
 			updated_at = NOW()`,
-		ch.ID, owner, string(ch.SourceType), ch.SourceID, ch.Name, ch.Handle, ch.Description, ch.AvatarURL, ch.BannerURL, ch.SubscribersCount, ch.VideosCount,
+		ch.ID, owner, string(ch.SourceType), ch.SourceID, ch.Name, ch.Handle, ch.Description, ch.AvatarURL, ch.BannerURL, ch.SubscribersCount, ch.HiddenSubscriberCount, ch.ViewCount, ch.VideosCount,
 	)
 	return err
 }
@@ -393,9 +419,9 @@ func (s *PostgresStore) GetChannel(ctx context.Context, id string, userID string
 	var ch models.Channel
 	var st string
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, COALESCE(owner_user_id::text, ''), source_type, source_id, name, handle, description, avatar_url, banner_url, subscribers_count, videos_count
+		SELECT id, COALESCE(owner_user_id::text, ''), source_type, source_id, name, handle, description, avatar_url, banner_url, subscribers_count, COALESCE(hidden_subscriber_count, FALSE), COALESCE(view_count, 0), videos_count
 		FROM channels WHERE id = $1`, id,
-	).Scan(&ch.ID, &ch.OwnerUserID, &st, &ch.SourceID, &ch.Name, &ch.Handle, &ch.Description, &ch.AvatarURL, &ch.BannerURL, &ch.SubscribersCount, &ch.VideosCount)
+	).Scan(&ch.ID, &ch.OwnerUserID, &st, &ch.SourceID, &ch.Name, &ch.Handle, &ch.Description, &ch.AvatarURL, &ch.BannerURL, &ch.SubscribersCount, &ch.HiddenSubscriberCount, &ch.ViewCount, &ch.VideosCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -417,11 +443,11 @@ func (s *PostgresStore) GetChannel(ctx context.Context, id string, userID string
 			}
 		}
 		chRows.Close()
-		for i := range ch.Videos {
-			s.decoratePostgresVideo(ctx, &ch.Videos[i], userID)
-		}
+		s.decoratePostgresVideosBatch(ctx, ch.Videos, userID)
 	}
-	ch.VideosCount = int64(len(ch.Videos))
+	if ch.SourceType == models.SourceOwn || ch.VideosCount == 0 {
+		ch.VideosCount = int64(len(ch.Videos))
+	}
 
 	if ch.OwnerUserID != "" {
 		plRows, plErr := s.pool.Query(ctx, `

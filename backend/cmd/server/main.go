@@ -77,6 +77,7 @@ func main() {
 
 	appCache := cache.New(cfg.CacheTTL)
 	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
+	googleSvc.SetAndroidClientID(cfg.GoogleAndroidClientID)
 	ytClient := youtube.NewClient(cfg.YouTubeAPIKey, appCache)
 	ptClient := peertube.NewClient(nil, appCache)
 	archiveClient := sources.NewArchiveClient(false, appCache)

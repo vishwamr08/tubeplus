@@ -29,6 +29,7 @@ export interface VideoItem {
   channelAvatar: string;
   channelHandle?: string;
   subscribersCount?: number;
+  hiddenSubscriberCount?: boolean;
   category: string;
   isShort: boolean;
   isPublic?: boolean;
@@ -71,6 +72,8 @@ export interface ChannelDetail {
   avatarUrl: string;
   bannerUrl: string;
   subscribersCount: number;
+  hiddenSubscriberCount?: boolean;
+  viewCount?: number;
   videosCount: number;
   subscribedByMe?: boolean;
   videos: VideoItem[];
@@ -103,6 +106,15 @@ export interface CommentItem {
   reportedCount?: number;
   createdAt: string;
   updatedAt?: string;
+  replies?: CommentItem[];
+}
+
+export interface CommentsResponse {
+  items: CommentItem[];
+  nextPageToken?: string;
+  disabled?: boolean;
+  reason?: string;
+  source?: string;
 }
 
 export interface NotificationItem {
@@ -162,6 +174,8 @@ export interface YouTubeConnection {
   description: string;
   thumbnailUrl: string;
   subscriberCount: number;
+  hiddenSubscriberCount?: boolean;
+  viewCount?: number;
   videoCount: number;
   scope: string;
   connectedAt: string;
@@ -174,6 +188,9 @@ export interface UserPreferences {
   preferredSources: string[];
   aiPersonalizationEnabled: boolean;
   autoplayEnabled: boolean;
+  pipEnabled?: boolean;
+  defaultQuality?: string;
+  downloadQuality?: string;
   privacyPublicPlaylists?: boolean;
   privacyShowSubscriptions?: boolean;
   notifyComments?: boolean;

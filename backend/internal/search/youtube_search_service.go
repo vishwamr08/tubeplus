@@ -3,7 +3,6 @@ package search
 import (
 	"context"
 	"strings"
-	"sync"
 
 	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
@@ -95,38 +94,10 @@ func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams)
 		seen[v.ID] = true
 		items = append(items, v)
 	}
-	if len(items) > 0 {
-		sem := make(chan struct{}, 5)
-		var wg sync.WaitGroup
-		for _, v := range items {
-			wg.Add(1)
-			go func(vid models.Video) {
-				defer wg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				_ = s.store.UpsertVideo(ctx, vid)
-			}(v)
-		}
-		wg.Wait()
-	}
 
 	channels := ytRes.Channels
 	if channels == nil {
 		channels = []models.Channel{}
-	}
-	if len(channels) > 0 {
-		sem := make(chan struct{}, 5)
-		var wg sync.WaitGroup
-		for _, ch := range channels {
-			wg.Add(1)
-			go func(c models.Channel) {
-				defer wg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				_ = s.store.UpsertChannel(ctx, c)
-			}(ch)
-		}
-		wg.Wait()
 	}
 
 	if p.UserID != "" && p.PageToken == "" {

@@ -22,11 +22,12 @@ import (
 const defaultAPIBase = "https://www.googleapis.com/youtube/v3"
 
 var (
-	ErrNotConfigured  = errors.New("youtube API key is not configured")
-	ErrQuotaExceeded  = errors.New("youtube API quota exceeded; cooling down")
-	ErrTimeout        = errors.New("youtube API request timed out")
-	ErrAPIKeyRejected = errors.New("youtube API key was rejected or unauthorized")
-	ErrInvalidRequest = errors.New("invalid youtube search query")
+	ErrNotConfigured    = errors.New("youtube API key is not configured")
+	ErrQuotaExceeded    = errors.New("youtube API quota exceeded; cooling down")
+	ErrTimeout          = errors.New("youtube API request timed out")
+	ErrAPIKeyRejected   = errors.New("youtube API key was rejected or unauthorized")
+	ErrInvalidRequest   = errors.New("invalid youtube search query")
+	ErrCommentsDisabled = errors.New("comments are disabled for this video on YouTube")
 )
 
 type SearchResponse struct {
@@ -86,43 +87,65 @@ func (c *Client) doGet(ctx context.Context, endpoint string) ([]byte, error) {
 	if c.isQuotaBlocked() {
 		return nil, ErrQuotaExceeded
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, ErrInvalidRequest
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		var netErr net.Error
-		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-			return nil, ErrTimeout
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			backoff := time.Duration(300*(1<<attempt)) * time.Millisecond
+			select {
+			case <-time.After(backoff):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		}
-		if errors.Is(err, context.Canceled) {
-			return nil, context.Canceled
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, ErrInvalidRequest
 		}
-		// Never return *url.Error directly because it embeds the query string containing key=...
-		return nil, errors.New("youtube API transport error")
+		resp, err := c.http.Do(req)
+		if err != nil {
+			var netErr net.Error
+			if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+				lastErr = ErrTimeout
+				continue
+			}
+			if errors.Is(err, context.Canceled) {
+				return nil, context.Canceled
+			}
+			// Never return *url.Error directly because it embeds the query string containing key=...
+			lastErr = errors.New("youtube API transport error")
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = errors.New("failed reading youtube API response")
+			continue
+		}
+		bodyStr := string(body)
+		if resp.StatusCode == http.StatusTooManyRequests ||
+			(resp.StatusCode == http.StatusForbidden && (strings.Contains(bodyStr, "quotaExceeded") || strings.Contains(bodyStr, "dailyLimitExceeded"))) {
+			c.markQuotaBlocked()
+			return nil, ErrQuotaExceeded
+		}
+		if resp.StatusCode == http.StatusForbidden && strings.Contains(bodyStr, "commentsDisabled") {
+			return nil, ErrCommentsDisabled
+		}
+		if resp.StatusCode == http.StatusForbidden && (strings.Contains(bodyStr, "keyInvalid") || strings.Contains(bodyStr, "accessNotConfigured") || strings.Contains(bodyStr, "ipRefererBlocked")) {
+			return nil, ErrAPIKeyRejected
+		}
+		if resp.StatusCode == http.StatusBadRequest {
+			return nil, ErrInvalidRequest
+		}
+		if resp.StatusCode >= 500 {
+			lastErr = fmt.Errorf("youtube api error (%d)", resp.StatusCode)
+			continue
+		}
+		if resp.StatusCode >= 400 {
+			return nil, fmt.Errorf("youtube api error (%d)", resp.StatusCode)
+		}
+		return body, nil
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, errors.New("failed reading youtube API response")
-	}
-	bodyStr := string(body)
-	if resp.StatusCode == http.StatusTooManyRequests ||
-		(resp.StatusCode == http.StatusForbidden && (strings.Contains(bodyStr, "quotaExceeded") || strings.Contains(bodyStr, "dailyLimitExceeded"))) {
-		c.markQuotaBlocked()
-		return nil, ErrQuotaExceeded
-	}
-	if resp.StatusCode == http.StatusForbidden && (strings.Contains(bodyStr, "keyInvalid") || strings.Contains(bodyStr, "accessNotConfigured") || strings.Contains(bodyStr, "ipRefererBlocked")) {
-		return nil, ErrAPIKeyRejected
-	}
-	if resp.StatusCode == http.StatusBadRequest {
-		return nil, ErrInvalidRequest
-	}
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("youtube api error (%d)", resp.StatusCode)
-	}
-	return body, nil
+	return nil, lastErr
 }
 
 func (c *Client) SearchVideos(ctx context.Context, query string, maxResults int) ([]models.Video, error) {
@@ -342,6 +365,25 @@ func (c *Client) SearchWithOptions(ctx context.Context, opts SearchOptions) (*Se
 			return nil, err
 		}
 	}
+	if len(channels) > 0 {
+		chIDs := make([]string, 0, len(channels))
+		for _, ch := range channels {
+			chIDs = append(chIDs, ch.SourceID)
+		}
+		chMap := c.FetchChannelsMap(ctx, chIDs)
+		for i := range channels {
+			if full, ok := chMap[channels[i].SourceID]; ok {
+				channels[i].Handle = full.Handle
+				channels[i].SubscribersCount = full.SubscribersCount
+				channels[i].HiddenSubscriberCount = full.HiddenSubscriberCount
+				channels[i].ViewCount = full.ViewCount
+				channels[i].VideosCount = full.VideosCount
+				if full.AvatarURL != "" {
+					channels[i].AvatarURL = full.AvatarURL
+				}
+			}
+		}
+	}
 
 	out := SearchResponse{
 		Videos:        videos,
@@ -400,6 +442,7 @@ func (c *Client) FetchPopularPaged(ctx context.Context, categoryOrID, pageToken 
 	if err != nil {
 		return nil, err
 	}
+	c.EnrichVideoChannels(ctx, res.Videos)
 	if c.cache != nil {
 		c.cache.Set(cacheKey, *res, 10*time.Minute)
 	}
@@ -410,11 +453,78 @@ func (c *Client) FetchVideosByIDs(ctx context.Context, ids []string) ([]models.V
 	if !c.Enabled() || len(ids) == 0 {
 		return nil, nil
 	}
-	q := url.Values{}
-	q.Set("part", "snippet,contentDetails,statistics,status")
-	q.Set("id", strings.Join(ids, ","))
-	q.Set("key", c.apiKey)
-	return c.fetchVideosEndpoint(ctx, c.apiBase+"/videos?"+q.Encode())
+	cachedByID := make(map[string]models.Video)
+	var missing []string
+	seen := make(map[string]bool)
+	for _, raw := range ids {
+		id := strings.TrimPrefix(strings.TrimSpace(raw), "yt_")
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if c.cache != nil {
+			if cached, ok := c.cache.Get("yt:video:v1:" + id); ok {
+				cachedByID[id] = cached.(models.Video)
+				continue
+			}
+		}
+		missing = append(missing, id)
+	}
+	if len(missing) > 0 {
+		q := url.Values{}
+		q.Set("part", "snippet,contentDetails,statistics,status")
+		q.Set("id", strings.Join(missing, ","))
+		q.Set("key", c.apiKey)
+		fetched, err := c.fetchVideosEndpoint(ctx, c.apiBase+"/videos?"+q.Encode())
+		if err != nil {
+			if len(cachedByID) == 0 {
+				return nil, err
+			}
+		} else {
+			c.EnrichVideoChannels(ctx, fetched)
+			for _, v := range fetched {
+				cachedByID[v.SourceID] = v
+				if c.cache != nil {
+					c.cache.Set("yt:video:v1:"+v.SourceID, v, 15*time.Minute)
+				}
+			}
+		}
+	}
+	out := make([]models.Video, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimPrefix(strings.TrimSpace(raw), "yt_")
+		if v, ok := cachedByID[id]; ok {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// EnrichVideoChannels attaches channel avatars, handles, and real subscriber counts in one batched channels.list call.
+func (c *Client) EnrichVideoChannels(ctx context.Context, videos []models.Video) {
+	if !c.Enabled() || len(videos) == 0 {
+		return
+	}
+	chIDs := make([]string, 0, len(videos))
+	for _, v := range videos {
+		if v.ChannelID != "" {
+			chIDs = append(chIDs, v.ChannelID)
+		}
+	}
+	chMap := c.FetchChannelsMap(ctx, chIDs)
+	for i := range videos {
+		cid := strings.TrimPrefix(videos[i].ChannelID, "yt_")
+		if ch, ok := chMap[cid]; ok {
+			if ch.AvatarURL != "" {
+				videos[i].ChannelAvatar = ch.AvatarURL
+			}
+			if ch.Handle != "" {
+				videos[i].ChannelHandle = ch.Handle
+			}
+			videos[i].SubscribersCount = ch.SubscribersCount
+			videos[i].HiddenSubscriberCount = ch.HiddenSubscriberCount
+		}
+	}
 }
 
 func (c *Client) FetchCategories(ctx context.Context) ([]models.Category, error) {
@@ -467,7 +577,8 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 	if !c.Enabled() || ytChannelID == "" {
 		return nil, nil
 	}
-	cacheKey := "yt:channel:" + ytChannelID
+	ytChannelID = strings.TrimPrefix(strings.TrimSpace(ytChannelID), "yt_")
+	cacheKey := "yt:channel:v2:" + ytChannelID
 	if c.cache != nil {
 		if cached, ok := c.cache.Get(cacheKey); ok {
 			ch := cached.(models.Channel)
@@ -475,7 +586,7 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 		}
 	}
 	q := url.Values{}
-	q.Set("part", "snippet,statistics,brandingSettings")
+	q.Set("part", "snippet,contentDetails,statistics,brandingSettings")
 	q.Set("id", ytChannelID)
 	q.Set("key", c.apiKey)
 	body, err := c.doGet(ctx, c.apiBase+"/channels?"+q.Encode())
@@ -490,12 +601,21 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 				Description string `json:"description"`
 				CustomURL   string `json:"customUrl"`
 				Thumbnails  struct {
-					High struct{ URL string } `json:"high"`
+					High    struct{ URL string } `json:"high"`
+					Medium  struct{ URL string } `json:"medium"`
+					Default struct{ URL string } `json:"default"`
 				} `json:"thumbnails"`
 			} `json:"snippet"`
+			ContentDetails struct {
+				RelatedPlaylists struct {
+					Uploads string `json:"uploads"`
+				} `json:"relatedPlaylists"`
+			} `json:"contentDetails"`
 			Statistics struct {
-				SubscriberCount string `json:"subscriberCount"`
-				VideoCount      string `json:"videoCount"`
+				SubscriberCount       string `json:"subscriberCount"`
+				HiddenSubscriberCount bool   `json:"hiddenSubscriberCount"`
+				ViewCount             string `json:"viewCount"`
+				VideoCount            string `json:"videoCount"`
 			} `json:"statistics"`
 			BrandingSettings struct {
 				Image struct {
@@ -508,22 +628,324 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 		return nil, err
 	}
 	it := payload.Items[0]
-	subs, _ := strconv.ParseInt(it.Statistics.SubscriberCount, 10, 64)
-	vids, _ := strconv.ParseInt(it.Statistics.VideoCount, 10, 64)
-	ch := models.Channel{
-		ID:               "yt_" + it.ID,
-		SourceType:       models.SourceYouTube,
-		SourceID:         it.ID,
-		Name:             it.Snippet.Title,
-		Handle:           it.Snippet.CustomURL,
-		Description:      it.Snippet.Description,
-		AvatarURL:        it.Snippet.Thumbnails.High.URL,
-		BannerURL:        it.BrandingSettings.Image.BannerExternalURL,
-		SubscribersCount: subs,
-		VideosCount:      vids,
+	var subs int64
+	if !it.Statistics.HiddenSubscriberCount {
+		subs, _ = strconv.ParseInt(it.Statistics.SubscriberCount, 10, 64)
 	}
-	c.cache.Set(cacheKey, ch, 15*time.Minute)
+	views, _ := strconv.ParseInt(it.Statistics.ViewCount, 10, 64)
+	vids, _ := strconv.ParseInt(it.Statistics.VideoCount, 10, 64)
+	avatar := it.Snippet.Thumbnails.High.URL
+	if avatar == "" {
+		avatar = it.Snippet.Thumbnails.Medium.URL
+	}
+	if avatar == "" {
+		avatar = it.Snippet.Thumbnails.Default.URL
+	}
+
+	ch := models.Channel{
+		ID:                    "yt_" + it.ID,
+		SourceType:            models.SourceYouTube,
+		SourceID:              it.ID,
+		Name:                  it.Snippet.Title,
+		Handle:                it.Snippet.CustomURL,
+		Description:           it.Snippet.Description,
+		AvatarURL:             avatar,
+		BannerURL:             it.BrandingSettings.Image.BannerExternalURL,
+		SubscribersCount:      subs,
+		HiddenSubscriberCount: it.Statistics.HiddenSubscriberCount,
+		ViewCount:             views,
+		VideosCount:           vids,
+	}
+
+	uploadsPL := strings.TrimSpace(it.ContentDetails.RelatedPlaylists.Uploads)
+	if uploadsPL != "" {
+		if recentVids, uErr := c.fetchPlaylistVideos(ctx, uploadsPL, 16); uErr == nil && len(recentVids) > 0 {
+			for i := range recentVids {
+				recentVids[i].ChannelAvatar = avatar
+				recentVids[i].ChannelHandle = it.Snippet.CustomURL
+				recentVids[i].SubscribersCount = subs
+				recentVids[i].HiddenSubscriberCount = it.Statistics.HiddenSubscriberCount
+			}
+			ch.Videos = recentVids
+		}
+	}
+
+	if c.cache != nil {
+		c.cache.Set(cacheKey, ch, 15*time.Minute)
+	}
 	return &ch, nil
+}
+
+func (c *Client) fetchPlaylistVideos(ctx context.Context, playlistID string, maxResults int) ([]models.Video, error) {
+	if !c.Enabled() || playlistID == "" {
+		return nil, nil
+	}
+	if maxResults <= 0 || maxResults > 25 {
+		maxResults = 16
+	}
+	q := url.Values{}
+	q.Set("part", "snippet")
+	q.Set("playlistId", playlistID)
+	q.Set("maxResults", strconv.Itoa(maxResults))
+	q.Set("key", c.apiKey)
+	body, err := c.doGet(ctx, c.apiBase+"/playlistItems?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	var piResp struct {
+		Items []struct {
+			Snippet struct {
+				ResourceID struct {
+					VideoID string `json:"videoId"`
+				} `json:"resourceId"`
+			} `json:"snippet"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &piResp); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(piResp.Items))
+	for _, item := range piResp.Items {
+		if item.Snippet.ResourceID.VideoID != "" {
+			ids = append(ids, item.Snippet.ResourceID.VideoID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return c.FetchVideosByIDs(ctx, ids)
+}
+
+// FetchChannelsMap fetches channel snippet & statistics in batches of up to 50 channels.
+func (c *Client) FetchChannelsMap(ctx context.Context, ytChannelIDs []string) map[string]models.Channel {
+	out := make(map[string]models.Channel)
+	if !c.Enabled() || len(ytChannelIDs) == 0 {
+		return out
+	}
+	var toFetch []string
+	seen := make(map[string]bool)
+	for _, raw := range ytChannelIDs {
+		cid := strings.TrimPrefix(strings.TrimSpace(raw), "yt_")
+		if cid == "" || seen[cid] {
+			continue
+		}
+		seen[cid] = true
+		if c.cache != nil {
+			if cached, ok := c.cache.Get("yt:chmeta:" + cid); ok {
+				out[cid] = cached.(models.Channel)
+				continue
+			}
+		}
+		toFetch = append(toFetch, cid)
+	}
+	for i := 0; i < len(toFetch); i += 50 {
+		end := i + 50
+		if end > len(toFetch) {
+			end = len(toFetch)
+		}
+		q := url.Values{}
+		q.Set("part", "snippet,statistics")
+		q.Set("id", strings.Join(toFetch[i:end], ","))
+		q.Set("key", c.apiKey)
+		body, err := c.doGet(ctx, c.apiBase+"/channels?"+q.Encode())
+		if err != nil {
+			continue
+		}
+		var payload struct {
+			Items []struct {
+				ID      string `json:"id"`
+				Snippet struct {
+					Title      string `json:"title"`
+					CustomURL  string `json:"customUrl"`
+					Thumbnails struct {
+						High    struct{ URL string } `json:"high"`
+						Medium  struct{ URL string } `json:"medium"`
+						Default struct{ URL string } `json:"default"`
+					} `json:"thumbnails"`
+				} `json:"snippet"`
+				Statistics struct {
+					SubscriberCount       string `json:"subscriberCount"`
+					HiddenSubscriberCount bool   `json:"hiddenSubscriberCount"`
+					ViewCount             string `json:"viewCount"`
+					VideoCount            string `json:"videoCount"`
+				} `json:"statistics"`
+			} `json:"items"`
+		}
+		if json.Unmarshal(body, &payload) != nil {
+			continue
+		}
+		for _, it := range payload.Items {
+			var subs int64
+			if !it.Statistics.HiddenSubscriberCount {
+				subs, _ = strconv.ParseInt(it.Statistics.SubscriberCount, 10, 64)
+			}
+			views, _ := strconv.ParseInt(it.Statistics.ViewCount, 10, 64)
+			vids, _ := strconv.ParseInt(it.Statistics.VideoCount, 10, 64)
+			avatar := it.Snippet.Thumbnails.High.URL
+			if avatar == "" {
+				avatar = it.Snippet.Thumbnails.Medium.URL
+			}
+			if avatar == "" {
+				avatar = it.Snippet.Thumbnails.Default.URL
+			}
+			ch := models.Channel{
+				ID:                    "yt_" + it.ID,
+				SourceType:            models.SourceYouTube,
+				SourceID:              it.ID,
+				Name:                  it.Snippet.Title,
+				Handle:                it.Snippet.CustomURL,
+				AvatarURL:             avatar,
+				SubscribersCount:      subs,
+				HiddenSubscriberCount: it.Statistics.HiddenSubscriberCount,
+				ViewCount:             views,
+				VideosCount:           vids,
+			}
+			out[it.ID] = ch
+			if c.cache != nil {
+				c.cache.Set("yt:chmeta:"+it.ID, ch, 30*time.Minute)
+			}
+		}
+	}
+	return out
+}
+
+// FetchComments retrieves official YouTube video comment threads and replies via commentThreads.list.
+func (c *Client) FetchComments(ctx context.Context, ytVideoID, sortBy, pageToken string, maxResults int) (*models.CommentsResponse, error) {
+	if !c.Enabled() {
+		return &models.CommentsResponse{
+			Items:  []models.Comment{},
+			Source: "youtube",
+			Reason: "YouTube Data API key is not configured on backend.",
+		}, ErrNotConfigured
+	}
+	ytVideoID = strings.TrimPrefix(strings.TrimSpace(ytVideoID), "yt_")
+	if ytVideoID == "" {
+		return nil, ErrInvalidRequest
+	}
+	if maxResults <= 0 || maxResults > 50 {
+		maxResults = 20
+	}
+	order := "time"
+	if strings.EqualFold(sortBy, "top") || strings.EqualFold(sortBy, "relevance") {
+		order = "relevance"
+	}
+	cacheKey := fmt.Sprintf("yt:comments:v1:%s:%s:%s:%d", ytVideoID, order, pageToken, maxResults)
+	if c.cache != nil {
+		if cached, ok := c.cache.Get(cacheKey); ok {
+			res := cached.(models.CommentsResponse)
+			return &res, nil
+		}
+	}
+
+	q := url.Values{}
+	q.Set("part", "snippet,replies")
+	q.Set("videoId", ytVideoID)
+	q.Set("order", order)
+	q.Set("textFormat", "plainText")
+	q.Set("maxResults", strconv.Itoa(maxResults))
+	q.Set("key", c.apiKey)
+	if pageToken != "" {
+		q.Set("pageToken", pageToken)
+	}
+
+	body, err := c.doGet(ctx, c.apiBase+"/commentThreads?"+q.Encode())
+	if err != nil {
+		if errors.Is(err, ErrCommentsDisabled) {
+			res := models.CommentsResponse{
+				Items:    []models.Comment{},
+				Disabled: true,
+				Reason:   "Comments are turned off for this video on YouTube.",
+				Source:   "youtube",
+			}
+			if c.cache != nil {
+				c.cache.Set(cacheKey, res, 10*time.Minute)
+			}
+			return &res, nil
+		}
+		return nil, err
+	}
+
+	type rawCommentSnippet struct {
+		AuthorDisplayName     string `json:"authorDisplayName"`
+		AuthorProfileImageURL string `json:"authorProfileImageUrl"`
+		TextDisplay           string `json:"textDisplay"`
+		TextOriginal          string `json:"textOriginal"`
+		LikeCount             int64  `json:"likeCount"`
+		PublishedAt           string `json:"publishedAt"`
+		UpdatedAt             string `json:"updatedAt"`
+		ParentID              string `json:"parentId"`
+	}
+	var payload struct {
+		NextPageToken string `json:"nextPageToken"`
+		Items         []struct {
+			ID      string `json:"id"`
+			Snippet struct {
+				TopLevelComment struct {
+					ID      string            `json:"id"`
+					Snippet rawCommentSnippet `json:"snippet"`
+				} `json:"topLevelComment"`
+			} `json:"snippet"`
+			Replies *struct {
+				Comments []struct {
+					ID      string            `json:"id"`
+					Snippet rawCommentSnippet `json:"snippet"`
+				} `json:"comments"`
+			} `json:"replies"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, err
+	}
+
+	mapSnippet := func(id, parentID string, sn rawCommentSnippet) models.Comment {
+		content := sn.TextOriginal
+		if content == "" {
+			content = sn.TextDisplay
+		}
+		pub, _ := time.Parse(time.RFC3339, sn.PublishedAt)
+		upd, _ := time.Parse(time.RFC3339, sn.UpdatedAt)
+		if upd.Equal(pub) {
+			upd = time.Time{}
+		}
+		return models.Comment{
+			ID:           id,
+			VideoID:      "yt_" + ytVideoID,
+			ParentID:     parentID,
+			AuthorName:   sn.AuthorDisplayName,
+			AuthorAvatar: sn.AuthorProfileImageURL,
+			Content:      content,
+			LikesCount:   sn.LikeCount,
+			CreatedAt:    pub,
+			UpdatedAt:    upd,
+		}
+	}
+
+	items := make([]models.Comment, 0, len(payload.Items))
+	for _, thread := range payload.Items {
+		top := thread.Snippet.TopLevelComment
+		if top.ID == "" {
+			top.ID = thread.ID
+		}
+		cm := mapSnippet(top.ID, "", top.Snippet)
+		if thread.Replies != nil && len(thread.Replies.Comments) > 0 {
+			replies := make([]models.Comment, 0, len(thread.Replies.Comments))
+			for _, rep := range thread.Replies.Comments {
+				replies = append(replies, mapSnippet(rep.ID, top.ID, rep.Snippet))
+			}
+			cm.Replies = replies
+		}
+		items = append(items, cm)
+	}
+
+	res := models.CommentsResponse{
+		Items:         items,
+		NextPageToken: payload.NextPageToken,
+		Source:        "youtube",
+	}
+	if c.cache != nil {
+		c.cache.Set(cacheKey, res, 5*time.Minute)
+	}
+	return &res, nil
 }
 
 func (c *Client) fetchVideosEndpoint(ctx context.Context, endpoint string) ([]models.Video, error) {

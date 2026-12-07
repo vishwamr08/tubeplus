@@ -1,0 +1,227 @@
+package tests
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vishwamr08/tubeplus/backend/internal/auth"
+	"github.com/vishwamr08/tubeplus/backend/internal/models"
+)
+
+func TestYouTubeChannelStatsCommentsAndOAuthCancel(t *testing.T) {
+	ts, srv := newFullTestServer(t, "test-yt-key")
+
+	disabledComments := false
+	hiddenSubs := false
+
+	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/channels":
+			stats := map[string]any{
+				"subscriberCount":       "42500000",
+				"hiddenSubscriberCount": hiddenSubs,
+				"viewCount":             "1234567890",
+				"videoCount":            "312",
+			}
+			if hiddenSubs {
+				delete(stats, "subscriberCount")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": r.URL.Query().Get("id"),
+						"snippet": map[string]any{
+							"title":       "Real Science Channel",
+							"description": "Official channel description",
+							"customUrl":   "@realscience",
+							"thumbnails": map[string]any{
+								"high": map[string]string{"url": "https://example.com/avatar.jpg"},
+							},
+						},
+						"contentDetails": map[string]any{
+							"relatedPlaylists": map[string]string{"uploads": "UU_REAL_UPLOADS"},
+						},
+						"statistics": stats,
+					},
+				},
+			})
+		case r.URL.Path == "/playlistItems":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"snippet": map[string]any{"resourceId": map[string]string{"videoId": "vid12345678"}}},
+				},
+			})
+		case r.URL.Path == "/videos":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": "vid12345678",
+						"snippet": map[string]any{
+							"title":        "Fast Quantum Physics",
+							"description":  "Real YouTube video",
+							"channelId":    "UC_REAL_CH1",
+							"channelTitle": "Real Science Channel",
+							"publishedAt":  "2026-01-10T00:00:00Z",
+							"categoryId":   "28",
+							"thumbnails":   map[string]any{"high": map[string]string{"url": "https://example.com/v1.jpg"}},
+						},
+						"contentDetails": map[string]string{"duration": "PT10M5S"},
+						"statistics":     map[string]string{"viewCount": "95000", "likeCount": "3200"},
+						"status":         map[string]bool{"embeddable": true},
+					},
+				},
+			})
+		case r.URL.Path == "/commentThreads":
+			if disabledComments {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"commentsDisabled"}]}}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"nextPageToken": "next_cmt_page",
+				"items": []map[string]any{
+					{
+						"id": "thread1",
+						"snippet": map[string]any{
+							"topLevelComment": map[string]any{
+								"id": "cmt1",
+								"snippet": map[string]any{
+									"authorDisplayName":     "Alex Viewer",
+									"authorProfileImageUrl": "https://example.com/alex.jpg",
+									"textOriginal":          "Super clear explanation!",
+									"likeCount":             42,
+									"publishedAt":           "2026-01-11T12:00:00Z",
+								},
+							},
+						},
+						"replies": map[string]any{
+							"comments": []map[string]any{
+								{
+									"id": "rep1",
+									"snippet": map[string]any{
+										"authorDisplayName":     "Real Science Channel",
+										"authorProfileImageUrl": "https://example.com/avatar.jpg",
+										"textOriginal":          "Thanks Alex!",
+										"likeCount":             5,
+										"publishedAt":           "2026-01-11T13:00:00Z",
+									},
+								},
+							},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockYT.Close()
+
+	// Configure YT client with mock server
+	srv.YT.SetBaseURL(mockYT.URL)
+
+	// 1. Seed a stub channel with 0 subscribers (simulating old UpsertVideo stub) and verify GetChannel returns real stats
+	_ = srv.Store.UpsertChannel(context.Background(), models.Channel{
+		ID:         "yt_UC_REAL_CH1",
+		SourceType: models.SourceYouTube,
+		SourceID:   "UC_REAL_CH1",
+		Name:       "Real Science Channel",
+	})
+
+	chResp, err := http.Get(ts.URL + "/api/channels/yt_UC_REAL_CH1")
+	if err != nil {
+		t.Fatalf("GET /api/channels failed: %v", err)
+	}
+	var ch models.Channel
+	_ = json.NewDecoder(chResp.Body).Decode(&ch)
+	chResp.Body.Close()
+	if ch.SubscribersCount != 42500000 || ch.ViewCount != 1234567890 || ch.VideosCount != 312 || ch.HiddenSubscriberCount {
+		t.Fatalf("expected accurate channel stats, got %+v", ch)
+	}
+	if len(ch.Videos) != 1 || ch.Videos[0].ID != "yt_vid12345678" {
+		t.Fatalf("expected channel uploads to be loaded, got %+v", ch.Videos)
+	}
+
+	// 2. Hidden subscriber count check
+	hiddenSubs = true
+	chHiddenResp, _ := http.Get(ts.URL + "/api/channels/yt_UC_HIDDEN_SUBS")
+	var chHidden models.Channel
+	_ = json.NewDecoder(chHiddenResp.Body).Decode(&chHidden)
+	chHiddenResp.Body.Close()
+	if !chHidden.HiddenSubscriberCount || chHidden.SubscribersCount != 0 {
+		t.Fatalf("expected HiddenSubscriberCount=true and SubscribersCount=0, got %+v", chHidden)
+	}
+
+	// 3. YouTube comments & replies
+	cmResp, err := http.Get(ts.URL + "/api/videos/yt_vid12345678/comments?sort=top")
+	if err != nil {
+		t.Fatalf("GET comments failed: %v", err)
+	}
+	var cmOut models.CommentsResponse
+	_ = json.NewDecoder(cmResp.Body).Decode(&cmOut)
+	cmResp.Body.Close()
+	if len(cmOut.Items) != 1 || cmOut.Items[0].AuthorName != "Alex Viewer" || len(cmOut.Items[0].Replies) != 1 || cmOut.NextPageToken != "next_cmt_page" {
+		t.Fatalf("unexpected comments payload: %+v", cmOut)
+	}
+
+	// 4. Disabled comments
+	disabledComments = true
+	cmDisResp, _ := http.Get(ts.URL + "/api/videos/yt_disabled999/comments")
+	var cmDis models.CommentsResponse
+	_ = json.NewDecoder(cmDisResp.Body).Decode(&cmDis)
+	cmDisResp.Body.Close()
+	if !cmDis.Disabled || cmDis.Reason == "" {
+		t.Fatalf("expected disabled=true and explanatory reason, got %+v", cmDis)
+	}
+
+	// 5. Fast Home feed should not require DB writes
+	homeResp, err := http.Get(ts.URL + "/api/home?limit=5")
+	if err != nil {
+		t.Fatalf("GET /api/home failed: %v", err)
+	}
+	var homeOut models.PaginatedVideos
+	_ = json.NewDecoder(homeResp.Body).Decode(&homeOut)
+	homeResp.Body.Close()
+	if len(homeOut.Items) != 1 || homeOut.Items[0].SubscribersCount != 42500000 {
+		t.Fatalf("expected enriched YouTube home items, got %+v", homeOut.Items)
+	}
+
+	// 6. Google OAuth cancellation redirects back to Android deep link origin
+	srv.Google = auth.NewGoogleService("client-id", "client-secret", ts.URL+"/api/auth/google/callback", ts.URL+"/api/youtube/connect/callback")
+	urlResp, err := http.Get(ts.URL + "/api/auth/google/url?redirectOrigin=com.tubeplus.app://app")
+	if err != nil {
+		t.Fatalf("google url failed: %v", err)
+	}
+	var urlOut struct {
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(urlResp.Body).Decode(&urlOut)
+	urlResp.Body.Close()
+	stateIdx := strings.Index(urlOut.AuthURL, "state=")
+	if stateIdx < 0 {
+		t.Fatalf("missing state in authUrl: %s", urlOut.AuthURL)
+	}
+	rest := urlOut.AuthURL[stateIdx+len("state="):]
+	stateVal := strings.Split(rest, "&")[0]
+
+	noFollowClient := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	cbResp, err := noFollowClient.Get(ts.URL + "/api/auth/google/callback?error=access_denied&state=" + stateVal)
+	if err != nil {
+		t.Fatalf("callback failed: %v", err)
+	}
+	cbResp.Body.Close()
+	loc := cbResp.Header.Get("Location")
+	if !strings.HasPrefix(loc, "com.tubeplus.app://app/auth/callback?error=access_denied") {
+		t.Fatalf("expected redirect back to Android deep link, got %q", loc)
+	}
+}

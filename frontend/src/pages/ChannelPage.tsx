@@ -6,7 +6,7 @@ import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
-import { formatSubscribers, getSourceLabel, resolveMediaUrl } from '../utils/format';
+import { formatSubscribers, formatViews, getSourceLabel, resolveMediaUrl } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
@@ -80,7 +80,9 @@ export function ChannelPage() {
           <div className="min-w-0 flex-1">
             <h1 className="text-xl sm:text-3xl font-bold truncate">{ch.name}</h1>
             <div className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
-              {ch.handle} • {formatSubscribers(ch.subscribersCount)} • {ch.videosCount} videos • {getSourceLabel(ch.sourceType)}
+              {ch.handle || ch.sourceId} • {formatSubscribers(ch.subscribersCount, ch.hiddenSubscriberCount)} •{' '}
+              {ch.videosCount.toLocaleString()} videos
+              {ch.viewCount ? ` • ${formatViews(ch.viewCount)}` : ''} • {getSourceLabel(ch.sourceType)}
             </div>
             <p className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa] line-clamp-2 mt-1 max-w-2xl">
               {ch.description}

@@ -9,44 +9,45 @@ import (
 )
 
 type Config struct {
-	Host                 string
-	Port                 string
-	Env                  string
-	AppBaseURL           string
-	FrontendOrigins      []string
-	JWTSecret            string
-	MediaSigningSecret   string
-	JWTTTL               time.Duration
-	DatabaseURL          string
-	SupabaseURL          string
-	SupabaseAnonKey      string
-	GoogleClientID       string
-	GoogleClientSecret   string
-	GoogleRedirectURI    string
-	YouTubeRedirectURI   string
-	YouTubeAPIKey        string
-	PeerTubeInstances    []string
-	EnableArchive        bool
-	EnableWikimedia      bool
-	DiscoverySyncMinutes int
-	MediaStorageDir      string
-	MaxUploadBytes       int64
-	FFmpegPath           string
-	FFprobePath          string
-	SignedURLTTL         time.Duration
-	GroqAPIKey           string
-	GroqModel            string
-	CacheTTL             time.Duration
-	RedisURL             string
-	RateLimitRPS         float64
-	RateLimitBurst       int
-	R2AccountID          string
-	S3Endpoint           string
-	S3Region             string
-	S3Bucket             string
-	S3AccessKey          string
-	S3SecretKey          string
-	S3PublicBaseURL      string
+	Host                  string
+	Port                  string
+	Env                   string
+	AppBaseURL            string
+	FrontendOrigins       []string
+	JWTSecret             string
+	MediaSigningSecret    string
+	JWTTTL                time.Duration
+	DatabaseURL           string
+	SupabaseURL           string
+	SupabaseAnonKey       string
+	GoogleClientID        string
+	GoogleClientSecret    string
+	GoogleAndroidClientID string
+	GoogleRedirectURI     string
+	YouTubeRedirectURI    string
+	YouTubeAPIKey         string
+	PeerTubeInstances     []string
+	EnableArchive         bool
+	EnableWikimedia       bool
+	DiscoverySyncMinutes  int
+	MediaStorageDir       string
+	MaxUploadBytes        int64
+	FFmpegPath            string
+	FFprobePath           string
+	SignedURLTTL          time.Duration
+	GroqAPIKey            string
+	GroqModel             string
+	CacheTTL              time.Duration
+	RedisURL              string
+	RateLimitRPS          float64
+	RateLimitBurst        int
+	R2AccountID           string
+	S3Endpoint            string
+	S3Region              string
+	S3Bucket              string
+	S3AccessKey           string
+	S3SecretKey           string
+	S3PublicBaseURL       string
 }
 
 func Load() (*Config, error) {
@@ -128,44 +129,45 @@ func Load() (*Config, error) {
 	}
 
 	return &Config{
-		Host:                 getEnv("HOST", "0.0.0.0"),
-		Port:                 getEnv("PORT", "8080"),
-		Env:                  env,
-		AppBaseURL:           appBase,
-		FrontendOrigins:      origins,
-		JWTSecret:            jwtSecret,
-		MediaSigningSecret:   mediaSecret,
-		JWTTTL:               time.Duration(jwtHours) * time.Hour,
-		DatabaseURL:          os.Getenv("DATABASE_URL"),
-		SupabaseURL:          os.Getenv("SUPABASE_URL"),
-		SupabaseAnonKey:      os.Getenv("SUPABASE_ANON_KEY"),
-		GoogleClientID:       strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
-		GoogleClientSecret:   strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
-		GoogleRedirectURI:    googleRedirect,
-		YouTubeRedirectURI:   ytRedirect,
-		YouTubeAPIKey:        os.Getenv("YOUTUBE_API_KEY"),
-		PeerTubeInstances:    ptInstances,
-		EnableArchive:        getEnv("ENABLE_ARCHIVE_SOURCE", "true") != "false",
-		EnableWikimedia:      getEnv("ENABLE_WIKIMEDIA_SOURCE", "true") != "false",
-		DiscoverySyncMinutes: getEnvInt("DISCOVERY_SYNC_MINUTES", 30),
-		MediaStorageDir:      getEnv("MEDIA_STORAGE_DIR", "./storage"),
-		MaxUploadBytes:       int64(maxUploadMB) * 1024 * 1024,
-		FFmpegPath:           getEnv("FFMPEG_PATH", "ffmpeg"),
-		FFprobePath:          getEnv("FFPROBE_PATH", "ffprobe"),
-		SignedURLTTL:         time.Duration(signedTTLSec) * time.Second,
-		GroqAPIKey:           os.Getenv("GROQ_API_KEY"),
-		GroqModel:            getEnv("GROQ_MODEL", "llama-3.3-70b-versatile"),
-		CacheTTL:             time.Duration(cacheTTLSec) * time.Second,
-		RedisURL:             os.Getenv("REDIS_URL"),
-		RateLimitRPS:         rps,
-		RateLimitBurst:       burst,
-		R2AccountID:          r2AccountID,
-		S3Endpoint:           s3Endpoint,
-		S3Region:             getEnv("S3_REGION", "auto"),
-		S3Bucket:             strings.TrimSpace(firstNonEmpty(os.Getenv("R2_BUCKET_NAME"), os.Getenv("S3_BUCKET"))),
-		S3AccessKey:          strings.TrimSpace(firstNonEmpty(os.Getenv("R2_ACCESS_KEY_ID"), os.Getenv("S3_ACCESS_KEY"))),
-		S3SecretKey:          strings.TrimSpace(firstNonEmpty(os.Getenv("R2_SECRET_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"))),
-		S3PublicBaseURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("S3_PUBLIC_BASE_URL")), "/"),
+		Host:                  getEnv("HOST", "0.0.0.0"),
+		Port:                  getEnv("PORT", "8080"),
+		Env:                   env,
+		AppBaseURL:            appBase,
+		FrontendOrigins:       origins,
+		JWTSecret:             jwtSecret,
+		MediaSigningSecret:    mediaSecret,
+		JWTTTL:                time.Duration(jwtHours) * time.Hour,
+		DatabaseURL:           os.Getenv("DATABASE_URL"),
+		SupabaseURL:           os.Getenv("SUPABASE_URL"),
+		SupabaseAnonKey:       os.Getenv("SUPABASE_ANON_KEY"),
+		GoogleClientID:        strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:    strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		GoogleAndroidClientID: strings.TrimSpace(os.Getenv("GOOGLE_ANDROID_CLIENT_ID")),
+		GoogleRedirectURI:     googleRedirect,
+		YouTubeRedirectURI:    ytRedirect,
+		YouTubeAPIKey:         os.Getenv("YOUTUBE_API_KEY"),
+		PeerTubeInstances:     ptInstances,
+		EnableArchive:         getEnv("ENABLE_ARCHIVE_SOURCE", "true") != "false",
+		EnableWikimedia:       getEnv("ENABLE_WIKIMEDIA_SOURCE", "true") != "false",
+		DiscoverySyncMinutes:  getEnvInt("DISCOVERY_SYNC_MINUTES", 30),
+		MediaStorageDir:       getEnv("MEDIA_STORAGE_DIR", "./storage"),
+		MaxUploadBytes:        int64(maxUploadMB) * 1024 * 1024,
+		FFmpegPath:            getEnv("FFMPEG_PATH", "ffmpeg"),
+		FFprobePath:           getEnv("FFPROBE_PATH", "ffprobe"),
+		SignedURLTTL:          time.Duration(signedTTLSec) * time.Second,
+		GroqAPIKey:            os.Getenv("GROQ_API_KEY"),
+		GroqModel:             getEnv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+		CacheTTL:              time.Duration(cacheTTLSec) * time.Second,
+		RedisURL:              os.Getenv("REDIS_URL"),
+		RateLimitRPS:          rps,
+		RateLimitBurst:        burst,
+		R2AccountID:           r2AccountID,
+		S3Endpoint:            s3Endpoint,
+		S3Region:              getEnv("S3_REGION", "auto"),
+		S3Bucket:              strings.TrimSpace(firstNonEmpty(os.Getenv("R2_BUCKET_NAME"), os.Getenv("S3_BUCKET"))),
+		S3AccessKey:           strings.TrimSpace(firstNonEmpty(os.Getenv("R2_ACCESS_KEY_ID"), os.Getenv("S3_ACCESS_KEY"))),
+		S3SecretKey:           strings.TrimSpace(firstNonEmpty(os.Getenv("R2_SECRET_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"))),
+		S3PublicBaseURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("S3_PUBLIC_BASE_URL")), "/"),
 	}, nil
 }
 

@@ -17,6 +17,7 @@ import { api, getApiBaseUrl, setCustomBackendUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
+import { formatSubscribers, formatViews } from '../utils/format';
 import { isNativeApp, openOAuthUrl } from '../native/capacitor';
 import { VideoCard } from '../components/VideoCard';
 import type { UserPreferences } from '../types';
@@ -61,8 +62,13 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
 
   useEffect(() => {
-    setActiveTab(defaultTab);
-  }, [defaultTab]);
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'youtube' || tabParam === 'settings' || tabParam === 'profile') {
+      setActiveTab(tabParam);
+    } else {
+      setActiveTab(defaultTab);
+    }
+  }, [defaultTab, searchParams]);
 
   useEffect(() => {
     if (user) {
@@ -519,8 +525,10 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                 <div className="min-w-0 flex-1">
                   <div className="font-bold text-lg">{ytConn.channelTitle}</div>
                   <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                    {ytConn.channelHandle || ytConn.channelId} • {ytConn.channelId} • {ytConn.subscriberCount.toLocaleString()} subscribers •{' '}
+                    {ytConn.channelHandle || ytConn.channelId} • {ytConn.channelId} •{' '}
+                    {formatSubscribers(ytConn.subscriberCount, ytConn.hiddenSubscriberCount)} •{' '}
                     {ytConn.videoCount.toLocaleString()} videos
+                    {ytConn.viewCount ? ` • ${formatViews(ytConn.viewCount)}` : ''}
                   </div>
                   {ytConn.description && (
                     <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 line-clamp-2">{ytConn.description}</p>

@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -86,6 +85,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/auth/reset-password", s.ResetPassword)
 		api.Get("/auth/google/url", s.GoogleAuthURL)
 		api.Get("/auth/google/callback", s.GoogleAuthCallback)
+		api.Post("/auth/google/token", s.GoogleIDTokenLogin)
 		api.Post("/auth/oauth/exchange", s.ExchangeOAuthCode)
 
 		api.Get("/youtube/search", s.YouTubeSearch)
@@ -234,11 +234,11 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 
 	var nextPageToken, prevPageToken string
 	var liveItems []models.Video
+	var ytErr error
 
-	// YouTube-only external discovery for Home feed (never PeerTube, Open Cinema, Archive, Wikimedia, or Own uploads)
+	// Fast YouTube discovery via YouTube Data API + in-memory cache (zero blocking DB writes/reads on public feed)
 	if s.YT != nil && s.YT.Enabled() {
 		var ytRes *youtube.SearchResponse
-		var ytErr error
 		if strings.EqualFold(category, "Programming") {
 			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
 				Query:      "programming coding software engineering",
@@ -249,6 +249,18 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 			})
 			for i := range ytResVideos(ytRes) {
 				ytRes.Videos[i].Category = "Programming"
+			}
+		} else if sortBy == "recommended" && userID != "" && (category == "" || strings.EqualFold(category, "All")) {
+			// Tailor For You using user's TubePlus watch history / preferred categories
+			prefs, _ := s.Store.GetUserPreferences(ctx, userID)
+			hist, _ := s.Store.ListWatchHistory(ctx, userID)
+			if len(hist) > 0 && hist[0].Category != "" {
+				ytRes, ytErr = s.YT.FetchPopularPaged(ctx, hist[0].Category, pageToken, limit)
+			} else if prefs != nil && len(prefs.PreferredCategories) > 0 {
+				ytRes, ytErr = s.YT.FetchPopularPaged(ctx, prefs.PreferredCategories[0], pageToken, limit)
+			}
+			if ytRes == nil || ytErr != nil || len(ytRes.Videos) == 0 {
+				ytRes, ytErr = s.YT.FetchPopularPaged(ctx, category, pageToken, limit)
 			}
 		} else {
 			ytRes, ytErr = s.YT.FetchPopularPaged(ctx, category, pageToken, limit)
@@ -272,50 +284,23 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 					liveItems = append(liveItems, ytRes.Videos[i])
 				}
 			}
-			if len(liveItems) > 0 {
-				sem := make(chan struct{}, 5)
-				var wg sync.WaitGroup
-				for _, v := range liveItems {
-					wg.Add(1)
-					go func(vid models.Video) {
-						defer wg.Done()
-						sem <- struct{}{}
-						defer func() { <-sem }()
-						_ = s.Store.UpsertVideo(ctx, vid)
-					}(v)
-				}
-				wg.Wait()
-			}
 		}
 	}
 
 	var all []models.Video
-	if pageToken != "" && len(liveItems) > 0 {
+	if len(liveItems) > 0 {
 		all = liveItems
 	} else {
 		cachedYT, err := s.Store.ListVideos(ctx, category, string(models.SourceYouTube), false, userID)
 		if err != nil {
-			if len(liveItems) == 0 {
-				writeErr(w, http.StatusInternalServerError, "failed loading YouTube feed")
+			if ytErr != nil {
+				writeErr(w, http.StatusBadGateway, ytErr.Error())
 				return
 			}
-			if s.Logger != nil {
-				s.Logger.Warn("home_list_videos_fallback", "error", err)
-			}
+			writeErr(w, http.StatusInternalServerError, "failed loading YouTube feed")
+			return
 		}
-		seen := make(map[string]bool)
-		for _, v := range liveItems {
-			if v.SourceType == models.SourceYouTube && !seen[v.ID] {
-				seen[v.ID] = true
-				all = append(all, v)
-			}
-		}
-		for _, v := range cachedYT {
-			if v.SourceType == models.SourceYouTube && !seen[v.ID] {
-				seen[v.ID] = true
-				all = append(all, v)
-			}
-		}
+		all = cachedYT
 	}
 
 	if all == nil {
@@ -354,8 +339,11 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	total := len(all)
 	var items []models.Video
 	hasMore := nextPageToken != ""
-	if pageToken != "" {
+	if len(liveItems) > 0 {
 		items = all
+		if len(items) > limit {
+			items = items[:limit]
+		}
 	} else {
 		start := (page - 1) * limit
 		if start > total {
@@ -435,29 +423,57 @@ func (s *Server) Categories(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+func extractRawYouTubeID(id string) string {
+	if strings.HasPrefix(id, "yt_") {
+		return strings.TrimPrefix(id, "yt_")
+	}
+	if !strings.Contains(id, "_") && len(id) == 11 {
+		return id
+	}
+	return ""
+}
+
+func (s *Server) ensureVideoStored(ctx context.Context, videoID, userID string) {
+	if v, err := s.Store.GetVideo(ctx, videoID, userID); err == nil && v != nil {
+		return
+	}
+	if ytID := extractRawYouTubeID(videoID); ytID != "" && s.YT != nil && s.YT.Enabled() {
+		if vids, err := s.YT.FetchVideosByIDs(ctx, []string{ytID}); err == nil && len(vids) > 0 {
+			vids[0].IsPublic = true
+			_ = s.Store.UpsertVideo(ctx, vids[0])
+		}
+	}
+}
+
 func (s *Server) GetVideo(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := currentUserID(r)
+	ytRawID := extractRawYouTubeID(id)
+
+	// Fast path for YouTube videos: check cache / YouTube API first, then merge any stored user state
+	if ytRawID != "" && s.YT != nil && s.YT.Enabled() {
+		if vids, yErr := s.YT.FetchVideosByIDs(r.Context(), []string{ytRawID}); yErr == nil && len(vids) > 0 {
+			v := vids[0]
+			v.IsPublic = true
+			if stored, sErr := s.Store.GetVideo(r.Context(), v.ID, userID); sErr == nil && stored != nil {
+				v.LikedByMe = stored.LikedByMe
+				v.DislikedByMe = stored.DislikedByMe
+				v.InWatchLater = stored.InWatchLater
+				v.SubscribedToChannel = stored.SubscribedToChannel
+				v.WatchProgressSeconds = stored.WatchProgressSeconds
+				if stored.DislikesCount > 0 {
+					v.DislikesCount = stored.DislikesCount
+				}
+			}
+			writeJSON(w, http.StatusOK, &v)
+			return
+		}
+	}
+
 	v, err := s.Store.GetVideo(r.Context(), id, userID)
 	if errors.Is(err, database.ErrForbidden) {
 		writeErr(w, http.StatusForbidden, "this video is private")
 		return
-	}
-	if err != nil && s.YT != nil && s.YT.Enabled() {
-		ytRawID := ""
-		if strings.HasPrefix(id, "yt_") {
-			ytRawID = strings.TrimPrefix(id, "yt_")
-		} else if !strings.Contains(id, "_") && len(id) == 11 {
-			ytRawID = id
-		}
-		if ytRawID != "" {
-			if vids, yErr := s.YT.FetchVideosByIDs(r.Context(), []string{ytRawID}); yErr == nil && len(vids) > 0 {
-				vids[0].IsPublic = true
-				_ = s.Store.UpsertVideo(r.Context(), vids[0])
-				v = &vids[0]
-				err = nil
-			}
-		}
 	}
 	if err != nil || v == nil {
 		writeErr(w, http.StatusNotFound, "video not found")
@@ -482,38 +498,27 @@ func (s *Server) GetVideo(w http.ResponseWriter, r *http.Request) {
 func (s *Server) GetRelated(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := currentUserID(r)
-	cur, err := s.Store.GetVideo(r.Context(), id, userID)
-	all, _ := s.Store.ListVideos(r.Context(), "", string(models.SourceYouTube), false, userID)
+	var cur *models.Video
+	if ytRawID := extractRawYouTubeID(id); ytRawID != "" && s.YT != nil && s.YT.Enabled() {
+		if vids, err := s.YT.FetchVideosByIDs(r.Context(), []string{ytRawID}); err == nil && len(vids) > 0 {
+			cur = &vids[0]
+		}
+	}
+	if cur == nil {
+		cur, _ = s.Store.GetVideo(r.Context(), id, userID)
+	}
+
 	var related []models.Video
 	seen := map[string]bool{id: true}
 
-	for _, v := range all {
-		if seen[v.ID] || v.SourceType != models.SourceYouTube {
-			continue
-		}
-		if cur != nil && (strings.EqualFold(v.Category, cur.Category) || v.ChannelID == cur.ChannelID) {
-			seen[v.ID] = true
-			related = append(related, v)
-		}
-	}
-	for _, v := range all {
-		if len(related) >= 12 {
-			break
-		}
-		if seen[v.ID] || v.SourceType != models.SourceYouTube {
-			continue
-		}
-		seen[v.ID] = true
-		related = append(related, v)
-	}
-	if len(related) < 6 && cur != nil && cur.SourceType == models.SourceYouTube && s.YT != nil && s.YT.Enabled() {
+	if cur != nil && cur.SourceType == models.SourceYouTube && s.YT != nil && s.YT.Enabled() {
 		q := strings.TrimSpace(cur.Category + " " + cur.ChannelName)
 		if q == "" {
 			q = cur.Title
 		}
 		if ytRes, yErr := s.YT.SearchWithOptions(r.Context(), youtube.SearchOptions{
 			Query:      q,
-			MaxResults: 10,
+			MaxResults: 12,
 			Embeddable: true,
 		}); yErr == nil && ytRes != nil {
 			for _, v := range ytRes.Videos {
@@ -521,7 +526,6 @@ func (s *Server) GetRelated(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				seen[v.ID] = true
-				_ = s.Store.UpsertVideo(r.Context(), v)
 				related = append(related, v)
 				if len(related) >= 12 {
 					break
@@ -529,12 +533,32 @@ func (s *Server) GetRelated(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+
+	if len(related) < 6 {
+		all, _ := s.Store.ListVideos(r.Context(), "", string(models.SourceYouTube), false, userID)
+		for _, v := range all {
+			if seen[v.ID] || v.SourceType != models.SourceYouTube {
+				continue
+			}
+			if cur != nil && (strings.EqualFold(v.Category, cur.Category) || v.ChannelID == cur.ChannelID) {
+				seen[v.ID] = true
+				related = append(related, v)
+			}
+		}
+		for _, v := range all {
+			if len(related) >= 12 {
+				break
+			}
+			if seen[v.ID] || v.SourceType != models.SourceYouTube {
+				continue
+			}
+			seen[v.ID] = true
+			related = append(related, v)
+		}
+	}
+
 	if related == nil {
 		related = []models.Video{}
-	}
-	if err != nil && len(related) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"items": []models.Video{}})
-		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": related})
 }
@@ -542,6 +566,39 @@ func (s *Server) GetRelated(w http.ResponseWriter, r *http.Request) {
 func (s *Server) GetComments(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	sortBy := r.URL.Query().Get("sort")
+	pageToken := strings.TrimSpace(r.URL.Query().Get("pageToken"))
+
+	if ytRawID := extractRawYouTubeID(id); ytRawID != "" {
+		if s.YT == nil || !s.YT.Enabled() {
+			writeJSON(w, http.StatusOK, models.CommentsResponse{
+				Items:  []models.Comment{},
+				Source: "youtube",
+				Reason: "YouTube comments are unavailable because YOUTUBE_API_KEY is not configured on backend.",
+			})
+			return
+		}
+		res, err := s.YT.FetchComments(r.Context(), ytRawID, sortBy, pageToken, 20)
+		if err != nil {
+			reason := "Comments could not be loaded from YouTube Data API."
+			switch {
+			case errors.Is(err, youtube.ErrQuotaExceeded):
+				reason = "YouTube API quota exceeded; comments are temporarily unavailable."
+			case errors.Is(err, youtube.ErrTimeout):
+				reason = "YouTube API request timed out while loading comments."
+			case errors.Is(err, youtube.ErrAPIKeyRejected):
+				reason = "YouTube API key permissions rejected the comments request."
+			}
+			writeJSON(w, http.StatusOK, models.CommentsResponse{
+				Items:  []models.Comment{},
+				Source: "youtube",
+				Reason: reason,
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+
 	items, err := s.Store.ListComments(r.Context(), id, currentUserID(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed loading comments")
@@ -558,7 +615,10 @@ func (s *Server) GetComments(w http.ResponseWriter, r *http.Request) {
 			return items[i].CreatedAt.After(items[j].CreatedAt)
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeJSON(w, http.StatusOK, models.CommentsResponse{
+		Items:  items,
+		Source: "tubeplus",
+	})
 }
 
 func (s *Server) AddComment(w http.ResponseWriter, r *http.Request) {
@@ -649,13 +709,25 @@ func (s *Server) SummarizeVideo(w http.ResponseWriter, r *http.Request) {
 func (s *Server) GetChannel(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := currentUserID(r)
-	ch, err := s.Store.GetChannel(r.Context(), id, userID)
-	if err != nil && strings.HasPrefix(id, "yt_") && s.YT != nil && s.YT.Enabled() {
+
+	// Always resolve official channel stats and uploads from YouTube Data API v3 for yt_ channels
+	if strings.HasPrefix(id, "yt_") && s.YT != nil && s.YT.Enabled() {
 		if ytCh, yErr := s.YT.FetchChannel(r.Context(), strings.TrimPrefix(id, "yt_")); yErr == nil && ytCh != nil {
-			_ = s.Store.UpsertChannel(r.Context(), *ytCh)
-			ch, err = s.Store.GetChannel(r.Context(), id, userID)
+			if stored, sErr := s.Store.GetChannel(r.Context(), id, userID); sErr == nil && stored != nil {
+				ytCh.SubscribedByMe = stored.SubscribedByMe
+			}
+			if ytCh.Videos == nil {
+				ytCh.Videos = []models.Video{}
+			}
+			if ytCh.Playlists == nil {
+				ytCh.Playlists = []models.Playlist{}
+			}
+			writeJSON(w, http.StatusOK, ytCh)
+			return
 		}
 	}
+
+	ch, err := s.Store.GetChannel(r.Context(), id, userID)
 	if err != nil || ch == nil {
 		writeErr(w, http.StatusNotFound, "channel not found")
 		return
@@ -727,6 +799,7 @@ func (s *Server) ToggleSubscribe(w http.ResponseWriter, r *http.Request) {
 func (s *Server) ToggleLike(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	id := chi.URLParam(r, "id")
+	s.ensureVideoStored(r.Context(), id, claims.UserID)
 	liked, count, err := s.Store.ToggleLike(r.Context(), claims.UserID, id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "video not found")
@@ -864,6 +937,7 @@ func (s *Server) RecordHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid payload")
 		return
 	}
+	s.ensureVideoStored(r.Context(), req.VideoID, claims.UserID)
 	if err := s.History.Record(r.Context(), claims.UserID, req.VideoID, req.PositionSeconds, req.Completed); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -922,6 +996,7 @@ func (s *Server) AddPlaylistItem(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid payload")
 		return
 	}
+	s.ensureVideoStored(r.Context(), req.VideoID, claims.UserID)
 	if err := s.Playlists.AddItem(r.Context(), claims.UserID, plID, req.VideoID); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -961,6 +1036,7 @@ func (s *Server) ToggleWatchLater(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "videoId required")
 		return
 	}
+	s.ensureVideoStored(r.Context(), req.VideoID, claims.UserID)
 	saved, err := s.Store.ToggleWatchLater(r.Context(), claims.UserID, req.VideoID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed updating watch later")
@@ -1010,7 +1086,15 @@ func (s *Server) GetMyVideos(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) Recommendations(w http.ResponseWriter, r *http.Request) {
 	userID := currentUserID(r)
-	candidates, _ := s.Store.ListVideos(r.Context(), "", string(models.SourceYouTube), false, userID)
+	var candidates []models.Video
+	if s.YT != nil && s.YT.Enabled() {
+		if ytRes, err := s.YT.FetchPopularPaged(r.Context(), "", "", 20); err == nil && ytRes != nil {
+			candidates = ytRes.Videos
+		}
+	}
+	if len(candidates) == 0 {
+		candidates, _ = s.Store.ListVideos(r.Context(), "", string(models.SourceYouTube), false, userID)
+	}
 	var hist, liked []models.Video
 	if userID != "" {
 		hist, _ = s.Store.ListWatchHistory(r.Context(), userID)

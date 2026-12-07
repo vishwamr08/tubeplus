@@ -1,0 +1,259 @@
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Clock, Download, ExternalLink, ListPlus, Pause, Play, ShieldCheck, Trash2, X } from 'lucide-react';
+import type { VideoItem } from '../types';
+import { formatBytes, resolveMediaUrl } from '../utils/format';
+import {
+  deleteAuthorizedDownload,
+  getAvailableDownloadQualities,
+  pauseAuthorizedDownload,
+  startAuthorizedDownload,
+  useDownloads,
+} from '../utils/downloads';
+import { useDeviceSettings } from '../utils/settings';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { isNativeApp, openExternalUrl } from '../native/capacitor';
+
+interface DownloadModalProps {
+  video: VideoItem | null;
+  onClose: () => void;
+  onSaveToWatchLater?: () => void;
+  onSaveToPlaylist?: () => void;
+}
+
+export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlaylist }: DownloadModalProps) {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+  const [settings] = useDeviceSettings();
+  const downloads = useDownloads(user?.id);
+  const [qualities, setQualities] = useState<Array<{ label: string; url: string }>>([]);
+  const [selectedQuality, setSelectedQuality] = useState<string>('');
+  const [loadingQualities, setLoadingQualities] = useState(false);
+
+  const existing = video ? downloads.find((d) => d.videoId === video.id) : undefined;
+  const directUrl = video ? resolveMediaUrl(video.streamUrl || video.mp4Url) : '';
+  const isAuthorized = Boolean(video?.downloadable && directUrl);
+
+  useEffect(() => {
+    if (!video || !isAuthorized) {
+      setQualities([]);
+      setSelectedQuality('');
+      return;
+    }
+    setLoadingQualities(true);
+    void getAvailableDownloadQualities(video)
+      .then((opts) => {
+        setQualities(opts);
+        const preferred = opts.find((o) => o.label.toLowerCase().includes(settings.downloadQuality));
+        setSelectedQuality(preferred?.label || opts[0]?.label || 'Original Quality');
+      })
+      .finally(() => setLoadingQualities(false));
+  }, [video?.id, isAuthorized, settings.downloadQuality]);
+
+  if (!video) return null;
+
+  const handleStart = async () => {
+    const target = qualities.find((q) => q.label === selectedQuality) || qualities[0] || { label: 'Original', url: directUrl };
+    try {
+      await startAuthorizedDownload(video, target.label, target.url, user?.id || 'guest');
+      showToast('Authorized download started');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to start download');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4" onClick={onClose}>
+      <div
+        className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 pb-safe relative max-h-[90dvh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-3 top-3 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+          aria-label="Close download dialog"
+        >
+          <X className="w-5 h-5" />
+        </button>
+
+        <div className="flex items-center gap-2.5 pr-10 mb-3">
+          <div className="w-9 h-9 rounded-full bg-[#ff0000]/15 text-[#ff0000] flex items-center justify-center shrink-0">
+            <Download className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold">Download Video</h2>
+            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate max-w-[260px]">{video.title}</p>
+          </div>
+        </div>
+
+        {!isAuthorized ? (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-[#e5e5e5] dark:border-[#303030] p-4 space-y-2 text-sm">
+              <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                Offline downloads are unavailable for this YouTube video
+              </div>
+              <p className="text-xs text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
+                Standard YouTube-hosted videos cannot be downloaded offline through TubePlus in compliance with YouTube Terms of Service and creator copyright controls. Offline downloading is enabled only for TubePlus Creator uploads and explicitly authorized media.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {onSaveToWatchLater && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveToWatchLater();
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium"
+                >
+                  <Clock className="w-4 h-4" />
+                  <span>Save to Watch Later instead</span>
+                </button>
+              )}
+              {onSaveToPlaylist && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onSaveToPlaylist();
+                  }}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium"
+                >
+                  <ListPlus className="w-4 h-4" />
+                  <span>Add to TubePlus Playlist</span>
+                </button>
+              )}
+              {video.sourceUrl && (
+                <a
+                  href={video.sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    if (isNativeApp()) {
+                      e.preventDefault();
+                      void openExternalUrl(video.sourceUrl!);
+                    }
+                  }}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-[#ff0000] text-white text-sm font-medium"
+                >
+                  <span>Open on YouTube</span>
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>Authorized TubePlus media — available for offline playback in Library → Downloads.</span>
+            </div>
+
+            {existing ? (
+              <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-4 space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold capitalize">{existing.status}</span>
+                  <span className="tabular-nums">
+                    {existing.progress}%
+                    {existing.totalBytes > 0 ? ` • ${formatBytes(existing.bytesDownloaded)} / ${formatBytes(existing.totalBytes)}` : ''}
+                  </span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-[#e5e5e5] dark:bg-[#333] overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${existing.status === 'failed' ? 'bg-red-500' : 'bg-[#ff0000]'}`}
+                    style={{ width: `${Math.max(4, existing.progress)}%` }}
+                  />
+                </div>
+                {existing.error && <p className="text-xs text-red-500">{existing.error}</p>}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {existing.status === 'downloading' && (
+                    <button
+                      type="button"
+                      onClick={() => void pauseAuthorizedDownload(video.id)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Pause</span>
+                    </button>
+                  )}
+                  {(existing.status === 'paused' || existing.status === 'failed') && (
+                    <button
+                      type="button"
+                      onClick={() => void handleStart()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#ff0000] text-white text-xs font-medium"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>{existing.status === 'paused' ? 'Resume' : 'Retry'}</span>
+                    </button>
+                  )}
+                  {existing.status === 'completed' && (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-emerald-500 font-medium">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Saved offline ({existing.quality})</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await deleteAuthorizedDownload(video.id);
+                      showToast('Download removed');
+                    }}
+                    className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-red-500/10 text-red-500 text-xs font-medium"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <div className="text-xs font-medium text-[#606060] dark:text-[#aaaaaa] mb-2">
+                    Select authorized quality
+                  </div>
+                  {loadingQualities ? (
+                    <div className="text-xs text-[#888]">Inspecting available resolutions...</div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {qualities.map((q) => (
+                        <label
+                          key={q.label}
+                          className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border cursor-pointer text-sm ${
+                            selectedQuality === q.label
+                              ? 'border-[#ff0000] bg-[#ff0000]/10'
+                              : 'border-[#e5e5e5] dark:border-[#303030]'
+                          }`}
+                        >
+                          <span>{q.label}</span>
+                          <input
+                            type="radio"
+                            name="dl-quality"
+                            checked={selectedQuality === q.label}
+                            onChange={() => setSelectedQuality(q.label)}
+                            className="accent-[#ff0000]"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleStart()}
+                  className="w-full py-2.5 px-4 rounded-full bg-[#ff0000] hover:bg-[#cc0000] text-white text-sm font-medium flex items-center justify-center gap-2"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Start Offline Download</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

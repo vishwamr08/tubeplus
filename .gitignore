@@ -15,6 +15,7 @@ coverage.out
 
 # Environment & secrets
 .env
+.env.txt
 .env.local
 .env.*.local
 backend/.env

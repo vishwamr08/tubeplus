@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, getStoredToken, setStoredToken } from '../api/client';
 import type { UserProfile } from '../types';
+import { saveDeviceSettings } from '../utils/settings';
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -18,14 +20,31 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(Boolean(getStoredToken()));
   const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  const syncUserPrefsToDevice = async () => {
+    try {
+      const prefs = await api.getPreferences();
+      saveDeviceSettings({
+        pipEnabled: prefs.pipEnabled ?? true,
+        autoplayEnabled: prefs.autoplayEnabled ?? true,
+        aiPersonalizationEnabled: prefs.aiPersonalizationEnabled ?? true,
+        defaultQuality: (prefs.defaultQuality as 'auto' | '1080p' | '720p' | '480p' | '360p') || 'auto',
+        downloadQuality: (prefs.downloadQuality as 'highest' | '1080p' | '720p' | '480p' | '360p') || '720p',
+      });
+    } catch {
+      // keep local device settings if offline or unauthorized
+    }
+  };
 
   const refreshProfile = async () => {
     try {
       const profile = await api.getProfile();
       setUser(profile);
+      void syncUserPrefsToDevice();
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setStoredToken(null);
@@ -40,10 +59,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refreshProfile();
   }, []);
 
+  const clearUserScopedCache = () => {
+    for (const key of ['history', 'watch-later', 'liked', 'user-playlists', 'creator-dashboard', 'user-preferences', 'youtube-account-details', 'recommendations', 'notifications', 'search-history']) {
+      qc.removeQueries({ queryKey: [key] });
+    }
+  };
+
   const setSession = (token: string, nextUser: UserProfile) => {
+    clearUserScopedCache();
     setStoredToken(token);
     setUser(nextUser);
     setAuthModalOpen(false);
+    void syncUserPrefsToDevice();
   };
 
   const login = async (email: string, password: string) => {
@@ -60,6 +87,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void api.logout().catch(() => {});
     setStoredToken(null);
     setUser(null);
+    clearUserScopedCache();
   };
 
   return (

@@ -5,8 +5,10 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Download,
   Edit3,
   ListVideo,
+  Pause,
   Play,
   Plus,
   Search,
@@ -20,10 +22,16 @@ import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { formatDuration, formatViews } from '../utils/format';
+import { formatBytes, formatDuration, formatViews, resolveMediaUrl } from '../utils/format';
+import {
+  deleteAuthorizedDownload,
+  pauseAuthorizedDownload,
+  startAuthorizedDownload,
+  useDownloads,
+} from '../utils/downloads';
 
 interface LibraryPageProps {
-  section: 'library' | 'history' | 'playlists' | 'playlist-detail' | 'your-videos' | 'watch-later' | 'liked';
+  section: 'library' | 'history' | 'playlists' | 'playlist-detail' | 'your-videos' | 'watch-later' | 'liked' | 'downloads';
 }
 
 export function LibraryPage({ section }: LibraryPageProps) {
@@ -32,6 +40,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
   const { showToast } = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const downloads = useDownloads(user?.id);
 
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [newPlTitle, setNewPlTitle] = useState('');
@@ -200,7 +209,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
     },
   });
 
-  if (!user && section !== 'playlist-detail') {
+  if (!user && section !== 'playlist-detail' && section !== 'downloads') {
     return (
       <div className="py-20 text-center px-4">
         <h1 className="text-xl font-bold mb-2">Enjoy your favorite videos</h1>
@@ -663,6 +672,132 @@ export function LibraryPage({ section }: LibraryPageProps) {
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {(section === 'library' || section === 'downloads') && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h1 className="text-xl font-bold flex items-center gap-2">
+                <Download className="w-5 h-5 text-[#ff0000]" />
+                <span>Offline Downloads</span>
+              </h1>
+              <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                Authorized TubePlus videos saved for offline playback on this device.
+              </p>
+            </div>
+            {section === 'library' && downloads.length > 0 && (
+              <Link to="/downloads" className="text-xs text-blue-500 hover:underline">
+                View all ({downloads.length})
+              </Link>
+            )}
+          </div>
+
+          {downloads.length === 0 ? (
+            <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-5 text-sm text-[#606060] dark:text-[#aaaaaa]">
+              No offline downloads yet. Open any authorized TubePlus Creator upload and tap Download to save it for offline viewing.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {(section === 'library' ? downloads.slice(0, 4) : downloads).map((dl) => (
+                <div
+                  key={dl.videoId}
+                  className="p-3 rounded-xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Link
+                      to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
+                      className="w-28 aspect-video rounded-lg overflow-hidden bg-[#222] shrink-0"
+                    >
+                      {dl.thumbnailUrl ? (
+                        <img
+                          src={resolveMediaUrl(dl.thumbnailUrl)}
+                          alt={dl.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[#888]">
+                          <Play className="w-5 h-5" />
+                        </div>
+                      )}
+                    </Link>
+                    <div className="min-w-0">
+                      <Link
+                        to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
+                        className="font-medium text-sm truncate block hover:underline"
+                      >
+                        {dl.title}
+                      </Link>
+                      <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                        {dl.channelName} • {dl.quality} •{' '}
+                        {dl.totalBytes > 0 ? formatBytes(dl.totalBytes) : formatBytes(dl.bytesDownloaded)}
+                      </div>
+                      <div className="text-[11px] mt-0.5 capitalize text-[#888]">
+                        {dl.status === 'completed'
+                          ? 'Ready for offline playback'
+                          : dl.status === 'downloading'
+                          ? `Downloading (${dl.progress}%)`
+                          : dl.status === 'paused'
+                          ? `Paused (${dl.progress}%)`
+                          : dl.error || 'Failed'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {dl.status === 'completed' && (
+                      <Link
+                        to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#ff0000] text-white text-xs font-medium"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Play Offline</span>
+                      </Link>
+                    )}
+                    {dl.status === 'downloading' && (
+                      <button
+                        type="button"
+                        onClick={() => void pauseAuthorizedDownload(dl.videoId)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                      >
+                        <Pause className="w-3.5 h-3.5" />
+                        <span>Pause</span>
+                      </button>
+                    )}
+                    {(dl.status === 'paused' || dl.status === 'failed') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void startAuthorizedDownload(
+                            dl.video,
+                            dl.quality,
+                            resolveMediaUrl(dl.video.streamUrl || dl.video.mp4Url),
+                            user?.id || 'guest'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#065fd4] text-white text-xs font-medium"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>{dl.status === 'paused' ? 'Resume' : 'Retry'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteAuthorizedDownload(dl.videoId);
+                        showToast('Offline download deleted');
+                      }}
+                      className="p-2 rounded-full bg-red-500/10 text-red-500 hover:bg-red-500/20"
+                      title="Delete offline video"
+                      aria-label="Delete offline video"
+                    >
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>

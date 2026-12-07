@@ -167,6 +167,9 @@ func (s *MemoryStore) GetUserPreferences(_ context.Context, userID string) (*mod
 		PreferredSources:         []string{"youtube"},
 		AIPersonalizationEnable:  true,
 		AutoplayEnabled:          true,
+		PictureInPictureEnabled:  true,
+		DefaultPlaybackQuality:   "auto",
+		DownloadQuality:          "720p",
 		PrivacyPublicPlaylists:   true,
 		PrivacyShowSubscriptions: true,
 		NotifyComments:           true,
@@ -263,8 +266,21 @@ func (s *MemoryStore) UpsertChannel(_ context.Context, ch models.Channel) error 
 		if ch.BannerURL == "" {
 			ch.BannerURL = existing.BannerURL
 		}
-		if ch.SubscribersCount == 0 {
+		if ch.AvatarURL == "" {
+			ch.AvatarURL = existing.AvatarURL
+		}
+		if ch.Handle == "" {
+			ch.Handle = existing.Handle
+		}
+		if !ch.HiddenSubscriberCount && ch.SubscribersCount == 0 {
 			ch.SubscribersCount = existing.SubscribersCount
+			ch.HiddenSubscriberCount = existing.HiddenSubscriberCount
+		}
+		if ch.ViewCount == 0 {
+			ch.ViewCount = existing.ViewCount
+		}
+		if ch.VideosCount == 0 {
+			ch.VideosCount = existing.VideosCount
 		}
 	}
 	s.channels[ch.ID] = ch
@@ -292,7 +308,9 @@ func (s *MemoryStore) GetChannel(_ context.Context, id string, userID string) (*
 	sort.Slice(out.Videos, func(i, j int) bool {
 		return out.Videos[i].PublishedAt.After(out.Videos[j].PublishedAt)
 	})
-	out.VideosCount = int64(len(out.Videos))
+	if out.SourceType == models.SourceOwn || out.VideosCount == 0 {
+		out.VideosCount = int64(len(out.Videos))
+	}
 
 	if ch.OwnerUserID != "" {
 		for _, pl := range s.playlists {

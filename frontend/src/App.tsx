@@ -25,6 +25,7 @@ const ChannelPage = lazy(() => import('./pages/ChannelPage').then((m) => ({ defa
 const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
 const LibraryPage = lazy(() => import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const DiagnosticsPage = lazy(() => import('./pages/DiagnosticsPage').then((m) => ({ default: m.DiagnosticsPage })));
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })));
 
@@ -59,11 +60,13 @@ function AppShell() {
   const [aiOpen, setAiOpen] = useState(false);
   const [wtModalOpen, setWtModalOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [inPip, setInPip] = useState(false);
 
   useEffect(() => {
     return initNativeShell({
       onNavigate: (path) => navigate(path),
       onOnlineChange: (online) => setIsOnline(online),
+      onPiPChange: (active) => setInPip(active),
     });
   }, [navigate]);
 
@@ -77,30 +80,34 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-[#f1f1f1] flex flex-col">
-      {!isOnline && (
+      {!isOnline && !inPip && (
         <div
           role="status"
           className="bg-amber-600 text-white text-xs font-medium px-3 py-1.5 flex items-center justify-center gap-2 z-50"
         >
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>You are offline — check your connection to stream YouTube videos.</span>
+          <span>You are offline — check your connection to stream YouTube videos or play saved downloads.</span>
         </div>
       )}
-      <Header
-        onToggleSidebar={handleToggleSidebar}
-        onOpenUpload={() => setUploadOpen(true)}
-        onOpenAI={() => setAiOpen(true)}
-        onOpenWatchTogether={() => setWtModalOpen(true)}
-      />
-
-      <div className="flex flex-1 min-w-0">
-        <Sidebar
-          collapsed={sidebarCollapsed}
-          mobileOpen={mobileMenuOpen}
-          onCloseMobile={() => setMobileMenuOpen(false)}
+      {!inPip && (
+        <Header
+          onToggleSidebar={handleToggleSidebar}
+          onOpenUpload={() => setUploadOpen(true)}
           onOpenAI={() => setAiOpen(true)}
           onOpenWatchTogether={() => setWtModalOpen(true)}
         />
+      )}
+
+      <div className="flex flex-1 min-w-0">
+        {!inPip && (
+          <Sidebar
+            collapsed={sidebarCollapsed}
+            mobileOpen={mobileMenuOpen}
+            onCloseMobile={() => setMobileMenuOpen(false)}
+            onOpenAI={() => setAiOpen(true)}
+            onOpenWatchTogether={() => setWtModalOpen(true)}
+          />
+        )}
 
         <main className="flex-1 min-w-0">
           <Suspense fallback={<PageFallback />}>
@@ -118,8 +125,9 @@ function AppShell() {
               <Route path="/your-videos" element={<LibraryPage section="your-videos" />} />
               <Route path="/watch-later" element={<LibraryPage section="watch-later" />} />
               <Route path="/liked" element={<LibraryPage section="liked" />} />
+              <Route path="/downloads" element={<LibraryPage section="downloads" />} />
               <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/settings" element={<ProfilePage defaultTab="settings" />} />
+              <Route path="/settings" element={<SettingsPage />} />
               <Route path="/diagnostics" element={<DiagnosticsPage />} />
               <Route path="/auth/callback" element={<AuthCallbackPage />} />
               <Route path="*" element={<HomePage />} />
@@ -128,7 +136,7 @@ function AppShell() {
         </main>
       </div>
 
-      <MobileBottomNav />
+      {!inPip && <MobileBottomNav />}
       <AuthModal />
       <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} />
       <AIDiscoveryModal open={aiOpen} onClose={() => setAiOpen(false)} />

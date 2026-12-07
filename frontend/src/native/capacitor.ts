@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Network } from '@capacitor/network';
@@ -7,12 +7,131 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 
 export const NATIVE_DEEP_LINK_BASE = 'com.tubeplus.app://app';
 
+export interface NativeDownloadEvent {
+  videoId: string;
+  status: 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
+  progress: number;
+  bytesDownloaded: number;
+  totalBytes: number;
+  quality: string;
+  fileUri: string;
+  error: string;
+}
+
+interface TubePlusNativePlugin {
+  setPipState(opts: { enabled: boolean; playing: boolean; aspectWidth?: number; aspectHeight?: number }): Promise<{ ok: boolean }>;
+  isPipSupported(): Promise<{ supported: boolean }>;
+  enterPip(opts?: { aspectWidth?: number; aspectHeight?: number }): Promise<{ entered: boolean }>;
+  openMedia3Player(opts: { url: string; title: string; positionSeconds?: number; enterPip?: boolean }): Promise<void>;
+  startDownload(opts: { videoId: string; url: string; quality: string }): Promise<{ started: boolean; filePath: string }>;
+  pauseDownload(opts: { videoId: string }): Promise<void>;
+  deleteDownload(opts: { videoId: string }): Promise<{ deleted: boolean }>;
+  getStorageStats(): Promise<{ usedBytes: number; availableBytes: number; fileCount: number }>;
+  addListener(eventName: 'pipModeChanged', cb: (data: { active: boolean }) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'downloadProgress', cb: (data: NativeDownloadEvent) => void): Promise<PluginListenerHandle>;
+}
+
+const TubePlusNative = registerPlugin<TubePlusNativePlugin>('TubePlusNative');
+
 export function isNativeApp(): boolean {
   try {
     return Capacitor.isNativePlatform();
   } catch {
     return false;
   }
+}
+
+export function convertNativeFileSrc(fileUri: string): string {
+  if (!fileUri) return '';
+  if (!isNativeApp()) return fileUri;
+  try {
+    return Capacitor.convertFileSrc(fileUri);
+  } catch {
+    return fileUri;
+  }
+}
+
+export async function isNativePiPSupported(): Promise<boolean> {
+  if (!isNativeApp()) return typeof document !== 'undefined' && Boolean(document.pictureInPictureEnabled);
+  try {
+    const res = await TubePlusNative.isPipSupported();
+    return Boolean(res.supported);
+  } catch {
+    return false;
+  }
+}
+
+export async function setNativePiPState(opts: {
+  enabled: boolean;
+  playing: boolean;
+  aspectWidth?: number;
+  aspectHeight?: number;
+}): Promise<void> {
+  if (!isNativeApp()) return;
+  try {
+    await TubePlusNative.setPipState(opts);
+  } catch {
+    // ignore if unavailable
+  }
+}
+
+export async function enterNativePiP(aspectWidth = 16, aspectHeight = 9): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    const res = await TubePlusNative.enterPip({ aspectWidth, aspectHeight });
+    return Boolean(res.entered);
+  } catch {
+    return false;
+  }
+}
+
+export async function openNativeMedia3Player(opts: {
+  url: string;
+  title: string;
+  positionSeconds?: number;
+  enterPip?: boolean;
+}): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    await TubePlusNative.openMedia3Player(opts);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function startNativeDownload(opts: { videoId: string; url: string; quality: string }): Promise<{ started: boolean; filePath: string }> {
+  return TubePlusNative.startDownload(opts);
+}
+
+export async function pauseNativeDownload(videoId: string): Promise<void> {
+  return TubePlusNative.pauseDownload({ videoId });
+}
+
+export async function deleteNativeDownload(videoId: string): Promise<boolean> {
+  try {
+    const res = await TubePlusNative.deleteDownload({ videoId });
+    return Boolean(res.deleted);
+  } catch {
+    return false;
+  }
+}
+
+export async function getNativeStorageStats(): Promise<{ usedBytes: number; availableBytes: number; fileCount: number } | null> {
+  if (!isNativeApp()) return null;
+  try {
+    return await TubePlusNative.getStorageStats();
+  } catch {
+    return null;
+  }
+}
+
+export function listenNativeDownloads(cb: (ev: NativeDownloadEvent) => void): () => void {
+  if (!isNativeApp()) return () => {};
+  const handlePromise = TubePlusNative.addListener('downloadProgress', cb);
+  return () => {
+    void handlePromise.then((h) => h.remove()).catch(() => {});
+  };
 }
 
 export function getOAuthRedirectOrigin(): string {
@@ -54,6 +173,7 @@ function exitAnyFullscreen(): boolean {
 export function initNativeShell(opts: {
   onNavigate: (path: string) => void;
   onOnlineChange: (online: boolean) => void;
+  onPiPChange?: (active: boolean) => void;
 }): () => void {
   const cleanups: Array<() => void> = [];
 
@@ -64,6 +184,15 @@ export function initNativeShell(opts: {
   cleanups.push(() => {
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
+  });
+
+  const handlePipDomEvent = (e: Event) => {
+    const custom = e as CustomEvent<{ active?: boolean }>;
+    opts.onPiPChange?.(Boolean(custom.detail?.active));
+  };
+  window.addEventListener('tubeplus-pip-change', handlePipDomEvent);
+  cleanups.push(() => {
+    window.removeEventListener('tubeplus-pip-change', handlePipDomEvent);
   });
 
   if (!isNativeApp()) {

@@ -27,19 +27,21 @@ type UserProfile struct {
 }
 
 type YouTubeConnection struct {
-	UserID          string    `json:"userId"`
-	ChannelID       string    `json:"channelId"`
-	ChannelTitle    string    `json:"channelTitle"`
-	ChannelHandle   string    `json:"channelHandle"`
-	Description     string    `json:"description"`
-	ThumbnailURL    string    `json:"thumbnailUrl"`
-	SubscriberCount int64     `json:"subscriberCount"`
-	VideoCount      int64     `json:"videoCount"`
-	Scope           string    `json:"scope"`
-	ConnectedAt     time.Time `json:"connectedAt"`
-	AccessToken     string    `json:"-"`
-	RefreshToken    string    `json:"-"`
-	TokenExpiry     time.Time `json:"-"`
+	UserID                string    `json:"userId"`
+	ChannelID             string    `json:"channelId"`
+	ChannelTitle          string    `json:"channelTitle"`
+	ChannelHandle         string    `json:"channelHandle"`
+	Description           string    `json:"description"`
+	ThumbnailURL          string    `json:"thumbnailUrl"`
+	SubscriberCount       int64     `json:"subscriberCount"`
+	HiddenSubscriberCount bool      `json:"hiddenSubscriberCount,omitempty"`
+	ViewCount             int64     `json:"viewCount,omitempty"`
+	VideoCount            int64     `json:"videoCount"`
+	Scope                 string    `json:"scope"`
+	ConnectedAt           time.Time `json:"connectedAt"`
+	AccessToken           string    `json:"-"`
+	RefreshToken          string    `json:"-"`
+	TokenExpiry           time.Time `json:"-"`
 }
 
 type UserPreferences struct {
@@ -49,6 +51,9 @@ type UserPreferences struct {
 	PreferredSources         []string `json:"preferredSources"`
 	AIPersonalizationEnable  bool     `json:"aiPersonalizationEnabled"`
 	AutoplayEnabled          bool     `json:"autoplayEnabled"`
+	PictureInPictureEnabled  bool     `json:"pipEnabled"`
+	DefaultPlaybackQuality   string   `json:"defaultQuality"`
+	DownloadQuality          string   `json:"downloadQuality"`
 	PrivacyPublicPlaylists   bool     `json:"privacyPublicPlaylists"`
 	PrivacyShowSubscriptions bool     `json:"privacyShowSubscriptions"`
 	NotifyComments           bool     `json:"notifyComments"`
@@ -63,20 +68,22 @@ type Category struct {
 }
 
 type Channel struct {
-	ID               string     `json:"id"`
-	OwnerUserID      string     `json:"ownerUserId,omitempty"`
-	SourceType       SourceType `json:"sourceType"`
-	SourceID         string     `json:"sourceId"`
-	Name             string     `json:"name"`
-	Handle           string     `json:"handle"`
-	Description      string     `json:"description"`
-	AvatarURL        string     `json:"avatarUrl"`
-	BannerURL        string     `json:"bannerUrl"`
-	SubscribersCount int64      `json:"subscribersCount"`
-	VideosCount      int64      `json:"videosCount"`
-	SubscribedByMe   bool       `json:"subscribedByMe,omitempty"`
-	Videos           []Video    `json:"videos,omitempty"`
-	Playlists        []Playlist `json:"playlists,omitempty"`
+	ID                    string     `json:"id"`
+	OwnerUserID           string     `json:"ownerUserId,omitempty"`
+	SourceType            SourceType `json:"sourceType"`
+	SourceID              string     `json:"sourceId"`
+	Name                  string     `json:"name"`
+	Handle                string     `json:"handle"`
+	Description           string     `json:"description"`
+	AvatarURL             string     `json:"avatarUrl"`
+	BannerURL             string     `json:"bannerUrl"`
+	SubscribersCount      int64      `json:"subscribersCount"`
+	HiddenSubscriberCount bool       `json:"hiddenSubscriberCount,omitempty"`
+	ViewCount             int64      `json:"viewCount,omitempty"`
+	VideosCount           int64      `json:"videosCount"`
+	SubscribedByMe        bool       `json:"subscribedByMe,omitempty"`
+	Videos                []Video    `json:"videos,omitempty"`
+	Playlists             []Playlist `json:"playlists,omitempty"`
 }
 
 type MediaMetadata struct {
@@ -92,51 +99,52 @@ type MediaMetadata struct {
 }
 
 type Video struct {
-	ID                   string         `json:"id"`
-	OwnerUserID          string         `json:"ownerUserId,omitempty"`
-	SourceType           SourceType     `json:"sourceType"`
-	SourceID             string         `json:"sourceId"`
-	Title                string         `json:"title"`
-	Description          string         `json:"description"`
-	ThumbnailURL         string         `json:"thumbnailUrl"`
-	DurationSeconds      int            `json:"durationSeconds"`
-	ViewsCount           int64          `json:"viewsCount"`
-	LikesCount           int64          `json:"likesCount"`
-	DislikesCount        int64          `json:"dislikesCount"`
-	PublishedAt          time.Time      `json:"publishedAt"`
-	ChannelID            string         `json:"channelId"`
-	ChannelName          string         `json:"channelName"`
-	ChannelAvatar        string         `json:"channelAvatar"`
-	ChannelHandle        string         `json:"channelHandle,omitempty"`
-	SubscribersCount     int64          `json:"subscribersCount,omitempty"`
-	Category             string         `json:"category"`
-	IsShort              bool           `json:"isShort"`
-	IsPublic             bool           `json:"isPublic"`
-	HLSURL               string         `json:"hlsUrl,omitempty"`
-	MP4URL               string         `json:"mp4Url,omitempty"`
-	StreamURL            string         `json:"streamUrl,omitempty"`
-	EmbedURL             string         `json:"embedUrl,omitempty"`
-	CaptionsURL          string         `json:"captionsUrl,omitempty"`
-	SourceURL            string         `json:"sourceUrl,omitempty"`
-	License              string         `json:"license,omitempty"`
-	LicenseURL           string         `json:"licenseUrl,omitempty"`
-	Attribution          string         `json:"attribution,omitempty"`
-	PlaybackMethod       string         `json:"playbackMethod,omitempty"`
-	AvailabilityStatus   string         `json:"availabilityStatus,omitempty"`
-	MediaMetadata        *MediaMetadata `json:"mediaMetadata,omitempty"`
-	Downloadable         bool           `json:"downloadable"`
-	Status               string         `json:"status"`
-	Transcript           string         `json:"transcript,omitempty"`
-	Tags                 []string       `json:"tags,omitempty"`
-	WatchProgressSeconds int            `json:"watchProgressSeconds,omitempty"`
-	LikedByMe            bool           `json:"likedByMe,omitempty"`
-	DislikedByMe         bool           `json:"dislikedByMe,omitempty"`
-	InWatchLater         bool           `json:"inWatchLater,omitempty"`
-	SubscribedToChannel  bool           `json:"subscribedToChannel,omitempty"`
-	LocalFilePath        string         `json:"-"`
-	LocalHLSDir          string         `json:"-"`
-	LocalThumbPath       string         `json:"-"`
-	MimeType             string         `json:"-"`
+	ID                    string         `json:"id"`
+	OwnerUserID           string         `json:"ownerUserId,omitempty"`
+	SourceType            SourceType     `json:"sourceType"`
+	SourceID              string         `json:"sourceId"`
+	Title                 string         `json:"title"`
+	Description           string         `json:"description"`
+	ThumbnailURL          string         `json:"thumbnailUrl"`
+	DurationSeconds       int            `json:"durationSeconds"`
+	ViewsCount            int64          `json:"viewsCount"`
+	LikesCount            int64          `json:"likesCount"`
+	DislikesCount         int64          `json:"dislikesCount"`
+	PublishedAt           time.Time      `json:"publishedAt"`
+	ChannelID             string         `json:"channelId"`
+	ChannelName           string         `json:"channelName"`
+	ChannelAvatar         string         `json:"channelAvatar"`
+	ChannelHandle         string         `json:"channelHandle,omitempty"`
+	SubscribersCount      int64          `json:"subscribersCount,omitempty"`
+	HiddenSubscriberCount bool           `json:"hiddenSubscriberCount,omitempty"`
+	Category              string         `json:"category"`
+	IsShort               bool           `json:"isShort"`
+	IsPublic              bool           `json:"isPublic"`
+	HLSURL                string         `json:"hlsUrl,omitempty"`
+	MP4URL                string         `json:"mp4Url,omitempty"`
+	StreamURL             string         `json:"streamUrl,omitempty"`
+	EmbedURL              string         `json:"embedUrl,omitempty"`
+	CaptionsURL           string         `json:"captionsUrl,omitempty"`
+	SourceURL             string         `json:"sourceUrl,omitempty"`
+	License               string         `json:"license,omitempty"`
+	LicenseURL            string         `json:"licenseUrl,omitempty"`
+	Attribution           string         `json:"attribution,omitempty"`
+	PlaybackMethod        string         `json:"playbackMethod,omitempty"`
+	AvailabilityStatus    string         `json:"availabilityStatus,omitempty"`
+	MediaMetadata         *MediaMetadata `json:"mediaMetadata,omitempty"`
+	Downloadable          bool           `json:"downloadable"`
+	Status                string         `json:"status"`
+	Transcript            string         `json:"transcript,omitempty"`
+	Tags                  []string       `json:"tags,omitempty"`
+	WatchProgressSeconds  int            `json:"watchProgressSeconds,omitempty"`
+	LikedByMe             bool           `json:"likedByMe,omitempty"`
+	DislikedByMe          bool           `json:"dislikedByMe,omitempty"`
+	InWatchLater          bool           `json:"inWatchLater,omitempty"`
+	SubscribedToChannel   bool           `json:"subscribedToChannel,omitempty"`
+	LocalFilePath         string         `json:"-"`
+	LocalHLSDir           string         `json:"-"`
+	LocalThumbPath        string         `json:"-"`
+	MimeType              string         `json:"-"`
 }
 
 type Playlist struct {
@@ -165,6 +173,15 @@ type Comment struct {
 	ReportedCount int       `json:"reportedCount,omitempty"`
 	CreatedAt     time.Time `json:"createdAt"`
 	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
+	Replies       []Comment `json:"replies,omitempty"`
+}
+
+type CommentsResponse struct {
+	Items         []Comment `json:"items"`
+	NextPageToken string    `json:"nextPageToken,omitempty"`
+	Disabled      bool      `json:"disabled,omitempty"`
+	Reason        string    `json:"reason,omitempty"`
+	Source        string    `json:"source,omitempty"`
 }
 
 type Notification struct {

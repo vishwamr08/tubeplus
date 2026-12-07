@@ -91,11 +91,16 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "Google OAuth not configured")
 		return
 	}
+	state := r.URL.Query().Get("state")
+	fallbackOrigin := s.Google.PeekStateFrontendBase(state)
+	if fallbackOrigin == "" {
+		fallbackOrigin = s.primaryFrontendOrigin(r)
+	}
 	if oauthErr := r.URL.Query().Get("error"); oauthErr != "" {
-		http.Redirect(w, r, s.primaryFrontendOrigin(r)+"/auth/callback?error="+url.QueryEscape(oauthErr), http.StatusFound)
+		_, _ = s.Google.ConsumeState(state, "google_login")
+		http.Redirect(w, r, fallbackOrigin+"/auth/callback?error="+url.QueryEscape(oauthErr), http.StatusFound)
 		return
 	}
-	state := r.URL.Query().Get("state")
 	code := r.URL.Query().Get("code")
 	if state == "" || code == "" {
 		writeErr(w, http.StatusBadRequest, "missing state or code")
@@ -103,7 +108,7 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	pending, err := s.Google.ConsumeState(state, "google_login")
 	if err != nil {
-		http.Redirect(w, r, s.primaryFrontendOrigin(r)+"/auth/callback?error="+url.QueryEscape(err.Error()), http.StatusFound)
+		http.Redirect(w, r, fallbackOrigin+"/auth/callback?error="+url.QueryEscape(err.Error()), http.StatusFound)
 		return
 	}
 
@@ -154,6 +159,37 @@ func (s *Server) ExchangeOAuthCode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "user": user})
 }
 
+func (s *Server) GoogleIDTokenLogin(w http.ResponseWriter, r *http.Request) {
+	if s.Google == nil || (s.Google.ClientID == "" && s.Google.AndroidClientID == "") {
+		writeErr(w, http.StatusServiceUnavailable, "Google OAuth is not configured on backend")
+		return
+	}
+	var req struct {
+		IDToken string `json:"idToken"`
+	}
+	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.IDToken) == "" {
+		writeErr(w, http.StatusBadRequest, "idToken is required")
+		return
+	}
+	idClaims, err := s.Google.VerifyGoogleIDToken(r.Context(), strings.TrimSpace(req.IDToken))
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	user, err := auth.ResolveOrLinkUser(r.Context(), s.Store, idClaims)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed linking Google account")
+		return
+	}
+	jwtTok, err := auth.GenerateJWT(s.Cfg.JWTSecret, user.ID, user.Username, user.Email, user.Role, s.Cfg.JWTTTL)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "session creation failed")
+		return
+	}
+	s.setSessionCookie(w, jwtTok)
+	writeJSON(w, http.StatusOK, map[string]any{"token": jwtTok, "user": user})
+}
+
 func (s *Server) YouTubeConnectURL(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	if s.Google == nil || !s.Google.Enabled() {
@@ -179,15 +215,20 @@ func (s *Server) YouTubeConnectCallback(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusServiceUnavailable, "Google OAuth not configured")
 		return
 	}
+	state := r.URL.Query().Get("state")
+	fallbackOrigin := s.Google.PeekStateFrontendBase(state)
+	if fallbackOrigin == "" {
+		fallbackOrigin = s.primaryFrontendOrigin(r)
+	}
 	if oauthErr := r.URL.Query().Get("error"); oauthErr != "" {
-		http.Redirect(w, r, s.primaryFrontendOrigin(r)+"/profile?yt_error="+url.QueryEscape(oauthErr), http.StatusFound)
+		_, _ = s.Google.ConsumeState(state, "youtube_connect")
+		http.Redirect(w, r, fallbackOrigin+"/profile?yt_error="+url.QueryEscape(oauthErr), http.StatusFound)
 		return
 	}
-	state := r.URL.Query().Get("state")
 	code := r.URL.Query().Get("code")
 	pending, err := s.Google.ConsumeState(state, "youtube_connect")
 	if err != nil {
-		http.Redirect(w, r, s.primaryFrontendOrigin(r)+"/profile?yt_error="+url.QueryEscape(err.Error()), http.StatusFound)
+		http.Redirect(w, r, fallbackOrigin+"/profile?yt_error="+url.QueryEscape(err.Error()), http.StatusFound)
 		return
 	}
 	tokRes, err := s.Google.ExchangeCode(r.Context(), code, pending.CodeVerifier, s.Google.YouTubeRedirectURI)
@@ -249,6 +290,12 @@ func (s *Server) SavePreferences(w http.ResponseWriter, r *http.Request) {
 	req.UserID = claims.UserID
 	if req.Theme != "light" {
 		req.Theme = "dark"
+	}
+	if strings.TrimSpace(req.DefaultPlaybackQuality) == "" {
+		req.DefaultPlaybackQuality = "auto"
+	}
+	if strings.TrimSpace(req.DownloadQuality) == "" {
+		req.DownloadQuality = "720p"
 	}
 	if err := s.Store.SaveUserPreferences(r.Context(), req); err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed saving preferences")

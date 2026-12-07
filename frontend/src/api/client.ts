@@ -4,6 +4,7 @@ import type {
   CategoryItem,
   ChannelDetail,
   CommentItem,
+  CommentsResponse,
   CreatorDashboard,
   NotificationItem,
   PaginatedVideosResponse,
@@ -25,6 +26,7 @@ import { getOAuthRedirectOrigin, isNativeApp } from '../native/capacitor';
 
 export const BACKEND_URL_STORAGE_KEY = 'tubeplus_backend_url';
 export const TOKEN_STORAGE_KEY = 'tubeplus_auth_token';
+export const PRODUCTION_BACKEND_URL = 'https://tubeplus-backend.onrender.com';
 
 function normalizeBuildBase(raw: string | undefined, defaultScheme: 'https' | 'wss'): string {
   const trimmed = (raw || '').trim().replace(/\/$/, '');
@@ -44,7 +46,13 @@ export function getApiBaseUrl(): string {
   } catch {
     // ignore storage errors
   }
-  return BUILD_API_BASE;
+  if (BUILD_API_BASE) {
+    return BUILD_API_BASE;
+  }
+  if (isNativeApp()) {
+    return PRODUCTION_BACKEND_URL;
+  }
+  return '';
 }
 
 export function setCustomBackendUrl(url: string | null): void {
@@ -79,16 +87,31 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = getStoredToken();
-  const headers = new Headers(init.headers);
-  if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
+const inflightGets = new Map<string, Promise<unknown>>();
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, init);
+  }
+  const ctrl = new AbortController();
+  const timer = globalThis.setTimeout(() => ctrl.abort(), timeoutMs);
+  if (init.signal) {
+    init.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
+  }
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method || 'GET').toUpperCase();
+  const token = getStoredToken();
   const apiBase = getApiBaseUrl();
   if (isNativeApp() && !apiBase) {
     throw new ApiError(
@@ -97,36 +120,77 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     );
   }
 
-  let res: Response;
-  try {
-    res = await fetch(`${apiBase}${path}`, {
-      ...init,
-      credentials: 'include',
-      headers,
-    });
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : 'network error';
-    throw new ApiError(`Cannot connect to TubePlus backend (${detail})`, 0);
+  const dedupeKey = method === 'GET' ? `${apiBase}${path}::${token || ''}` : '';
+  if (dedupeKey && inflightGets.has(dedupeKey)) {
+    return inflightGets.get(dedupeKey) as Promise<T>;
   }
 
-  if (!res.ok) {
-    let message =
-      res.status >= 500
-        ? `TubePlus backend unavailable (HTTP ${res.status})`
-        : `Request failed (${res.status})`;
-    try {
-      const errData = (await res.json()) as { error?: string; message?: string };
-      message = errData.error || errData.message || message;
-    } catch {
-      // ignore non-json error body (e.g. Vite proxy ECONNREFUSED 500)
+  const exec = async (): Promise<T> => {
+    const headers = new Headers(init.headers);
+    if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
     }
-    throw new ApiError(message, res.status);
-  }
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
 
-  if (res.status === 204) {
-    return undefined as T;
+    const maxAttempts = method === 'GET' ? 3 : 1;
+    const timeoutMs = path.startsWith('/api/home') || path.startsWith('/api/health') ? 35000 : 20000;
+
+    let lastErr: Error | null = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0) {
+        await sleep(350 * Math.pow(2, attempt - 1));
+      }
+      let res: Response;
+      try {
+        res = await fetchWithTimeout(`${apiBase}${path}`, {
+          ...init,
+          credentials: 'include',
+          headers,
+        }, timeoutMs);
+      } catch (err) {
+        const isAbort = err instanceof Error && err.name === 'AbortError';
+        const detail = isAbort ? 'request timed out' : err instanceof Error ? err.message : 'network error';
+        lastErr = new ApiError(`Cannot connect to TubePlus backend (${detail})`, 0);
+        if (err instanceof TypeError && detail.includes('Failed to parse URL')) {
+          throw lastErr;
+        }
+        if (attempt + 1 < maxAttempts) continue;
+        throw lastErr;
+      }
+
+      if (!res.ok) {
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt + 1 < maxAttempts) {
+          continue;
+        }
+        let message =
+          res.status >= 500
+            ? `TubePlus backend unavailable (HTTP ${res.status})`
+            : `Request failed (${res.status})`;
+        try {
+          const errData = (await res.json()) as { error?: string; message?: string };
+          message = errData.error || errData.message || message;
+        } catch {
+          // ignore non-json error body
+        }
+        throw new ApiError(message, res.status);
+      }
+
+      if (res.status === 204) {
+        return undefined as T;
+      }
+      return (await res.json()) as T;
+    }
+    throw lastErr || new ApiError('Request failed', 0);
+  };
+
+  const promise = exec();
+  if (dedupeKey) {
+    inflightGets.set(dedupeKey, promise);
+    void promise.finally(() => inflightGets.delete(dedupeKey));
   }
-  return (await res.json()) as T;
+  return promise;
 }
 
 export const api = {
@@ -196,8 +260,11 @@ export const api = {
 
   getRelatedVideos: (id: string) => request<{ items: VideoItem[] }>(`/api/videos/${encodeURIComponent(id)}/related`),
 
-  getComments: (id: string, sort: 'newest' | 'top' = 'newest') =>
-    request<{ items: CommentItem[] }>(`/api/videos/${encodeURIComponent(id)}/comments?sort=${sort}`),
+  getComments: (id: string, sort: 'newest' | 'top' = 'newest', pageToken?: string) => {
+    const qs = new URLSearchParams({ sort });
+    if (pageToken) qs.set('pageToken', pageToken);
+    return request<CommentsResponse>(`/api/videos/${encodeURIComponent(id)}/comments?${qs.toString()}`);
+  },
 
   addComment: (id: string, content: string, parentId?: string) =>
     request<CommentItem>(`/api/videos/${encodeURIComponent(id)}/comments`, {
@@ -278,6 +345,12 @@ export const api = {
     request<AuthResponse>('/api/auth/oauth/exchange', {
       method: 'POST',
       body: JSON.stringify({ code }),
+    }),
+
+  loginWithGoogleIdToken: (idToken: string) =>
+    request<AuthResponse>('/api/auth/google/token', {
+      method: 'POST',
+      body: JSON.stringify({ idToken }),
     }),
 
   getYouTubeConnectUrl: () =>

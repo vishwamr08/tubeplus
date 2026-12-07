@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { MiniPlayerProvider } from './context/MiniPlayerContext';
 import { MediaDiagnosticsProvider } from './context/MediaDiagnosticsContext';
@@ -11,12 +12,14 @@ import { HomePage } from './pages/HomePage';
 import { SearchPage } from './pages/SearchPage';
 import { WatchPage } from './pages/WatchPage';
 import { ChannelPage } from './pages/ChannelPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { AuthModal } from './components/AuthModal';
 import { VideoPlayer } from './components/VideoPlayer';
 import { UploadModal } from './components/UploadModal';
 import { VideoCard } from './components/VideoCard';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ApiError, BACKEND_URL_STORAGE_KEY, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
+import { formatSubscribers } from './utils/format';
 import type { VideoItem } from './types';
 
 function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
@@ -28,13 +31,15 @@ function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[initialRoute]}>
-        <ToastProvider>
-          <MediaDiagnosticsProvider>
-            <MiniPlayerProvider>
-              <AuthProvider>{ui}</AuthProvider>
-            </MiniPlayerProvider>
-          </MediaDiagnosticsProvider>
-        </ToastProvider>
+        <ThemeProvider>
+          <ToastProvider>
+            <MediaDiagnosticsProvider>
+              <MiniPlayerProvider>
+                <AuthProvider>{ui}</AuthProvider>
+              </MiniPlayerProvider>
+            </MediaDiagnosticsProvider>
+          </ToastProvider>
+        </ThemeProvider>
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -273,6 +278,7 @@ describe('TubePlus Platform UI', () => {
 
   it('renders WatchPage with reaction buttons, comment sort controls, and autoplay toggle', async () => {
     vi.spyOn(api, 'getVideo').mockResolvedValue(sampleOwnVideo);
+    vi.spyOn(api, 'getRelatedVideos').mockResolvedValue({ items: [sampleYouTubeVideo] });
     vi.spyOn(api, 'getComments').mockResolvedValue({ items: [] });
     vi.spyOn(api, 'getHome').mockResolvedValue({ items: [sampleYouTubeVideo], page: 1, limit: 16, total: 1, hasMore: false });
 
@@ -367,5 +373,54 @@ describe('TubePlus Platform UI', () => {
     expect(localStorage.getItem(BACKEND_URL_STORAGE_KEY)).toBeNull();
     const expectedDefault = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '') || '';
     expect(getApiBaseUrl()).toBe(expectedDefault);
+  });
+
+  it('displays Hidden for hidden subscriber counts, renders YouTube comments, Download modal, and complete SettingsPage', async () => {
+    expect(formatSubscribers(0, true)).toBe('Hidden');
+    expect(formatSubscribers(1500, false)).toBe('1.5K subscribers');
+
+    vi.spyOn(api, 'getVideo').mockResolvedValue(sampleYouTubeVideo);
+    vi.spyOn(api, 'getRelatedVideos').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getComments').mockResolvedValue({
+      items: [
+        {
+          id: 'yt-cmt-1',
+          videoId: sampleYouTubeVideo.id,
+          userId: '',
+          authorName: 'Jane Dev',
+          authorAvatar: '',
+          content: 'Very informative Go tutorial!',
+          likesCount: 25,
+          createdAt: '2026-01-02T00:00:00Z',
+        },
+      ],
+      source: 'youtube',
+    });
+
+    const { unmount } = renderWithProviders(
+      <Routes>
+        <Route path="/watch/:id" element={<WatchPage />} />
+      </Routes>,
+      `/watch/${sampleYouTubeVideo.id}`
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Very informative Go tutorial!')).toBeInTheDocument();
+      expect(screen.getByText('Jane Dev')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Download/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Offline downloads are unavailable for this YouTube video/i)).toBeInTheDocument();
+    });
+    unmount();
+
+    renderWithProviders(<SettingsPage />, '/settings');
+    expect(screen.getByLabelText('Picture-in-Picture')).toBeInTheDocument();
+    expect(screen.getByLabelText('Default playback quality')).toBeInTheDocument();
+    expect(screen.getByLabelText('Download quality')).toBeInTheDocument();
+    expect(screen.getByText('Clear Cache')).toBeInTheDocument();
+    expect(screen.getByText('Privacy Policy')).toBeInTheDocument();
+    expect(screen.getByText('Terms and Conditions')).toBeInTheDocument();
   });
 });

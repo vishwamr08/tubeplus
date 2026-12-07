@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 import {
   Activity,
   Clock,
+  Download,
   Film,
   Flame,
   History,
@@ -36,6 +37,7 @@ const libraryItems = [
   { to: '/your-videos', label: 'Your videos', icon: PlaySquare },
   { to: '/watch-later', label: 'Watch later', icon: Clock },
   { to: '/liked', label: 'Liked videos', icon: ThumbsUp },
+  { to: '/downloads', label: 'Downloads', icon: Download },
 ];
 
 export function Sidebar({
