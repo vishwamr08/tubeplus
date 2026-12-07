@@ -525,28 +525,30 @@ export function WatchPage() {
               <span>Watch Together</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setDownloadVideo(video)}
-              className={`flex items-center gap-2 px-3.5 min-h-[40px] py-2 rounded-full text-sm font-medium shrink-0 transition-colors ${
-                dlRecord?.status === 'completed'
-                  ? 'bg-emerald-500/15 text-emerald-500'
-                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-              }`}
-            >
-              {dlRecord?.status === 'completed' ? (
-                <CheckCircle2 className="w-4 h-4" />
-              ) : (
-                <Download className="w-4 h-4" />
-              )}
-              <span>
-                {dlRecord?.status === 'downloading'
-                  ? `${dlRecord.progress}%`
-                  : dlRecord?.status === 'completed'
-                  ? 'Downloaded'
-                  : 'Download'}
-              </span>
-            </button>
+            {((video.downloadable && Boolean(video.streamUrl || video.mp4Url)) || Boolean(dlRecord)) && (
+              <button
+                type="button"
+                onClick={() => setDownloadVideo(video)}
+                className={`flex items-center gap-2 px-3.5 min-h-[40px] py-2 rounded-full text-sm font-medium shrink-0 transition-colors ${
+                  dlRecord?.status === 'completed'
+                    ? 'bg-emerald-500/15 text-emerald-500'
+                    : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                }`}
+              >
+                {dlRecord?.status === 'completed' ? (
+                  <CheckCircle2 className="w-4 h-4" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                <span>
+                  {dlRecord?.status === 'downloading'
+                    ? `${dlRecord.progress}%`
+                    : dlRecord?.status === 'completed'
+                    ? 'Downloaded'
+                    : 'Download'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 

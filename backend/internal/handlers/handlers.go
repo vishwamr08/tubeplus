@@ -58,6 +58,7 @@ type Server struct {
 
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
+	r.Use(middleware.SecurityHeaders)
 	r.Use(middleware.StructuredLogger(s.Logger))
 	r.Use(middleware.CORS(s.Cfg.FrontendOrigins))
 	r.Use(middleware.RateLimit(s.Cfg.RateLimitRPS, s.Cfg.RateLimitBurst))

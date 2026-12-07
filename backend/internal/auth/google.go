@@ -183,6 +183,18 @@ func (g *GoogleService) PeekStateFrontendBase(state string) string {
 	return ""
 }
 
+func (g *GoogleService) PeekStatePurpose(state string) string {
+	if state == "" {
+		return ""
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if entry, ok := g.states[state]; ok {
+		return entry.Purpose
+	}
+	return ""
+}
+
 func (g *GoogleService) ConsumeState(state, expectedPurpose string) (oauthPendingState, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

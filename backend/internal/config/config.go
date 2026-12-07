@@ -121,7 +121,7 @@ func Load() (*Config, error) {
 		appBase = "https://" + appBase
 	}
 	googleRedirect := getEnv("GOOGLE_REDIRECT_URI", appBase+"/api/auth/google/callback")
-	ytRedirect := getEnv("YOUTUBE_REDIRECT_URI", appBase+"/api/youtube/connect/callback")
+	ytRedirect := getEnv("YOUTUBE_REDIRECT_URI", googleRedirect)
 	r2AccountID := strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID"))
 	s3Endpoint := strings.TrimSpace(firstNonEmpty(os.Getenv("R2_ENDPOINT"), os.Getenv("S3_ENDPOINT")))
 	if s3Endpoint == "" && r2AccountID != "" {

@@ -452,11 +452,30 @@ describe('TubePlus Platform UI', () => {
       expect(screen.getByText('Jane Dev')).toBeInTheDocument();
     });
 
+    expect(screen.queryByRole('button', { name: /Download/i })).not.toBeInTheDocument();
+    unmount();
+
+    vi.spyOn(api, 'getVideo').mockResolvedValue(sampleOwnVideo);
+    vi.spyOn(api, 'getComments').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getDownloadOptions').mockResolvedValue({
+      downloadable: true,
+      options: [{ quality: '720p', label: '720p', url: '/api/media/video/own-demo-1.mp4', fileSizeBytes: 2048000, isOriginal: true }],
+    });
+    const ownRender = renderWithProviders(
+      <Routes>
+        <Route path="/watch/:id" element={<WatchPage />} />
+      </Routes>,
+      `/watch/${sampleOwnVideo.id}`
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Download/i })).toBeInTheDocument();
+    });
     fireEvent.click(screen.getByRole('button', { name: /Download/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Offline downloads are unavailable for this YouTube video/i)).toBeInTheDocument();
+      expect(screen.getByText(/Authorized TubePlus media/i)).toBeInTheDocument();
+      expect(screen.getByText('720p')).toBeInTheDocument();
     });
-    unmount();
+    ownRender.unmount();
 
     renderWithProviders(<SettingsPage />, '/settings');
     expect(screen.getByLabelText('Picture-in-Picture')).toBeInTheDocument();

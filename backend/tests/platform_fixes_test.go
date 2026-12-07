@@ -279,4 +279,31 @@ func TestYouTubeChannelStatsCommentsAndOAuthCancel(t *testing.T) {
 	if refOut.Token == "" || refOut.User.Email != "refresh@example.com" {
 		t.Fatalf("unexpected refresh session response: %+v", refOut)
 	}
+
+	// 9. Unified callback dispatches youtube_connect cancellation through /api/auth/google/callback
+	unifiedSrv := auth.NewGoogleService("client-id", "client-secret", ts.URL+"/api/auth/google/callback", ts.URL+"/api/auth/google/callback")
+	srv.Google = unifiedSrv
+	ytUrlResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/connect/url?redirectOrigin=com.tubeplus.app://app", tok, nil)
+	if ytUrlResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from /api/youtube/connect/url, got %d", ytUrlResp.StatusCode)
+	}
+	var ytUrlOut struct {
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(ytUrlResp.Body).Decode(&ytUrlOut)
+	ytUrlResp.Body.Close()
+	ytStateIdx := strings.Index(ytUrlOut.AuthURL, "state=")
+	if ytStateIdx < 0 {
+		t.Fatalf("missing state in youtube authUrl: %s", ytUrlOut.AuthURL)
+	}
+	ytStateVal := strings.Split(ytUrlOut.AuthURL[ytStateIdx+len("state="):], "&")[0]
+	ytCbResp, err := noFollowClient.Get(ts.URL + "/api/auth/google/callback?error=access_denied&state=" + ytStateVal)
+	if err != nil {
+		t.Fatalf("unified youtube callback failed: %v", err)
+	}
+	ytCbResp.Body.Close()
+	ytLoc := ytCbResp.Header.Get("Location")
+	if !strings.HasPrefix(ytLoc, "com.tubeplus.app://app/profile?yt_error=access_denied") {
+		t.Fatalf("expected unified callback redirect to Android profile yt_error, got %q", ytLoc)
+	}
 }

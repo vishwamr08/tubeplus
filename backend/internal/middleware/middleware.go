@@ -23,6 +23,15 @@ func ClaimsFromContext(ctx context.Context) (*auth.Claims, bool) {
 	return c, ok && c != nil
 }
 
+// SecurityHeaders sets defensive HTTP response headers on API responses.
+func SecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		next.ServeHTTP(w, r)
+	})
+}
+
 // StructuredLogger logs HTTP method, path, status, and latency via slog.
 func StructuredLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {

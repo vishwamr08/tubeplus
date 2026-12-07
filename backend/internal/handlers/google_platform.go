@@ -92,6 +92,10 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := r.URL.Query().Get("state")
+	if s.Google.PeekStatePurpose(state) == "youtube_connect" {
+		s.completeYouTubeCallback(w, r, s.Google.YouTubeRedirectURI)
+		return
+	}
 	fallbackOrigin := s.Google.PeekStateFrontendBase(state)
 	if fallbackOrigin == "" {
 		fallbackOrigin = s.primaryFrontendOrigin(r)
@@ -231,9 +235,16 @@ func (s *Server) YouTubeConnectURL(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) YouTubeConnectCallback(w http.ResponseWriter, r *http.Request) {
+	s.completeYouTubeCallback(w, r, s.Google.YouTubeRedirectURI)
+}
+
+func (s *Server) completeYouTubeCallback(w http.ResponseWriter, r *http.Request, redirectURI string) {
 	if s.Google == nil || !s.Google.Enabled() {
 		writeErr(w, http.StatusServiceUnavailable, "Google OAuth not configured")
 		return
+	}
+	if strings.TrimSpace(redirectURI) == "" {
+		redirectURI = s.Google.GoogleRedirectURI
 	}
 	state := r.URL.Query().Get("state")
 	fallbackOrigin := s.Google.PeekStateFrontendBase(state)
@@ -251,7 +262,7 @@ func (s *Server) YouTubeConnectCallback(w http.ResponseWriter, r *http.Request) 
 		http.Redirect(w, r, fallbackOrigin+"/profile?yt_error="+url.QueryEscape(err.Error()), http.StatusFound)
 		return
 	}
-	tokRes, err := s.Google.ExchangeCode(r.Context(), code, pending.CodeVerifier, s.Google.YouTubeRedirectURI)
+	tokRes, err := s.Google.ExchangeCode(r.Context(), code, pending.CodeVerifier, redirectURI)
 	if err != nil {
 		http.Redirect(w, r, pending.FrontendBase+"/profile?yt_error="+url.QueryEscape("YouTube OAuth token exchange failed"), http.StatusFound)
 		return
