@@ -153,7 +153,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       } catch (err) {
         const isAbort = err instanceof Error && err.name === 'AbortError';
         const detail = isAbort ? 'request timed out' : err instanceof Error ? err.message : 'network error';
-        lastErr = new ApiError(`Cannot connect to TubePlus backend (${detail})`, 0);
+        lastErr = new ApiError(
+          isAbort ? 'Connection timed out. Please try again.' : 'Unable to connect right now. Check your network and try again.',
+          0
+        );
         if (err instanceof TypeError && detail.includes('Failed to parse URL')) {
           throw lastErr;
         }
@@ -166,12 +169,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
           continue;
         }
         let message =
-          res.status >= 500
-            ? `TubePlus backend unavailable (HTTP ${res.status})`
-            : `Request failed (${res.status})`;
+          res.status === 429
+            ? 'More videos will be available soon. Please try again later.'
+            : res.status >= 500
+            ? 'Service is temporarily unavailable. Please try again shortly.'
+            : 'Something went wrong. Please try again.';
         try {
-          const errData = (await res.json()) as { error?: string; message?: string };
-          message = errData.error || errData.message || message;
+          const errData = (await res.json()) as { error?: string; message?: string; code?: string };
+          if (errData.code === 'quota_exceeded' || res.status === 429) {
+            message = 'More videos will be available soon. Please try again later.';
+          } else {
+            message = errData.error || errData.message || message;
+          }
         } catch {
           // ignore non-json error body
         }

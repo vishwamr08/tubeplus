@@ -146,7 +146,7 @@ export function getOAuthRedirectOrigin(): string {
 
 export async function openOAuthUrl(authUrl: string): Promise<void> {
   if (isNativeApp()) {
-    await Browser.open({ url: authUrl, presentationStyle: 'popover' });
+    await Browser.open({ url: authUrl });
     return;
   }
   window.location.href = authUrl;
@@ -234,8 +234,11 @@ export function initNativeShell(opts: {
     window.history.back();
   });
 
+  let lastHandledDeepLink = '';
   const handleDeepLinkUrl = (url?: string | null) => {
     if (!url || !url.startsWith(NATIVE_DEEP_LINK_BASE)) return;
+    if (url === lastHandledDeepLink) return;
+    lastHandledDeepLink = url;
     void Browser.close().catch(() => {});
     const relative = url.slice(NATIVE_DEEP_LINK_BASE.length) || '/';
     opts.onNavigate(relative.startsWith('/') ? relative : `/${relative}`);
@@ -249,10 +252,15 @@ export function initNativeShell(opts: {
     handleDeepLinkUrl(url);
   });
 
+  const browserHandlePromise = Browser.addListener('browserFinished', () => {
+    window.dispatchEvent(new CustomEvent('tubeplus-oauth-browser-closed'));
+  });
+
   return () => {
     for (const fn of cleanups) fn();
     void netHandlePromise.then((h) => h.remove()).catch(() => {});
     void backHandlePromise.then((h) => h.remove()).catch(() => {});
     void urlHandlePromise.then((h) => h.remove()).catch(() => {});
+    void browserHandlePromise.then((h) => h.remove()).catch(() => {});
   };
 }

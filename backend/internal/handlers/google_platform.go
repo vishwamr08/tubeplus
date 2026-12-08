@@ -19,7 +19,7 @@ import (
 func (s *Server) primaryFrontendOrigin(r *http.Request) string {
 	origin := strings.TrimRight(r.URL.Query().Get("redirectOrigin"), "/")
 	if origin != "" {
-		if origin == "com.tubeplus.app://app" {
+		if origin == "com.tubeplus.app://app" || origin == "com.tubeplus.app:/oauth2redirect" {
 			return origin
 		}
 		for _, allowed := range s.Cfg.FrontendOrigins {
@@ -32,6 +32,30 @@ func (s *Server) primaryFrontendOrigin(r *http.Request) string {
 		return strings.TrimRight(s.Cfg.FrontendOrigins[0], "/")
 	}
 	return "http://localhost:5173"
+}
+
+func isLocalHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	return h == "" || strings.HasPrefix(h, "localhost") || strings.HasPrefix(h, "127.0.0.1") || strings.HasPrefix(h, "[::1]")
+}
+
+func (s *Server) resolvedCallbackURI(r *http.Request, configured, callbackPath string) string {
+	cfgURI := strings.TrimRight(strings.TrimSpace(configured), "/")
+	if cfgURI != "" && !strings.Contains(strings.ToLower(cfgURI), "://localhost") && !strings.Contains(cfgURI, "://127.0.0.1") {
+		return cfgURI
+	}
+	if r != nil && !isLocalHost(r.Host) {
+		proto := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")))
+		if proto == "" {
+			if r.TLS != nil || s.Cfg.Env == "production" {
+				proto = "https"
+			} else {
+				proto = "http"
+			}
+		}
+		return proto + "://" + r.Host + callbackPath
+	}
+	return cfgURI
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, token string) {
@@ -71,19 +95,19 @@ func (s *Server) GoogleAuthURL(w http.ResponseWriter, r *http.Request) {
 	if s.Google == nil || !s.Google.Enabled() {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"enabled": false,
-			"error":   "Google OAuth is not configured on backend",
+			"error":   "Google sign-in is currently unavailable.",
 		})
 		return
 	}
-	authURL, _, err := s.Google.CreateGoogleSignInURL(s.primaryFrontendOrigin(r))
+	redirectURI := s.resolvedCallbackURI(r, s.Google.GoogleRedirectURI, "/api/auth/google/callback")
+	authURL, _, err := s.Google.CreateGoogleSignInURLWithRedirect(s.primaryFrontendOrigin(r), redirectURI)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "Unable to start Google sign-in.")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":     true,
-		"authUrl":     authURL,
-		"redirectUri": s.Google.GoogleRedirectURI,
+		"enabled": true,
+		"authUrl": authURL,
 	})
 }
 
@@ -235,13 +259,14 @@ func (s *Server) YouTubeConnectURL(w http.ResponseWriter, r *http.Request) {
 	if s.Google == nil || !s.Google.Enabled() {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"enabled": false,
-			"error":   "Google OAuth credentials are not configured on backend",
+			"error":   "Google account connection is currently unavailable.",
 		})
 		return
 	}
-	authURL, _, err := s.Google.CreateYouTubeConnectURL(claims.UserID, s.primaryFrontendOrigin(r))
+	redirectURI := s.resolvedCallbackURI(r, s.Google.YouTubeRedirectURI, "/api/youtube/connect/callback")
+	authURL, _, err := s.Google.CreateYouTubeConnectURLWithRedirect(claims.UserID, s.primaryFrontendOrigin(r), redirectURI)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusBadRequest, "Unable to start YouTube account connection.")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -407,9 +432,9 @@ func (s *Server) YouTubeSearch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "query parameter q is too long")
 		return
 	}
-	if s.YT == nil || !s.YT.Enabled() {
+	if !s.ytSearchService().Enabled() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "YouTube Data API v3 is unavailable: YOUTUBE_API_KEY is not configured on backend",
+			"error": "Video discovery is temporarily unavailable. Please try again later.",
 			"code":  "youtube_not_configured",
 		})
 		return
@@ -451,21 +476,46 @@ func (s *Server) YouTubeSearch(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, youtube.ErrNotConfigured):
 			status = http.StatusServiceUnavailable
 			code = "youtube_not_configured"
+			writeJSON(w, status, map[string]string{
+				"error": "Video discovery is temporarily unavailable. Please try again later.",
+				"code":  code,
+			})
+			return
 		case errors.Is(err, youtube.ErrQuotaExceeded):
 			status = http.StatusTooManyRequests
 			code = "quota_exceeded"
+			writeJSON(w, status, map[string]string{
+				"error": "More videos will be available soon. Please try again later.",
+				"code":  code,
+			})
+			return
 		case errors.Is(err, youtube.ErrTimeout):
 			status = http.StatusGatewayTimeout
 			code = "youtube_timeout"
+			writeJSON(w, status, map[string]string{
+				"error": "Loading took too long. Please try again.",
+				"code":  code,
+			})
+			return
 		case errors.Is(err, youtube.ErrAPIKeyRejected):
 			status = http.StatusBadGateway
 			code = "youtube_key_rejected"
+			writeJSON(w, status, map[string]string{
+				"error": "Couldn't load videos right now. Please try again later.",
+				"code":  code,
+			})
+			return
 		case errors.Is(err, youtube.ErrInvalidRequest):
 			status = http.StatusBadRequest
 			code = "invalid_query"
+			writeJSON(w, status, map[string]string{
+				"error": "Please enter a valid search term.",
+				"code":  code,
+			})
+			return
 		}
 		writeJSON(w, status, map[string]string{
-			"error": err.Error(),
+			"error": "Couldn't load videos. Tap to retry.",
 			"code":  code,
 		})
 		return

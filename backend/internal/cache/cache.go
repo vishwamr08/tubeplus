@@ -10,11 +10,15 @@ type item struct {
 	expiresAt time.Time
 }
 
-// Cache provides thread-safe in-memory TTL caching with optional Redis-ready interface.
+const defaultMaxCacheEntries = 2500
+
+// Cache provides thread-safe in-memory TTL caching with bounded capacity.
 type Cache struct {
-	mu      sync.RWMutex
-	entries map[string]item
-	ttl     time.Duration
+	mu         sync.RWMutex
+	entries    map[string]item
+	ttl        time.Duration
+	maxEntries int
+	stopCh     chan struct{}
 }
 
 func New(defaultTTL time.Duration) *Cache {
@@ -22,11 +26,25 @@ func New(defaultTTL time.Duration) *Cache {
 		defaultTTL = 5 * time.Minute
 	}
 	c := &Cache{
-		entries: make(map[string]item),
-		ttl:     defaultTTL,
+		entries:    make(map[string]item),
+		ttl:        defaultTTL,
+		maxEntries: defaultMaxCacheEntries,
+		stopCh:     make(chan struct{}),
 	}
 	go c.cleanupLoop()
 	return c
+}
+
+func (c *Cache) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopCh != nil {
+		select {
+		case <-c.stopCh:
+		default:
+			close(c.stopCh)
+		}
+	}
 }
 
 func (c *Cache) Get(key string) (any, bool) {
@@ -47,10 +65,29 @@ func (c *Cache) Set(key string, value any, ttl ...time.Duration) {
 	if len(ttl) > 0 && ttl[0] > 0 {
 		d = ttl[0]
 	}
+	now := time.Now()
 	c.mu.Lock()
+	if len(c.entries) >= c.maxEntries {
+		// Evict expired entries first, then a small batch if still at capacity
+		for k, v := range c.entries {
+			if now.After(v.expiresAt) {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= c.maxEntries {
+			evicted := 0
+			for k := range c.entries {
+				delete(c.entries, k)
+				evicted++
+				if evicted >= 64 {
+					break
+				}
+			}
+		}
+	}
 	c.entries[key] = item{
 		value:     value,
-		expiresAt: time.Now().Add(d),
+		expiresAt: now.Add(d),
 	}
 	c.mu.Unlock()
 }
@@ -64,14 +101,19 @@ func (c *Cache) Delete(key string) {
 func (c *Cache) cleanupLoop() {
 	ticker := time.NewTicker(2 * time.Minute)
 	defer ticker.Stop()
-	for range ticker.C {
-		now := time.Now()
-		c.mu.Lock()
-		for k, v := range c.entries {
-			if now.After(v.expiresAt) {
-				delete(c.entries, k)
+	for {
+		select {
+		case <-ticker.C:
+			now := time.Now()
+			c.mu.Lock()
+			for k, v := range c.entries {
+				if now.After(v.expiresAt) {
+					delete(c.entries, k)
+				}
 			}
+			c.mu.Unlock()
+		case <-c.stopCh:
+			return
 		}
-		c.mu.Unlock()
 	}
 }

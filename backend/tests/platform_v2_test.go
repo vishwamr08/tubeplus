@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1017,5 +1018,109 @@ func TestRenderEnvNormalizationAndRootHealth(t *testing.T) {
 		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "https://tubeplus-frontend.onrender.com" {
 			t.Fatalf("expected normalized HTTPS origin CORS header on %s, got %q", path, got)
 		}
+	}
+}
+
+func TestOAuthDynamicRedirectAndMultiQueryShortsPagination(t *testing.T) {
+	// 1. Verify production config never rewrites localhost into https://localhost when RENDER_EXTERNAL_URL is present
+	t.Setenv("ENV", "production")
+	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
+	t.Setenv("JWT_SECRET", "prod-jwt-secret-key-at-least-32-characters")
+	t.Setenv("MEDIA_SIGNING_SECRET", "prod-media-secret-key-at-least-32-characters")
+	t.Setenv("RENDER_EXTERNAL_URL", "https://tubeplus-backend.onrender.com")
+	t.Setenv("APP_BASE_URL", "http://localhost:8080")
+	t.Setenv("GOOGLE_REDIRECT_URI", "http://localhost:8080/api/auth/google/callback")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("production config.Load failed: %v", err)
+	}
+	if cfg.GoogleRedirectURI != "https://tubeplus-backend.onrender.com/api/auth/google/callback" {
+		t.Fatalf("expected RENDER_EXTERNAL_URL redirect override in production, got %q", cfg.GoogleRedirectURI)
+	}
+
+	// 2. Verify GoogleAuthURL resolves forwarded HTTPS host when redirect is still localhost
+	_, srv := newFullTestServer(t, "test-shorts-key")
+	srv.Google.GoogleRedirectURI = "http://localhost:8080/api/auth/google/callback"
+	ts := httptest.NewServer(srv.Router())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/auth/google/url?redirectOrigin="+url.QueryEscape("com.tubeplus.app://app"), nil)
+	req.Host = "tubeplus-backend.onrender.com"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	authResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("google auth url request failed: %v", err)
+	}
+	var authBody struct {
+		Enabled bool   `json:"enabled"`
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(authResp.Body).Decode(&authBody)
+	authResp.Body.Close()
+	parsedAuth, _ := url.Parse(authBody.AuthURL)
+	if gotRedir := parsedAuth.Query().Get("redirect_uri"); gotRedir != "https://tubeplus-backend.onrender.com/api/auth/google/callback" {
+		t.Fatalf("expected forwarded HTTPS redirect_uri, got %q", gotRedir)
+	}
+
+	// 3. Verify multi-query Shorts discovery advances across queries and deduplicates
+	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/search":
+			queryTerm := q.Get("q")
+			vidID := "SHORT_A_001"
+			if strings.Contains(queryTerm, "trending") {
+				vidID = "SHORT_B_002"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id":      map[string]string{"kind": "youtube#video", "videoId": vidID},
+						"snippet": map[string]any{"title": "Mock Short " + vidID, "channelId": "UC_S1", "channelTitle": "Shorts Creator"},
+					},
+				},
+			})
+		case "/videos":
+			id := q.Get("id")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": id,
+						"snippet": map[string]any{
+							"title":        "Mock Short " + id,
+							"channelId":    "UC_S1",
+							"channelTitle": "Shorts Creator",
+							"publishedAt":  "2026-06-01T10:00:00Z",
+							"thumbnails":   map[string]any{"high": map[string]string{"url": "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg"}},
+						},
+						"contentDetails": map[string]string{"duration": "PT42S"},
+						"statistics":     map[string]string{"viewCount": "15000", "likeCount": "900"},
+						"status":         map[string]any{"embeddable": true},
+					},
+				},
+			})
+		}
+	}))
+	defer mockYT.Close()
+	srv.YT.SetBaseURL(mockYT.URL)
+
+	p1, err := srv.YT.FetchShortFormCandidates(context.Background(), "", 10)
+	if err != nil || len(p1.Videos) < 2 {
+		t.Fatalf("expected multi-query shorts batch to combine queries when batch < limit, got err=%v len=%d", err, len(p1.Videos))
+	}
+	if !strings.HasPrefix(p1.NextPageToken, "sq:") {
+		t.Fatalf("expected multi-query cursor nextPageToken, got %q", p1.NextPageToken)
+	}
+
+	// 4. Verify bounded cache eviction under capacity
+	c := cache.New(time.Minute)
+	defer c.Close()
+	for i := 0; i < 2600; i++ {
+		c.Set("k_"+strconv.Itoa(i), i)
+	}
+	c.Set("final-key", "ok")
+	if v, ok := c.Get("final-key"); !ok || v != "ok" {
+		t.Fatalf("expected cache to store new key cleanly after bounded eviction")
 	}
 }

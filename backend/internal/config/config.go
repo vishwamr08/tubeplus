@@ -120,19 +120,33 @@ func Load() (*Config, error) {
 	burst := getEnvInt("RATE_LIMIT_BURST", 40)
 
 	defaultAppBase := firstNonEmpty(os.Getenv("RENDER_EXTERNAL_URL"), "http://localhost:8080")
-	appBase := strings.TrimRight(getEnv("APP_BASE_URL", defaultAppBase), "/")
+	rawAppBase := strings.TrimSpace(os.Getenv("APP_BASE_URL"))
+	if env == "production" && isLocalhostURL(rawAppBase) && strings.TrimSpace(os.Getenv("RENDER_EXTERNAL_URL")) != "" {
+		rawAppBase = os.Getenv("RENDER_EXTERNAL_URL")
+	}
+	appBase := strings.TrimRight(firstNonEmpty(rawAppBase, defaultAppBase), "/")
 	if !strings.Contains(appBase, "://") {
 		appBase = "https://" + appBase
 	}
-	if env == "production" && strings.HasPrefix(appBase, "http://") {
+	if env == "production" && strings.HasPrefix(appBase, "http://") && !isLocalhostURL(appBase) {
 		appBase = "https://" + strings.TrimPrefix(appBase, "http://")
 	}
-	googleRedirect := strings.TrimRight(getEnv("GOOGLE_REDIRECT_URI", appBase+"/api/auth/google/callback"), "/")
-	if env == "production" && strings.HasPrefix(googleRedirect, "http://") {
+
+	rawGoogleRedirect := strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URI"))
+	if env == "production" && isLocalhostURL(rawGoogleRedirect) && !isLocalhostURL(appBase) {
+		rawGoogleRedirect = ""
+	}
+	googleRedirect := strings.TrimRight(firstNonEmpty(rawGoogleRedirect, appBase+"/api/auth/google/callback"), "/")
+	if env == "production" && strings.HasPrefix(googleRedirect, "http://") && !isLocalhostURL(googleRedirect) {
 		googleRedirect = "https://" + strings.TrimPrefix(googleRedirect, "http://")
 	}
-	ytRedirect := strings.TrimRight(getEnv("YOUTUBE_REDIRECT_URI", googleRedirect), "/")
-	if env == "production" && strings.HasPrefix(ytRedirect, "http://") {
+
+	rawYTRedirect := strings.TrimSpace(os.Getenv("YOUTUBE_REDIRECT_URI"))
+	if env == "production" && isLocalhostURL(rawYTRedirect) && !isLocalhostURL(appBase) {
+		rawYTRedirect = ""
+	}
+	ytRedirect := strings.TrimRight(firstNonEmpty(rawYTRedirect, googleRedirect), "/")
+	if env == "production" && strings.HasPrefix(ytRedirect, "http://") && !isLocalhostURL(ytRedirect) {
 		ytRedirect = "https://" + strings.TrimPrefix(ytRedirect, "http://")
 	}
 	r2AccountID := strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID"))
@@ -191,6 +205,18 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func isLocalhostURL(raw string) bool {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return false
+	}
+	return strings.Contains(s, "://localhost") ||
+		strings.Contains(s, "://127.0.0.1") ||
+		strings.Contains(s, "://[::1]") ||
+		strings.HasPrefix(s, "localhost") ||
+		strings.HasPrefix(s, "127.0.0.1")
 }
 
 func loadDotEnv(path string) {

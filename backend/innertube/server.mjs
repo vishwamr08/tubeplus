@@ -219,7 +219,8 @@ function normalizeVideoNode(node, fallbackChannel = null) {
   const viewsCount = parseCompactViews(textOf(node.view_count) || textOf(node.short_view_count));
   const badges = Array.isArray(node.badges) ? node.badges.map((b) => textOf(b?.label || b?.text).toLowerCase()) : [];
   const isLive = Boolean(node.is_live) || badges.some((b) => b.includes('live')) || (durationSeconds === 0 && /live/i.test(textOf(node.duration?.text)));
-  const isShort = Boolean(node.is_short) || (durationSeconds > 0 && durationSeconds <= 60 && !isLive);
+  const hasShortTag = /#shorts?\b/i.test(title) || /#shorts?\b/i.test(textOf(node.description_snippet));
+  const isShort = Boolean(node.is_short) || (durationSeconds > 0 && (durationSeconds <= 60 || (durationSeconds <= 180 && hasShortTag)) && !isLive);
 
   return {
     id: `yt_${vid}`,

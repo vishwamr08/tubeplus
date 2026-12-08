@@ -50,9 +50,9 @@ export function SubscriptionsPage() {
   return (
     <div className="px-3 sm:px-6 py-4 pb-24 md:pb-12 space-y-8 sm:space-y-10">
       <section>
-        <h1 className="text-xl font-bold mb-1">TubePlus Subscriptions</h1>
+        <h1 className="text-xl font-bold mb-1">Subscriptions</h1>
         <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mb-4">
-          Channels followed inside TubePlus (managed in TubePlus’s database).
+          Channels you follow on TubePlus.
         </p>
 
         {channels.length > 0 && (
@@ -115,7 +115,7 @@ export function SubscriptionsPage() {
             </Link>
           </div>
           <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mb-4">
-            Retrieved from your linked YouTube account with `youtube.readonly` scope. TubePlus does not modify your actual YouTube subscriptions.
+            Synced read-only from your linked YouTube account. Changes on YouTube may take a moment to appear.
           </p>
 
           {ytDetails.permissionNotes && ytDetails.permissionNotes.length > 0 && (
@@ -126,7 +126,7 @@ export function SubscriptionsPage() {
 
           {ytDetails.subscriptions.length === 0 ? (
             <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">
-              No YouTube subscriptions returned by the API.
+              No YouTube subscriptions found for this account.
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">

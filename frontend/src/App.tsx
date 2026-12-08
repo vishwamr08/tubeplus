@@ -9,13 +9,14 @@ import { MediaDiagnosticsProvider } from './context/MediaDiagnosticsContext';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { AuthModal } from './components/AuthModal';
-import { UploadModal } from './components/UploadModal';
-import { AIDiscoveryModal } from './components/AIDiscoveryModal';
-import { WatchTogetherPanel } from './components/WatchTogetherPanel';
 import { MiniPlayerDock } from './components/MiniPlayerDock';
 import { initNativeShell } from './native/capacitor';
 import { WifiOff, X } from 'lucide-react';
+
+const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
+const UploadModal = lazy(() => import('./components/UploadModal').then((m) => ({ default: m.UploadModal })));
+const AIDiscoveryModal = lazy(() => import('./components/AIDiscoveryModal').then((m) => ({ default: m.AIDiscoveryModal })));
+const WatchTogetherPanel = lazy(() => import('./components/WatchTogetherPanel').then((m) => ({ default: m.WatchTogetherPanel })));
 
 const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
 const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })));
@@ -138,9 +139,11 @@ function AppShell() {
       </div>
 
       {!inPip && <MobileBottomNav />}
-      <AuthModal />
-      <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} />
-      <AIDiscoveryModal open={aiOpen} onClose={() => setAiOpen(false)} />
+      <Suspense fallback={null}>
+        <AuthModal />
+        {uploadOpen && <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} />}
+        {aiOpen && <AIDiscoveryModal open={aiOpen} onClose={() => setAiOpen(false)} />}
+      </Suspense>
       <MiniPlayerDock />
 
       {wtModalOpen && (
@@ -155,7 +158,9 @@ function AppShell() {
               <X className="w-4 h-4" />
             </button>
             <h3 className="font-bold text-base mb-3 pr-10">Join a Watch Together Room</h3>
-            <WatchTogetherPanel />
+            <Suspense fallback={<div className="py-6 text-xs text-[#888]">Loading room...</div>}>
+              <WatchTogetherPanel />
+            </Suspense>
           </div>
         </div>
       )}

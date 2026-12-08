@@ -1,27 +1,23 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  CheckCircle2,
-  Clock,
-  Download,
   Edit3,
   ExternalLink,
   Flag,
-  ListPlus,
   ListVideo,
   Loader2,
   MessageSquare,
-  Share2,
   Sparkles,
-  ThumbsDown,
   ThumbsUp,
   Trash2,
-  Users,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoPlayer, type PlayerHandle } from '../components/VideoPlayer';
 import { VideoCard } from '../components/VideoCard';
+import { VideoActions } from '../components/VideoActions';
+import { WatchPageSkeleton } from '../components/LoadingSkeleton';
+import { ErrorState } from '../components/ErrorState';
 import { WatchTogetherPanel } from '../components/WatchTogetherPanel';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
@@ -30,7 +26,6 @@ import {
   formatRelativeTime,
   formatSubscribers,
   formatViews,
-  getSourceLabel,
   resolveMediaUrl,
 } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
@@ -268,34 +263,86 @@ export function WatchPage() {
     commentMutation.mutate({ content: commentText.trim() });
   };
 
+  const playlistItems = playlistQuery.data?.items || [];
+  const playlistIdx = playlistItems.findIndex((item) => item.id === video?.id);
+  const nextPlaylistVideo = playlistIdx >= 0 && playlistIdx + 1 < playlistItems.length ? playlistItems[playlistIdx + 1] : undefined;
+  const nextVideo = nextPlaylistVideo || relatedList[0];
+  const nextTargetUrl = nextPlaylistVideo
+    ? `/watch/${encodeURIComponent(nextPlaylistVideo.id)}?list=${encodeURIComponent(listId)}`
+    : nextVideo
+    ? `/watch/${encodeURIComponent(nextVideo.id)}`
+    : '';
+
+  const handleToggleAutoplay = useCallback((next: boolean) => {
+    setAutoplay(next);
+    saveDeviceSettings({ autoplayEnabled: next });
+  }, []);
+
+  const handleNext = useCallback(() => {
+    if (nextTargetUrl) navigate(nextTargetUrl);
+  }, [navigate, nextTargetUrl]);
+
+  const handlePrevious = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+      return;
+    }
+    navigate(-1);
+  }, [navigate]);
+
+  const videoId = video?.id || id;
+  const videoTitle = video?.title || '';
+
+  const handleProgress = useCallback(
+    (sec: number) => {
+      if (user && videoId && sec > 3) {
+        void api.recordHistory({ videoId, positionSeconds: Math.floor(sec) }).catch(() => {});
+      }
+    },
+    [user?.id, videoId]
+  );
+
+  const handleMinimize = useCallback(
+    (sec: number) => {
+      if (!video) return;
+      setMiniPlayer(video, sec);
+      navigate('/');
+    },
+    [setMiniPlayer, video, navigate]
+  );
+
+  const handleShare = useCallback(async () => {
+    const shareUrl = window.location.href;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: videoTitle, url: shareUrl });
+        return;
+      } catch {
+        // fallback to clipboard
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('Video link copied');
+    } catch {
+      showToast(shareUrl);
+    }
+  }, [videoTitle, showToast]);
+
   if (videoQuery.isLoading && !video) {
-    return (
-      <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 animate-pulse space-y-4">
-          <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
-          <div className="h-6 bg-[#e5e5e5] dark:bg-[#272727] rounded w-3/4" />
-        </div>
-      </div>
-    );
+    return <WatchPageSkeleton />;
   }
 
   if (videoQuery.isError && !video) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
-        <h1 className="text-xl font-bold mb-2">Unable to load video</h1>
-        <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-4">
-          {videoQuery.error instanceof Error
-            ? videoQuery.error.message
-            : 'Could not reach the TubePlus backend to load video metadata.'}
-        </p>
-        <div className="flex items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => void videoQuery.refetch()}
-            className="px-4 py-2 rounded-full bg-[#065fd4] text-white text-sm font-medium"
-          >
-            Retry
-          </button>
+      <div className="max-w-3xl mx-auto py-12">
+        <ErrorState
+          title="Unable to load video"
+          message="Couldn't load this video. Tap to retry."
+          onRetry={() => void videoQuery.refetch()}
+          retrying={videoQuery.isFetching}
+        />
+        <div className="text-center">
           <Link to="/" className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium">
             Back to Home
           </Link>
@@ -317,16 +364,6 @@ export function WatchPage() {
       </div>
     );
   }
-
-  const playlistItems = playlistQuery.data?.items || [];
-  const playlistIdx = playlistItems.findIndex((item) => item.id === video.id);
-  const nextPlaylistVideo = playlistIdx >= 0 && playlistIdx + 1 < playlistItems.length ? playlistItems[playlistIdx + 1] : undefined;
-  const nextVideo = nextPlaylistVideo || relatedList[0];
-  const nextTargetUrl = nextPlaylistVideo
-    ? `/watch/${encodeURIComponent(nextPlaylistVideo.id)}?list=${encodeURIComponent(listId)}`
-    : nextVideo
-    ? `/watch/${encodeURIComponent(nextVideo.id)}`
-    : '';
 
   const topLevelComments = allComments.filter((c) => !c.parentId);
   const repliesByParent = new Map<string, CommentItem[]>();
@@ -369,27 +406,11 @@ export function WatchPage() {
             hasNext={Boolean(nextVideo)}
             hasPrevious={window.history.length > 1}
             autoplayEnabled={autoplay}
-            onToggleAutoplay={(next) => {
-              setAutoplay(next);
-              saveDeviceSettings({ autoplayEnabled: next });
-            }}
-            onNext={nextTargetUrl ? () => navigate(nextTargetUrl) : undefined}
-            onPrevious={() => {
-              if (document.fullscreenElement) {
-                void document.exitFullscreen();
-                return;
-              }
-              navigate(-1);
-            }}
-            onProgress={(sec) => {
-              if (user && sec > 3) {
-                void api.recordHistory({ videoId: video.id, positionSeconds: Math.floor(sec) }).catch(() => {});
-              }
-            }}
-            onMinimize={(sec) => {
-              setMiniPlayer(video, sec);
-              navigate('/');
-            }}
+            onToggleAutoplay={handleToggleAutoplay}
+            onNext={nextTargetUrl ? handleNext : undefined}
+            onPrevious={handlePrevious}
+            onProgress={handleProgress}
+            onMinimize={handleMinimize}
           />
         </div>
 
@@ -419,7 +440,9 @@ export function WatchPage() {
                 <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">
                   {video.hiddenSubscriberCount || (video.subscribersCount !== undefined && video.subscribersCount > 0)
                     ? formatSubscribers(video.subscribersCount || 0, video.hiddenSubscriberCount)
-                    : getSourceLabel(video.sourceType)}
+                    : video.sourceType === 'own'
+                    ? 'TubePlus Creator'
+                    : 'Creator'}
                 </div>
               </div>
             </div>
@@ -442,148 +465,44 @@ export function WatchPage() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap pb-1 sm:pb-0">
-            {/* Segmented Like / Dislike (TubePlus Reactions) */}
-            <div className="flex items-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] overflow-hidden shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!user) {
-                    openAuthModal();
-                    return;
-                  }
-                  likeMutation.mutate();
-                }}
-                title="TubePlus Like"
-                className={`flex items-center gap-1.5 px-3.5 min-h-[40px] py-2 text-sm font-medium transition-colors ${
-                  video.likedByMe
-                    ? 'bg-blue-600/15 text-blue-500'
-                    : 'hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-                }`}
-              >
-                <ThumbsUp className="w-4 h-4" />
-                <span>{video.likesCount > 0 ? video.likesCount.toLocaleString() : 'Like'}</span>
-              </button>
-              <div className="w-px h-5 bg-[#ccc] dark:bg-[#3f3f3f]" />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!user) {
-                    openAuthModal();
-                    return;
-                  }
-                  dislikeMutation.mutate();
-                }}
-                title="TubePlus Dislike"
-                aria-label="Dislike"
-                className={`flex items-center gap-1.5 px-3 min-h-[40px] py-2 text-sm font-medium transition-colors ${
-                  video.dislikedByMe
-                    ? 'bg-red-600/15 text-red-500'
-                    : 'hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-                }`}
-              >
-                <ThumbsDown className="w-4 h-4" />
-                {(video.dislikesCount || 0) > 0 && <span>{video.dislikesCount?.toLocaleString()}</span>}
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={async () => {
-                const shareUrl = window.location.href;
-                if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-                  try {
-                    await navigator.share({ title: video.title, url: shareUrl });
-                    return;
-                  } catch {
-                    // fallback to clipboard if share cancelled/unsupported
-                  }
-                }
-                try {
-                  await navigator.clipboard.writeText(shareUrl);
-                  showToast('Video link copied');
-                } catch {
-                  showToast(shareUrl);
-                }
-              }}
-              className="flex items-center gap-2 px-4 min-h-[40px] py-2 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
-            >
-              <Share2 className="w-4 h-4" />
-              <span>Share</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!user) {
-                  openAuthModal();
-                  return;
-                }
-                setPlaylistVideo(video);
-              }}
-              className="flex items-center gap-2 px-4 min-h-[40px] py-2 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
-            >
-              <ListPlus className="w-4 h-4" />
-              <span>Save</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!user) {
-                  openAuthModal();
-                  return;
-                }
-                watchLaterMutation.mutate();
-              }}
-              className={`flex items-center gap-2 px-3.5 min-h-[40px] py-2 rounded-full text-sm font-medium shrink-0 ${
-                video.inWatchLater
-                  ? 'bg-blue-600/15 text-blue-500'
-                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-              }`}
-            >
-              <Clock className="w-4 h-4" />
-              <span>{video.inWatchLater ? 'Saved' : 'Watch later'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowWatchTogether((p) => !p)}
-              className={`flex items-center gap-2 px-3.5 min-h-[40px] py-2 rounded-full text-sm font-medium shrink-0 ${
-                showWatchTogether
-                  ? 'bg-[#ff0000] text-white'
-                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-              }`}
-            >
-              <Users className="w-4 h-4" />
-              <span>Watch Together</span>
-            </button>
-
-            {((video.downloadable && Boolean(video.streamUrl || video.mp4Url)) || Boolean(dlRecord)) && (
-              <button
-                type="button"
-                onClick={() => setDownloadVideo(video)}
-                className={`flex items-center gap-2 px-3.5 min-h-[40px] py-2 rounded-full text-sm font-medium shrink-0 transition-colors ${
-                  dlRecord?.status === 'completed'
-                    ? 'bg-emerald-500/15 text-emerald-500'
-                    : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-                }`}
-              >
-                {dlRecord?.status === 'completed' ? (
-                  <CheckCircle2 className="w-4 h-4" />
-                ) : (
-                  <Download className="w-4 h-4" />
-                )}
-                <span>
-                  {dlRecord?.status === 'downloading'
-                    ? `${dlRecord.progress}%`
-                    : dlRecord?.status === 'completed'
-                    ? 'Downloaded'
-                    : 'Download'}
-                </span>
-              </button>
-            )}
-          </div>
+          <VideoActions
+            video={video}
+            showWatchTogether={showWatchTogether}
+            downloadStatus={dlRecord?.status}
+            downloadProgress={dlRecord?.progress}
+            hasDownloadRecord={Boolean(dlRecord)}
+            onLike={() => {
+              if (!user) {
+                openAuthModal();
+                return;
+              }
+              likeMutation.mutate();
+            }}
+            onDislike={() => {
+              if (!user) {
+                openAuthModal();
+                return;
+              }
+              dislikeMutation.mutate();
+            }}
+            onShare={() => void handleShare()}
+            onSaveToPlaylist={() => {
+              if (!user) {
+                openAuthModal();
+                return;
+              }
+              setPlaylistVideo(video);
+            }}
+            onToggleWatchLater={() => {
+              if (!user) {
+                openAuthModal();
+                return;
+              }
+              watchLaterMutation.mutate();
+            }}
+            onToggleWatchTogether={() => setShowWatchTogether((p) => !p)}
+            onOpenDownload={() => setDownloadVideo(video)}
+          />
         </div>
 
         {/* Description & Authorized AI Summary Box */}
@@ -596,17 +515,11 @@ export function WatchPage() {
                 {formatRelativeTime(video.publishedAt)}
                 {video.publishedAt ? ` (${new Date(video.publishedAt).toLocaleDateString()})` : ''}
               </span>
-              <span className="px-2 py-0.5 rounded text-[11px] bg-black/10 dark:bg-white/10">
-                Source: {getSourceLabel(video.sourceType)}
-              </span>
-              {video.license && (
+              {video.license && video.sourceType === 'own' && (
                 <span className="px-2 py-0.5 rounded text-[11px] bg-black/10 dark:bg-white/10">
                   {video.license}
                 </span>
               )}
-              <Link to="/diagnostics" className="text-xs text-blue-500 hover:underline">
-                Pipeline Diagnostics
-              </Link>
             </div>
 
             {video.sourceType !== 'youtube' && (
@@ -675,7 +588,7 @@ export function WatchPage() {
           {video.sourceType === 'youtube' && (
             <div className="mb-4 rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-[#e5e5e5] dark:border-[#2a2a2a] px-3.5 py-2.5 text-xs text-[#606060] dark:text-[#aaaaaa] flex flex-wrap items-center justify-between gap-2">
               <span>
-                Public YouTube comments are loaded read-only via the official YouTube Data API v3.
+                Public YouTube comments are read-only here.
               </span>
               {video.sourceUrl && (
                 <a

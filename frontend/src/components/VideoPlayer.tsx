@@ -1,5 +1,5 @@
-import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
-import Hls from 'hls.js';
+import { forwardRef, memo, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
+import type HlsType from 'hls.js';
 import {
   AlertCircle,
   Captions,
@@ -180,7 +180,7 @@ interface YTPlayerInstance {
   destroy: () => void;
 }
 
-export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function VideoPlayer(
+export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(function VideoPlayer(
   {
     video,
     offlineSrc = null,
@@ -206,7 +206,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const ytWrapperRef = useRef<HTMLDivElement>(null);
   const ytContainerRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
-  const hlsRef = useRef<Hls | null>(null);
+  const hlsRef = useRef<HlsType | null>(null);
   const audioEngineRef = useRef<TubePlusAudioEngine | null>(null);
   const suppressSyncEmitRef = useRef(false);
   const latestTimeRef = useRef(initialTimeSeconds || 0);
@@ -675,47 +675,58 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
       }
     };
 
-    if (hlsSrc && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(hlsSrc);
-      hls.attachMedia(el);
-      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
-        const levels = data.levels.map((lvl, idx) => ({
-          index: idx,
-          label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
-        }));
-        setQualities(levels);
-        applyInitialSeek();
-        void Promise.resolve(el.play()).catch(() => {});
-      });
-      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
-        const tracks = (data.audioTracks || []).map((tr, idx) => ({
-          index: idx,
-          label: tr.name || tr.lang || `Audio ${idx + 1}`,
-        }));
-        setAudioTracks(tracks);
-        setSelectedAudioTrack(hls.audioTrack >= 0 ? hls.audioTrack : 0);
-      });
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal) return;
-        hls.destroy();
-        hlsRef.current = null;
-        if (directSrc && !preferDirect) {
-          setForceNoCors(true);
-          setPreferDirect(true);
-          return;
+    let cancelled = false;
+    if (hlsSrc) {
+      void import('hls.js').then(({ default: Hls }) => {
+        if (cancelled) return;
+        if (Hls.isSupported()) {
+          const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: false,
+          });
+          hlsRef.current = hls;
+          hls.loadSource(hlsSrc);
+          hls.attachMedia(el);
+          hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+            const levels = data.levels.map((lvl, idx) => ({
+              index: idx,
+              label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
+            }));
+            setQualities(levels);
+            applyInitialSeek();
+            void Promise.resolve(el.play()).catch(() => {});
+          });
+          hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
+            const tracks = (data.audioTracks || []).map((tr, idx) => ({
+              index: idx,
+              label: tr.name || tr.lang || `Audio ${idx + 1}`,
+            }));
+            setAudioTracks(tracks);
+            setSelectedAudioTrack(hls.audioTrack >= 0 ? hls.audioTrack : 0);
+          });
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (!data.fatal) return;
+            hls.destroy();
+            hlsRef.current = null;
+            if (directSrc && !preferDirect) {
+              setForceNoCors(true);
+              setPreferDirect(true);
+              return;
+            }
+            setMediaLoading(false);
+            setMediaError('Adaptive stream failed to load.');
+          });
+        } else if (el.canPlayType('application/vnd.apple.mpegurl')) {
+          el.src = hlsSrc;
+          el.addEventListener('loadedmetadata', applyInitialSeek, { once: true });
+          void Promise.resolve(el.play()).catch(() => {});
+        } else if (directSrc) {
+          el.src = directSrc;
+          el.load();
+          el.addEventListener('loadedmetadata', applyInitialSeek, { once: true });
+          void Promise.resolve(el.play()).catch(() => {});
         }
-        setMediaLoading(false);
-        setMediaError('HLS adaptive stream failed to load.');
       });
-    } else if (hlsSrc && el.canPlayType('application/vnd.apple.mpegurl')) {
-      el.src = hlsSrc;
-      el.addEventListener('loadedmetadata', applyInitialSeek, { once: true });
-      void Promise.resolve(el.play()).catch(() => {});
     } else if (directSrc) {
       el.src = directSrc;
       el.load();
@@ -724,6 +735,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     }
 
     return () => {
+      cancelled = true;
       hlsRef.current?.destroy();
       hlsRef.current = null;
     };
@@ -1778,4 +1790,4 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
       </div>
     </div>
   );
-});
+}));

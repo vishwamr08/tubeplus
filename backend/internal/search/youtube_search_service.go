@@ -81,8 +81,7 @@ func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams)
 		maxRes = 20
 	}
 
-	hasCategoryFilter := p.Category != "" && !strings.EqualFold(p.Category, "All")
-	preferInnerTube := itEnabled && (strings.HasPrefix(p.PageToken, "it:") || (!p.Embeddable && !hasCategoryFilter))
+	preferInnerTube := itEnabled && (strings.HasPrefix(p.PageToken, "it:") || !ytEnabled)
 
 	var ytRes *youtube.SearchResponse
 	var err error

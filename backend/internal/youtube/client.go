@@ -58,9 +58,16 @@ type Client struct {
 
 func NewClient(apiKey string, c *cache.Cache) *Client {
 	return &Client{
-		apiKey:   strings.TrimSpace(apiKey),
-		apiBase:  defaultAPIBase,
-		http:     &http.Client{Timeout: 8 * time.Second},
+		apiKey:  strings.TrimSpace(apiKey),
+		apiBase: defaultAPIBase,
+		http: &http.Client{
+			Timeout: 8 * time.Second,
+			Transport: &http.Transport{
+				MaxIdleConns:        64,
+				MaxIdleConnsPerHost: 32,
+				IdleConnTimeout:     90 * time.Second,
+			},
+		},
 		cache:    c,
 		inflight: make(map[string]*inflightCall),
 	}
@@ -537,7 +544,39 @@ func (c *Client) FetchPopularPaged(ctx context.Context, categoryOrID, pageToken 
 	return res, nil
 }
 
-// FetchShortFormCandidates discovers short-form embeddable YouTube videos via official Data API v3 search + videos.list.
+var shortsDiscoveryQueries = []struct {
+	Query string
+	Order string
+}{
+	{Query: "#shorts", Order: "viewCount"},
+	{Query: "youtube shorts trending", Order: "relevance"},
+	{Query: "#shorts music comedy", Order: "viewCount"},
+	{Query: "#shorts tech science gaming", Order: "relevance"},
+	{Query: "#shorts tips tutorials", Order: "viewCount"},
+}
+
+func parseShortsCursor(pageToken string) (queryIdx int, rawToken string) {
+	if strings.HasPrefix(pageToken, "sq:") {
+		rest := strings.TrimPrefix(pageToken, "sq:")
+		parts := strings.SplitN(rest, ":", 2)
+		if idx, err := strconv.Atoi(parts[0]); err == nil && idx >= 0 && idx < len(shortsDiscoveryQueries) {
+			if len(parts) == 2 {
+				return idx, parts[1]
+			}
+			return idx, ""
+		}
+	}
+	return 0, pageToken
+}
+
+func encodeShortsCursor(queryIdx int, rawToken string) string {
+	if queryIdx == 0 && rawToken == "" {
+		return ""
+	}
+	return fmt.Sprintf("sq:%d:%s", queryIdx, rawToken)
+}
+
+// FetchShortFormCandidates discovers short-form embeddable YouTube videos via official Data API v3 multi-query search + videos.list.
 func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string, maxResults int) (*SearchResponse, error) {
 	if !c.Enabled() {
 		return nil, ErrNotConfigured
@@ -545,13 +584,15 @@ func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string,
 	if maxResults <= 0 || maxResults > 50 {
 		maxResults = 15
 	}
-	cacheKey := fmt.Sprintf("yt:shorts:v3:%s:%d", pageToken, maxResults)
+	cacheKey := fmt.Sprintf("yt:shorts:v4:%s:%d", pageToken, maxResults)
 	if c.cache != nil {
 		if cached, ok := c.cache.Get(cacheKey); ok {
 			res := cached.(SearchResponse)
 			return &res, nil
 		}
 	}
+
+	queryIdx, rawToken := parseShortsCursor(pageToken)
 
 	// Request a larger batch (up to 40) for the same 100-unit search quota so filtered embeddable Shorts fill the page
 	fetchCount := maxResults * 2
@@ -561,34 +602,61 @@ func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string,
 	if fetchCount > 40 {
 		fetchCount = 40
 	}
-	res, err := c.SearchWithOptions(ctx, SearchOptions{
-		Query:      "#shorts",
-		Order:      "viewCount",
-		Duration:   "short",
-		PageToken:  pageToken,
-		MaxResults: fetchCount,
-		Embeddable: true,
-	})
-	if err != nil {
-		return nil, err
+
+	shortVids := make([]models.Video, 0, maxResults)
+	seen := make(map[string]bool, fetchCount)
+	var nextCursor, prevCursor string
+
+	// Try up to 2 query steps if the current batch yields few valid embeddable short-form results
+	for step := 0; step < 2 && queryIdx < len(shortsDiscoveryQueries); step++ {
+		spec := shortsDiscoveryQueries[queryIdx]
+		res, err := c.SearchWithOptions(ctx, SearchOptions{
+			Query:      spec.Query,
+			Order:      spec.Order,
+			Duration:   "short",
+			PageToken:  rawToken,
+			MaxResults: fetchCount,
+			Embeddable: true,
+		})
+		if err != nil {
+			if len(shortVids) > 0 {
+				break
+			}
+			return nil, err
+		}
+		if step == 0 && res.PrevPageToken != "" {
+			prevCursor = encodeShortsCursor(queryIdx, res.PrevPageToken)
+		}
+		for _, v := range res.Videos {
+			if seen[v.ID] || v.AvailabilityStatus != "available" {
+				continue
+			}
+			if v.DurationSeconds > 0 && (v.DurationSeconds <= 60 || (v.DurationSeconds <= 180 && hasShortsSignal(v))) {
+				seen[v.ID] = true
+				v.IsShort = true
+				shortVids = append(shortVids, v)
+			}
+		}
+
+		if res.NextPageToken != "" {
+			nextCursor = encodeShortsCursor(queryIdx, res.NextPageToken)
+		} else if queryIdx+1 < len(shortsDiscoveryQueries) {
+			nextCursor = encodeShortsCursor(queryIdx+1, "")
+		} else {
+			nextCursor = ""
+		}
+
+		if len(shortVids) >= maxResults || res.NextPageToken != "" {
+			break
+		}
+		queryIdx++
+		rawToken = ""
 	}
 
-	shortVids := make([]models.Video, 0, len(res.Videos))
-	seen := make(map[string]bool, len(res.Videos))
-	for _, v := range res.Videos {
-		if seen[v.ID] || v.AvailabilityStatus != "available" {
-			continue
-		}
-		if v.DurationSeconds > 0 && (v.DurationSeconds <= 60 || (v.DurationSeconds <= 180 && hasShortsSignal(v))) {
-			seen[v.ID] = true
-			v.IsShort = true
-			shortVids = append(shortVids, v)
-		}
-	}
 	out := SearchResponse{
 		Videos:        shortVids,
-		NextPageToken: res.NextPageToken,
-		PrevPageToken: res.PrevPageToken,
+		NextPageToken: nextCursor,
+		PrevPageToken: prevCursor,
 		TotalResults:  int64(len(shortVids)),
 	}
 	if c.cache != nil {

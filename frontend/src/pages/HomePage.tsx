@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Clock, Loader2, PlayCircle, RefreshCw, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
-import { VideoCard } from '../components/VideoCard';
+import { CategoryBar, type HomeSortOption } from '../components/CategoryBar';
+import { VideoGrid } from '../components/VideoGrid';
+import { VideoGridSkeleton } from '../components/LoadingSkeleton';
+import { EmptyState } from '../components/EmptyState';
+import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -13,11 +18,12 @@ const HOME_SCROLL_PREFIX = 'tubeplus_home_scroll:';
 
 const DEFAULT_CATEGORIES = [
   'All',
+  'Trending',
+  'Music',
+  'Gaming',
   'Technology',
   'Education',
-  'Gaming',
   'Entertainment',
-  'Music',
   'Sports',
   'News',
   'Science',
@@ -28,14 +34,25 @@ const DEFAULT_CATEGORIES = [
 
 export function HomePage() {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlCategory = searchParams.get('category');
+
   const [selectedCategory, setSelectedCategory] = useState(() => {
+    if (urlCategory) return urlCategory;
     try {
       return localStorage.getItem(HOME_CATEGORY_KEY) || 'All';
     } catch {
       return 'All';
     }
   });
-  const [sortBy, setSortBy] = useState<'popular' | 'recent' | 'recommended'>(() => {
+
+  useEffect(() => {
+    if (urlCategory && urlCategory !== selectedCategory) {
+      setSelectedCategory(urlCategory);
+    }
+  }, [urlCategory]);
+
+  const [sortBy, setSortBy] = useState<HomeSortOption>(() => {
     try {
       const saved = localStorage.getItem(HOME_SORT_KEY);
       if (saved === 'recent' || saved === 'recommended') return saved;
@@ -52,6 +69,12 @@ export function HomePage() {
 
   const handleSelectCategory = (cat: string) => {
     setSelectedCategory(cat);
+    if (urlCategory) {
+      const next = new URLSearchParams(searchParams);
+      if (cat === 'All') next.delete('category');
+      else next.set('category', cat);
+      setSearchParams(next, { replace: true });
+    }
     try {
       localStorage.setItem(HOME_CATEGORY_KEY, cat);
     } catch {
@@ -59,7 +82,7 @@ export function HomePage() {
     }
   };
 
-  const handleSelectSort = (nextSort: 'popular' | 'recent' | 'recommended') => {
+  const handleSelectSort = (nextSort: HomeSortOption) => {
     setSortBy(nextSort);
     try {
       localStorage.setItem(HOME_SORT_KEY, nextSort);
@@ -93,7 +116,7 @@ export function HomePage() {
   const recQuery = useQuery({
     queryKey: ['recommendations', user?.id],
     queryFn: () => api.getRecommendations(),
-    enabled: Boolean(user) && selectedCategory === 'All',
+    enabled: Boolean(user) && selectedCategory === 'All' && sortBy === 'recommended',
   });
 
   const historyQuery = useQuery({
@@ -140,7 +163,6 @@ export function HomePage() {
     return out;
   }, [homeQuery.data?.pages]);
 
-  // Preserve & restore scroll position per category/sort when navigating back from WatchPage
   const scrollKey = `${HOME_SCROLL_PREFIX}${selectedCategory}:${sortBy}`;
   useEffect(() => {
     if (videos.length === 0 || restoredScrollRef.current === scrollKey) return;
@@ -152,7 +174,7 @@ export function HomePage() {
         requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }));
       }
     } catch {
-      // ignore storage/scroll errors in tests
+      // ignore
     }
   }, [scrollKey, videos.length]);
 
@@ -192,9 +214,10 @@ export function HomePage() {
     ]);
   };
 
-  const backendErrorMessage =
-    (homeQuery.isError && homeQuery.error instanceof Error && homeQuery.error.message) ||
-    'Unable to load videos from TubePlus backend. Ensure the Go backend server is running and reachable.';
+  const rawErr = homeQuery.error instanceof Error ? homeQuery.error.message : '';
+  const friendlyErrorMessage = rawErr.toLowerCase().includes('available soon')
+    ? rawErr
+    : "Couldn't load videos. Tap to retry.";
 
   return (
     <div
@@ -231,206 +254,108 @@ export function HomePage() {
           <span>{pullDistance >= 56 ? 'Release to refresh' : 'Pull to refresh'}</span>
         </div>
       )}
-      {/* Category & Discovery Sort Bar (YouTube-only) */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3 sticky top-14 z-20 bg-white dark:bg-[#0f0f0f] py-2 sm:py-2.5 border-b border-[#e5e5e5] dark:border-[#272727]">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => handleSelectCategory(cat)}
-              className={`px-3.5 min-h-[38px] py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors active:scale-95 ${
-                selectedCategory === cat
-                  ? 'bg-[#ff0000] text-white'
-                  : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
 
-        <div className="flex items-center gap-2 shrink-0 overflow-x-auto no-scrollbar">
-          {[
-            { id: 'popular', label: 'Trending' },
-            { id: 'recent', label: 'Recent' },
-            { id: 'recommended', label: 'For You' },
-          ].map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => handleSelectSort(opt.id as 'popular' | 'recent' | 'recommended')}
-              className={`px-3.5 min-h-[36px] py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors active:scale-95 ${
-                sortBy === opt.id
-                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => void homeQuery.refetch()}
-            disabled={homeQuery.isFetching}
-            title="Refresh feed"
-            aria-label="Refresh feed"
-            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${homeQuery.isFetching ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
+      <CategoryBar
+        categories={categories}
+        selectedCategory={selectedCategory}
+        onSelectCategory={handleSelectCategory}
+        sortBy={sortBy}
+        onSelectSort={handleSelectSort}
+        onRefresh={() => void homeQuery.refetch()}
+        refreshing={homeQuery.isFetching}
+      />
 
       {sortBy === 'recommended' && (
         <div className="mt-3 px-3.5 py-2 rounded-xl bg-[#f2f2f2] dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#2a2a2a] text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center gap-2">
           <Sparkles className="w-3.5 h-3.5 text-[#ff0000] shrink-0" />
           <span>
             {user
-              ? 'For You uses your TubePlus watch history and preferences (separate from YouTube’s proprietary recommendations).'
-              : 'Sign in to personalize For You using your TubePlus watch history and preferred categories.'}
+              ? 'Personalized using your TubePlus watch history and interests.'
+              : 'Sign in to personalize your For You feed based on your watch history.'}
           </span>
         </div>
       )}
 
-      {/* Continue Watching */}
       {user && selectedCategory === 'All' && continueWatching.length > 0 && (
         <section className="mt-5 mb-8">
           <div className="flex items-center gap-2 mb-3">
             <PlayCircle className="w-4 h-4 text-[#ff0000]" />
             <h2 className="text-base font-bold">Continue watching</h2>
           </div>
-          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-4 gap-4">
-            {continueWatching.map((video) => (
-              <VideoCard key={`cw-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
-            ))}
-          </div>
+          <VideoGrid videos={continueWatching} onSaveToPlaylist={setPlaylistVideo} keyPrefix="cw" />
         </section>
       )}
 
-      {/* Recently Watched */}
       {user && selectedCategory === 'All' && historyItems.length > 0 && (
         <section className="mt-5 mb-8">
           <div className="flex items-center gap-2 mb-3">
             <Clock className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
             <h2 className="text-base font-bold">Recently watched</h2>
           </div>
-          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-4 gap-4">
-            {historyItems.slice(0, 4).map((video) => (
-              <VideoCard key={`rw-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
-            ))}
-          </div>
+          <VideoGrid videos={historyItems.slice(0, 4)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="rw" />
         </section>
       )}
 
-      {/* TubePlus Personalized Recommendations (grounded on public YouTube catalog + user activity) */}
       {user && selectedCategory === 'All' && recQuery.data && recQuery.data.items.length > 0 && sortBy === 'recommended' && (
         <section className="mt-5 mb-8">
           <div className="flex items-center gap-2 mb-3 flex-wrap">
             <Sparkles className="w-4 h-4 text-[#ff0000]" />
-            <h2 className="text-base font-bold">Recommended for you (TubePlus)</h2>
+            <h2 className="text-base font-bold">Recommended for you</h2>
             <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">• {recQuery.data.reason}</span>
           </div>
-          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-4 gap-4">
-            {recQuery.data.items.slice(0, 4).map((video) => (
-              <VideoCard key={`rec-${video.id}`} video={video} onSaveToPlaylist={setPlaylistVideo} />
-            ))}
-          </div>
+          <VideoGrid videos={recQuery.data.items.slice(0, 4)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="rec" />
         </section>
       )}
 
-      {/* Main YouTube Video Grid */}
       <section className="mt-5">
         <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
           <h2 className="text-base font-bold">
             {selectedCategory === 'All'
               ? sortBy === 'recent'
-                ? 'Recent YouTube videos'
+                ? 'Recent videos'
                 : sortBy === 'recommended'
-                ? 'For You on TubePlus'
-                : 'Trending on YouTube'
-              : `${selectedCategory} videos`}
+                ? 'For You'
+                : 'Recommended'
+              : selectedCategory === 'Trending'
+              ? 'Trending'
+              : `${selectedCategory}`}
           </h2>
-          {videos.length > 0 && (
-            <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-              Powered by YouTube Data API v3
-            </span>
-          )}
         </div>
 
         {homeQuery.isLoading ? (
-          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6 sm:gap-y-8">
-            {Array.from({ length: 12 }).map((_, i) => (
-              <div key={i} className="animate-pulse">
-                <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
-                <div className="flex gap-3 mt-3">
-                  <div className="w-9 h-9 rounded-full bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
-                  <div className="flex-1 space-y-2">
-                    <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded w-5/6" />
-                    <div className="h-3 bg-[#e5e5e5] dark:bg-[#272727] rounded w-1/2" />
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
+          <VideoGridSkeleton count={12} />
         ) : homeQuery.isError ? (
-          <div className="py-16 text-center max-w-md mx-auto">
-            <p className="text-base font-medium text-[#0f0f0f] dark:text-[#f1f1f1] mb-2">
-              Unable to load videos from TubePlus backend. Ensure the Go backend server is running and reachable.
-            </p>
-            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mb-5 break-words">{backendErrorMessage}</p>
-            <button
-              type="button"
-              disabled={homeQuery.isFetching}
-              onClick={() => void handleRetry()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#065fd4] hover:bg-[#0556bf] disabled:opacity-60 text-white text-sm font-medium transition-colors"
-            >
-              <RefreshCw className={`w-4 h-4 ${homeQuery.isFetching ? 'animate-spin' : ''}`} />
-              {homeQuery.isFetching ? 'Retrying...' : 'Retry'}
-            </button>
-          </div>
+          <ErrorState
+            title="Unable to load videos"
+            message={friendlyErrorMessage}
+            onRetry={() => void handleRetry()}
+            retrying={homeQuery.isFetching}
+          />
         ) : videos.length === 0 ? (
-          <div className="py-16 text-center max-w-md mx-auto">
-            <p className="text-base font-medium text-[#0f0f0f] dark:text-[#f1f1f1] mb-2">
-              No YouTube videos available for this category right now.
-            </p>
-            <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-4">
-              Try another category, refresh, or search directly using the YouTube search bar above.
-            </p>
-            <button
-              type="button"
-              onClick={() => void homeQuery.refetch()}
-              className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium"
-            >
-              Refresh feed
-            </button>
-          </div>
+          <EmptyState
+            title="No videos available right now"
+            description="Try another category, refresh the feed, or search for topics above."
+            action={
+              <button
+                type="button"
+                onClick={() => void homeQuery.refetch()}
+                className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium"
+              >
+                Refresh feed
+              </button>
+            }
+          />
         ) : (
-          <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6 sm:gap-y-8">
-            {videos.map((video) => (
-              <VideoCard key={video.id} video={video} onSaveToPlaylist={setPlaylistVideo} />
-            ))}
-          </div>
+          <VideoGrid videos={videos} onSaveToPlaylist={setPlaylistVideo} />
         )}
       </section>
 
-      {/* Load More & Infinite Scroll Sentinel */}
       {homeQuery.isFetchingNextPage && (
-        <div className="mt-6 grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={`next-skel-${i}`} className="animate-pulse">
-              <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
-              <div className="flex gap-3 mt-3">
-                <div className="w-9 h-9 rounded-full bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded w-5/6" />
-                  <div className="h-3 bg-[#e5e5e5] dark:bg-[#272727] rounded w-1/2" />
-                </div>
-              </div>
-            </div>
-          ))}
+        <div className="mt-6">
+          <VideoGridSkeleton count={4} />
         </div>
       )}
+
       {homeQuery.hasNextPage && (
         <div ref={sentinelRef} className="mt-8 flex justify-center">
           <button
@@ -440,7 +365,7 @@ export function HomePage() {
             className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium disabled:opacity-60"
           >
             {homeQuery.isFetchingNextPage && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>{homeQuery.isFetchingNextPage ? 'Loading more YouTube videos...' : 'Load More'}</span>
+            <span>{homeQuery.isFetchingNextPage ? 'Loading more videos...' : 'Load More'}</span>
           </button>
         </div>
       )}

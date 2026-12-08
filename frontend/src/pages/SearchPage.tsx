@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ListVideo, Loader2, RefreshCw, SearchX, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { ListVideo, Loader2, Search, SearchX, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
+import { SearchListSkeleton } from '../components/LoadingSkeleton';
+import { ErrorState } from '../components/ErrorState';
+import { EmptyState } from '../components/EmptyState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { ChannelDetail, Playlist, VideoItem } from '../types';
 import { formatSubscribers, resolveMediaUrl } from '../utils/format';
 
+const POPULAR_TOPICS = ['Trending', 'Music', 'Gaming', 'Technology', 'Education', 'Programming', 'Science', 'News'];
+
 export function SearchPage() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const q = searchParams.get('q') || '';
   const ai = searchParams.get('ai') === 'true';
@@ -129,8 +135,28 @@ export function SearchPage() {
 
   if (!q.trim()) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-16 text-center text-[#606060] dark:text-[#aaaaaa]">
-        Enter a search term in the bar above to discover real YouTube videos using the official YouTube Data API v3.
+      <div className="max-w-3xl mx-auto px-4 py-14 text-center space-y-5">
+        <div className="w-12 h-12 rounded-full bg-[#f2f2f2] dark:bg-[#272727] flex items-center justify-center mx-auto">
+          <Search className="w-6 h-6 text-[#606060] dark:text-[#aaaaaa]" />
+        </div>
+        <div className="space-y-1.5">
+          <h1 className="text-lg font-bold">Search TubePlus</h1>
+          <p className="text-sm text-[#606060] dark:text-[#aaaaaa]">
+            Find videos, channels, and playlists or jump into a popular topic below.
+          </p>
+        </div>
+        <div className="flex flex-wrap justify-center gap-2">
+          {POPULAR_TOPICS.map((topic) => (
+            <button
+              key={topic}
+              type="button"
+              onClick={() => navigate(`/search?q=${encodeURIComponent(topic)}`)}
+              className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium transition-colors"
+            >
+              {topic}
+            </button>
+          ))}
+        </div>
       </div>
     );
   }
@@ -140,7 +166,7 @@ export function SearchPage() {
       <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 pb-3 border-b border-[#e5e5e5] dark:border-[#303030]">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
           <span className="text-sm text-[#606060] dark:text-[#aaaaaa]">
-            YouTube results for <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">"{q}"</strong>
+            Results for <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">"{q}"</strong>
           </span>
           {firstPage?.aiUsed && firstPage.enhancedQuery && (
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-blue-500/15 text-blue-600 dark:text-blue-400">
@@ -376,53 +402,35 @@ export function SearchPage() {
 
       {/* Search Results */}
       {searchQuery.isLoading ? (
-        <div className="flex flex-col gap-4 mt-5">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="flex flex-col sm:flex-row gap-4 animate-pulse">
-              <div className="w-full sm:w-[360px] aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
-              <div className="flex-1 space-y-2.5 py-2">
-                <div className="h-5 bg-[#e5e5e5] dark:bg-[#272727] rounded w-3/4" />
-                <div className="h-3 bg-[#e5e5e5] dark:bg-[#272727] rounded w-1/3" />
-                <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded w-5/6" />
-              </div>
-            </div>
-          ))}
-        </div>
+        <SearchListSkeleton count={6} />
       ) : searchQuery.isError ? (
-        <div className="py-16 text-center max-w-md mx-auto">
-          <p className="text-base font-medium mb-2">Unable to load YouTube search results</p>
-          <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-4">
-            {searchQuery.error instanceof Error
+        <ErrorState
+          title="Couldn't load search results"
+          message={
+            searchQuery.error instanceof Error
               ? searchQuery.error.message
-              : 'YouTube search request failed. Check backend connectivity or YOUTUBE_API_KEY configuration.'}
-          </p>
-          <button
-            type="button"
-            disabled={searchQuery.isFetching}
-            onClick={() => void searchQuery.refetch()}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#065fd4] hover:bg-[#0556bf] disabled:opacity-60 text-white text-sm font-medium"
-          >
-            <RefreshCw className={`w-4 h-4 ${searchQuery.isFetching ? 'animate-spin' : ''}`} />
-            {searchQuery.isFetching ? 'Retrying...' : 'Retry'}
-          </button>
-        </div>
+              : "Couldn't load search results. Tap to retry."
+          }
+          onRetry={() => void searchQuery.refetch()}
+          retrying={searchQuery.isFetching}
+        />
       ) : videos.length === 0 && channels.length === 0 && playlists.length === 0 ? (
-        <div className="py-16 text-center max-w-md mx-auto space-y-3">
-          <SearchX className="w-10 h-10 text-[#888] mx-auto" />
-          <p className="text-base font-medium">No matching YouTube results found</p>
-          <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-            Try broadening your keywords, resetting filters, or enabling the AI search toggle.
-          </p>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="px-4 py-2 rounded-full bg-[#ff0000] text-white text-xs font-medium"
-            >
-              Clear filters
-            </button>
-          )}
-        </div>
+        <EmptyState
+          icon={<SearchX className="w-6 h-6" />}
+          title="No matching results found"
+          description="Try broadening your keywords, resetting filters, or enabling the AI search toggle."
+          action={
+            hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="px-4 py-2 rounded-full bg-[#ff0000] text-white text-xs font-medium"
+              >
+                Clear filters
+              </button>
+            ) : undefined
+          }
+        />
       ) : videos.length > 0 ? (
         <div className="flex flex-col gap-5 mt-5">
           {videos.map((video) => (

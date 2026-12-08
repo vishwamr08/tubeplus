@@ -22,17 +22,20 @@ function friendlyOAuthError(raw: string): string {
   if (lower === 'access_denied') {
     return 'Google sign-in was cancelled. You can continue browsing TubePlus or try again.';
   }
-  if (lower.includes('redirect_uri_mismatch')) {
-    return 'Google OAuth redirect URI is not yet registered in Google Cloud Console.';
+  if (lower.includes('redirect_uri_mismatch') || lower.includes('invalid_request')) {
+    return 'Google sign-in could not be completed because the redirect configuration does not match. Please try again later.';
   }
   if (lower.includes('invalid or expired oauth state') || lower.includes('expired oauth state')) {
     return 'Your Google sign-in session expired. Please try signing in again.';
   }
   if (lower.includes('session exchange code')) {
-    return 'Your sign-in confirmation code expired or was already used. Please sign in again.';
+    return 'Your sign-in confirmation expired or was already used. Please sign in again.';
   }
   if (lower.includes('unauthorized_client') || lower.includes('invalid_client')) {
-    return 'Google OAuth client credentials need verification in Google Cloud Console.';
+    return 'Google sign-in is temporarily unavailable. Please try again later.';
+  }
+  if (lower.includes('token exchange failed')) {
+    return 'We could not verify your Google sign-in. Please try again.';
   }
   return raw;
 }

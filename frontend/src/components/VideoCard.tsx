@@ -204,9 +204,11 @@ export const VideoCard = memo(function VideoCard({ video, layout = 'grid', onSav
               <Play className="w-10 h-10" />
             </div>
           )}
-          <span className={`absolute top-2 left-2 px-1.5 py-0.5 rounded text-[11px] font-medium ${sourceBadgeClass}`}>
-            {getSourceLabel(video.sourceType)}
-          </span>
+          {video.sourceType === 'own' && (
+            <span className={`absolute top-2 left-2 px-1.5 py-0.5 rounded text-[11px] font-medium ${sourceBadgeClass}`}>
+              {getSourceLabel(video.sourceType)}
+            </span>
+          )}
           <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded text-xs font-medium bg-black/85 text-white">
             {formatDuration(video.durationSeconds)}
           </span>
@@ -268,9 +270,11 @@ export const VideoCard = memo(function VideoCard({ video, layout = 'grid', onSav
             <Play className="w-10 h-10" />
           </div>
         )}
-        <span className={`absolute top-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-medium ${sourceBadgeClass}`}>
-          {getSourceLabel(video.sourceType)}
-        </span>
+        {video.sourceType === 'own' && (
+          <span className={`absolute top-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-medium ${sourceBadgeClass}`}>
+            {getSourceLabel(video.sourceType)}
+          </span>
+        )}
         <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded text-xs font-medium bg-black/85 text-white">
           {formatDuration(video.durationSeconds)}
         </span>

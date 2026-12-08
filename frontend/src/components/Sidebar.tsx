@@ -1,17 +1,21 @@
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity,
   Clock,
+  Cpu,
   Download,
   Film,
   Flame,
+  Gamepad2,
+  GraduationCap,
   History,
   Home,
   ListVideo,
+  Music,
   PlaySquare,
   Settings,
   Sparkles,
   ThumbsUp,
+  TrendingUp,
   Tv,
   UserCircle,
   Users,
@@ -40,6 +44,14 @@ const libraryItems = [
   { to: '/downloads', label: 'Downloads', icon: Download },
 ];
 
+const exploreCategories = [
+  { category: 'Trending', label: 'Trending', icon: TrendingUp },
+  { category: 'Music', label: 'Music', icon: Music },
+  { category: 'Gaming', label: 'Gaming', icon: Gamepad2 },
+  { category: 'Technology', label: 'Technology', icon: Cpu },
+  { category: 'Education', label: 'Education', icon: GraduationCap },
+];
+
 export function Sidebar({
   collapsed,
   mobileOpen,
@@ -47,6 +59,9 @@ export function Sidebar({
   onOpenAI,
   onOpenWatchTogether,
 }: SidebarProps) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const activeCategory = new URLSearchParams(location.search).get('category') || '';
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `flex items-center gap-5 px-3 min-h-[44px] py-2.5 rounded-xl text-sm transition-colors active:bg-[#e5e5e5] dark:active:bg-[#3f3f3f] ${
       isActive
@@ -85,23 +100,46 @@ export function Sidebar({
       <hr className="my-2.5 border-[#e5e5e5] dark:border-[#303030]" />
 
       <div className="px-3 py-1 text-xs font-medium text-[#606060] dark:text-[#aaaaaa] uppercase tracking-wider">
-        TubePlus
+        Explore
+      </div>
+      {exploreCategories.map((item) => {
+        const isCatActive = location.pathname === '/' && activeCategory === item.category;
+        return (
+          <button
+            key={item.category}
+            type="button"
+            onClick={() => {
+              onCloseMobile();
+              navigate(`/?category=${encodeURIComponent(item.category)}`);
+            }}
+            className={`flex items-center gap-5 px-3 min-h-[42px] py-2 rounded-xl text-sm text-left transition-colors ${
+              isCatActive
+                ? 'bg-[#f2f2f2] dark:bg-[#272727] font-medium text-[#0f0f0f] dark:text-[#f1f1f1]'
+                : 'text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
+            }`}
+          >
+            <item.icon className="w-5 h-5 shrink-0" />
+            <span className="truncate">{item.label}</span>
+          </button>
+        );
+      })}
+
+      <hr className="my-2.5 border-[#e5e5e5] dark:border-[#303030]" />
+
+      <div className="px-3 py-1 text-xs font-medium text-[#606060] dark:text-[#aaaaaa] uppercase tracking-wider">
+        More
       </div>
       <NavLink to="/library" className={linkClass} onClick={onCloseMobile}>
         <Film className="w-5 h-5 shrink-0" />
-        <span className="truncate">All Library</span>
+        <span className="truncate">Library</span>
       </NavLink>
       <NavLink to="/profile" className={linkClass} onClick={onCloseMobile}>
         <UserCircle className="w-5 h-5 shrink-0" />
-        <span className="truncate">Profile & YouTube</span>
+        <span className="truncate">Profile</span>
       </NavLink>
       <NavLink to="/settings" className={linkClass} onClick={onCloseMobile}>
         <Settings className="w-5 h-5 shrink-0" />
         <span className="truncate">Settings</span>
-      </NavLink>
-      <NavLink to="/diagnostics" className={linkClass} onClick={onCloseMobile}>
-        <Activity className="w-5 h-5 shrink-0" />
-        <span className="truncate">Pipeline Diagnostics</span>
       </NavLink>
       <button
         type="button"

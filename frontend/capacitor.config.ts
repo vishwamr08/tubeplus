@@ -12,7 +12,6 @@ const config: CapacitorConfig = {
       'youtube.com',
       'm.youtube.com',
       'www.youtube-nocookie.com',
-      'accounts.google.com',
     ],
   },
   android: {

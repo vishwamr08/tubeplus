@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -80,10 +81,17 @@ func NewGoogleService(clientID, clientSecret, googleRedirectURI, youtubeRedirect
 		JWKSEndpoint:       "https://www.googleapis.com/oauth2/v3/certs",
 		YouTubeAPIURL:      "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true",
 		YouTubeAPIBase:     "https://www.googleapis.com/youtube/v3",
-		HTTP:               &http.Client{Timeout: 10 * time.Second},
-		states:             make(map[string]oauthPendingState),
-		otCodes:            make(map[string]oneTimeSession),
-		jwksCache:          make(map[string]*rsa.PublicKey),
+		HTTP: &http.Client{
+			Timeout: 10 * time.Second,
+			Transport: &http.Transport{
+				MaxIdleConns:        32,
+				MaxIdleConnsPerHost: 16,
+				IdleConnTimeout:     90 * time.Second,
+			},
+		},
+		states:    make(map[string]oauthPendingState),
+		otCodes:   make(map[string]oneTimeSession),
+		jwksCache: make(map[string]*rsa.PublicKey),
 	}
 }
 
@@ -107,10 +115,20 @@ func pkceS256Challenge(verifier string) string {
 }
 
 func (g *GoogleService) CreateGoogleSignInURL(frontendBase string) (string, string, error) {
+	return g.CreateGoogleSignInURLWithRedirect(frontendBase, "")
+}
+
+func (g *GoogleService) CreateGoogleSignInURLWithRedirect(frontendBase, overrideRedirectURI string) (string, string, error) {
 	if !g.Enabled() {
 		return "", "", errors.New("Google OAuth is not configured (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)")
 	}
-	redirectURI := strings.TrimRight(strings.TrimSpace(g.GoogleRedirectURI), "/")
+	redirectURI := strings.TrimRight(strings.TrimSpace(overrideRedirectURI), "/")
+	if redirectURI == "" {
+		redirectURI = strings.TrimRight(strings.TrimSpace(g.GoogleRedirectURI), "/")
+	}
+	if redirectURI == "" {
+		return "", "", errors.New("Google OAuth redirect URI is not configured")
+	}
 	state := randomURLToken(24)
 	verifier := randomURLToken(32)
 	nonce := randomURLToken(16)
@@ -137,13 +155,20 @@ func (g *GoogleService) CreateGoogleSignInURL(frontendBase string) (string, stri
 }
 
 func (g *GoogleService) CreateYouTubeConnectURL(userID, frontendBase string) (string, string, error) {
+	return g.CreateYouTubeConnectURLWithRedirect(userID, frontendBase, "")
+}
+
+func (g *GoogleService) CreateYouTubeConnectURLWithRedirect(userID, frontendBase, overrideRedirectURI string) (string, string, error) {
 	if !g.Enabled() {
 		return "", "", errors.New("Google OAuth is not configured (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)")
 	}
 	if userID == "" {
 		return "", "", errors.New("authenticated user required")
 	}
-	redirectURI := strings.TrimRight(strings.TrimSpace(g.YouTubeRedirectURI), "/")
+	redirectURI := strings.TrimRight(strings.TrimSpace(overrideRedirectURI), "/")
+	if redirectURI == "" {
+		redirectURI = strings.TrimRight(strings.TrimSpace(g.YouTubeRedirectURI), "/")
+	}
 	if redirectURI == "" {
 		redirectURI = strings.TrimRight(strings.TrimSpace(g.GoogleRedirectURI), "/")
 	}
@@ -164,11 +189,10 @@ func (g *GoogleService) CreateYouTubeConnectURL(userID, frontendBase string) (st
 	q.Set("response_type", "code")
 	q.Set("scope", "https://www.googleapis.com/auth/youtube.readonly")
 	q.Set("access_type", "offline")
-	q.Set("include_granted_scopes", "false")
 	q.Set("state", state)
 	q.Set("code_challenge", pkceS256Challenge(verifier))
 	q.Set("code_challenge_method", "S256")
-	q.Set("prompt", "consent select_account")
+	q.Set("prompt", "select_account consent")
 	return g.AuthEndpoint + "?" + q.Encode(), state, nil
 }
 
@@ -286,6 +310,14 @@ func (g *GoogleService) ExchangeCode(ctx context.Context, code, codeVerifier, re
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		var gErr struct {
+			Error       string `json:"error"`
+			Description string `json:"error_description"`
+		}
+		if json.Unmarshal(errBody, &gErr) == nil && gErr.Error != "" {
+			return nil, fmt.Errorf("google token exchange failed (%d): %s", resp.StatusCode, gErr.Error)
+		}
 		return nil, fmt.Errorf("google token exchange failed (%d)", resp.StatusCode)
 	}
 	var res TokenExchangeResult

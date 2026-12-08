@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Share2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { api } from '../api/client';
+import { ChannelHeader } from '../components/ChannelHeader';
 import { VideoCard } from '../components/VideoCard';
+import { VideoGrid } from '../components/VideoGrid';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
-import { formatSubscribers, formatViews, getSourceLabel, resolveMediaUrl } from '../utils/format';
+import { getSourceLabel } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
@@ -79,74 +81,21 @@ export function ChannelPage() {
 
   return (
     <div className="max-w-6xl mx-auto px-3 sm:px-6 pb-24 md:pb-12">
-      {/* Banner */}
-      <div className="w-full h-32 sm:h-48 rounded-xl sm:rounded-2xl overflow-hidden bg-[#272727] mt-2">
-        {ch.bannerUrl ? (
-          <img src={resolveMediaUrl(ch.bannerUrl)} alt={ch.name} className="w-full h-full object-cover" />
-        ) : (
-          <div className="w-full h-full bg-[#222]" />
-        )}
-      </div>
-
-      {/* Header Info */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-4 sm:py-5">
-        <div className="flex items-center gap-3.5 sm:gap-5 min-w-0">
-          {ch.avatarUrl ? (
-            <img
-              src={resolveMediaUrl(ch.avatarUrl)}
-              alt={ch.name}
-              className="w-16 h-16 sm:w-28 sm:h-28 rounded-full object-cover bg-[#272727] shrink-0"
-            />
-          ) : (
-            <div className="w-16 h-16 sm:w-28 sm:h-28 rounded-full bg-[#3ea6ff] text-white text-2xl sm:text-3xl font-bold flex items-center justify-center shrink-0">
-              {ch.name.charAt(0).toUpperCase()}
-            </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <h1 className="text-xl sm:text-3xl font-bold truncate">{ch.name}</h1>
-            <div className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
-              {ch.handle || ch.sourceId} • {formatSubscribers(ch.subscribersCount, ch.hiddenSubscriberCount)} •{' '}
-              {ch.videosCount.toLocaleString()} videos
-              {ch.viewCount ? ` • ${formatViews(ch.viewCount)}` : ''} • {getSourceLabel(ch.sourceType)}
-            </div>
-            <p className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa] line-clamp-2 mt-1 max-w-2xl">
-              {ch.description}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 self-start sm:self-center">
-          <button
-            type="button"
-            onClick={async () => {
-              await navigator.clipboard.writeText(window.location.href);
-              showToast('Channel link copied');
-            }}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
-            title="Share channel"
-            aria-label="Share channel"
-          >
-            <Share2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!user) {
-                openAuthModal();
-                return;
-              }
-              subMutation.mutate();
-            }}
-            className={`px-5 min-h-[44px] py-2.5 rounded-full text-sm font-medium ${
-              ch.subscribedByMe
-                ? 'bg-[#f2f2f2] dark:bg-[#272727]'
-                : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-            }`}
-          >
-            {ch.subscribedByMe ? 'Subscribed (TubePlus)' : 'Subscribe'}
-          </button>
-        </div>
-      </div>
+      <ChannelHeader
+        channel={ch}
+        onShare={() => {
+          void navigator.clipboard.writeText(window.location.href).then(() => {
+            showToast('Channel link copied');
+          });
+        }}
+        onToggleSubscribe={() => {
+          if (!user) {
+            openAuthModal();
+            return;
+          }
+          subMutation.mutate();
+        }}
+      />
 
       {/* Tabs */}
       <div className="flex gap-5 sm:gap-6 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] dark:border-[#303030] mb-6 text-sm font-medium">
@@ -179,13 +128,9 @@ export function ChannelPage() {
           <section>
             <h2 className="text-base font-bold mb-3">Videos</h2>
             {allVideos.length === 0 ? (
-              <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">No videos indexed for this channel yet.</div>
+              <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">No videos available for this channel yet.</div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
-                {allVideos.slice(0, 12).map((v) => (
-                  <VideoCard key={v.id} video={v} onSaveToPlaylist={setPlaylistVideo} />
-                ))}
-              </div>
+              <VideoGrid videos={allVideos.slice(0, 12)} onSaveToPlaylist={setPlaylistVideo} />
             )}
           </section>
         </div>

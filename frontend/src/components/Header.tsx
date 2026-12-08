@@ -4,9 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
   CheckCheck,
-  Clock,
   Menu,
-  Mic,
   Moon,
   PlusSquare,
   Search,
@@ -15,8 +13,8 @@ import {
   Trash2,
   User,
   Users,
-  X,
 } from 'lucide-react';
+import { SearchBar } from './SearchBar';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -181,108 +179,33 @@ export function Header({
     (searchFocused || mobileSearchOpen) &&
     ((debouncedQ.length === 0 && recentItems.length > 0) || (debouncedQ.length > 0 && suggestionItems.length > 0));
 
-  const searchDropdown = showDropdown && (
-    <div className="absolute left-0 right-0 md:right-12 top-12 md:top-11 rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl py-2 z-50">
-      {debouncedQ.length === 0 ? (
-        <>
-          <div className="px-4 py-1 flex items-center justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
-            <span>Recent searches</span>
-            <button
-              type="button"
-              onClick={() => clearSearchHistoryMutation.mutate()}
-              className="text-[#ff0000] hover:underline"
-            >
-              Clear history
-            </button>
-          </div>
-          {recentItems.slice(0, 8).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => runSearch(item.query)}
-              className="w-full px-4 py-2 flex items-center gap-3 text-sm text-left hover:bg-[#f2f2f2] dark:hover:bg-[#303030]"
-            >
-              <Clock className="w-4 h-4 text-[#888] shrink-0" />
-              <span className="truncate">{item.query}</span>
-            </button>
-          ))}
-        </>
-      ) : (
-        suggestionItems.map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => runSearch(s)}
-            className="w-full px-4 py-2 flex items-center gap-3 text-sm text-left hover:bg-[#f2f2f2] dark:hover:bg-[#303030]"
-          >
-            <Search className="w-4 h-4 text-[#888] shrink-0" />
-            <span className="truncate">{s}</span>
-          </button>
-        ))
-      )}
-    </div>
-  );
-
   const unreadCount = notifQ.data?.unreadCount || 0;
   const notifications = notifQ.data?.items || [];
 
   return (
     <header className="sticky top-0 z-40 pt-safe min-h-[56px] px-2 sm:px-4 bg-white dark:bg-[#0f0f0f] flex items-center justify-between gap-1.5 sm:gap-2 border-b border-[#e5e5e5]/60 dark:border-[#272727]/60">
       {mobileSearchOpen ? (
-        <form onSubmit={handleSubmit} className="flex items-center w-full gap-1.5 py-1.5 relative">
-          <button
-            type="button"
-            onClick={() => {
-              setMobileSearchOpen(false);
-              setSearchFocused(false);
-            }}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
-            aria-label="Close search"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <div className="flex flex-1 min-w-0 items-center h-11 border border-[#ccc] dark:border-[#303030] rounded-full overflow-hidden bg-white dark:bg-[#121212]">
-            <input
-              type="text"
-              value={query}
-              onFocus={() => setSearchFocused(true)}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={aiSearch ? 'Ask AI to find YouTube videos...' : 'Search YouTube videos'}
-              className="w-full min-w-0 px-3.5 py-2 text-sm bg-transparent outline-none"
-              autoFocus
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
-                aria-label="Clear search"
-              >
-                <X className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setAiSearch((prev) => !prev)}
-              className={`px-2.5 h-full flex items-center gap-1 text-xs font-medium border-l border-[#e5e5e5] dark:border-[#303030] shrink-0 ${
-                aiSearch
-                  ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
-                  : 'text-[#606060] dark:text-[#aaaaaa]'
-              }`}
-              aria-label="Toggle AI Search"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="submit"
-              className="px-3.5 h-full flex items-center justify-center bg-[#f8f8f8] dark:bg-[#222222] border-l border-[#ccc] dark:border-[#303030] shrink-0"
-              aria-label="Search"
-            >
-              <Search className="w-5 h-5" />
-            </button>
-          </div>
-          {searchDropdown}
-        </form>
+        <SearchBar
+          mobile
+          query={query}
+          debouncedQ={debouncedQ}
+          aiSearch={aiSearch}
+          listening={listening}
+          showDropdown={Boolean(showDropdown)}
+          recentItems={recentItems}
+          suggestionItems={suggestionItems}
+          onQueryChange={setQuery}
+          onFocus={() => setSearchFocused(true)}
+          onToggleAI={() => setAiSearch((prev) => !prev)}
+          onSubmit={handleSubmit}
+          onRunSearch={runSearch}
+          onClearHistory={() => clearSearchHistoryMutation.mutate()}
+          onVoiceSearch={handleVoiceSearch}
+          onCloseMobile={() => {
+            setMobileSearchOpen(false);
+            setSearchFocused(false);
+          }}
+        />
       ) : (
         <>
           <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
@@ -307,65 +230,22 @@ export function Header({
           </div>
 
           <div ref={searchBoxRef} className="hidden md:flex items-center flex-1 max-w-[640px] mx-4 gap-2 relative">
-            <form
+            <SearchBar
+              query={query}
+              debouncedQ={debouncedQ}
+              aiSearch={aiSearch}
+              listening={listening}
+              showDropdown={Boolean(showDropdown)}
+              recentItems={recentItems}
+              suggestionItems={suggestionItems}
+              onQueryChange={setQuery}
+              onFocus={() => setSearchFocused(true)}
+              onToggleAI={() => setAiSearch((prev) => !prev)}
               onSubmit={handleSubmit}
-              className="flex flex-1 items-center h-10 rounded-full border border-[#ccc] dark:border-[#303030] bg-white dark:bg-[#121212] focus-within:border-[#1c62b9] overflow-hidden"
-            >
-              <input
-                type="text"
-                value={query}
-                onFocus={() => setSearchFocused(true)}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={aiSearch ? 'Natural language AI search (e.g. "beginner C tutorials")' : 'Search'}
-                className="w-full px-4 text-[15px] bg-transparent outline-none text-[#0f0f0f] dark:text-[#f1f1f1] placeholder:text-[#888]"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  className="p-1.5 mr-1 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
-                  aria-label="Clear search"
-                >
-                  <X className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setAiSearch((prev) => !prev)}
-                title={aiSearch ? 'AI Query Enhancement enabled' : 'Enable AI Natural-Language Search'}
-                className={`px-2.5 h-full flex items-center gap-1 text-xs font-medium transition-colors border-l border-[#e5e5e5] dark:border-[#303030] ${
-                  aiSearch
-                    ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
-                    : 'text-[#606060] dark:text-[#aaaaaa] hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>AI</span>
-              </button>
-              <button
-                type="submit"
-                className="h-full px-5 bg-[#f8f8f8] dark:bg-[#222222] hover:bg-[#f0f0f0] dark:hover:bg-[#303030] border-l border-[#ccc] dark:border-[#303030] flex items-center justify-center"
-                aria-label="Search"
-              >
-                <Search className="w-5 h-5" />
-              </button>
-            </form>
-
-            {searchDropdown}
-
-            <button
-              type="button"
-              onClick={handleVoiceSearch}
-              className={`p-2.5 rounded-full transition-colors ${
-                listening
-                  ? 'bg-[#ff0000] text-white animate-pulse'
-                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-              }`}
-              title="Search with your voice"
-              aria-label="Voice search"
-            >
-              <Mic className="w-5 h-5" />
-            </button>
+              onRunSearch={runSearch}
+              onClearHistory={() => clearSearchHistoryMutation.mutate()}
+              onVoiceSearch={handleVoiceSearch}
+            />
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-2 shrink-0">
@@ -534,14 +414,14 @@ export function Header({
                       onClick={() => setUserMenuOpen(false)}
                       className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
                     >
-                      Profile & YouTube Account
+                      Your Profile
                     </Link>
                     <Link
                       to="/your-videos"
                       onClick={() => setUserMenuOpen(false)}
                       className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
                     >
-                      Creator Studio (Your videos)
+                      Creator Studio
                     </Link>
                     <Link
                       to="/library"
@@ -556,13 +436,6 @@ export function Header({
                       className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
                     >
                       Settings & Privacy
-                    </Link>
-                    <Link
-                      to="/diagnostics"
-                      onClick={() => setUserMenuOpen(false)}
-                      className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
-                    >
-                      Media Diagnostics
                     </Link>
                     <button
                       type="button"

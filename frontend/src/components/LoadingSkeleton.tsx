@@ -1,0 +1,87 @@
+import { Flame, Loader2 } from 'lucide-react';
+
+export function VideoCardSkeleton() {
+  return (
+    <div className="animate-pulse">
+      <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
+      <div className="flex gap-3 mt-3">
+        <div className="w-9 h-9 rounded-full bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
+        <div className="flex-1 space-y-2">
+          <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded w-5/6" />
+          <div className="h-3 bg-[#e5e5e5] dark:bg-[#272727] rounded w-1/2" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function VideoGridSkeleton({ count = 12 }: { count?: number }) {
+  return (
+    <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6 sm:gap-y-8">
+      {Array.from({ length: count }).map((_, i) => (
+        <VideoCardSkeleton key={i} />
+      ))}
+    </div>
+  );
+}
+
+export function SearchListSkeleton({ count = 6 }: { count?: number }) {
+  return (
+    <div className="flex flex-col gap-4 mt-5">
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className="flex flex-col sm:flex-row gap-4 animate-pulse">
+          <div className="w-full sm:w-[360px] aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
+          <div className="flex-1 space-y-2.5 py-2">
+            <div className="h-5 bg-[#e5e5e5] dark:bg-[#272727] rounded w-3/4" />
+            <div className="h-3 bg-[#e5e5e5] dark:bg-[#272727] rounded w-1/3" />
+            <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded w-5/6" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function WatchPageSkeleton() {
+  return (
+    <div className="max-w-[1640px] mx-auto px-3 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_410px] gap-6 animate-pulse">
+      <div className="space-y-4">
+        <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
+        <div className="h-6 bg-[#e5e5e5] dark:bg-[#272727] rounded w-3/4" />
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-[#e5e5e5] dark:bg-[#272727]" />
+          <div className="space-y-1.5 flex-1">
+            <div className="h-4 w-40 rounded bg-[#e5e5e5] dark:bg-[#272727]" />
+            <div className="h-3 w-24 rounded bg-[#e5e5e5] dark:bg-[#272727]" />
+          </div>
+        </div>
+        <div className="h-24 rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
+      </div>
+      <div className="space-y-3">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div key={i} className="flex gap-2">
+            <div className="w-40 aspect-video rounded-lg bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
+            <div className="flex-1 space-y-2 py-1">
+              <div className="h-3.5 rounded bg-[#e5e5e5] dark:bg-[#272727] w-5/6" />
+              <div className="h-3 rounded bg-[#e5e5e5] dark:bg-[#272727] w-1/2" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ShortsSkeleton() {
+  return (
+    <div className="min-h-[calc(100dvh-5rem)] flex items-center justify-center px-4 py-6">
+      <div className="w-full max-w-[400px] h-[calc(100dvh-9.5rem)] sm:h-auto sm:aspect-[9/16] sm:max-h-[calc(100dvh-7.5rem)] rounded-2xl bg-[#181818] animate-pulse flex flex-col items-center justify-center text-white/80 gap-2.5 border border-white/10">
+        <div className="w-11 h-11 rounded-full bg-[#ff0000]/15 flex items-center justify-center">
+          <Flame className="w-5 h-5 text-[#ff0000]" />
+        </div>
+        <Loader2 className="w-5 h-5 animate-spin text-white/70" />
+        <span className="text-xs font-medium">Loading Shorts...</span>
+      </div>
+    </div>
+  );
+}

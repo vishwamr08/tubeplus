@@ -153,7 +153,9 @@ describe('TubePlus Platform UI', () => {
     await waitFor(() => {
       expect(screen.getByText('Vertical Go Tip #shorts')).toBeInTheDocument();
     });
+    expect(screen.getByText('1 of 2 videos')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Like Short' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dislike Short' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pause Short' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save Short' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Comments' })).toBeInTheDocument();
@@ -165,6 +167,13 @@ describe('TubePlus Platform UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next Short' }));
     await waitFor(() => {
       expect(screen.getByText('Second Short Tip #shorts')).toBeInTheDocument();
+    });
+    expect(screen.getByText('2 of 2 videos')).toBeInTheDocument();
+    expect(screen.getByText("You're all caught up.")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    await waitFor(() => {
+      expect(screen.getByText('1 of 2 videos')).toBeInTheDocument();
     });
   });
 
@@ -218,7 +227,7 @@ describe('TubePlus Platform UI', () => {
     renderWithProviders(<HomePage />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Unable to load videos from TubePlus backend/i)).toBeInTheDocument();
+      expect(screen.getByText(/Couldn't load videos\. Tap to retry\./i)).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Retry/i }));
@@ -584,6 +593,40 @@ describe('TubePlus Platform UI', () => {
       </Routes>,
       '/auth/callback?error=redirect_uri_mismatch'
     );
-    expect(screen.getByText(/redirect URI is not yet registered/i)).toBeInTheDocument();
+    expect(screen.getByText(/redirect configuration does not match/i)).toBeInTheDocument();
+  });
+
+  it('syncs HomePage category from URL query param and renders popular topics on empty SearchPage', async () => {
+    vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
+    const homeSpy = vi.spyOn(api, 'getHome').mockResolvedValue({
+      items: [sampleYouTubeVideo],
+      page: 1,
+      limit: 20,
+      total: 1,
+      hasMore: false,
+    });
+
+    const { unmount } = renderWithProviders(
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+      </Routes>,
+      '/?category=Music'
+    );
+
+    await waitFor(() => {
+      expect(homeSpy).toHaveBeenCalledWith(expect.objectContaining({ category: 'Music' }));
+    });
+    expect(screen.queryByText(/YouTube Data API v3/i)).not.toBeInTheDocument();
+    unmount();
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/search" element={<SearchPage />} />
+      </Routes>,
+      '/search'
+    );
+    expect(screen.getByText('Search TubePlus')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Technology' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Music' })).toBeInTheDocument();
   });
 });

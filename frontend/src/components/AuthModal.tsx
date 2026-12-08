@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { openOAuthUrl } from '../native/capacitor';
+import { isNativeApp, openOAuthUrl } from '../native/capacitor';
 
 type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
 
@@ -20,6 +20,12 @@ export function AuthModal() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+
+  useEffect(() => {
+    const onBrowserClosed = () => setGoogleLoading(false);
+    window.addEventListener('tubeplus-oauth-browser-closed', onBrowserClosed);
+    return () => window.removeEventListener('tubeplus-oauth-browser-closed', onBrowserClosed);
+  }, []);
 
   if (!authModalOpen) return null;
 
@@ -75,12 +81,14 @@ export function AuthModal() {
       }
       const res = await api.getGoogleAuthUrl();
       if (!res.enabled || !res.authUrl) {
-        setError(res.error || 'Google Sign-In is not configured on backend yet.');
+        setError(res.error || 'Google sign-in is temporarily unavailable.');
         setGoogleLoading(false);
         return;
       }
       await openOAuthUrl(res.authUrl);
-      setGoogleLoading(false);
+      if (!isNativeApp()) {
+        setGoogleLoading(false);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to start Google Sign-In');
       setGoogleLoading(false);

@@ -66,7 +66,7 @@ export function AIDiscoveryModal({ open, onClose }: AIDiscoveryModalProps) {
             <div>
               <h2 className="font-bold text-base">TubePlus AI Discovery Assistant</h2>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                Powered by Groq AI • Strictly grounded in verified video records
+                Smart search assistant for finding real videos across TubePlus
               </p>
             </div>
           </div>

@@ -24,8 +24,8 @@ import type { UserPreferences } from '../types';
 
 const ALL_CATEGORIES = ['Technology', 'Education', 'Gaming', 'Music', 'Entertainment', 'Science', 'Sports', 'News', 'Programming'];
 const ALL_SOURCES = [
-  { id: 'youtube', label: 'YouTube (Official API)' },
-  { id: 'own', label: 'TubePlus Creator Uploads (Studio)' },
+  { id: 'youtube', label: 'YouTube' },
+  { id: 'own', label: 'TubePlus Creator Studio' },
 ];
 
 export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile' | 'youtube' | 'settings' }) {
@@ -463,7 +463,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                 <span>Connected YouTube Channel</span>
               </h2>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 max-w-xl">
-                Separate OAuth consent requesting only read-only YouTube channel details (`youtube.readonly`). Connecting does not grant YouTube Premium or alter YouTube ads.
+                Connect your YouTube channel with read-only access to view your channel profile, uploads, and playlists.
               </p>
             </div>
 

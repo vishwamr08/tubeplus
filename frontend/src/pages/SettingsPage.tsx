@@ -254,7 +254,7 @@ export function SettingsPage() {
             <div>
               <div className="font-medium">Default playback quality</div>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                Preferred resolution for adaptive TubePlus streams (YouTube IFrame player manages its own ABR).
+                Preferred resolution for adaptive TubePlus streams (embedded videos adjust quality automatically).
               </p>
             </div>
             <select
@@ -411,7 +411,7 @@ export function SettingsPage() {
             <div>
               <div className="font-medium">Clear cache</div>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                Clears temporary API and UI caches without signing you out or deleting downloads.
+                Clears temporary app caches without signing you out or deleting downloads.
               </p>
             </div>
             <button

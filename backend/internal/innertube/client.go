@@ -123,10 +123,17 @@ func NewClient(cfg Config) *Client {
 		baseURL:    baseURL,
 		scriptPath: scriptPath,
 		port:       port,
-		http:       &http.Client{Timeout: 12 * time.Second},
-		cache:      cfg.Cache,
-		logger:     cfg.Logger,
-		inflight:   make(map[string]*inflightEntry),
+		http: &http.Client{
+			Timeout: 12 * time.Second,
+			Transport: &http.Transport{
+				MaxIdleConns:        32,
+				MaxIdleConnsPerHost: 16,
+				IdleConnTimeout:     90 * time.Second,
+			},
+		},
+		cache:    cfg.Cache,
+		logger:   cfg.Logger,
+		inflight: make(map[string]*inflightEntry),
 	}
 
 	if c.enabled && c.baseURL == "" && c.scriptPath != "" {
