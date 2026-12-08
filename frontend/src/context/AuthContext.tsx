@@ -80,6 +80,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       'history',
       'watch-later',
       'liked',
+      'youtube-liked',
       'user-playlists',
       'creator-dashboard',
       'user-preferences',

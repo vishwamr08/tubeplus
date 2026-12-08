@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -1480,5 +1481,331 @@ func TestPersonalizedHomeActivitiesSubscriptionsAndAccountIsolation(t *testing.T
 	afterDelResp.Body.Close()
 	if afterDel.Connected {
 		t.Fatalf("expected Connected=false after disconnect, got %+v", afterDel)
+	}
+}
+
+func TestYouTubeLikedVideosFallbackScopeErrorsRateSyncAndHomePagination(t *testing.T) {
+	ts, srv := newFullTestServer(t, "test-yt-key")
+	tokA, userA := registerUser(t, ts.URL, "liked_alpha", "liked_alpha@example.com", "secret123")
+
+	migrationBytes, err := os.ReadFile(filepath.Join("..", "migrations", "006_youtube_complete_integration.sql"))
+	if err != nil {
+		t.Fatalf("failed reading migration 006: %v", err)
+	}
+	migSQL := string(migrationBytes)
+	for _, col := range []string{"uploads_playlist_id", "likes_playlist_id", "last_synced_at"} {
+		if !strings.Contains(migSQL, col) {
+			t.Fatalf("expected migration 006 to declare %s", col)
+		}
+	}
+
+	var mode string // "normal", "fallback", "empty", "forbidden", "unauthorized", "quota"
+	var rateHits int
+	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if mode == "quota" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"quotaExceeded"}]}}`))
+			return
+		}
+		if mode == "unauthorized" && r.URL.Path == "/videos" && q.Get("myRating") == "like" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if mode == "forbidden" && (r.URL.Path == "/videos" || r.URL.Path == "/playlistItems") {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"insufficientPermissions"}]}}`))
+			return
+		}
+		switch r.URL.Path {
+		case "/channels":
+			if q.Get("mine") == "true" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"items": []map[string]any{
+						{
+							"id":      "UC_MY_LK",
+							"snippet": map[string]any{"title": "Liked Studio", "customUrl": "@likedstudio"},
+							"contentDetails": map[string]any{
+								"relatedPlaylists": map[string]string{
+									"uploads": "UU_MY_LK",
+									"likes":   "LL_MY_LK",
+								},
+							},
+							"statistics": map[string]string{"subscriberCount": "320", "videoCount": "14"},
+						},
+					},
+				})
+				return
+			}
+			ids := strings.Split(q.Get("id"), ",")
+			chItems := make([]map[string]any, 0, len(ids))
+			for _, id := range ids {
+				chItems = append(chItems, map[string]any{
+					"id":             id,
+					"snippet":        map[string]any{"thumbnails": map[string]any{"high": map[string]string{"url": "https://example.com/" + id + ".jpg"}}},
+					"contentDetails": map[string]any{"relatedPlaylists": map[string]string{"uploads": "UU_" + id}},
+					"statistics":     map[string]string{"subscriberCount": "1500"},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": chItems})
+		case "/subscriptions":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"snippet": map[string]any{"title": "Zebra Tech", "resourceId": map[string]string{"channelId": "UC_Z"}}},
+					{"snippet": map[string]any{"title": "Alpha Code", "resourceId": map[string]string{"channelId": "UC_A"}}},
+				},
+			})
+		case "/activities":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		case "/playlistItems":
+			plID := q.Get("playlistId")
+			if plID == "LL_MY_LK" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"pageInfo": map[string]int64{"totalResults": 1},
+					"items": []map[string]any{
+						{"contentDetails": map[string]string{"videoId": "FALLBACK_LK1"}},
+					},
+				})
+				return
+			}
+			suf := strings.TrimPrefix(plID, "UU_")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"snippet":        map[string]any{"title": "Video " + suf, "publishedAt": "2026-12-08T11:00:00Z", "resourceId": map[string]string{"videoId": "VID_" + suf}},
+						"contentDetails": map[string]string{"videoId": "VID_" + suf},
+					},
+				},
+			})
+		case "/videos":
+			if q.Get("myRating") == "like" {
+				if mode == "empty" || mode == "fallback" {
+					_ = json.NewEncoder(w).Encode(map[string]any{"pageInfo": map[string]int64{"totalResults": 0}, "items": []any{}})
+					return
+				}
+				pt := q.Get("pageToken")
+				if pt == "LIKED_P2" {
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"pageInfo": map[string]int64{"totalResults": 2},
+						"items": []map[string]any{
+							{
+								"id": "LK_2",
+								"snippet": map[string]any{
+									"title":        "Liked Video Two",
+									"channelId":    "UC_A",
+									"channelTitle": "Alpha Code",
+									"publishedAt":  "2026-12-07T10:00:00Z",
+									"categoryId":   "28",
+									"thumbnails":   map[string]any{"high": map[string]string{"url": "https://example.com/lk2.jpg"}},
+								},
+								"contentDetails": map[string]string{"duration": "PT3M10S"},
+								"statistics":     map[string]string{"viewCount": "5000", "likeCount": "250"},
+								"status":         map[string]any{"embeddable": true, "privacyStatus": "public"},
+							},
+						},
+					})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"nextPageToken": "LIKED_P2",
+					"pageInfo":      map[string]int64{"totalResults": 2},
+					"items": []map[string]any{
+						{
+							"id": "LK_1",
+							"snippet": map[string]any{
+								"title":        "Liked Video One",
+								"channelId":    "UC_Z",
+								"channelTitle": "Zebra Tech",
+								"publishedAt":  "2026-12-08T08:00:00Z",
+								"categoryId":   "28",
+								"thumbnails":   map[string]any{"high": map[string]string{"url": "https://example.com/lk1.jpg"}},
+							},
+							"contentDetails": map[string]string{"duration": "PT6M00S"},
+							"statistics":     map[string]string{"viewCount": "12000", "likeCount": "900"},
+							"status":         map[string]any{"embeddable": true, "privacyStatus": "public"},
+						},
+					},
+				})
+				return
+			}
+			if q.Get("chart") == "mostPopular" {
+				items := make([]map[string]any, 0, 30)
+				for i := 1; i <= 30; i++ {
+					items = append(items, map[string]any{
+						"id": "POP_" + strconv.Itoa(i),
+						"snippet": map[string]any{
+							"title":        "Popular India " + strconv.Itoa(i),
+							"channelId":    "UC_IN_" + strconv.Itoa(i),
+							"channelTitle": "India Creator " + strconv.Itoa(i),
+							"publishedAt":  "2026-12-08T06:00:00Z",
+							"thumbnails":   map[string]any{"high": map[string]string{"url": "https://example.com/in.jpg"}},
+						},
+						"contentDetails": map[string]string{"duration": "PT4M00S"},
+						"statistics":     map[string]string{"viewCount": "50000", "likeCount": "1000"},
+						"status":         map[string]any{"embeddable": true},
+					})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+				return
+			}
+			ids := strings.Split(q.Get("id"), ",")
+			items := make([]map[string]any, 0, len(ids))
+			for _, id := range ids {
+				items = append(items, map[string]any{
+					"id": id,
+					"snippet": map[string]any{
+						"title":        "Enriched " + id,
+						"channelId":    "UC_A",
+						"channelTitle": "Alpha Code",
+						"publishedAt":  "2026-12-08T11:00:00Z",
+						"thumbnails":   map[string]any{"high": map[string]string{"url": "https://example.com/" + id + ".jpg"}},
+					},
+					"contentDetails": map[string]string{"duration": "PT4M10S"},
+					"statistics":     map[string]string{"viewCount": "3400", "likeCount": "120"},
+					"status":         map[string]any{"embeddable": true, "privacyStatus": "public"},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		case "/videos/rate":
+			rateHits++
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockYT.Close()
+	srv.YT.SetBaseURL(mockYT.URL)
+	srv.Google.YouTubeAPIBase = mockYT.URL
+	srv.Google.YouTubeAPIURL = mockYT.URL + "/channels?part=snippet,contentDetails,statistics&mine=true"
+
+	// 1. Disconnected user returns connected=false cleanly
+	discResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/liked", tokA, nil)
+	var discBody models.YouTubeLikedVideosResponse
+	_ = json.NewDecoder(discResp.Body).Decode(&discBody)
+	discResp.Body.Close()
+	if discBody.Connected {
+		t.Fatalf("expected connected=false before linking YouTube")
+	}
+
+	// Connect read-only account with LikesPlaylistID empty at first for normal myRating test
+	_ = srv.Store.SaveYouTubeConnection(context.Background(), models.YouTubeConnection{
+		UserID:       userA.ID,
+		ChannelID:    "UC_MY_LK",
+		ChannelTitle: "Liked Studio",
+		AccessToken:  "valid-ro-tok",
+		RefreshToken: "secret-refresh-never-leak",
+		TokenExpiry:  time.Now().Add(time.Hour),
+		Scope:        "https://www.googleapis.com/auth/youtube.readonly",
+	})
+
+	// 2. Normal paginated liked videos (Page 1 & Page 2) + zero token leak check
+	p1Resp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/liked", tokA, nil)
+	rawBytes, _ := io.ReadAll(p1Resp.Body)
+	p1Resp.Body.Close()
+	rawStr := string(rawBytes)
+	if strings.Contains(rawStr, "valid-ro-tok") || strings.Contains(rawStr, "secret-refresh-never-leak") {
+		t.Fatalf("OAuth token leaked in /api/youtube/liked response")
+	}
+	var p1 models.YouTubeLikedVideosResponse
+	_ = json.Unmarshal(rawBytes, &p1)
+	if !p1.Connected || len(p1.Items) != 1 || p1.Items[0].SourceID != "LK_1" || p1.NextPageToken != "mr:LIKED_P2" || p1.Method != "myRating" {
+		t.Fatalf("unexpected page 1 liked videos response: %+v", p1)
+	}
+
+	p2Resp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/liked?pageToken=mr:LIKED_P2", tokA, nil)
+	var p2 models.YouTubeLikedVideosResponse
+	_ = json.NewDecoder(p2Resp.Body).Decode(&p2)
+	p2Resp.Body.Close()
+	if len(p2.Items) != 1 || p2.Items[0].SourceID != "LK_2" || p2.HasMore {
+		t.Fatalf("unexpected page 2 liked videos response: %+v", p2)
+	}
+
+	// 3. Fallback to relatedPlaylists.likes when myRating returns empty
+	mode = "fallback"
+	fbResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/liked?refresh=true", tokA, nil)
+	var fb models.YouTubeLikedVideosResponse
+	_ = json.NewDecoder(fbResp.Body).Decode(&fb)
+	fbResp.Body.Close()
+	if fb.Method != "likes_playlist" || len(fb.Items) != 1 || fb.Items[0].SourceID != "FALLBACK_LK1" {
+		t.Fatalf("expected likes_playlist fallback item, got %+v", fb)
+	}
+
+	// 4. Error differentiation: missing_scope vs token_expired vs quota_exceeded vs clean empty
+	mode = "forbidden"
+	forbResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/liked?refresh=true", tokA, nil)
+	var forb models.YouTubeLikedVideosResponse
+	_ = json.NewDecoder(forbResp.Body).Decode(&forb)
+	forbResp.Body.Close()
+	if forb.ErrorCode != "missing_scope" || !forb.ReconnectNeeded {
+		t.Fatalf("expected missing_scope + reconnectNeeded, got %+v", forb)
+	}
+
+	mode = "unauthorized"
+	unauthResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/liked?refresh=true", tokA, nil)
+	var unauth models.YouTubeLikedVideosResponse
+	_ = json.NewDecoder(unauthResp.Body).Decode(&unauth)
+	unauthResp.Body.Close()
+	if unauth.ErrorCode != "token_expired" || !unauth.ReconnectNeeded {
+		t.Fatalf("expected token_expired + reconnectNeeded, got %+v", unauth)
+	}
+
+	mode = "quota"
+	qResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/liked?refresh=true", tokA, nil)
+	var qr models.YouTubeLikedVideosResponse
+	_ = json.NewDecoder(qResp.Body).Decode(&qr)
+	qResp.Body.Close()
+	if qr.ErrorCode != "quota_exceeded" || !qr.QuotaLimited {
+		t.Fatalf("expected quota_exceeded + quotaLimited, got %+v", qr)
+	}
+	mode = "normal"
+
+	// 5. Alphabetical subscriptions sorting + Home fy: cursor pagination without duplicates
+	subSortResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/subscriptions/feed?subSort=alphabetical&refresh=true", tokA, nil)
+	var subSorted models.YouTubeSubscriptionsFeedResponse
+	_ = json.NewDecoder(subSortResp.Body).Decode(&subSorted)
+	subSortResp.Body.Close()
+	if len(subSorted.Channels) != 2 || subSorted.Channels[0].Name != "Alpha Code" {
+		t.Fatalf("expected alphabetical subscription order [Alpha Code, Zebra Tech], got %+v", subSorted.Channels)
+	}
+
+	h1Resp := doAuthed(t, ts.URL, http.MethodGet, "/api/home?limit=5", tokA, nil)
+	var h1 models.PaginatedVideos
+	_ = json.NewDecoder(h1Resp.Body).Decode(&h1)
+	h1Resp.Body.Close()
+	if !h1.Personalized || len(h1.Items) != 5 || !strings.HasPrefix(h1.NextPageToken, "fy:5:") {
+		t.Fatalf("expected fy:5 cursor on personalized home page 1, got count=%d token=%q", len(h1.Items), h1.NextPageToken)
+	}
+	h2Resp := doAuthed(t, ts.URL, http.MethodGet, "/api/home?limit=5&pageToken="+url.QueryEscape(h1.NextPageToken), tokA, nil)
+	var h2 models.PaginatedVideos
+	_ = json.NewDecoder(h2Resp.Body).Decode(&h2)
+	h2Resp.Body.Close()
+	if len(h2.Items) == 0 || h2.Items[0].ID == h1.Items[0].ID {
+		t.Fatalf("expected page 2 items distinct from page 1, got page1[0]=%s page2[0]=%v", h1.Items[0].ID, h2.Items)
+	}
+
+	// 6. ToggleLike enforces write-scope check before calling videos.rate
+	roLikeResp := doAuthed(t, ts.URL, http.MethodPost, "/api/videos/yt_LK_1/like", tokA, nil)
+	var roLike map[string]any
+	_ = json.NewDecoder(roLikeResp.Body).Decode(&roLike)
+	roLikeResp.Body.Close()
+	if rateHits != 0 || roLike["youtubeSynced"] != false {
+		t.Fatalf("expected zero videos.rate calls under readonly scope, hits=%d body=%+v", rateHits, roLike)
+	}
+
+	_ = srv.Store.SaveYouTubeConnection(context.Background(), models.YouTubeConnection{
+		UserID:       userA.ID,
+		ChannelID:    "UC_MY_LK",
+		ChannelTitle: "Liked Studio",
+		AccessToken:  "valid-rw-tok",
+		RefreshToken: "secret-refresh-never-leak",
+		TokenExpiry:  time.Now().Add(time.Hour),
+		Scope:        "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl",
+	})
+	rwLikeResp := doAuthed(t, ts.URL, http.MethodPost, "/api/videos/yt_LK_2/like", tokA, nil)
+	var rwLike map[string]any
+	_ = json.NewDecoder(rwLikeResp.Body).Decode(&rwLike)
+	rwLikeResp.Body.Close()
+	if rateHits != 1 || rwLike["youtubeSynced"] != true {
+		t.Fatalf("expected videos.rate sync with force-ssl scope, hits=%d body=%+v", rateHits, rwLike)
 	}
 }

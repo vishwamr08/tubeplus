@@ -16,15 +16,91 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
 )
 
-// GetYouTubeSubscriptionsFeed returns the authenticated user's connected YouTube subscriptions
-// and latest uploaded videos from those channels, with search, channel filtering, and pagination.
-func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Request) {
+// GetYouTubeLikedVideos retrieves actual liked videos from the user's connected YouTube account
+// via videos.list?myRating=like (or relatedPlaylists.likes fallback) with explicit error differentiation.
+func (s *Server) GetYouTubeLikedVideos(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	pageToken := strings.TrimSpace(r.URL.Query().Get("pageToken"))
+	forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 50 {
+		limit = 50
+	}
+
+	conn, err := s.Store.GetYouTubeConnection(ctx, claims.UserID)
+	if err != nil || conn == nil || s.Google == nil {
+		writeJSON(w, http.StatusOK, models.YouTubeLikedVideosResponse{
+			Connected:    false,
+			Items:        []models.Video{},
+			ScopeOK:      false,
+			ErrorCode:    "not_connected",
+			ErrorMessage: "Connect your YouTube account to view your liked YouTube videos.",
+			Source:       "disconnected",
+		})
+		return
+	}
+
+	accessTok, updatedConn, tokErr := s.Google.EnsureValidAccessToken(ctx, conn)
+	if tokErr != nil {
+		writeJSON(w, http.StatusOK, models.YouTubeLikedVideosResponse{
+			Connected:       true,
+			Channel:         conn,
+			Items:           []models.Video{},
+			ScopeOK:         auth.HasYouTubeReadScope(conn.Scope),
+			ErrorCode:       "token_expired",
+			ErrorMessage:    "Your Google authorization expired. Please reconnect your YouTube account.",
+			ReconnectNeeded: true,
+			Source:          "token_expired",
+		})
+		return
+	}
+	if updatedConn != nil {
+		_ = s.Store.SaveYouTubeConnection(ctx, *updatedConn)
+		conn = updatedConn
+	}
+
+	res, fetchErr := s.Google.FetchYouTubeLikedVideos(ctx, conn, accessTok, pageToken, limit, forceRefresh)
+	if fetchErr != nil && res != nil {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	if res == nil {
+		writeJSON(w, http.StatusOK, models.YouTubeLikedVideosResponse{
+			Connected:    true,
+			Channel:      conn,
+			Items:        []models.Video{},
+			ScopeOK:      true,
+			ErrorCode:    "api_unavailable",
+			ErrorMessage: "Couldn't load your YouTube Liked Videos right now. Tap to retry.",
+			Source:       "api_unavailable",
+		})
+		return
+	}
+	if res.LikesPlaylistID != "" && conn.LikesPlaylistID == "" {
+		connCopy := *conn
+		connCopy.LikesPlaylistID = res.LikesPlaylistID
+		_ = s.Store.SaveYouTubeConnection(ctx, connCopy)
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// GetYouTubeSubscriptionsFeed returns the authenticated user's connected YouTube subscriptions
+// (paginated up to YouTube API's 1,000 limit) and latest uploaded videos from those channels.
+func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	channelFilter := strings.TrimSpace(r.URL.Query().Get("channelId"))
+	subSort := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("subSort")))
+	if subSort == "" {
+		subSort = "relevance"
+	}
+	subPageToken := strings.TrimSpace(r.URL.Query().Get("subPageToken"))
 	forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
 
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
@@ -32,21 +108,39 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 		page = 1
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 40 {
-		limit = 20
+	if limit <= 0 || limit > 50 {
+		limit = 24
 	}
 
 	conn, err := s.Store.GetYouTubeConnection(ctx, claims.UserID)
 	if err != nil || conn == nil || s.Google == nil {
 		writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
-			Connected: false,
-			Channels:  []models.Channel{},
-			Items:     []models.Video{},
-			Page:      page,
-			Limit:     limit,
-			Total:     0,
-			HasMore:   false,
-			Source:    "disconnected",
+			Connected:    false,
+			Channels:     []models.Channel{},
+			Items:        []models.Video{},
+			Page:         page,
+			Limit:        limit,
+			SubSort:      subSort,
+			ErrorCode:    "not_connected",
+			ErrorMessage: "Connect your YouTube account to view your subscriptions and latest uploads.",
+			Source:       "disconnected",
+		})
+		return
+	}
+
+	if !auth.HasYouTubeReadScope(conn.Scope) {
+		writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
+			Connected:       true,
+			Channel:         conn,
+			Channels:        []models.Channel{},
+			Items:           []models.Video{},
+			Page:            page,
+			Limit:           limit,
+			SubSort:         subSort,
+			ErrorCode:       "missing_scope",
+			ErrorMessage:    "Required YouTube read permission is missing. Please reconnect your YouTube account.",
+			ReconnectNeeded: true,
+			Source:          "missing_scope",
 		})
 		return
 	}
@@ -60,7 +154,10 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 			Items:           []models.Video{},
 			Page:            page,
 			Limit:           limit,
-			Source:          "reconnect_required",
+			SubSort:         subSort,
+			Source:          "token_expired",
+			ErrorCode:       "token_expired",
+			ErrorMessage:    "Your YouTube authorization expired. Please reconnect your YouTube account.",
 			ReconnectNeeded: true,
 			PermissionNotes: []string{"Your YouTube connection expired. Please reconnect your YouTube account."},
 		})
@@ -71,9 +168,10 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 		conn = updatedConn
 	}
 
-	subs, st, subErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, claims.UserID, forceRefresh)
+	subPage, subErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, claims.UserID, subPageToken, subSort, forceRefresh)
 	if subErr != nil {
-		if errors.Is(subErr, auth.ErrYouTubeUnauthorized) {
+		switch {
+		case errors.Is(subErr, auth.ErrYouTubeUnauthorized):
 			writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
 				Connected:       true,
 				Channel:         conn,
@@ -81,13 +179,14 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 				Items:           []models.Video{},
 				Page:            page,
 				Limit:           limit,
-				Source:          "reconnect_required",
+				SubSort:         subSort,
+				Source:          "token_expired",
+				ErrorCode:       "token_expired",
+				ErrorMessage:    "YouTube permission expired or was revoked. Please reconnect your account.",
 				ReconnectNeeded: true,
 				PermissionNotes: []string{"YouTube permission expired or was revoked. Please reconnect your account."},
 			})
-			return
-		}
-		if errors.Is(subErr, auth.ErrYouTubeQuotaExceeded) {
+		case errors.Is(subErr, auth.ErrYouTubeForbiddenScope):
 			writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
 				Connected:       true,
 				Channel:         conn,
@@ -95,30 +194,47 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 				Items:           []models.Video{},
 				Page:            page,
 				Limit:           limit,
-				Source:          "quota_limited",
+				SubSort:         subSort,
+				Source:          "missing_scope",
+				ErrorCode:       "missing_scope",
+				ErrorMessage:    "YouTube account permissions prevented reading subscriptions. Reconnect to grant access.",
+				ReconnectNeeded: true,
+				PermissionNotes: []string{"YouTube account permissions prevented reading subscriptions."},
+			})
+		case errors.Is(subErr, auth.ErrYouTubeQuotaExceeded):
+			writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
+				Connected:       true,
+				Channel:         conn,
+				Channels:        []models.Channel{},
+				Items:           []models.Video{},
+				Page:            page,
+				Limit:           limit,
+				SubSort:         subSort,
+				Source:          "quota_exceeded",
+				ErrorCode:       "quota_exceeded",
+				ErrorMessage:    "More subscription updates will be available soon. Please try again later.",
 				QuotaLimited:    true,
 				PermissionNotes: []string{"More subscription updates will be available soon. Please try again later."},
 			})
-			return
+		default:
+			writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
+				Connected:       true,
+				Channel:         conn,
+				Channels:        []models.Channel{},
+				Items:           []models.Video{},
+				Page:            page,
+				Limit:           limit,
+				SubSort:         subSort,
+				Source:          "api_unavailable",
+				ErrorCode:       "api_unavailable",
+				ErrorMessage:    "Unable to load YouTube subscriptions right now. Tap Refresh to try again.",
+				PermissionNotes: []string{"Unable to load YouTube subscriptions right now."},
+			})
 		}
-		note := "Unable to load YouTube subscriptions right now."
-		if st == 403 {
-			note = "YouTube account permissions prevented reading subscriptions."
-		}
-		writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
-			Connected:       true,
-			Channel:         conn,
-			Channels:        []models.Channel{},
-			Items:           []models.Video{},
-			Page:            page,
-			Limit:           limit,
-			Source:          "error",
-			PermissionNotes: []string{note},
-		})
 		return
 	}
 
-	// Narrow channels first when channelId filter is set so we fetch uploads for that specific channel cleanly
+	subs := subPage.Channels
 	targetSubs := subs
 	if channelFilter != "" {
 		var matched []models.Channel
@@ -135,25 +251,46 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 		targetSubs = matched
 	}
 
+	// Fetch uploads in batches of up to 36 channels per batch so users with >36 subscriptions can paginate uploads cleanly
+	const channelsPerBatch = 36
+	batchStart := 0
+	if page > 1 && len(targetSubs) > channelsPerBatch {
+		batchIdx := (page - 1) / 2
+		batchStart = batchIdx * channelsPerBatch
+		if batchStart >= len(targetSubs) {
+			batchStart = 0
+		}
+	}
+
 	allVideos, vidErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, claims.UserID, targetSubs, auth.SubFeedOptions{
-		MaxChannels:      24,
+		ChannelOffset:    batchStart,
+		MaxChannels:      channelsPerBatch,
 		VideosPerChannel: 5,
 		ForceRefresh:     forceRefresh,
 	})
 	var notes []string
+	var errCode, errMsg string
 	quotaLimited := false
 	reconnectNeeded := false
 	if vidErr != nil {
-		if errors.Is(vidErr, auth.ErrYouTubeQuotaExceeded) {
+		switch {
+		case errors.Is(vidErr, auth.ErrYouTubeQuotaExceeded):
 			quotaLimited = true
-			notes = append(notes, "More subscription videos will be available soon. Please try again later.")
-		} else if errors.Is(vidErr, auth.ErrYouTubeUnauthorized) {
+			errCode = "quota_exceeded"
+			errMsg = "More subscription videos will be available soon. Please try again later."
+			notes = append(notes, errMsg)
+		case errors.Is(vidErr, auth.ErrYouTubeUnauthorized):
 			reconnectNeeded = true
-			notes = append(notes, "Please reconnect your YouTube account to refresh subscription videos.")
+			errCode = "token_expired"
+			errMsg = "Please reconnect your YouTube account to refresh subscription videos."
+			notes = append(notes, errMsg)
+		default:
+			errCode = "api_unavailable"
+			errMsg = "Some channel uploads could not be loaded right now."
+			notes = append(notes, errMsg)
 		}
 	}
 
-	// Filter channels and videos when search query q is provided
 	filteredVideos := make([]models.Video, 0, len(allVideos))
 	for _, v := range allVideos {
 		if channelFilter != "" && v.ChannelID != channelFilter && strings.TrimPrefix(v.ChannelID, "yt_") != strings.TrimPrefix(channelFilter, "yt_") {
@@ -169,7 +306,10 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 	}
 
 	total := len(filteredVideos)
-	start := (page - 1) * limit
+	start := ((page - 1) % 2) * limit
+	if batchStart == 0 {
+		start = (page - 1) * limit
+	}
 	if start > total {
 		start = total
 	}
@@ -184,21 +324,28 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 	if subs == nil {
 		subs = []models.Channel{}
 	}
+	hasMoreVideos := end < total || (batchStart+channelsPerBatch < len(targetSubs) && errCode == "")
 
 	writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
-		Connected:       true,
-		Channel:         conn,
-		Channels:        subs,
-		Items:           pageItems,
-		Page:            page,
-		Limit:           limit,
-		Total:           total,
-		TotalChannels:   len(subs),
-		HasMore:         end < total,
-		Source:          "youtube_subscriptions",
-		PermissionNotes: notes,
-		QuotaLimited:    quotaLimited,
-		ReconnectNeeded: reconnectNeeded,
+		Connected:        true,
+		Channel:          conn,
+		Channels:         subs,
+		Items:            pageItems,
+		Page:             page,
+		Limit:            limit,
+		Total:            total,
+		TotalChannels:    len(subs),
+		HasMore:          hasMoreVideos,
+		NextSubPageToken: subPage.NextPageToken,
+		HasMoreChannels:  subPage.HasMore,
+		SubSort:          subSort,
+		MaxReachableNote: subPage.MaxReachableNote,
+		Source:           "youtube_subscriptions",
+		PermissionNotes:  notes,
+		ErrorCode:        errCode,
+		ErrorMessage:     errMsg,
+		QuotaLimited:     quotaLimited,
+		ReconnectNeeded:  reconnectNeeded,
 	})
 }
 
@@ -207,10 +354,22 @@ type personalizedFeedResult struct {
 	ActivityCheck *models.YouTubeActivityCheck
 	ChannelTitle  string
 	NextPageToken string
+	Total         int
+	FailedSources []string
+	FeedBreakdown map[string]int
+	EndOfFeed     bool
+}
+
+type cachedHomePool struct {
+	Items           []models.Video
+	ActivityCheck   *models.YouTubeActivityCheck
+	FailedSources   []string
+	Breakdown       map[string]int
+	DiscoveryCursor string
 }
 
 // buildPersonalizedHomeFeed combines official activities.list check, subscribed channel uploads,
-// user preferences, TubePlus watch history/likes, and ranked public discovery into a fast For You feed.
+// liked videos channel/topic patterns, user preferences, and regional India trending discovery.
 func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, userID, pageToken string, limit int) *personalizedFeedResult {
 	if userID == "" || s.Google == nil {
 		return nil
@@ -229,111 +388,195 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, userID, pageToke
 		conn = updatedConn
 	}
 
-	if pageToken != "" {
-		// Subsequent pages seamlessly paginate YouTube discovery while preserving connected header metadata
-		if s.YT != nil && s.YT.Enabled() {
-			rawTok := strings.TrimPrefix(pageToken, "srch:")
-			var ytRes *youtube.SearchResponse
-			var ytErr error
-			if strings.HasPrefix(pageToken, "srch:") {
-				ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
-					Query:      "recommended trending videos",
-					SearchType: "video",
-					Order:      "relevance",
-					PageToken:  rawTok,
-					MaxResults: limit,
-					Embeddable: true,
-				})
-				if ytErr == nil && ytRes != nil && ytRes.NextPageToken != "" {
-					ytRes.NextPageToken = "srch:" + ytRes.NextPageToken
+	if limit <= 0 || limit > 50 {
+		limit = 24
+	}
+
+	poolCacheKey := "yt:homefy:" + userID
+	if strings.HasPrefix(pageToken, "fy:") {
+		rest := strings.TrimPrefix(pageToken, "fy:")
+		parts := strings.SplitN(rest, ":", 2)
+		offset, _ := strconv.Atoi(parts[0])
+		discCursor := ""
+		if len(parts) == 2 {
+			discCursor = parts[1]
+		}
+		if s.YT != nil {
+			// Check cached personalized pool first before making new upstream calls
+			if offset > 0 {
+				var pool *models.CachedHomePool
+				if s.Google != nil {
+					if poolVal, ok := s.getCachedHomePool(poolCacheKey); ok {
+						pool = &poolVal
+					}
 				}
-			} else {
-				ytRes, ytErr = s.YT.FetchPopularPaged(ctx, "", pageToken, limit)
+				if pool != nil && offset < len(pool.Items) {
+					end := offset + limit
+					if end > len(pool.Items) {
+						end = len(pool.Items)
+					}
+					nextTok := ""
+					if end < len(pool.Items) {
+						nextTok = "fy:" + strconv.Itoa(end) + ":" + pool.DiscoveryCursor
+					} else if pool.DiscoveryCursor != "" {
+						nextTok = "fy:" + strconv.Itoa(end) + ":" + pool.DiscoveryCursor
+					}
+					return &personalizedFeedResult{
+						Items:         pool.Items[offset:end],
+						ActivityCheck: pool.ActivityCheck,
+						ChannelTitle:  conn.ChannelTitle,
+						NextPageToken: nextTok,
+						Total:         len(pool.Items),
+						FailedSources: pool.FailedSources,
+						FeedBreakdown: pool.Breakdown,
+						EndOfFeed:     nextTok == "",
+					}
+				}
 			}
-			if ytErr == nil && ytRes != nil {
-				for i := range ytRes.Videos {
-					ytRes.Videos[i].PersonalizedReason = "Recommended for your For You feed"
-				}
-				return &personalizedFeedResult{
-					Items:         ytRes.Videos,
-					ChannelTitle:  conn.ChannelTitle,
-					NextPageToken: ytRes.NextPageToken,
+			// Extend with public discovery once personalized pool offset reaches the end
+			if s.YT.Enabled() && discCursor != "" && discCursor != "done" {
+				ytRes, ytErr := s.YT.FetchPopularPagedWithRegion(ctx, "", "IN", discCursor, 50)
+				if ytErr == nil && ytRes != nil && len(ytRes.Videos) > 0 {
+					for i := range ytRes.Videos {
+						ytRes.Videos[i].PersonalizedReason = "Trending in India"
+					}
+					nextTok := ""
+					if ytRes.NextPageToken != "" {
+						nextTok = "fy:" + strconv.Itoa(offset+len(ytRes.Videos)) + ":" + ytRes.NextPageToken
+					}
+					return &personalizedFeedResult{
+						Items:         ytRes.Videos,
+						ChannelTitle:  conn.ChannelTitle,
+						NextPageToken: nextTok,
+						Total:         offset + len(ytRes.Videos),
+						EndOfFeed:     nextTok == "",
+					}
 				}
 			}
 		}
-		return nil
+		return &personalizedFeedResult{
+			Items:        []models.Video{},
+			ChannelTitle: conn.ChannelTitle,
+			EndOfFeed:    true,
+		}
 	}
 
-	// 1. Test official activities?home=true once per cache window (records HTTP status/empty/deprecation cleanly)
+	// Build rich personalized pool on initial page load
 	actCheck, actIDs := s.Google.FetchHomeActivities(ctx, accessTok, userID, "")
 	var candidates []models.Video
 	seen := make(map[string]bool)
-	addCandidate := func(v models.Video) {
-		if v.ID == "" || seen[v.ID] || v.AvailabilityStatus != "available" {
+	var failedSources []string
+	breakdown := map[string]int{
+		"subscriptions": 0,
+		"liked_related": 0,
+		"interests":     0,
+		"discovery":     0,
+	}
+
+	addCandidate := func(v models.Video, bucket string) {
+		if v.ID == "" || seen[v.ID] || v.AvailabilityStatus == "private" {
 			return
 		}
 		seen[v.ID] = true
 		candidates = append(candidates, v)
+		if bucket != "" {
+			breakdown[bucket]++
+		}
 	}
 
 	if len(actIDs) > 0 {
 		if actVids, err := s.Google.FetchVideosByIDsWithOAuth(ctx, accessTok, actIDs, "From your YouTube home activity"); err == nil {
 			for _, v := range actVids {
-				addCandidate(v)
+				addCandidate(v, "subscriptions")
 			}
 		}
 	}
 
-	// 2. Fetch user's subscribed YouTube channels + latest uploads
-	subs, _, subErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, false)
-	subChannelSet := make(map[string]bool, len(subs))
-	if subErr == nil && len(subs) > 0 {
-		for _, ch := range subs {
+	// 1. Fetch user's Liked Videos on YouTube to extract liked channels & categories (plus include liked candidates lightly ranked)
+	likedChannelWeights := make(map[string]float64)
+	likedCatWeights := make(map[string]float64)
+	likedRes, likedErr := s.Google.FetchYouTubeLikedVideos(ctx, conn, accessTok, "", 25, false)
+	if likedErr != nil {
+		failedSources = append(failedSources, "liked_videos")
+	} else if likedRes != nil {
+		for _, lv := range likedRes.Items {
+			if lv.ChannelID != "" {
+				likedChannelWeights[lv.ChannelID] += 18.0
+			}
+			if lv.Category != "" {
+				likedCatWeights[strings.ToLower(lv.Category)] += 16.0
+			}
+		}
+	}
+
+	// 2. Fetch subscribed YouTube channels + recent uploads across up to 36 channels
+	subPage, subErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, "", "relevance", false)
+	subChannelSet := make(map[string]bool)
+	if subErr != nil {
+		failedSources = append(failedSources, "subscriptions")
+	} else if subPage != nil && len(subPage.Channels) > 0 {
+		for _, ch := range subPage.Channels {
 			subChannelSet[ch.ID] = true
 		}
-		if subVids, err := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subs, auth.SubFeedOptions{
-			MaxChannels:      16,
-			VideosPerChannel: 3,
-		}); err == nil {
+		if subVids, err := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subPage.Channels, auth.SubFeedOptions{
+			MaxChannels:      36,
+			VideosPerChannel: 4,
+		}); err != nil {
+			failedSources = append(failedSources, "subscription_uploads")
+		} else {
 			for _, v := range subVids {
-				addCandidate(v)
+				addCandidate(v, "subscriptions")
 			}
 		}
 	}
 
-	// 3. Add user-preferred category / interest-based YouTube discovery
+	// 3. Add user preferences, liked category discovery, and Trending in India (IN) discovery (50 results/call)
 	prefs, _ := s.Store.GetUserPreferences(ctx, userID)
 	hist, _ := s.Store.ListWatchHistory(ctx, userID)
-	liked, _ := s.Store.ListLikedVideos(ctx, userID)
+	localLiked, _ := s.Store.ListLikedVideos(ctx, userID)
 
-	var nextTok string
+	var discCursor string
 	if s.YT != nil && s.YT.Enabled() {
 		targetCat := ""
 		if prefs != nil && len(prefs.PreferredCategories) > 0 {
 			targetCat = prefs.PreferredCategories[0]
+		} else if len(likedCatWeights) > 0 {
+			bestW := -1.0
+			for cat, w := range likedCatWeights {
+				if w > bestW {
+					bestW = w
+					targetCat = cat
+				}
+			}
 		} else if len(hist) > 0 && hist[0].Category != "" {
 			targetCat = hist[0].Category
 		}
+
 		if targetCat != "" {
-			if popCat, err := s.YT.FetchPopularPaged(ctx, targetCat, "", 12); err == nil && popCat != nil {
+			if popCat, err := s.YT.FetchPopularPagedWithRegion(ctx, targetCat, "IN", "", 25); err == nil && popCat != nil {
 				for _, v := range popCat.Videos {
-					v.PersonalizedReason = "Matches your interest: " + targetCat
-					addCandidate(v)
+					if _, fromLiked := likedCatWeights[strings.ToLower(targetCat)]; fromLiked {
+						v.PersonalizedReason = "Based on your Liked Videos & interests"
+						addCandidate(v, "liked_related")
+					} else {
+						v.PersonalizedReason = "Matches your interest: " + targetCat
+						addCandidate(v, "interests")
+					}
 				}
 			}
 		}
-		if popAll, err := s.YT.FetchPopularPaged(ctx, "", "", limit); err == nil && popAll != nil {
-			nextTok = popAll.NextPageToken
+
+		if popAll, err := s.YT.FetchPopularPagedWithRegion(ctx, "", "IN", "", 50); err != nil {
+			failedSources = append(failedSources, "regional_discovery")
+		} else if popAll != nil {
+			discCursor = popAll.NextPageToken
 			for _, v := range popAll.Videos {
 				if v.PersonalizedReason == "" {
-					v.PersonalizedReason = "Popular discovery on TubePlus"
+					v.PersonalizedReason = "Trending in India"
 				}
-				addCandidate(v)
+				addCandidate(v, "discovery")
 			}
 		}
-	}
-	if nextTok == "" {
-		nextTok = "srch:"
 	}
 
 	if len(candidates) == 0 {
@@ -344,24 +587,64 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, userID, pageToke
 	if prefs != nil {
 		prefCats = prefs.PreferredCategories
 	}
-	ranked := rankForYouVideos(candidates, subChannelSet, prefCats, hist, liked)
+	ranked := rankForYouVideos(candidates, subChannelSet, prefCats, likedChannelWeights, likedCatWeights, hist, localLiked)
+
+	s.setCachedHomePool(poolCacheKey, models.CachedHomePool{
+		Items:           ranked,
+		ActivityCheck:   actCheck,
+		FailedSources:   failedSources,
+		Breakdown:       breakdown,
+		DiscoveryCursor: discCursor,
+	})
+
+	end := limit
+	if end > len(ranked) {
+		end = len(ranked)
+	}
+	nextTok := ""
+	if end < len(ranked) || discCursor != "" {
+		nextTok = "fy:" + strconv.Itoa(end) + ":" + discCursor
+	}
 
 	return &personalizedFeedResult{
-		Items:         ranked,
+		Items:         ranked[:end],
 		ActivityCheck: actCheck,
 		ChannelTitle:  conn.ChannelTitle,
 		NextPageToken: nextTok,
+		Total:         len(ranked),
+		FailedSources: failedSources,
+		FeedBreakdown: breakdown,
+		EndOfFeed:     nextTok == "",
 	}
+}
+
+func (s *Server) getCachedHomePool(key string) (models.CachedHomePool, bool) {
+	if s.Google == nil {
+		return models.CachedHomePool{}, false
+	}
+	return s.Google.GetHomePool(key)
+}
+
+func (s *Server) setCachedHomePool(key string, val models.CachedHomePool) {
+	if s.Google == nil {
+		return
+	}
+	s.Google.SetHomePool(key, val)
 }
 
 func rankForYouVideos(
 	candidates []models.Video,
 	subChannels map[string]bool,
 	prefCategories []string,
+	likedChannelWeights map[string]float64,
+	likedCatWeights map[string]float64,
 	history []models.Video,
 	liked []models.Video,
 ) []models.Video {
 	catWeights := make(map[string]float64)
+	for k, v := range likedCatWeights {
+		catWeights[k] += v
+	}
 	for _, cat := range prefCategories {
 		if cat != "" {
 			catWeights[strings.ToLower(cat)] += 22.0
@@ -389,7 +672,13 @@ func rankForYouVideos(
 	for _, v := range candidates {
 		s := 0.0
 		if subChannels[v.ChannelID] || v.SubscribedToChannel {
-			s += 42.0
+			s += 44.0
+		}
+		if cw, ok := likedChannelWeights[v.ChannelID]; ok {
+			s += cw
+			if v.PersonalizedReason == "" {
+				v.PersonalizedReason = "From a channel in your Liked Videos"
+			}
 		}
 		if w, ok := catWeights[strings.ToLower(v.Category)]; ok {
 			s += w
@@ -408,6 +697,9 @@ func rankForYouVideos(
 		}
 		if v.DurationSeconds > 0 && !v.IsShort {
 			s += 4.0
+		}
+		if v.AvailabilityStatus != "available" {
+			s -= 15.0
 		}
 		if watched[v.ID] {
 			s -= 25.0
@@ -437,9 +729,9 @@ func (s *Server) buildSubscriptionsHomeFeed(ctx context.Context, userID string, 
 			if updatedConn != nil {
 				_ = s.Store.SaveYouTubeConnection(ctx, *updatedConn)
 			}
-			if subs, _, sErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, false); sErr == nil && len(subs) > 0 {
-				if subVids, vErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subs, auth.SubFeedOptions{
-					MaxChannels:      24,
+			if subPage, sErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, "", "relevance", false); sErr == nil && subPage != nil && len(subPage.Channels) > 0 {
+				if subVids, vErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subPage.Channels, auth.SubFeedOptions{
+					MaxChannels:      36,
 					VideosPerChannel: 4,
 				}); vErr == nil {
 					for _, v := range subVids {
@@ -515,10 +807,10 @@ func (s *Server) buildPersonalizedShortCandidates(ctx context.Context, userID, c
 			if updatedConn != nil {
 				_ = s.Store.SaveYouTubeConnection(ctx, *updatedConn)
 			}
-			if subs, _, sErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, false); sErr == nil && len(subs) > 0 {
-				if subShorts, vErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subs, auth.SubFeedOptions{
-					MaxChannels:      15,
-					VideosPerChannel: 4,
+			if subPage, sErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, "", "relevance", false); sErr == nil && subPage != nil && len(subPage.Channels) > 0 {
+				if subShorts, vErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subPage.Channels, auth.SubFeedOptions{
+					MaxChannels:      20,
+					VideosPerChannel: 5,
 					ShortsOnly:       true,
 				}); vErr == nil {
 					for _, v := range subShorts {

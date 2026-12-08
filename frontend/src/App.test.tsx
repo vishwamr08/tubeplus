@@ -13,6 +13,7 @@ import { SearchPage } from './pages/SearchPage';
 import { WatchPage } from './pages/WatchPage';
 import { ChannelPage } from './pages/ChannelPage';
 import { SubscriptionsPage } from './pages/SubscriptionsPage';
+import { LikedVideosPage } from './pages/LikedVideosPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { AuthModal } from './components/AuthModal';
@@ -723,5 +724,220 @@ describe('TubePlus Platform UI', () => {
       expect(screen.getByText('Latest Sub Upload')).toBeInTheDocument();
     });
     subRender.unmount();
+  });
+
+  it('LikedVideosPage handles populated list + Load More, empty state, and scope error state distinctly', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'fake-jwt-liked');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'user-1',
+      username: 'tester',
+      email: 'tester@example.com',
+      displayName: 'Test User',
+      avatarUrl: '',
+      role: 'user',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'getLikedVideos').mockResolvedValue({ items: [] });
+
+    // 1. Populated list + Load More
+    const likedSpy = vi.spyOn(api, 'getYouTubeLikedVideos').mockImplementation(async ({ pageToken } = {}) => {
+      if (pageToken === 'mr:PAGE2') {
+        return {
+          connected: true,
+          channel: {
+            userId: 'user-1',
+            channelId: 'UC_MY',
+            channelTitle: 'Liked Channel',
+            channelHandle: '@liked',
+            description: '',
+            thumbnailUrl: '',
+            subscriberCount: 100,
+            videoCount: 5,
+            scope: 'youtube.readonly',
+            connectedAt: '2026-01-01T00:00:00Z',
+          },
+          items: [{ ...sampleYouTubeVideo, id: 'yt_lk2', sourceId: 'lk2', title: 'Second Liked Video' }],
+          total: 2,
+          hasMore: false,
+          method: 'myRating',
+          scopeOk: true,
+          source: 'youtube_liked',
+        };
+      }
+      return {
+        connected: true,
+        channel: {
+          userId: 'user-1',
+          channelId: 'UC_MY',
+          channelTitle: 'Liked Channel',
+          channelHandle: '@liked',
+          description: '',
+          thumbnailUrl: '',
+          subscriberCount: 100,
+          videoCount: 5,
+          scope: 'youtube.readonly',
+          connectedAt: '2026-01-01T00:00:00Z',
+        },
+        items: [{ ...sampleYouTubeVideo, id: 'yt_lk1', sourceId: 'lk1', title: 'First Liked Video' }],
+        total: 2,
+        nextPageToken: 'mr:PAGE2',
+        hasMore: true,
+        method: 'myRating',
+        scopeOk: true,
+        source: 'youtube_liked',
+      };
+    });
+
+    const r1 = renderWithProviders(<LikedVideosPage />, '/liked');
+    await waitFor(() => {
+      expect(screen.getByText('First Liked Video')).toBeInTheDocument();
+      expect(screen.getByText(/1 loaded of 2 reported from YouTube/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Load More Liked Videos/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Second Liked Video')).toBeInTheDocument();
+    });
+    expect(likedSpy).toHaveBeenCalledTimes(2);
+    r1.unmount();
+
+    // 2. Scope error state never disguised as empty
+    vi.spyOn(api, 'getYouTubeLikedVideos').mockResolvedValueOnce({
+      connected: true,
+      items: [],
+      total: 0,
+      hasMore: false,
+      method: 'error',
+      scopeOk: false,
+      reconnectNeeded: true,
+      errorCode: 'missing_scope',
+      errorMessage: 'YouTube permission is required to view your Liked Videos.',
+      source: 'missing_scope',
+    });
+    const r2 = renderWithProviders(<LikedVideosPage />, '/liked');
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/YouTube permission is required/i);
+      expect(screen.queryByText(/No liked videos on YouTube/i)).not.toBeInTheDocument();
+    });
+    r2.unmount();
+
+    // 3. Clean empty state
+    vi.spyOn(api, 'getYouTubeLikedVideos').mockResolvedValueOnce({
+      connected: true,
+      items: [],
+      total: 0,
+      hasMore: false,
+      method: 'myRating',
+      scopeOk: true,
+      source: 'youtube_liked',
+    });
+    const r3 = renderWithProviders(<LikedVideosPage />, '/liked');
+    await waitFor(() => {
+      expect(screen.getByText(/No liked videos on YouTube/i)).toBeInTheDocument();
+    });
+    r3.unmount();
+  });
+
+  it('SubscriptionsPage supports channel sort, All Channels view, and error banner differentiation', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'fake-jwt-subs');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'user-1',
+      username: 'tester',
+      email: 'tester@example.com',
+      displayName: 'Test User',
+      avatarUrl: '',
+      role: 'user',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'getSubscriptions').mockResolvedValue({ channels: [], videos: [] });
+    const subSpy = vi.spyOn(api, 'getYouTubeSubscriptionsFeed').mockResolvedValue({
+      connected: true,
+      channel: {
+        userId: 'user-1',
+        channelId: 'UC_MY',
+        channelTitle: 'Creator YT',
+        channelHandle: '@creator',
+        description: '',
+        thumbnailUrl: '',
+        subscriberCount: 500,
+        videoCount: 10,
+        scope: 'youtube.readonly',
+        connectedAt: '2026-01-01T00:00:00Z',
+      },
+      channels: [
+        {
+          id: 'yt_UC_Z',
+          sourceType: 'youtube',
+          sourceId: 'UC_Z',
+          name: 'Zeta Channel',
+          handle: '@zeta',
+          description: 'Zeta desc',
+          avatarUrl: '',
+          bannerUrl: '',
+          subscribersCount: 900,
+          videosCount: 40,
+          videos: [],
+          playlists: [],
+        },
+        {
+          id: 'yt_UC_A',
+          sourceType: 'youtube',
+          sourceId: 'UC_A',
+          name: 'Alpha Channel',
+          handle: '@alpha',
+          description: 'Alpha desc',
+          avatarUrl: '',
+          bannerUrl: '',
+          subscribersCount: 300,
+          videosCount: 12,
+          videos: [],
+          playlists: [],
+        },
+      ],
+      items: [{ ...sampleYouTubeVideo, id: 'yt_sub1', sourceId: 'sub1', title: 'Recent Sub Video' }],
+      page: 1,
+      limit: 20,
+      total: 1,
+      totalChannels: 2,
+      hasMore: false,
+      source: 'youtube_subscriptions',
+    });
+
+    const r = renderWithProviders(<SubscriptionsPage />, '/subscriptions');
+    await waitFor(() => {
+      expect(screen.getByText('Recent Sub Video')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /All Channels/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'A-Z' }));
+    await waitFor(() => {
+      expect(subSpy).toHaveBeenCalledWith(expect.objectContaining({ subSort: 'alphabetical' }));
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /All Channels/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Alpha desc')).toBeInTheDocument();
+      expect(screen.getByText('Zeta desc')).toBeInTheDocument();
+    });
+    r.unmount();
+
+    vi.spyOn(api, 'getYouTubeSubscriptionsFeed').mockResolvedValueOnce({
+      connected: true,
+      channels: [],
+      items: [],
+      page: 1,
+      limit: 20,
+      total: 0,
+      totalChannels: 0,
+      hasMore: false,
+      source: 'quota_exceeded',
+      quotaLimited: true,
+      errorCode: 'quota_exceeded',
+      errorMessage: 'YouTube API quota exceeded right now.',
+    });
+    const rErr = renderWithProviders(<SubscriptionsPage />, '/subscriptions');
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/YouTube API quota exceeded right now/i);
+    });
+    rErr.unmount();
   });
 });

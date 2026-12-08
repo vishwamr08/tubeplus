@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Clock, Flame, Loader2, PlayCircle, RefreshCw, Sparkles, Tv, Youtube } from 'lucide-react';
+import { Clock, Flame, Loader2, PlayCircle, RefreshCw, Sparkles, ThumbsUp, Tv, Youtube } from 'lucide-react';
 import { api } from '../api/client';
 import { CategoryBar, type HomeSortOption } from '../components/CategoryBar';
 import { VideoGrid } from '../components/VideoGrid';
@@ -113,7 +113,9 @@ export function HomePage() {
         limit: 20,
       }),
     getNextPageParam: (lastPage) =>
-      lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,
+      !lastPage.endOfFeed && lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0
+        ? lastPage.nextPageToken
+        : undefined,
     staleTime: 5 * 60_000,
     gcTime: 30 * 60_000,
     refetchOnMount: false,
@@ -230,7 +232,17 @@ export function HomePage() {
 
   const firstPage = homeQuery.data?.pages?.[0];
   const isPersonalizedFeed = Boolean(firstPage?.personalized);
+
+  const ytLikedShelfQuery = useQuery({
+    queryKey: ['youtube-liked', user?.id, 'shelf'],
+    queryFn: () => api.getYouTubeLikedVideos({ limit: 8 }),
+    enabled: Boolean(user) && isMainFeedTab && isPersonalizedFeed,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
   const subPreviewItems = ytSubFeedQuery.data?.connected ? ytSubFeedQuery.data.items.slice(0, 4) : [];
+  const ytLikedPreviewItems = ytLikedShelfQuery.data?.connected ? (ytLikedShelfQuery.data.items || []).slice(0, 4) : [];
   const shortsShelfItems = useMemo(() => {
     const items = shortsShelfQuery.data?.items || [];
     const seen = new Set<string>();
@@ -315,16 +327,28 @@ export function HomePage() {
 
       {isPersonalizedFeed ? (
         <div className="mt-3 px-3.5 py-2.5 rounded-xl bg-blue-600/10 border border-blue-500/25 text-xs text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <Sparkles className="w-3.5 h-3.5 text-[#ff0000] shrink-0" />
             <span>
               Personalized For You
               {firstPage?.channelTitle ? ` • Connected as ${firstPage.channelTitle}` : ''}
             </span>
+            {firstPage?.feedBreakdown && (
+              <span className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">
+                ({firstPage.feedBreakdown.subscriptions ?? 0} subscriptions •{' '}
+                {firstPage.feedBreakdown.liked_related ?? 0} liked-inspired •{' '}
+                {firstPage.feedBreakdown.discovery ?? 0} trending)
+              </span>
+            )}
           </div>
-          <Link to="/subscriptions" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-            View Subscriptions
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link to="/subscriptions" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+              Subscriptions
+            </Link>
+            <Link to="/liked" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+              Liked Videos
+            </Link>
+          </div>
         </div>
       ) : user && ytSubFeedQuery.data && !ytSubFeedQuery.data.connected && isMainFeedTab ? (
         <div className="mt-3 px-3.5 py-2.5 rounded-xl bg-[#f2f2f2] dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#2a2a2a] text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center justify-between gap-3 flex-wrap">
@@ -363,6 +387,21 @@ export function HomePage() {
             </Link>
           </div>
           <VideoGrid videos={subPreviewItems} onSaveToPlaylist={setPlaylistVideo} keyPrefix="subprev" />
+        </section>
+      )}
+
+      {user && isMainFeedTab && ytLikedPreviewItems.length > 0 && (
+        <section className="mt-5 mb-8">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <ThumbsUp className="w-4 h-4 text-[#ff0000]" />
+              <h2 className="text-base font-bold">Liked on YouTube</h2>
+            </div>
+            <Link to="/liked" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+              See all
+            </Link>
+          </div>
+          <VideoGrid videos={ytLikedPreviewItems} onSaveToPlaylist={setPlaylistVideo} keyPrefix="ytliked" />
         </section>
       )}
 

@@ -83,7 +83,16 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     const ytState = searchParams.get('yt');
     const ytErr = searchParams.get('yt_error');
     if (ytState === 'connected') {
-      void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
+      for (const k of [
+        'youtube-account-details',
+        'youtube-subscriptions-feed',
+        'youtube-liked',
+        'home',
+        'home-shorts-shelf',
+        'shorts-feed',
+      ]) {
+        qc.removeQueries({ queryKey: [k] });
+      }
       showToast('YouTube channel connected');
       setActiveTab('youtube');
     } else if (ytErr) {
@@ -176,7 +185,16 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const refreshYTMutation = useMutation({
     mutationFn: api.refreshYouTubeAccount,
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
+      for (const k of [
+        'youtube-account-details',
+        'youtube-subscriptions-feed',
+        'youtube-liked',
+        'home',
+        'home-shorts-shelf',
+        'shorts-feed',
+      ]) {
+        void qc.invalidateQueries({ queryKey: [k] });
+      }
       showToast('YouTube channel info refreshed');
     },
     onError: (err) => showToast(err instanceof Error ? err.message : 'Refresh failed'),
@@ -185,7 +203,16 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const disconnectYTMutation = useMutation({
     mutationFn: api.disconnectYouTube,
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
+      for (const k of [
+        'youtube-account-details',
+        'youtube-subscriptions-feed',
+        'youtube-liked',
+        'home',
+        'home-shorts-shelf',
+        'shorts-feed',
+      ]) {
+        qc.removeQueries({ queryKey: [k] });
+      }
       showToast('YouTube channel disconnected');
     },
   });
@@ -548,6 +575,22 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                     {ytConn.videoCount.toLocaleString()} videos
                     {ytConn.viewCount ? ` • ${formatViews(ytConn.viewCount)}` : ''}
                   </div>
+                  {(ytConn.lastSyncedAt || ytConn.uploadsPlaylistId || ytConn.scope) && (
+                    <div className="text-[11px] text-[#707070] dark:text-[#9e9e9e] mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                      {ytConn.lastSyncedAt && (
+                        <span>Last synced: {new Date(ytConn.lastSyncedAt).toLocaleString()}</span>
+                      )}
+                      {ytConn.uploadsPlaylistId && <span>Uploads playlist: {ytConn.uploadsPlaylistId}</span>}
+                      <span>Access: {ytConn.scope.includes('youtube.force-ssl') ? 'Read & Write' : 'Read-Only'}</span>
+                    </div>
+                  )}
+                  {ytConn.availableChannels && ytConn.availableChannels.length > 1 && (
+                    <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] mt-1">
+                      Google account channels detected ({ytConn.availableChannels.length}):{' '}
+                      {ytConn.availableChannels.map((c) => c.channelTitle).join(', ')}. To switch channel, tap Reconnect
+                      and choose the desired Brand Account in Google.
+                    </div>
+                  )}
                   {ytConn.description && (
                     <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 line-clamp-2">{ytConn.description}</p>
                   )}

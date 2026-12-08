@@ -78,6 +78,7 @@ func main() {
 	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
 	googleSvc.SetAndroidClientID(cfg.GoogleAndroidClientID)
 	googleSvc.SetCache(appCache)
+	googleSvc.SetLogger(logger)
 	ytClient := youtube.NewClient(cfg.YouTubeAPIKey, appCache)
 	itClient := innertube.NewClient(innertube.Config{
 		Enabled: os.Getenv("INNERTUBE_DISABLED") != "true",

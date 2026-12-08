@@ -27,21 +27,25 @@ type UserProfile struct {
 }
 
 type YouTubeConnection struct {
-	UserID                string    `json:"userId"`
-	ChannelID             string    `json:"channelId"`
-	ChannelTitle          string    `json:"channelTitle"`
-	ChannelHandle         string    `json:"channelHandle"`
-	Description           string    `json:"description"`
-	ThumbnailURL          string    `json:"thumbnailUrl"`
-	SubscriberCount       int64     `json:"subscriberCount"`
-	HiddenSubscriberCount bool      `json:"hiddenSubscriberCount,omitempty"`
-	ViewCount             int64     `json:"viewCount,omitempty"`
-	VideoCount            int64     `json:"videoCount"`
-	Scope                 string    `json:"scope"`
-	ConnectedAt           time.Time `json:"connectedAt"`
-	AccessToken           string    `json:"-"`
-	RefreshToken          string    `json:"-"`
-	TokenExpiry           time.Time `json:"-"`
+	UserID                string     `json:"userId"`
+	ChannelID             string     `json:"channelId"`
+	ChannelTitle          string     `json:"channelTitle"`
+	ChannelHandle         string     `json:"channelHandle"`
+	Description           string     `json:"description"`
+	ThumbnailURL          string     `json:"thumbnailUrl"`
+	SubscriberCount       int64      `json:"subscriberCount"`
+	HiddenSubscriberCount bool       `json:"hiddenSubscriberCount,omitempty"`
+	ViewCount             int64      `json:"viewCount,omitempty"`
+	VideoCount            int64      `json:"videoCount"`
+	UploadsPlaylistID     string     `json:"uploadsPlaylistId,omitempty"`
+	LikesPlaylistID       string     `json:"likesPlaylistId,omitempty"`
+	AvailableChannels     []Channel  `json:"availableChannels,omitempty"`
+	LastSyncedAt          *time.Time `json:"lastSyncedAt,omitempty"`
+	Scope                 string     `json:"scope"`
+	ConnectedAt           time.Time  `json:"connectedAt"`
+	AccessToken           string     `json:"-"`
+	RefreshToken          string     `json:"-"`
+	TokenExpiry           time.Time  `json:"-"`
 }
 
 type UserPreferences struct {
@@ -223,22 +227,46 @@ type YouTubeActivityCheck struct {
 	Note          string   `json:"note,omitempty"`
 }
 
+type YouTubeLikedVideosResponse struct {
+	Connected        bool               `json:"connected"`
+	Channel          *YouTubeConnection `json:"channel,omitempty"`
+	Items            []Video            `json:"items"`
+	Total            int64              `json:"total"`
+	NextPageToken    string             `json:"nextPageToken,omitempty"`
+	HasMore          bool               `json:"hasMore"`
+	Method           string             `json:"method"`
+	LikesPlaylistID  string             `json:"likesPlaylistId,omitempty"`
+	ScopeOK          bool               `json:"scopeOk"`
+	MaxReachableNote string             `json:"maxReachableNote,omitempty"`
+	ErrorCode        string             `json:"errorCode,omitempty"`
+	ErrorMessage     string             `json:"errorMessage,omitempty"`
+	ReconnectNeeded  bool               `json:"reconnectNeeded,omitempty"`
+	QuotaLimited     bool               `json:"quotaLimited,omitempty"`
+	Source           string             `json:"source"`
+}
+
 type YouTubeSubscriptionsFeedResponse struct {
-	Connected       bool                  `json:"connected"`
-	Channel         *YouTubeConnection    `json:"channel,omitempty"`
-	Channels        []Channel             `json:"channels"`
-	Items           []Video               `json:"items"`
-	Page            int                   `json:"page"`
-	Limit           int                   `json:"limit"`
-	Total           int                   `json:"total"`
-	TotalChannels   int                   `json:"totalChannels"`
-	HasMore         bool                  `json:"hasMore"`
-	NextPageToken   string                `json:"nextPageToken,omitempty"`
-	Source          string                `json:"source"`
-	ActivityCheck   *YouTubeActivityCheck `json:"activityCheck,omitempty"`
-	PermissionNotes []string              `json:"permissionNotes,omitempty"`
-	QuotaLimited    bool                  `json:"quotaLimited,omitempty"`
-	ReconnectNeeded bool                  `json:"reconnectNeeded,omitempty"`
+	Connected        bool                  `json:"connected"`
+	Channel          *YouTubeConnection    `json:"channel,omitempty"`
+	Channels         []Channel             `json:"channels"`
+	Items            []Video               `json:"items"`
+	Page             int                   `json:"page"`
+	Limit            int                   `json:"limit"`
+	Total            int                   `json:"total"`
+	TotalChannels    int                   `json:"totalChannels"`
+	HasMore          bool                  `json:"hasMore"`
+	NextPageToken    string                `json:"nextPageToken,omitempty"`
+	NextSubPageToken string                `json:"nextSubPageToken,omitempty"`
+	HasMoreChannels  bool                  `json:"hasMoreChannels,omitempty"`
+	SubSort          string                `json:"subSort,omitempty"`
+	Source           string                `json:"source"`
+	ActivityCheck    *YouTubeActivityCheck `json:"activityCheck,omitempty"`
+	PermissionNotes  []string              `json:"permissionNotes,omitempty"`
+	MaxReachableNote string                `json:"maxReachableNote,omitempty"`
+	ErrorCode        string                `json:"errorCode,omitempty"`
+	ErrorMessage     string                `json:"errorMessage,omitempty"`
+	QuotaLimited     bool                  `json:"quotaLimited,omitempty"`
+	ReconnectNeeded  bool                  `json:"reconnectNeeded,omitempty"`
 }
 
 type YouTubeAccountDetails struct {
@@ -292,6 +320,9 @@ type PaginatedVideos struct {
 	FeedSource    string                `json:"feedSource,omitempty"`
 	ChannelTitle  string                `json:"channelTitle,omitempty"`
 	ActivityCheck *YouTubeActivityCheck `json:"activityCheck,omitempty"`
+	FailedSources []string              `json:"failedSources,omitempty"`
+	EndOfFeed     bool                  `json:"endOfFeed,omitempty"`
+	FeedBreakdown map[string]int        `json:"feedBreakdown,omitempty"`
 }
 
 type SearchResult struct {
@@ -360,4 +391,12 @@ type DownloadOptionsResponse struct {
 	Downloadable bool             `json:"downloadable"`
 	Reason       string           `json:"reason,omitempty"`
 	Options      []DownloadOption `json:"options"`
+}
+
+type CachedHomePool struct {
+	Items           []Video               `json:"items"`
+	ActivityCheck   *YouTubeActivityCheck `json:"activityCheck,omitempty"`
+	FailedSources   []string              `json:"failedSources,omitempty"`
+	Breakdown       map[string]int        `json:"breakdown,omitempty"`
+	DiscoveryCursor string                `json:"discoveryCursor,omitempty"`
 }

@@ -20,6 +20,7 @@ import type {
   VideoSummaryResponse,
   YouTubeAccountDetails,
   YouTubeConnection,
+  YouTubeLikedVideosResponse,
   YouTubeSubscriptionsFeedResponse,
 } from '../types';
 
@@ -447,15 +448,36 @@ export const api = {
 
   getYouTubeAccountDetails: () => request<YouTubeAccountDetails>('/api/youtube/account/details'),
 
-  getYouTubeSubscriptionsFeed: (params: { q?: string; channelId?: string; page?: number; limit?: number; refresh?: boolean } = {}) => {
+  getYouTubeSubscriptionsFeed: (
+    params: {
+      q?: string;
+      channelId?: string;
+      page?: number;
+      limit?: number;
+      subSort?: 'relevance' | 'alphabetical' | 'recent';
+      subPageToken?: string;
+      refresh?: boolean;
+    } = {}
+  ) => {
     const qs = new URLSearchParams();
     if (params.q) qs.set('q', params.q);
     if (params.channelId) qs.set('channelId', params.channelId);
     if (params.page) qs.set('page', String(params.page));
     if (params.limit) qs.set('limit', String(params.limit));
+    if (params.subSort) qs.set('subSort', params.subSort);
+    if (params.subPageToken) qs.set('subPageToken', params.subPageToken);
     if (params.refresh) qs.set('refresh', 'true');
     const q = qs.toString();
     return request<YouTubeSubscriptionsFeedResponse>(`/api/youtube/subscriptions/feed${q ? `?${q}` : ''}`);
+  },
+
+  getYouTubeLikedVideos: (params: { pageToken?: string; limit?: number; refresh?: boolean } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.pageToken) qs.set('pageToken', params.pageToken);
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.refresh) qs.set('refresh', 'true');
+    const q = qs.toString();
+    return request<YouTubeLikedVideosResponse>(`/api/youtube/liked${q ? `?${q}` : ''}`);
   },
 
   refreshYouTubeAccount: () => request<YouTubeAccountDetails>('/api/youtube/refresh', { method: 'POST' }),

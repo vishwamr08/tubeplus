@@ -297,8 +297,8 @@ func (s *PostgresStore) SaveUserPreferences(ctx context.Context, prefs models.Us
 
 func (s *PostgresStore) SaveYouTubeConnection(ctx context.Context, conn models.YouTubeConnection) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO youtube_connections (user_id, channel_id, channel_title, channel_handle, description, thumbnail_url, subscriber_count, hidden_subscriber_count, view_count, video_count, scope, access_token, refresh_token, token_expiry, connected_at, updated_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+		INSERT INTO youtube_connections (user_id, channel_id, channel_title, channel_handle, description, thumbnail_url, subscriber_count, hidden_subscriber_count, view_count, video_count, uploads_playlist_id, likes_playlist_id, last_synced_at, scope, access_token, refresh_token, token_expiry, connected_at, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), $13, $14, $15, $16, NOW(), NOW())
 		ON CONFLICT (user_id) DO UPDATE SET
 			channel_id = EXCLUDED.channel_id,
 			channel_title = EXCLUDED.channel_title,
@@ -309,13 +309,16 @@ func (s *PostgresStore) SaveYouTubeConnection(ctx context.Context, conn models.Y
 			hidden_subscriber_count = EXCLUDED.hidden_subscriber_count,
 			view_count = EXCLUDED.view_count,
 			video_count = EXCLUDED.video_count,
-			scope = EXCLUDED.scope,
+			uploads_playlist_id = CASE WHEN EXCLUDED.uploads_playlist_id <> '' THEN EXCLUDED.uploads_playlist_id ELSE youtube_connections.uploads_playlist_id END,
+			likes_playlist_id = CASE WHEN EXCLUDED.likes_playlist_id <> '' THEN EXCLUDED.likes_playlist_id ELSE youtube_connections.likes_playlist_id END,
+			last_synced_at = NOW(),
+			scope = CASE WHEN EXCLUDED.scope <> '' THEN EXCLUDED.scope ELSE youtube_connections.scope END,
 			access_token = EXCLUDED.access_token,
 			refresh_token = CASE WHEN EXCLUDED.refresh_token <> '' THEN EXCLUDED.refresh_token ELSE youtube_connections.refresh_token END,
 			token_expiry = EXCLUDED.token_expiry,
 			updated_at = NOW()`,
 		conn.UserID, conn.ChannelID, conn.ChannelTitle, conn.ChannelHandle, conn.Description, conn.ThumbnailURL,
-		conn.SubscriberCount, conn.HiddenSubscriberCount, conn.ViewCount, conn.VideoCount, conn.Scope, conn.AccessToken, conn.RefreshToken, conn.TokenExpiry,
+		conn.SubscriberCount, conn.HiddenSubscriberCount, conn.ViewCount, conn.VideoCount, conn.UploadsPlaylistID, conn.LikesPlaylistID, conn.Scope, conn.AccessToken, conn.RefreshToken, conn.TokenExpiry,
 	)
 	return err
 }
@@ -323,16 +326,18 @@ func (s *PostgresStore) SaveYouTubeConnection(ctx context.Context, conn models.Y
 func (s *PostgresStore) GetYouTubeConnection(ctx context.Context, userID string) (*models.YouTubeConnection, error) {
 	var c models.YouTubeConnection
 	var expiry *time.Time
+	var lastSynced *time.Time
 	err := s.pool.QueryRow(ctx, `
-		SELECT user_id::text, channel_id, channel_title, channel_handle, description, thumbnail_url, subscriber_count, COALESCE(hidden_subscriber_count, FALSE), COALESCE(view_count, 0), video_count, scope, connected_at, access_token, refresh_token, token_expiry
+		SELECT user_id::text, channel_id, channel_title, channel_handle, description, thumbnail_url, subscriber_count, COALESCE(hidden_subscriber_count, FALSE), COALESCE(view_count, 0), video_count, COALESCE(uploads_playlist_id, ''), COALESCE(likes_playlist_id, ''), last_synced_at, scope, connected_at, access_token, refresh_token, token_expiry
 		FROM youtube_connections WHERE user_id = $1::uuid`, userID,
-	).Scan(&c.UserID, &c.ChannelID, &c.ChannelTitle, &c.ChannelHandle, &c.Description, &c.ThumbnailURL, &c.SubscriberCount, &c.HiddenSubscriberCount, &c.ViewCount, &c.VideoCount, &c.Scope, &c.ConnectedAt, &c.AccessToken, &c.RefreshToken, &expiry)
+	).Scan(&c.UserID, &c.ChannelID, &c.ChannelTitle, &c.ChannelHandle, &c.Description, &c.ThumbnailURL, &c.SubscriberCount, &c.HiddenSubscriberCount, &c.ViewCount, &c.VideoCount, &c.UploadsPlaylistID, &c.LikesPlaylistID, &lastSynced, &c.Scope, &c.ConnectedAt, &c.AccessToken, &c.RefreshToken, &expiry)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if expiry != nil {
 		c.TokenExpiry = *expiry
 	}
+	c.LastSyncedAt = lastSynced
 	return &c, err
 }
 

@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Link2, Loader2, RefreshCw, Search, Tv, Youtube } from 'lucide-react';
+import { CheckCircle2, LayoutGrid, Link2, Loader2, RefreshCw, Search, Tv, Video as VideoIcon, Youtube } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoGrid } from '../components/VideoGrid';
 import { VideoGridSkeleton } from '../components/LoadingSkeleton';
 import { EmptyState } from '../components/EmptyState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
-import type { VideoItem } from '../types';
+import type { ChannelDetail, VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { openOAuthUrl } from '../native/capacitor';
 import { resolveMediaUrl } from '../utils/format';
+
+type SubSortOption = 'relevance' | 'alphabetical' | 'recent';
+type SubTabOption = 'videos' | 'channels';
 
 export function SubscriptionsPage() {
   const { user, openAuthModal } = useAuth();
@@ -23,14 +26,24 @@ export function SubscriptionsPage() {
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [subSort, setSubSort] = useState<SubSortOption>('relevance');
+  const [activeTab, setActiveTab] = useState<SubTabOption>('videos');
+  const [extraChannels, setExtraChannels] = useState<ChannelDetail[]>([]);
+  const [extraSubToken, setExtraSubToken] = useState<string>('');
+  const [loadingMoreChannels, setLoadingMoreChannels] = useState(false);
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQuery(searchInput.trim()), 280);
     return () => window.clearTimeout(t);
   }, [searchInput]);
 
+  useEffect(() => {
+    setExtraChannels([]);
+    setExtraSubToken('');
+  }, [user?.id, subSort, refreshNonce]);
+
   const ytSubFeedQuery = useInfiniteQuery({
-    queryKey: ['youtube-subscriptions-feed', user?.id, selectedChannelId, debouncedQuery, refreshNonce],
+    queryKey: ['youtube-subscriptions-feed', user?.id, selectedChannelId, debouncedQuery, subSort, refreshNonce],
     initialPageParam: 1,
     queryFn: ({ pageParam }) =>
       api.getYouTubeSubscriptionsFeed({
@@ -38,9 +51,11 @@ export function SubscriptionsPage() {
         q: debouncedQuery || undefined,
         page: pageParam,
         limit: 20,
+        subSort,
         refresh: refreshNonce > 0 && pageParam === 1,
       }),
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    placeholderData: (prev) => prev,
     enabled: Boolean(user),
     staleTime: 3 * 60_000,
   });
@@ -53,8 +68,21 @@ export function SubscriptionsPage() {
 
   const firstPage = ytSubFeedQuery.data?.pages?.[0];
   const ytConnected = Boolean(firstPage?.connected);
-  const ytChannels = firstPage?.channels || [];
-  const totalYtChannels = firstPage?.totalChannels ?? ytChannels.length;
+  const ytChannels = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: ChannelDetail[] = [];
+    for (const ch of [...(firstPage?.channels || []), ...extraChannels]) {
+      if (ch.id && !seen.has(ch.id)) {
+        seen.add(ch.id);
+        merged.push(ch);
+      }
+    }
+    return merged;
+  }, [firstPage?.channels, extraChannels]);
+
+  const totalYtChannels = Math.max(firstPage?.totalChannels ?? 0, ytChannels.length);
+  const nextSubPageToken = extraChannels.length > 0 ? extraSubToken : firstPage?.nextSubPageToken || '';
+  const hasMoreChannels = Boolean(nextSubPageToken);
   const reconnectNeeded = Boolean(firstPage?.reconnectNeeded);
 
   const ytVideos = useMemo(() => {
@@ -80,9 +108,33 @@ export function SubscriptionsPage() {
 
   const filteredChannels = useMemo(() => {
     const q = searchInput.trim().toLowerCase();
-    if (!q) return ytChannels;
-    return ytChannels.filter((c) => c.name.toLowerCase().includes(q));
-  }, [ytChannels, searchInput]);
+    const list = q ? ytChannels.filter((c) => c.name.toLowerCase().includes(q)) : ytChannels;
+    if (subSort === 'alphabetical') {
+      return [...list].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    if (subSort === 'recent') {
+      return [...list].sort((a, b) => (b.videosCount || 0) - (a.videosCount || 0));
+    }
+    return list;
+  }, [ytChannels, searchInput, subSort]);
+
+  const handleLoadMoreChannels = async () => {
+    if (!nextSubPageToken || loadingMoreChannels) return;
+    setLoadingMoreChannels(true);
+    try {
+      const res = await api.getYouTubeSubscriptionsFeed({
+        subSort,
+        subPageToken: nextSubPageToken,
+        limit: 1,
+      });
+      setExtraChannels((prev) => [...prev, ...(res.channels || [])]);
+      setExtraSubToken(res.nextSubPageToken || '');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to load additional channels');
+    } finally {
+      setLoadingMoreChannels(false);
+    }
+  };
 
   const handleConnectYouTube = async () => {
     try {
@@ -135,12 +187,14 @@ export function SubscriptionsPage() {
           </h1>
           <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
             {ytConnected && firstPage?.channel
-              ? `Synced read-only with ${firstPage.channel.channelTitle} (${totalYtChannels} subscribed ${totalYtChannels === 1 ? 'channel' : 'channels'})`
+              ? `Synced read-only with ${firstPage.channel.channelTitle} (${totalYtChannels.toLocaleString()} subscribed ${
+                  totalYtChannels === 1 ? 'channel' : 'channels'
+                })`
               : 'Latest uploads from your subscribed channels.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <div className="relative flex-1 sm:w-64">
             <Search className="w-4 h-4 text-[#888] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -163,6 +217,60 @@ export function SubscriptionsPage() {
           </button>
         </div>
       </div>
+
+      {/* View Mode & Channel Sort Toolbar */}
+      {ytConnected && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-full bg-[#f2f2f2] dark:bg-[#222222] p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('videos')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                activeTab === 'videos'
+                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                  : 'text-[#606060] dark:text-[#aaaaaa]'
+              }`}
+            >
+              <VideoIcon className="w-3.5 h-3.5" />
+              <span>Latest from Subscriptions</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('channels')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                activeTab === 'channels'
+                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                  : 'text-[#606060] dark:text-[#aaaaaa]'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>All Channels ({totalYtChannels.toLocaleString()})</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-xs">
+            <span className="text-[#606060] dark:text-[#aaaaaa]">Sort channels:</span>
+            {([
+              { id: 'relevance', label: 'Relevance' },
+              { id: 'alphabetical', label: 'A-Z' },
+              { id: 'recent', label: 'Most Videos' },
+            ] as const).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSubSort(opt.id)}
+                className={`px-2.5 py-1 rounded-full font-medium transition-colors ${
+                  subSort === opt.id
+                    ? 'bg-[#065fd4] text-white'
+                    : 'bg-[#f2f2f2] dark:bg-[#272727] text-[#404040] dark:text-[#cccccc]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Disconnected YouTube Callout */}
       {!ytSubFeedQuery.isLoading && !ytConnected && (
@@ -189,10 +297,15 @@ export function SubscriptionsPage() {
         </div>
       )}
 
-      {/* Reconnect / Permission Notices */}
+      {/* Explicit Error / Reconnect / Quota / Permission Notices */}
       {reconnectNeeded && (
-        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-700 dark:text-amber-300 flex flex-wrap items-center justify-between gap-3">
-          <span>Your YouTube connection expired. Reconnect to load your latest subscription videos.</span>
+        <div
+          role="alert"
+          className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-700 dark:text-amber-300 flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>
+            {firstPage?.errorMessage || 'Your YouTube connection expired. Reconnect to load your latest subscription videos.'}
+          </span>
           <button
             type="button"
             onClick={() => void handleConnectYouTube()}
@@ -203,117 +316,232 @@ export function SubscriptionsPage() {
         </div>
       )}
 
+      {firstPage?.errorCode && !reconnectNeeded && (
+        <div
+          role="alert"
+          className="rounded-xl bg-red-500/10 border border-red-500/30 p-3.5 text-xs text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>{firstPage.errorMessage || 'Unable to load subscription data from YouTube right now.'}</span>
+          <button
+            type="button"
+            onClick={handleRefresh}
+            className="px-3.5 py-1.5 rounded-full bg-red-600 text-white font-semibold text-xs"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {firstPage?.permissionNotes && firstPage.permissionNotes.length > 0 && !reconnectNeeded && (
         <div className="rounded-xl bg-[#f2f2f2] dark:bg-[#212121] p-3 text-xs text-[#606060] dark:text-[#aaaaaa]">
           {firstPage.permissionNotes.join(' ')}
         </div>
       )}
 
-      {/* Connected YouTube Channels Strip */}
-      {ytConnected && filteredChannels.length > 0 && (
-        <div className="space-y-2 border-b border-[#e5e5e5] dark:border-[#303030] pb-4">
-          <div className="flex items-center justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-              Your YouTube Subscriptions
-            </span>
-            {selectedChannelId && (
-              <button
-                type="button"
-                onClick={() => setSelectedChannelId('')}
-                className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline font-medium"
-              >
-                Show all channels
-              </button>
-            )}
-          </div>
-
-          <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar">
-            <button
-              type="button"
-              onClick={() => setSelectedChannelId('')}
-              className={`flex flex-col items-center gap-1.5 w-16 shrink-0 p-1 rounded-xl transition-colors ${
-                selectedChannelId === '' ? 'bg-[#f2f2f2] dark:bg-[#272727]' : 'hover:bg-[#f8f8f8] dark:hover:bg-[#1a1a1a]'
-              }`}
-            >
-              <div className="w-12 h-12 rounded-full bg-[#ff0000] text-white text-xs font-bold flex items-center justify-center">
-                All
-              </div>
-              <span className="text-[11px] font-medium truncate w-full text-center">All</span>
-            </button>
-
-            {filteredChannels.map((ch) => {
-              const active = selectedChannelId === ch.id;
-              return (
-                <div key={ch.id} className="flex flex-col items-center gap-1 w-20 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedChannelId(active ? '' : ch.id)}
-                    className={`flex flex-col items-center gap-1.5 w-full p-1 rounded-xl transition-colors ${
-                      active ? 'bg-[#065fd4]/15 ring-2 ring-[#065fd4]' : 'hover:bg-[#f2f2f2] dark:hover:bg-[#222]'
-                    }`}
-                  >
-                    {ch.avatarUrl ? (
-                      <img
-                        src={resolveMediaUrl(ch.avatarUrl)}
-                        alt={ch.name}
-                        loading="lazy"
-                        className="w-12 h-12 rounded-full object-cover bg-[#272727]"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-full bg-[#3ea6ff] text-white font-bold flex items-center justify-center">
-                        {ch.name.charAt(0).toUpperCase()}
-                      </div>
-                    )}
-                    <span className="text-[11px] text-center truncate w-full">{ch.name}</span>
-                  </button>
-                  <Link
-                    to={`/channel/${encodeURIComponent(ch.id)}`}
-                    className="text-[10px] text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
-                  >
-                    Channel
-                  </Link>
-                </div>
-              );
-            })}
-          </div>
+      {firstPage?.maxReachableNote && (
+        <div className="rounded-xl bg-[#f2f2f2] dark:bg-[#212121] p-3 text-xs text-[#606060] dark:text-[#aaaaaa]">
+          {firstPage.maxReachableNote}
         </div>
       )}
 
-      {/* Latest Subscription Videos */}
-      {ytSubFeedQuery.isLoading ? (
-        <VideoGridSkeleton count={8} />
-      ) : ytConnected ? (
+      {/* TAB A: All Subscribed Channels Directory */}
+      {ytConnected && activeTab === 'channels' && (
         <section className="space-y-4">
-          {ytVideos.length === 0 ? (
+          {filteredChannels.length === 0 ? (
             <EmptyState
-              title="No subscription videos found"
-              description={
-                debouncedQuery || selectedChannelId
-                  ? 'Try clearing your filter or search term.'
-                  : 'Your subscribed channels do not have recent embeddable uploads available right now.'
-              }
+              title="No subscribed channels matched"
+              description="Try clearing your search filter or refreshing your subscriptions."
             />
           ) : (
-            <>
-              <VideoGrid videos={ytVideos} onSaveToPlaylist={setPlaylistVideo} keyPrefix="ytsub" />
-              {ytSubFeedQuery.hasNextPage && (
-                <div className="pt-4 flex justify-center">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredChannels.map((ch) => (
+                <div
+                  key={`dir-${ch.id}`}
+                  className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-4 flex items-center gap-3"
+                >
+                  {ch.avatarUrl ? (
+                    <img
+                      src={resolveMediaUrl(ch.avatarUrl)}
+                      alt={ch.name}
+                      loading="lazy"
+                      className="w-12 h-12 rounded-full object-cover bg-[#272727] shrink-0"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-full bg-[#3ea6ff] text-white font-bold flex items-center justify-center shrink-0">
+                      {ch.name.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <Link
+                      to={`/channel/${encodeURIComponent(ch.id)}`}
+                      className="font-semibold text-sm hover:text-[#065fd4] dark:hover:text-[#3ea6ff] truncate block"
+                    >
+                      {ch.name}
+                    </Link>
+                    <p className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">
+                      {ch.videosCount > 0 ? `${ch.videosCount.toLocaleString()} videos` : 'Subscribed channel'}
+                    </p>
+                    {ch.description && (
+                      <p className="text-[11px] text-[#707070] dark:text-[#9a9a9a] line-clamp-1 mt-0.5">
+                        {ch.description}
+                      </p>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    disabled={ytSubFeedQuery.isFetchingNextPage}
-                    onClick={() => void ytSubFeedQuery.fetchNextPage()}
-                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium disabled:opacity-60"
+                    onClick={() => {
+                      setSelectedChannelId(ch.id);
+                      setActiveTab('videos');
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium shrink-0"
                   >
-                    {ytSubFeedQuery.isFetchingNextPage && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>{ytSubFeedQuery.isFetchingNextPage ? 'Loading more videos...' : 'Load More'}</span>
+                    Videos
                   </button>
                 </div>
-              )}
-            </>
+              ))}
+            </div>
+          )}
+
+          {hasMoreChannels && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={loadingMoreChannels}
+                onClick={() => void handleLoadMoreChannels()}
+                className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium disabled:opacity-60"
+              >
+                {loadingMoreChannels && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{loadingMoreChannels ? 'Loading more channels...' : 'Load more channels'}</span>
+              </button>
+            </div>
           )}
         </section>
-      ) : null}
+      )}
+
+      {/* TAB B: Latest Videos View */}
+      {activeTab === 'videos' && (
+        <>
+          {/* Connected YouTube Channels Strip */}
+          {ytConnected && filteredChannels.length > 0 && (
+            <div className="space-y-2 border-b border-[#e5e5e5] dark:border-[#303030] pb-4">
+              <div className="flex items-center justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                  Your YouTube Subscriptions
+                </span>
+                <div className="flex items-center gap-3">
+                  {hasMoreChannels && (
+                    <button
+                      type="button"
+                      disabled={loadingMoreChannels}
+                      onClick={() => void handleLoadMoreChannels()}
+                      className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline font-medium"
+                    >
+                      {loadingMoreChannels ? 'Loading...' : 'Load more channels'}
+                    </button>
+                  )}
+                  {selectedChannelId && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedChannelId('')}
+                      className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline font-medium"
+                    >
+                      Show all channels
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setSelectedChannelId('')}
+                  className={`flex flex-col items-center gap-1.5 w-16 shrink-0 p-1 rounded-xl transition-colors ${
+                    selectedChannelId === ''
+                      ? 'bg-[#f2f2f2] dark:bg-[#272727]'
+                      : 'hover:bg-[#f8f8f8] dark:hover:bg-[#1a1a1a]'
+                  }`}
+                >
+                  <div className="w-12 h-12 rounded-full bg-[#ff0000] text-white text-xs font-bold flex items-center justify-center">
+                    All
+                  </div>
+                  <span className="text-[11px] font-medium truncate w-full text-center">All</span>
+                </button>
+
+                {filteredChannels.map((ch) => {
+                  const active = selectedChannelId === ch.id;
+                  return (
+                    <div key={ch.id} className="flex flex-col items-center gap-1 w-20 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedChannelId(active ? '' : ch.id)}
+                        className={`flex flex-col items-center gap-1.5 w-full p-1 rounded-xl transition-colors ${
+                          active ? 'bg-[#065fd4]/15 ring-2 ring-[#065fd4]' : 'hover:bg-[#f2f2f2] dark:hover:bg-[#222]'
+                        }`}
+                      >
+                        {ch.avatarUrl ? (
+                          <img
+                            src={resolveMediaUrl(ch.avatarUrl)}
+                            alt={ch.name}
+                            loading="lazy"
+                            className="w-12 h-12 rounded-full object-cover bg-[#272727]"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-full bg-[#3ea6ff] text-white font-bold flex items-center justify-center">
+                            {ch.name.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <span className="text-[11px] text-center truncate w-full">{ch.name}</span>
+                      </button>
+                      <Link
+                        to={`/channel/${encodeURIComponent(ch.id)}`}
+                        className="text-[10px] text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
+                      >
+                        Channel
+                      </Link>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Latest Subscription Videos */}
+          {ytSubFeedQuery.isLoading ? (
+            <VideoGridSkeleton count={8} />
+          ) : ytConnected && !firstPage?.errorCode ? (
+            <section className="space-y-4">
+              {ytVideos.length === 0 ? (
+                <EmptyState
+                  title="No subscription videos found"
+                  description={
+                    debouncedQuery || selectedChannelId
+                      ? 'Try clearing your filter or search term.'
+                      : 'Your subscribed channels do not have recent embeddable uploads available right now.'
+                  }
+                />
+              ) : (
+                <>
+                  <VideoGrid videos={ytVideos} onSaveToPlaylist={setPlaylistVideo} keyPrefix="ytsub" />
+                  {ytSubFeedQuery.hasNextPage && (
+                    <div className="pt-4 flex justify-center">
+                      <button
+                        type="button"
+                        disabled={ytSubFeedQuery.isFetchingNextPage}
+                        onClick={() => void ytSubFeedQuery.fetchNextPage()}
+                        className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium disabled:opacity-60"
+                      >
+                        {ytSubFeedQuery.isFetchingNextPage && <Loader2 className="w-4 h-4 animate-spin" />}
+                        <span>{ytSubFeedQuery.isFetchingNextPage ? 'Loading more videos...' : 'Load More'}</span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          ) : null}
+        </>
+      )}
 
       {/* TubePlus Creator Subscriptions (if user subscribed inside TubePlus) */}
       {(localChannels.length > 0 || localVideos.length > 0) && (

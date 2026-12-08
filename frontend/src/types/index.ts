@@ -167,11 +167,35 @@ export interface YouTubeSubscriptionsFeedResponse {
   totalChannels: number;
   hasMore: boolean;
   nextPageToken?: string;
+  nextSubPageToken?: string;
+  hasMoreChannels?: boolean;
+  subSort?: string;
   source: string;
   activityCheck?: YouTubeActivityCheck;
   permissionNotes?: string[];
   quotaLimited?: boolean;
   reconnectNeeded?: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+  maxReachableNote?: string;
+}
+
+export interface YouTubeLikedVideosResponse {
+  connected: boolean;
+  channel?: YouTubeConnection;
+  items: VideoItem[];
+  total: number;
+  nextPageToken?: string;
+  hasMore: boolean;
+  method: string;
+  likesPlaylistId?: string;
+  scopeOk: boolean;
+  reconnectNeeded?: boolean;
+  quotaLimited?: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+  source: string;
+  maxReachableNote?: string;
 }
 
 export interface YouTubeAccountDetails {
@@ -209,8 +233,12 @@ export interface YouTubeConnection {
   hiddenSubscriberCount?: boolean;
   viewCount?: number;
   videoCount: number;
+  uploadsPlaylistId?: string;
+  likesPlaylistId?: string;
+  availableChannels?: YouTubeConnection[];
   scope: string;
   connectedAt: string;
+  lastSyncedAt?: string;
 }
 
 export interface UserPreferences {
@@ -268,6 +296,9 @@ export interface PaginatedVideosResponse {
   feedSource?: string;
   channelTitle?: string;
   activityCheck?: YouTubeActivityCheck;
+  failedSources?: string[];
+  endOfFeed?: boolean;
+  feedBreakdown?: Record<string, number>;
 }
 
 export interface SearchResponse extends PaginatedVideosResponse {

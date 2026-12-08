@@ -98,6 +98,20 @@ func (c *Cache) Delete(key string) {
 	c.mu.Unlock()
 }
 
+// DeletePrefix removes all cached entries whose key starts with prefix.
+func (c *Cache) DeletePrefix(prefix string) {
+	if prefix == "" {
+		return
+	}
+	c.mu.Lock()
+	for k := range c.entries {
+		if len(k) >= len(prefix) && k[:len(prefix)] == prefix {
+			delete(c.entries, k)
+		}
+	}
+	c.mu.Unlock()
+}
+
 func (c *Cache) cleanupLoop() {
 	ticker := time.NewTicker(2 * time.Minute)
 	defer ticker.Stop()

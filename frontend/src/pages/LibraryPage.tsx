@@ -522,7 +522,12 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
       {(section === 'library' || section === 'liked') && (
         <section>
-          <h1 className="text-xl font-bold mb-4">Liked videos (TubePlus)</h1>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h1 className="text-xl font-bold">Liked videos (TubePlus)</h1>
+            <Link to="/liked" className="text-xs font-medium text-[#065fd4] hover:underline">
+              View YouTube Liked Videos →
+            </Link>
+          </div>
           {renderGrid(
             section === 'library' ? likedQ.data?.items.slice(0, 4) : likedQ.data?.items,
             'Videos you like in TubePlus appear here.'

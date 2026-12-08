@@ -25,6 +25,7 @@ const ShortsPage = lazy(() => import('./pages/ShortsPage').then((m) => ({ defaul
 const ChannelPage = lazy(() => import('./pages/ChannelPage').then((m) => ({ default: m.ChannelPage })));
 const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
 const LibraryPage = lazy(() => import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })));
+const LikedVideosPage = lazy(() => import('./pages/LikedVideosPage').then((m) => ({ default: m.LikedVideosPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const DiagnosticsPage = lazy(() => import('./pages/DiagnosticsPage').then((m) => ({ default: m.DiagnosticsPage })));
@@ -126,7 +127,7 @@ function AppShell() {
               <Route path="/playlists/:id" element={<LibraryPage section="playlist-detail" />} />
               <Route path="/your-videos" element={<LibraryPage section="your-videos" />} />
               <Route path="/watch-later" element={<LibraryPage section="watch-later" />} />
-              <Route path="/liked" element={<LibraryPage section="liked" />} />
+              <Route path="/liked" element={<LikedVideosPage />} />
               <Route path="/downloads" element={<LibraryPage section="downloads" />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/settings" element={<SettingsPage />} />

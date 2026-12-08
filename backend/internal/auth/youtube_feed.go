@@ -18,15 +18,75 @@ import (
 )
 
 var (
-	ErrYouTubeUnauthorized  = errors.New("youtube authorization expired or revoked")
-	ErrYouTubeQuotaExceeded = errors.New("youtube API quota exceeded")
+	ErrYouTubeUnauthorized   = errors.New("youtube authorization expired or revoked")
+	ErrYouTubeForbiddenScope = errors.New("youtube permission scope missing or restricted")
+	ErrYouTubeQuotaExceeded  = errors.New("youtube API quota exceeded")
 )
 
 type SubFeedOptions struct {
+	ChannelOffset    int
 	MaxChannels      int
 	VideosPerChannel int
 	ShortsOnly       bool
 	ForceRefresh     bool
+}
+
+type SubscriptionsPageResult struct {
+	Channels         []models.Channel
+	NextPageToken    string
+	HasMore          bool
+	MaxReachableNote string
+}
+
+// HasYouTubeReadScope verifies the connection carries at least read-only YouTube scope.
+// Empty legacy scope strings are allowed to probe the API directly rather than blocking old rows.
+func HasYouTubeReadScope(scope string) bool {
+	s := strings.TrimSpace(scope)
+	if s == "" {
+		return true
+	}
+	return strings.Contains(s, "youtube.readonly") ||
+		strings.Contains(s, "youtube.force-ssl") ||
+		strings.Contains(s, "https://www.googleapis.com/auth/youtube")
+}
+
+// HasYouTubeWriteScope reports whether the connection authorizes write operations like videos.rate.
+func HasYouTubeWriteScope(scope string) bool {
+	s := strings.TrimSpace(scope)
+	return strings.Contains(s, "youtube.force-ssl") ||
+		strings.HasSuffix(s, "https://www.googleapis.com/auth/youtube") ||
+		strings.Contains(s, "https://www.googleapis.com/auth/youtube ")
+}
+
+func (g *GoogleService) logYouTubeCall(method string, elapsed time.Duration, resultCount int, hasNext bool, errCat string) {
+	if g.logger == nil {
+		return
+	}
+	g.logger.Info("youtube_api_call",
+		"method", method,
+		"duration_ms", elapsed.Milliseconds(),
+		"result_count", resultCount,
+		"has_next", hasNext,
+		"error_category", errCat,
+		"quota_exceeded", errCat == "quota_exceeded",
+	)
+}
+
+func classifyYouTubeError(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrYouTubeUnauthorized):
+		return "token_expired"
+	case errors.Is(err, ErrYouTubeForbiddenScope):
+		return "missing_scope"
+	case errors.Is(err, ErrYouTubeQuotaExceeded):
+		return "quota_exceeded"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "network_timeout"
+	default:
+		return "api_unavailable"
+	}
 }
 
 // EnsureValidAccessToken returns a valid YouTube OAuth access token, deduplicating concurrent
@@ -94,12 +154,31 @@ func (g *GoogleService) EnsureValidAccessToken(ctx context.Context, conn *models
 	return cpy.AccessToken, &cpy, nil
 }
 
+func parseRetryAfterHeader(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
+		d := time.Duration(secs) * time.Second
+		if d > 3*time.Second {
+			return 3 * time.Second
+		}
+		return d
+	}
+	return 0
+}
+
 func (g *GoogleService) ytGetJSONWithRetry(ctx context.Context, accessToken, endpoint string, out any) (int, string, error) {
 	var lastStatus int
 	var lastErr error
+	var retryDelay time.Duration
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
 			backoff := time.Duration(250*(1<<attempt)) * time.Millisecond
+			if retryDelay > backoff {
+				backoff = retryDelay
+			}
 			select {
 			case <-time.After(backoff):
 			case <-ctx.Done():
@@ -123,22 +202,27 @@ func (g *GoogleService) ytGetJSONWithRetry(ctx context.Context, accessToken, end
 			lastErr = readErr
 			continue
 		}
+		bodyStr := string(body)
 		if resp.StatusCode == http.StatusUnauthorized {
-			return resp.StatusCode, string(body), ErrYouTubeUnauthorized
+			return resp.StatusCode, bodyStr, ErrYouTubeUnauthorized
 		}
 		if resp.StatusCode == http.StatusTooManyRequests ||
-			(resp.StatusCode == http.StatusForbidden && (strings.Contains(string(body), "quotaExceeded") || strings.Contains(string(body), "dailyLimitExceeded"))) {
-			return resp.StatusCode, string(body), ErrYouTubeQuotaExceeded
+			(resp.StatusCode == http.StatusForbidden && (strings.Contains(bodyStr, "quotaExceeded") || strings.Contains(bodyStr, "dailyLimitExceeded") || strings.Contains(bodyStr, "rateLimitExceeded"))) {
+			return resp.StatusCode, bodyStr, ErrYouTubeQuotaExceeded
+		}
+		if resp.StatusCode == http.StatusForbidden {
+			return resp.StatusCode, bodyStr, ErrYouTubeForbiddenScope
 		}
 		if resp.StatusCode >= 500 {
+			retryDelay = parseRetryAfterHeader(resp.Header.Get("Retry-After"))
 			lastErr = fmt.Errorf("youtube API HTTP %d", resp.StatusCode)
 			continue
 		}
 		if resp.StatusCode >= 400 {
-			return resp.StatusCode, string(body), fmt.Errorf("youtube API HTTP %d", resp.StatusCode)
+			return resp.StatusCode, bodyStr, fmt.Errorf("youtube API HTTP %d", resp.StatusCode)
 		}
 		if err := json.Unmarshal(body, out); err != nil {
-			return resp.StatusCode, string(body), err
+			return resp.StatusCode, bodyStr, err
 		}
 		return resp.StatusCode, "", nil
 	}
@@ -193,12 +277,12 @@ func (g *GoogleService) FetchHomeActivities(ctx context.Context, accessToken, us
 				} `json:"like"`
 			} `json:"contentDetails"`
 		} `json:"items"`
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
 	}
 
+	started := time.Now()
 	status, rawErr, err := g.ytGetJSONWithRetry(ctx, accessToken, endpoint, &payload)
+	g.logYouTubeCall("activities.list?home=true", time.Since(started), len(payload.Items), payload.NextPageToken != "", classifyYouTubeError(err))
+
 	check := &models.YouTubeActivityCheck{
 		StatusCode:    status,
 		NextPageToken: payload.NextPageToken,
@@ -210,10 +294,6 @@ func (g *GoogleService) FetchHomeActivities(ctx context.Context, accessToken, us
 			var gErr struct {
 				Error struct {
 					Message string `json:"message"`
-					Errors  []struct {
-						Reason  string `json:"reason"`
-						Message string `json:"message"`
-					} `json:"errors"`
 				} `json:"error"`
 			}
 			if json.Unmarshal([]byte(rawErr), &gErr) == nil && gErr.Error.Message != "" {
@@ -221,7 +301,7 @@ func (g *GoogleService) FetchHomeActivities(ctx context.Context, accessToken, us
 			}
 		}
 		check.Error = msg
-		check.Note = "Official activities?home=true endpoint unavailable or deprecated; using subscriptions and preferences feed."
+		check.Note = "Official activities?home=true endpoint unavailable or deprecated; using subscriptions, liked videos, and preferences feed."
 		if g.cache != nil && userID != "" && pageToken == "" {
 			g.cache.Set("yt:act:"+userID, struct {
 				Check *models.YouTubeActivityCheck
@@ -253,7 +333,7 @@ func (g *GoogleService) FetchHomeActivities(ctx context.Context, accessToken, us
 	check.ItemCount = len(payload.Items)
 	check.Supported = len(videoIDs) > 0
 	if len(videoIDs) == 0 {
-		check.Note = "Google YouTube Data API v3 returned 0 items for activities?home=true (deprecated); using subscriptions and personalized discovery."
+		check.Note = "Google YouTube Data API v3 returned 0 items for activities?home=true (deprecated); using subscriptions, liked videos, and personalized discovery."
 	}
 
 	if g.cache != nil && userID != "" && pageToken == "" {
@@ -265,15 +345,338 @@ func (g *GoogleService) FetchHomeActivities(ctx context.Context, accessToken, us
 	return check, videoIDs
 }
 
-// FetchAllYouTubeSubscriptions retrieves all subscribed YouTube channels via nextPageToken pagination (supporting >50 channels).
-func (g *GoogleService) FetchAllYouTubeSubscriptions(ctx context.Context, accessToken, userID string, forceRefresh bool) ([]models.Channel, int, error) {
-	cacheKey := "yt:subs:" + userID
+// FetchYouTubeLikedVideos retrieves videos liked by the authenticated YouTube account via
+// official videos.list?part=snippet,contentDetails,statistics,status&myRating=like&maxResults=50,
+// falling back to contentDetails.relatedPlaylists.likes + playlistItems.list if available.
+func (g *GoogleService) FetchYouTubeLikedVideos(
+	ctx context.Context,
+	conn *models.YouTubeConnection,
+	accessToken string,
+	pageToken string,
+	maxResults int,
+	forceRefresh bool,
+) (*models.YouTubeLikedVideosResponse, error) {
+	if maxResults <= 0 || maxResults > 50 {
+		maxResults = 50
+	}
+	if !HasYouTubeReadScope(conn.Scope) {
+		return &models.YouTubeLikedVideosResponse{
+			Connected:       true,
+			Channel:         conn,
+			Items:           []models.Video{},
+			ScopeOK:         false,
+			ErrorCode:       "missing_scope",
+			ErrorMessage:    "Your YouTube connection lacks read-only permission for Liked Videos. Please reconnect your account.",
+			ReconnectNeeded: true,
+			Source:          "missing_scope",
+		}, ErrYouTubeForbiddenScope
+	}
+
+	cacheKey := fmt.Sprintf("yt:liked:%s:%s:%d", conn.UserID, pageToken, maxResults)
+	if !forceRefresh && g.cache != nil && conn.UserID != "" {
+		if cached, ok := g.cache.Get(cacheKey); ok {
+			if res, ok := cached.(models.YouTubeLikedVideosResponse); ok {
+				cp := res
+				return &cp, nil
+			}
+		}
+	}
+
+	base := strings.TrimRight(g.YouTubeAPIBase, "/")
+	if base == "" {
+		base = "https://www.googleapis.com/youtube/v3"
+	}
+
+	if strings.HasPrefix(pageToken, "pl:") && conn.LikesPlaylistID != "" {
+		return g.fetchLikedFromPlaylist(ctx, conn, accessToken, conn.LikesPlaylistID, strings.TrimPrefix(pageToken, "pl:"), maxResults, cacheKey)
+	}
+
+	q := url.Values{}
+	q.Set("part", "snippet,contentDetails,statistics,status")
+	q.Set("myRating", "like")
+	q.Set("maxResults", strconv.Itoa(maxResults))
+	if pageToken != "" {
+		q.Set("pageToken", pageToken)
+	}
+	endpoint := base + "/videos?" + q.Encode()
+
+	var vResp videosListPayload
+	started := time.Now()
+	_, _, err := g.ytGetJSONWithRetry(ctx, accessToken, endpoint, &vResp)
+	g.logYouTubeCall("videos.list?myRating=like", time.Since(started), len(vResp.Items), vResp.NextPageToken != "", classifyYouTubeError(err))
+
+	if err != nil {
+		if !errors.Is(err, ErrYouTubeUnauthorized) && !errors.Is(err, ErrYouTubeQuotaExceeded) {
+			likesPL := conn.LikesPlaylistID
+			if likesPL == "" {
+				likesPL = g.lookupLikesPlaylistID(ctx, accessToken)
+			}
+			if likesPL != "" {
+				if plRes, plErr := g.fetchLikedFromPlaylist(ctx, conn, accessToken, likesPL, pageToken, maxResults, cacheKey); plErr == nil {
+					return plRes, nil
+				}
+			}
+		}
+		return g.likedErrorResponse(conn, err), err
+	}
+
+	items := mapVideoItems(vResp.Items, nil, nil, "Liked on YouTube", true, false)
+
+	if len(items) == 0 && pageToken == "" {
+		likesPL := conn.LikesPlaylistID
+		if likesPL == "" {
+			likesPL = g.lookupLikesPlaylistID(ctx, accessToken)
+		}
+		if likesPL != "" {
+			if plRes, plErr := g.fetchLikedFromPlaylist(ctx, conn, accessToken, likesPL, "", maxResults, cacheKey); plErr == nil && len(plRes.Items) > 0 {
+				return plRes, nil
+			}
+		}
+	}
+
+	total := vResp.PageInfo.TotalResults
+	if total < int64(len(items)) {
+		total = int64(len(items))
+	}
+	note := ""
+	if total >= 1000 || (vResp.NextPageToken == "" && pageToken != "" && total > 950) {
+		note = "YouTube Data API limits myRating=like retrieval to up to 1,000 liked videos."
+	}
+
+	out := models.YouTubeLikedVideosResponse{
+		Connected:        true,
+		Channel:          conn,
+		Items:            items,
+		Total:            total,
+		NextPageToken:    vResp.NextPageToken,
+		HasMore:          vResp.NextPageToken != "",
+		Method:           "videos_myRating",
+		LikesPlaylistID:  conn.LikesPlaylistID,
+		ScopeOK:          true,
+		MaxReachableNote: note,
+		Source:           "youtube_liked",
+	}
+	if g.cache != nil && conn.UserID != "" {
+		g.cache.Set(cacheKey, out, 5*time.Minute)
+	}
+	return &out, nil
+}
+
+func (g *GoogleService) lookupLikesPlaylistID(ctx context.Context, accessToken string) string {
+	base := strings.TrimRight(g.YouTubeAPIBase, "/")
+	if base == "" {
+		base = "https://www.googleapis.com/youtube/v3"
+	}
+	var chResp struct {
+		Items []struct {
+			ContentDetails struct {
+				RelatedPlaylists struct {
+					Likes string `json:"likes"`
+				} `json:"relatedPlaylists"`
+			} `json:"contentDetails"`
+		} `json:"items"`
+	}
+	started := time.Now()
+	_, _, err := g.ytGetJSONWithRetry(ctx, accessToken, base+"/channels?part=contentDetails&mine=true", &chResp)
+	g.logYouTubeCall("channels.list?part=contentDetails&mine=true", time.Since(started), len(chResp.Items), false, classifyYouTubeError(err))
+	if err == nil && len(chResp.Items) > 0 {
+		return strings.TrimSpace(chResp.Items[0].ContentDetails.RelatedPlaylists.Likes)
+	}
+	return ""
+}
+
+func (g *GoogleService) fetchLikedFromPlaylist(
+	ctx context.Context,
+	conn *models.YouTubeConnection,
+	accessToken string,
+	likesPlaylistID string,
+	rawPageToken string,
+	maxResults int,
+	cacheKey string,
+) (*models.YouTubeLikedVideosResponse, error) {
+	base := strings.TrimRight(g.YouTubeAPIBase, "/")
+	if base == "" {
+		base = "https://www.googleapis.com/youtube/v3"
+	}
+	q := url.Values{}
+	q.Set("part", "snippet,contentDetails")
+	q.Set("playlistId", likesPlaylistID)
+	q.Set("maxResults", strconv.Itoa(maxResults))
+	if rawPageToken != "" {
+		q.Set("pageToken", rawPageToken)
+	}
+	var piResp struct {
+		NextPageToken string `json:"nextPageToken"`
+		PageInfo      struct {
+			TotalResults int64 `json:"totalResults"`
+		} `json:"pageInfo"`
+		Items []struct {
+			Snippet struct {
+				ResourceID struct {
+					VideoID string `json:"videoId"`
+				} `json:"resourceId"`
+			} `json:"snippet"`
+			ContentDetails struct {
+				VideoID string `json:"videoId"`
+			} `json:"contentDetails"`
+		} `json:"items"`
+	}
+	started := time.Now()
+	_, _, err := g.ytGetJSONWithRetry(ctx, accessToken, base+"/playlistItems?"+q.Encode(), &piResp)
+	g.logYouTubeCall("playlistItems.list?likes", time.Since(started), len(piResp.Items), piResp.NextPageToken != "", classifyYouTubeError(err))
+	if err != nil {
+		return g.likedErrorResponse(conn, err), err
+	}
+	ids := make([]string, 0, len(piResp.Items))
+	seen := make(map[string]bool, len(piResp.Items))
+	for _, it := range piResp.Items {
+		vid := strings.TrimSpace(it.ContentDetails.VideoID)
+		if vid == "" {
+			vid = strings.TrimSpace(it.Snippet.ResourceID.VideoID)
+		}
+		if vid != "" && !seen[vid] {
+			seen[vid] = true
+			ids = append(ids, vid)
+		}
+	}
+	items := []models.Video{}
+	if len(ids) > 0 {
+		enriched, enrichErr := g.enrichVideosInternal(ctx, accessToken, ids, nil, nil, "Liked on YouTube", true, false)
+		if enrichErr != nil {
+			return g.likedErrorResponse(conn, enrichErr), enrichErr
+		}
+		byRawID := make(map[string]models.Video, len(enriched))
+		for _, v := range enriched {
+			byRawID[v.SourceID] = v
+		}
+		for _, id := range ids {
+			if v, ok := byRawID[id]; ok {
+				items = append(items, v)
+			}
+		}
+	}
+	nextTok := ""
+	if piResp.NextPageToken != "" {
+		nextTok = "pl:" + piResp.NextPageToken
+	}
+	total := piResp.PageInfo.TotalResults
+	if total < int64(len(items)) {
+		total = int64(len(items))
+	}
+	out := models.YouTubeLikedVideosResponse{
+		Connected:       true,
+		Channel:         conn,
+		Items:           items,
+		Total:           total,
+		NextPageToken:   nextTok,
+		HasMore:         nextTok != "",
+		Method:          "likes_playlist",
+		LikesPlaylistID: likesPlaylistID,
+		ScopeOK:         true,
+		Source:          "youtube_liked",
+	}
+	if g.cache != nil && conn.UserID != "" {
+		g.cache.Set(cacheKey, out, 5*time.Minute)
+	}
+	return &out, nil
+}
+
+func (g *GoogleService) likedErrorResponse(conn *models.YouTubeConnection, err error) *models.YouTubeLikedVideosResponse {
+	code := classifyYouTubeError(err)
+	resp := &models.YouTubeLikedVideosResponse{
+		Connected: true,
+		Channel:   conn,
+		Items:     []models.Video{},
+		ScopeOK:   code != "missing_scope",
+		ErrorCode: code,
+		Source:    code,
+	}
+	switch code {
+	case "token_expired":
+		resp.ReconnectNeeded = true
+		resp.ErrorMessage = "Your Google authorization expired. Please reconnect your YouTube account."
+	case "missing_scope":
+		resp.ReconnectNeeded = true
+		resp.ErrorMessage = "YouTube permission is required to view your Liked Videos. Please reconnect your YouTube account."
+	case "quota_exceeded":
+		resp.QuotaLimited = true
+		resp.ErrorMessage = "YouTube API quota limit reached right now. Please try again later."
+	case "network_timeout":
+		resp.ErrorMessage = "Network timed out while loading your Liked Videos. Tap to retry."
+	default:
+		resp.ErrorMessage = "Couldn't load your YouTube Liked Videos right now. Tap to retry."
+	}
+	return resp
+}
+
+// RateYouTubeVideo synchronizes a like/none rating to YouTube ONLY when full write scope was granted.
+func (g *GoogleService) RateYouTubeVideo(ctx context.Context, conn *models.YouTubeConnection, rawVideoID, rating string) error {
+	if conn == nil || !HasYouTubeWriteScope(conn.Scope) {
+		return ErrYouTubeForbiddenScope
+	}
+	accessTok, _, err := g.EnsureValidAccessToken(ctx, conn)
+	if err != nil {
+		return err
+	}
+	base := strings.TrimRight(g.YouTubeAPIBase, "/")
+	if base == "" {
+		base = "https://www.googleapis.com/youtube/v3"
+	}
+	endpoint := fmt.Sprintf("%s/videos/rate?id=%s&rating=%s", base, url.QueryEscape(rawVideoID), url.QueryEscape(rating))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessTok)
+	started := time.Now()
+	resp, err := g.HTTP.Do(req)
+	if err != nil {
+		g.logYouTubeCall("videos.rate", time.Since(started), 0, false, "network_error")
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		g.logYouTubeCall("videos.rate", time.Since(started), 0, false, "token_expired")
+		return ErrYouTubeUnauthorized
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		g.logYouTubeCall("videos.rate", time.Since(started), 0, false, "missing_scope")
+		return ErrYouTubeForbiddenScope
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		g.logYouTubeCall("videos.rate", time.Since(started), 0, false, "quota_exceeded")
+		return ErrYouTubeQuotaExceeded
+	}
+	if resp.StatusCode >= 400 {
+		g.logYouTubeCall("videos.rate", time.Since(started), 0, false, "api_unavailable")
+		return fmt.Errorf("youtube videos.rate failed (%d)", resp.StatusCode)
+	}
+	g.logYouTubeCall("videos.rate", time.Since(started), 1, false, "")
+	if g.cache != nil {
+		g.cache.DeletePrefix("yt:liked:" + conn.UserID)
+	}
+	return nil
+}
+
+// FetchAllYouTubeSubscriptions retrieves subscribed YouTube channels using order=relevance and
+// nextPageToken pagination up to the YouTube API documented 1,000-subscription ceiling (20 pages x 50).
+func (g *GoogleService) FetchAllYouTubeSubscriptions(
+	ctx context.Context,
+	accessToken string,
+	userID string,
+	startPageToken string,
+	sortOrder string,
+	forceRefresh bool,
+) (*SubscriptionsPageResult, error) {
+	if sortOrder == "" {
+		sortOrder = "relevance"
+	}
+	cacheKey := fmt.Sprintf("yt:subs:%s:%s:%s", userID, startPageToken, sortOrder)
 	if !forceRefresh && g.cache != nil && userID != "" {
 		if cached, ok := g.cache.Get(cacheKey); ok {
-			if subs, ok := cached.([]models.Channel); ok {
-				cp := make([]models.Channel, len(subs))
-				copy(cp, subs)
-				return cp, http.StatusOK, nil
+			if res, ok := cached.(SubscriptionsPageResult); ok {
+				cp := res
+				return &cp, nil
 			}
 		}
 	}
@@ -285,14 +688,20 @@ func (g *GoogleService) FetchAllYouTubeSubscriptions(ctx context.Context, access
 
 	var all []models.Channel
 	seen := make(map[string]bool)
-	pageToken := ""
-	lastStatus := http.StatusOK
+	pageToken := startPageToken
+	nextPageToken := ""
+	const maxReachablePages = 20 // 20 x 50 = 1,000 YouTube Data API subscription pagination ceiling
 
-	for page := 0; page < 5; page++ {
-		endpoint := base + "/subscriptions?part=snippet,contentDetails&mine=true&maxResults=50"
+	for page := 0; page < maxReachablePages; page++ {
+		q := url.Values{}
+		q.Set("part", "snippet,contentDetails")
+		q.Set("mine", "true")
+		q.Set("maxResults", "50")
+		q.Set("order", "relevance")
 		if pageToken != "" {
-			endpoint += "&pageToken=" + url.QueryEscape(pageToken)
+			q.Set("pageToken", pageToken)
 		}
+		endpoint := base + "/subscriptions?" + q.Encode()
 		var subResp struct {
 			NextPageToken string `json:"nextPageToken"`
 			Items         []struct {
@@ -308,15 +717,21 @@ func (g *GoogleService) FetchAllYouTubeSubscriptions(ctx context.Context, access
 						Default struct{ URL string } `json:"default"`
 					} `json:"thumbnails"`
 				} `json:"snippet"`
+				ContentDetails struct {
+					TotalItemCount int64 `json:"totalItemCount"`
+					NewItemCount   int64 `json:"newItemCount"`
+				} `json:"contentDetails"`
 			} `json:"items"`
 		}
-		st, _, err := g.ytGetJSONWithRetry(ctx, accessToken, endpoint, &subResp)
-		lastStatus = st
+		started := time.Now()
+		_, _, err := g.ytGetJSONWithRetry(ctx, accessToken, endpoint, &subResp)
+		g.logYouTubeCall("subscriptions.list", time.Since(started), len(subResp.Items), subResp.NextPageToken != "", classifyYouTubeError(err))
 		if err != nil {
 			if len(all) > 0 {
+				nextPageToken = pageToken
 				break
 			}
-			return nil, st, err
+			return nil, err
 		}
 		for _, it := range subResp.Items {
 			rawID := strings.TrimSpace(it.Snippet.ResourceID.ChannelID)
@@ -338,18 +753,43 @@ func (g *GoogleService) FetchAllYouTubeSubscriptions(ctx context.Context, access
 				Name:        it.Snippet.Title,
 				Description: it.Snippet.Description,
 				AvatarURL:   thumb,
+				VideosCount: it.ContentDetails.TotalItemCount,
 			})
 		}
 		if subResp.NextPageToken == "" || subResp.NextPageToken == pageToken {
+			nextPageToken = ""
 			break
 		}
 		pageToken = subResp.NextPageToken
+		nextPageToken = subResp.NextPageToken
 	}
 
-	if g.cache != nil && userID != "" {
-		g.cache.Set(cacheKey, all, 15*time.Minute)
+	switch strings.ToLower(sortOrder) {
+	case "alphabetical", "az":
+		sort.SliceStable(all, func(i, j int) bool {
+			return strings.ToLower(all[i].Name) < strings.ToLower(all[j].Name)
+		})
+	case "recent":
+		sort.SliceStable(all, func(i, j int) bool {
+			return all[i].VideosCount > all[j].VideosCount
+		})
 	}
-	return all, lastStatus, nil
+
+	note := ""
+	if nextPageToken != "" || len(all) >= 1000 {
+		note = "YouTube Data API v3 caps subscriptions pagination at 1,000 channels per query window."
+	}
+
+	out := SubscriptionsPageResult{
+		Channels:         all,
+		NextPageToken:    nextPageToken,
+		HasMore:          nextPageToken != "",
+		MaxReachableNote: note,
+	}
+	if g.cache != nil && userID != "" {
+		g.cache.Set(cacheKey, out, 15*time.Minute)
+	}
+	return &out, nil
 }
 
 type channelUploadInfo struct {
@@ -366,19 +806,27 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 	if len(subs) == 0 {
 		return []models.Video{}, nil
 	}
+	offset := opts.ChannelOffset
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= len(subs) {
+		return []models.Video{}, nil
+	}
 	maxCh := opts.MaxChannels
 	if maxCh <= 0 {
-		maxCh = 24
+		maxCh = 50
 	}
-	if maxCh > len(subs) {
-		maxCh = len(subs)
+	endIdx := offset + maxCh
+	if endIdx > len(subs) {
+		endIdx = len(subs)
 	}
 	perCh := opts.VideosPerChannel
 	if perCh <= 0 {
-		perCh = 5
+		perCh = 6
 	}
 
-	cacheKey := fmt.Sprintf("yt:subfeed:%s:%d:%d:%v", userID, maxCh, perCh, opts.ShortsOnly)
+	cacheKey := fmt.Sprintf("yt:subfeed:%s:%d:%d:%d:%v:%d", userID, offset, endIdx, perCh, opts.ShortsOnly, len(subs))
 	if !opts.ForceRefresh && g.cache != nil && userID != "" {
 		if cached, ok := g.cache.Get(cacheKey); ok {
 			if vids, ok := cached.([]models.Video); ok {
@@ -394,7 +842,7 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 		base = "https://www.googleapis.com/youtube/v3"
 	}
 
-	selected := subs[:maxCh]
+	selected := subs[offset:endIdx]
 	infoByCh := make(map[string]channelUploadInfo, len(selected))
 	var missing []string
 	for _, ch := range selected {
@@ -443,7 +891,9 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 				} `json:"statistics"`
 			} `json:"items"`
 		}
+		started := time.Now()
 		_, _, err := g.ytGetJSONWithRetry(ctx, accessToken, endpoint, &chResp)
+		g.logYouTubeCall("channels.list?batch", time.Since(started), len(chResp.Items), false, classifyYouTubeError(err))
 		if err != nil {
 			if errors.Is(err, ErrYouTubeUnauthorized) || errors.Is(err, ErrYouTubeQuotaExceeded) {
 				return nil, err
@@ -492,14 +942,8 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 	}
 
 	type rawSubVideo struct {
-		VideoID      string
-		ChannelID    string
-		ChannelName  string
-		AvatarURL    string
-		Title        string
-		Description  string
-		ThumbnailURL string
-		PublishedAt  time.Time
+		VideoID     string
+		PublishedAt time.Time
 	}
 
 	var mu sync.Mutex
@@ -520,7 +964,7 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 				return
 			}
 
-			plCacheKey := fmt.Sprintf("yt:plv1:%s:%d", wItem.Info.UploadsPlaylistID, perCh)
+			plCacheKey := fmt.Sprintf("yt:plv2:%s:%d", wItem.Info.UploadsPlaylistID, perCh)
 			if !opts.ForceRefresh && g.cache != nil {
 				if cached, ok := g.cache.Get(plCacheKey); ok {
 					if list, ok := cached.([]rawSubVideo); ok {
@@ -536,16 +980,10 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 			var piResp struct {
 				Items []struct {
 					Snippet struct {
-						Title       string `json:"title"`
-						Description string `json:"description"`
 						PublishedAt string `json:"publishedAt"`
 						ResourceID  struct {
 							VideoID string `json:"videoId"`
 						} `json:"resourceId"`
-						Thumbnails struct {
-							High   struct{ URL string } `json:"high"`
-							Medium struct{ URL string } `json:"medium"`
-						} `json:"thumbnails"`
 					} `json:"snippet"`
 					ContentDetails struct {
 						VideoID          string `json:"videoId"`
@@ -563,10 +1001,6 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 				return
 			}
 			var found []rawSubVideo
-			avatar := wItem.Info.AvatarURL
-			if avatar == "" {
-				avatar = wItem.Channel.AvatarURL
-			}
 			for _, it := range piResp.Items {
 				vid := strings.TrimSpace(it.ContentDetails.VideoID)
 				if vid == "" {
@@ -580,19 +1014,9 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 					pubStr = it.Snippet.PublishedAt
 				}
 				pub, _ := time.Parse(time.RFC3339, pubStr)
-				thumb := it.Snippet.Thumbnails.High.URL
-				if thumb == "" {
-					thumb = it.Snippet.Thumbnails.Medium.URL
-				}
 				found = append(found, rawSubVideo{
-					VideoID:      vid,
-					ChannelID:    "yt_" + wItem.RawChID,
-					ChannelName:  wItem.Channel.Name,
-					AvatarURL:    avatar,
-					Title:        it.Snippet.Title,
-					Description:  it.Snippet.Description,
-					ThumbnailURL: thumb,
-					PublishedAt:  pub,
+					VideoID:     vid,
+					PublishedAt: pub,
 				})
 			}
 			if g.cache != nil {
@@ -608,21 +1032,18 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 		return nil, fatalErr
 	}
 
-	// Sort candidate uploads by publishedAt descending & deduplicate globally before enriching
 	sort.SliceStable(rawVideos, func(i, j int) bool {
 		return rawVideos[i].PublishedAt.After(rawVideos[j].PublishedAt)
 	})
 	seenIDs := make(map[string]bool, len(rawVideos))
 	var uniqueIDs []string
-	rawByID := make(map[string]rawSubVideo, len(rawVideos))
 	for _, rv := range rawVideos {
 		if seenIDs[rv.VideoID] {
 			continue
 		}
 		seenIDs[rv.VideoID] = true
 		uniqueIDs = append(uniqueIDs, rv.VideoID)
-		rawByID[rv.VideoID] = rv
-		if len(uniqueIDs) >= 100 {
+		if len(uniqueIDs) >= 150 {
 			break
 		}
 	}
@@ -632,7 +1053,7 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 	}
 
 	// 3. Batch videos.list enrichment (50 video IDs = 1 quota unit)
-	enriched, err := g.enrichVideosInternal(ctx, accessToken, uniqueIDs, infoByCh, nil, opts.ShortsOnly)
+	enriched, err := g.enrichVideosInternal(ctx, accessToken, uniqueIDs, infoByCh, nil, "", false, opts.ShortsOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -647,12 +1068,153 @@ func (g *GoogleService) FetchSubscribedChannelsVideos(ctx context.Context, acces
 	return enriched, nil
 }
 
+type videoListItem struct {
+	ID      string `json:"id"`
+	Snippet struct {
+		Title        string   `json:"title"`
+		Description  string   `json:"description"`
+		ChannelID    string   `json:"channelId"`
+		ChannelTitle string   `json:"channelTitle"`
+		PublishedAt  string   `json:"publishedAt"`
+		CategoryID   string   `json:"categoryId"`
+		Tags         []string `json:"tags"`
+		Thumbnails   struct {
+			Maxres  struct{ URL string } `json:"maxres"`
+			High    struct{ URL string } `json:"high"`
+			Medium  struct{ URL string } `json:"medium"`
+			Default struct{ URL string } `json:"default"`
+		} `json:"thumbnails"`
+	} `json:"snippet"`
+	ContentDetails struct {
+		Duration      string `json:"duration"`
+		ContentRating struct {
+			YTRating string `json:"ytRating"`
+		} `json:"contentRating"`
+	} `json:"contentDetails"`
+	Statistics struct {
+		ViewCount string `json:"viewCount"`
+		LikeCount string `json:"likeCount"`
+	} `json:"statistics"`
+	Status *struct {
+		Embeddable    bool   `json:"embeddable"`
+		PrivacyStatus string `json:"privacyStatus"`
+	} `json:"status"`
+}
+
+type videosListPayload struct {
+	NextPageToken string `json:"nextPageToken"`
+	PageInfo      struct {
+		TotalResults int64 `json:"totalResults"`
+	} `json:"pageInfo"`
+	Items []videoListItem `json:"items"`
+}
+
+func mapVideoItems(
+	rawItems []videoListItem,
+	infoByCh map[string]channelUploadInfo,
+	reasonByVideoID map[string]string,
+	defaultReason string,
+	likedByMe bool,
+	shortsOnly bool,
+) []models.Video {
+	out := make([]models.Video, 0, len(rawItems))
+	seen := make(map[string]bool, len(rawItems))
+	for _, it := range rawItems {
+		if seen[it.ID] {
+			continue
+		}
+		seen[it.ID] = true
+		if it.Status != nil && strings.EqualFold(it.Status.PrivacyStatus, "private") {
+			continue
+		}
+		avail := "available"
+		if it.Status != nil && !it.Status.Embeddable {
+			avail = "embed_disabled"
+		}
+		if shortsOnly && avail != "available" {
+			continue
+		}
+		dur := parseISODurationSeconds(it.ContentDetails.Duration)
+		lowerTitle := strings.ToLower(it.Snippet.Title)
+		lowerDesc := strings.ToLower(it.Snippet.Description)
+		hasShortTag := strings.Contains(lowerTitle, "#short") || strings.Contains(lowerDesc, "#short")
+		isShort := dur > 0 && (dur <= 60 || (dur <= 180 && hasShortTag))
+		if shortsOnly && !isShort {
+			continue
+		}
+		thumb := it.Snippet.Thumbnails.Maxres.URL
+		if thumb == "" {
+			thumb = it.Snippet.Thumbnails.High.URL
+		}
+		if thumb == "" {
+			thumb = it.Snippet.Thumbnails.Medium.URL
+		}
+		if thumb == "" {
+			thumb = it.Snippet.Thumbnails.Default.URL
+		}
+		views, _ := strconv.ParseInt(it.Statistics.ViewCount, 10, 64)
+		likes, _ := strconv.ParseInt(it.Statistics.LikeCount, 10, 64)
+		pub, _ := time.Parse(time.RFC3339, it.Snippet.PublishedAt)
+		if pub.IsZero() {
+			pub = time.Now().UTC()
+		}
+		var avatar string
+		var subsCount int64
+		subscribed := false
+		if info, ok := infoByCh[it.Snippet.ChannelID]; ok {
+			avatar = info.AvatarURL
+			subsCount = info.SubscribersCount
+			subscribed = true
+		}
+		reason := defaultReason
+		if reasonByVideoID != nil && reasonByVideoID[it.ID] != "" {
+			reason = reasonByVideoID[it.ID]
+		}
+		if reason == "" && subscribed && it.Snippet.ChannelTitle != "" {
+			reason = "From your subscription: " + it.Snippet.ChannelTitle
+		}
+		out = append(out, models.Video{
+			ID:                  "yt_" + it.ID,
+			SourceType:          models.SourceYouTube,
+			SourceID:            it.ID,
+			Title:               it.Snippet.Title,
+			Description:         it.Snippet.Description,
+			ThumbnailURL:        thumb,
+			DurationSeconds:     dur,
+			ViewsCount:          views,
+			LikesCount:          likes,
+			PublishedAt:         pub,
+			ChannelID:           "yt_" + it.Snippet.ChannelID,
+			ChannelName:         it.Snippet.ChannelTitle,
+			ChannelAvatar:       avatar,
+			SubscribersCount:    subsCount,
+			Category:            mapCategoryID(it.Snippet.CategoryID),
+			IsShort:             isShort,
+			IsPublic:            true,
+			EmbedURL:            "https://www.youtube.com/embed/" + it.ID,
+			SourceURL:           "https://www.youtube.com/watch?v=" + it.ID,
+			License:             "YouTube Standard / Creator License",
+			Attribution:         it.Snippet.ChannelTitle + " (YouTube)",
+			PlaybackMethod:      "youtube_iframe",
+			AvailabilityStatus:  avail,
+			Status:              "ready",
+			Tags:                it.Snippet.Tags,
+			LikedByMe:           likedByMe,
+			SubscribedToChannel: subscribed,
+			PersonalizedReason:  reason,
+		})
+	}
+	return out
+}
+
 func (g *GoogleService) enrichVideosInternal(
 	ctx context.Context,
 	accessToken string,
 	videoIDs []string,
 	infoByCh map[string]channelUploadInfo,
 	reasonByVideoID map[string]string,
+	defaultReason string,
+	likedByMe bool,
 	shortsOnly bool,
 ) ([]models.Video, error) {
 	base := strings.TrimRight(g.YouTubeAPIBase, "/")
@@ -661,129 +1223,24 @@ func (g *GoogleService) enrichVideosInternal(
 	}
 
 	var out []models.Video
-	seen := make(map[string]bool, len(videoIDs))
 	for start := 0; start < len(videoIDs); start += 50 {
 		end := start + 50
 		if end > len(videoIDs) {
 			end = len(videoIDs)
 		}
 		endpoint := base + "/videos?part=snippet,contentDetails,statistics,status&id=" + url.QueryEscape(strings.Join(videoIDs[start:end], ","))
-		var vResp struct {
-			Items []struct {
-				ID      string `json:"id"`
-				Snippet struct {
-					Title        string   `json:"title"`
-					Description  string   `json:"description"`
-					ChannelID    string   `json:"channelId"`
-					ChannelTitle string   `json:"channelTitle"`
-					PublishedAt  string   `json:"publishedAt"`
-					CategoryID   string   `json:"categoryId"`
-					Tags         []string `json:"tags"`
-					Thumbnails   struct {
-						Maxres  struct{ URL string } `json:"maxres"`
-						High    struct{ URL string } `json:"high"`
-						Medium  struct{ URL string } `json:"medium"`
-						Default struct{ URL string } `json:"default"`
-					} `json:"thumbnails"`
-				} `json:"snippet"`
-				ContentDetails struct {
-					Duration      string `json:"duration"`
-					ContentRating struct {
-						YTRating string `json:"ytRating"`
-					} `json:"contentRating"`
-				} `json:"contentDetails"`
-				Statistics struct {
-					ViewCount string `json:"viewCount"`
-					LikeCount string `json:"likeCount"`
-				} `json:"statistics"`
-				Status *struct {
-					Embeddable    bool   `json:"embeddable"`
-					PrivacyStatus string `json:"privacyStatus"`
-				} `json:"status"`
-			} `json:"items"`
-		}
+		var vResp videosListPayload
+		started := time.Now()
 		_, _, err := g.ytGetJSONWithRetry(ctx, accessToken, endpoint, &vResp)
+		g.logYouTubeCall("videos.list?batch", time.Since(started), len(vResp.Items), false, classifyYouTubeError(err))
 		if err != nil {
 			if errors.Is(err, ErrYouTubeUnauthorized) || errors.Is(err, ErrYouTubeQuotaExceeded) {
 				return nil, err
 			}
 			continue
 		}
-		for _, it := range vResp.Items {
-			if seen[it.ID] {
-				continue
-			}
-			seen[it.ID] = true
-			if it.Status != nil && (strings.EqualFold(it.Status.PrivacyStatus, "private") || !it.Status.Embeddable) {
-				continue
-			}
-			dur := parseISODurationSeconds(it.ContentDetails.Duration)
-			lowerTitle := strings.ToLower(it.Snippet.Title)
-			lowerDesc := strings.ToLower(it.Snippet.Description)
-			hasShortTag := strings.Contains(lowerTitle, "#short") || strings.Contains(lowerDesc, "#short")
-			isShort := dur > 0 && (dur <= 60 || (dur <= 180 && hasShortTag))
-			if shortsOnly && !isShort {
-				continue
-			}
-			thumb := it.Snippet.Thumbnails.Maxres.URL
-			if thumb == "" {
-				thumb = it.Snippet.Thumbnails.High.URL
-			}
-			if thumb == "" {
-				thumb = it.Snippet.Thumbnails.Medium.URL
-			}
-			if thumb == "" {
-				thumb = it.Snippet.Thumbnails.Default.URL
-			}
-			views, _ := strconv.ParseInt(it.Statistics.ViewCount, 10, 64)
-			likes, _ := strconv.ParseInt(it.Statistics.LikeCount, 10, 64)
-			pub, _ := time.Parse(time.RFC3339, it.Snippet.PublishedAt)
-			if pub.IsZero() {
-				pub = time.Now().UTC()
-			}
-			var avatar string
-			var subsCount int64
-			if info, ok := infoByCh[it.Snippet.ChannelID]; ok {
-				avatar = info.AvatarURL
-				subsCount = info.SubscribersCount
-			}
-			reason := ""
-			if reasonByVideoID != nil {
-				reason = reasonByVideoID[it.ID]
-			}
-			if reason == "" && it.Snippet.ChannelTitle != "" {
-				reason = "From your subscription: " + it.Snippet.ChannelTitle
-			}
-			out = append(out, models.Video{
-				ID:                  "yt_" + it.ID,
-				SourceType:          models.SourceYouTube,
-				SourceID:            it.ID,
-				Title:               it.Snippet.Title,
-				Description:         it.Snippet.Description,
-				ThumbnailURL:        thumb,
-				DurationSeconds:     dur,
-				ViewsCount:          views,
-				LikesCount:          likes,
-				PublishedAt:         pub,
-				ChannelID:           "yt_" + it.Snippet.ChannelID,
-				ChannelName:         it.Snippet.ChannelTitle,
-				ChannelAvatar:       avatar,
-				SubscribersCount:    subsCount,
-				Category:            mapCategoryID(it.Snippet.CategoryID),
-				IsShort:             isShort,
-				IsPublic:            true,
-				EmbedURL:            "https://www.youtube.com/embed/" + it.ID,
-				SourceURL:           "https://www.youtube.com/watch?v=" + it.ID,
-				License:             "YouTube Standard / Creator License",
-				Attribution:         it.Snippet.ChannelTitle + " (YouTube)",
-				PlaybackMethod:      "youtube_iframe",
-				AvailabilityStatus:  "available",
-				Status:              "ready",
-				Tags:                it.Snippet.Tags,
-				SubscribedToChannel: true,
-				PersonalizedReason:  reason,
-			})
-		}
+		mapped := mapVideoItems(vResp.Items, infoByCh, reasonByVideoID, defaultReason, likedByMe, shortsOnly)
+		out = append(out, mapped...)
 	}
 	return out, nil
 }
@@ -793,13 +1250,26 @@ func (g *GoogleService) FetchVideosByIDsWithOAuth(ctx context.Context, accessTok
 	if len(videoIDs) == 0 {
 		return nil, nil
 	}
-	reasonMap := make(map[string]string, len(videoIDs))
-	if reason != "" {
-		for _, id := range videoIDs {
-			reasonMap[id] = reason
-		}
+	return g.enrichVideosInternal(ctx, accessToken, videoIDs, nil, nil, reason, false, false)
+}
+
+func (g *GoogleService) GetHomePool(key string) (models.CachedHomePool, bool) {
+	if g.cache == nil {
+		return models.CachedHomePool{}, false
 	}
-	return g.enrichVideosInternal(ctx, accessToken, videoIDs, nil, reasonMap, false)
+	v, ok := g.cache.Get(key)
+	if !ok {
+		return models.CachedHomePool{}, false
+	}
+	pool, ok := v.(models.CachedHomePool)
+	return pool, ok
+}
+
+func (g *GoogleService) SetHomePool(key string, val models.CachedHomePool) {
+	if g.cache == nil {
+		return
+	}
+	g.cache.Set(key, val, 15*time.Minute)
 }
 
 func mapCategoryID(id string) string {

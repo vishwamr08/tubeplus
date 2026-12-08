@@ -121,6 +121,7 @@ func (s *Server) Router() http.Handler {
 			authR.Get("/youtube/connect/url", s.YouTubeConnectURL)
 			authR.Get("/youtube/account", s.GetYouTubeAccount)
 			authR.Get("/youtube/account/details", s.GetYouTubeAccountDetails)
+			authR.Get("/youtube/liked", s.GetYouTubeLikedVideos)
 			authR.Get("/youtube/subscriptions/feed", s.GetYouTubeSubscriptionsFeed)
 			authR.Post("/youtube/refresh", s.RefreshYouTubeAccount)
 			authR.Delete("/youtube/connect", s.DisconnectYouTube)
@@ -326,7 +327,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 
 	if userID != "" && !strings.HasPrefix(pageToken, "it:") &&
 		(homeCatLower == "for you" || ((category == "" || strings.EqualFold(category, "All")) && sortBy != "recent" && sortBy != "trending" && sortBy != "views")) {
-		if pRes := s.buildPersonalizedHomeFeed(ctx, userID, pageToken, limit); pRes != nil && len(pRes.Items) > 0 {
+		if pRes := s.buildPersonalizedHomeFeed(ctx, userID, pageToken, limit); pRes != nil && (len(pRes.Items) > 0 || pRes.EndOfFeed) {
 			outItems := pRes.Items
 			if len(outItems) > limit {
 				outItems = outItems[:limit]
@@ -335,7 +336,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 				Items:         outItems,
 				Page:          page,
 				Limit:         limit,
-				Total:         len(pRes.Items),
+				Total:         pRes.Total,
 				HasMore:       pRes.NextPageToken != "",
 				NextPageToken: pRes.NextPageToken,
 				SourcesActive: s.sourcesStatus(),
@@ -343,6 +344,9 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 				FeedSource:    "youtube_personalized",
 				ChannelTitle:  pRes.ChannelTitle,
 				ActivityCheck: pRes.ActivityCheck,
+				FailedSources: pRes.FailedSources,
+				EndOfFeed:     pRes.EndOfFeed,
+				FeedBreakdown: pRes.FeedBreakdown,
 			})
 			return
 		}
@@ -1159,7 +1163,26 @@ func (s *Server) ToggleLike(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "video not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"liked": liked, "likesCount": count})
+
+	youtubeSynced := false
+	if strings.HasPrefix(id, "yt_") && s.Google != nil {
+		if conn, cErr := s.Store.GetYouTubeConnection(r.Context(), claims.UserID); cErr == nil && conn != nil && auth.HasYouTubeWriteScope(conn.Scope) {
+			rating := "none"
+			if liked {
+				rating = "like"
+			}
+			if rateErr := s.Google.RateYouTubeVideo(r.Context(), conn, strings.TrimPrefix(id, "yt_"), rating); rateErr == nil {
+				youtubeSynced = true
+				s.Google.InvalidateUserCache(claims.UserID)
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"liked":         liked,
+		"likesCount":    count,
+		"youtubeSynced": youtubeSynced,
+	})
 }
 
 func (s *Server) GetPlaylist(w http.ResponseWriter, r *http.Request) {

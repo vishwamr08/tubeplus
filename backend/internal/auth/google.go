@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -70,6 +71,7 @@ type GoogleService struct {
 	YouTubeAPIBase     string
 	HTTP               *http.Client
 	cache              *cache.Cache
+	logger             *slog.Logger
 
 	mu        sync.Mutex
 	states    map[string]oauthPendingState
@@ -90,7 +92,7 @@ func NewGoogleService(clientID, clientSecret, googleRedirectURI, youtubeRedirect
 		AuthEndpoint:       "https://accounts.google.com/o/oauth2/v2/auth",
 		TokenEndpoint:      "https://oauth2.googleapis.com/token",
 		JWKSEndpoint:       "https://www.googleapis.com/oauth2/v3/certs",
-		YouTubeAPIURL:      "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true",
+		YouTubeAPIURL:      "https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,statistics&mine=true",
 		YouTubeAPIBase:     "https://www.googleapis.com/youtube/v3",
 		HTTP: &http.Client{
 			Timeout: 10 * time.Second,
@@ -111,12 +113,16 @@ func (g *GoogleService) SetCache(c *cache.Cache) {
 	g.cache = c
 }
 
+func (g *GoogleService) SetLogger(l *slog.Logger) {
+	g.logger = l
+}
+
 func (g *GoogleService) InvalidateUserCache(userID string) {
 	if g.cache == nil || userID == "" {
 		return
 	}
-	for _, prefix := range []string{"yt:act:", "yt:subs:", "yt:subfeed:", "yt:details:"} {
-		g.cache.Delete(prefix + userID)
+	for _, prefix := range []string{"yt:act:", "yt:subs:", "yt:subfeed:", "yt:details:", "yt:liked:", "yt:homefy:"} {
+		g.cache.DeletePrefix(prefix + userID)
 	}
 }
 
@@ -540,6 +546,12 @@ func (g *GoogleService) FetchAuthorizedYouTubeChannel(ctx context.Context, userI
 				ViewCount             string `json:"viewCount"`
 				VideoCount            string `json:"videoCount"`
 			} `json:"statistics"`
+			ContentDetails struct {
+				RelatedPlaylists struct {
+					Uploads string `json:"uploads"`
+					Likes   string `json:"likes"`
+				} `json:"relatedPlaylists"`
+			} `json:"contentDetails"`
 		} `json:"items"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
@@ -559,7 +571,33 @@ func (g *GoogleService) FetchAuthorizedYouTubeChannel(ctx context.Context, userI
 	if thumb == "" {
 		thumb = ch.Snippet.Thumbnails.Default.URL
 	}
-	expiry := time.Now().UTC().Add(time.Duration(tok.ExpiresIn) * time.Second)
+	var available []models.Channel
+	if len(payload.Items) > 1 {
+		for _, item := range payload.Items {
+			avThumb := item.Snippet.Thumbnails.High.URL
+			if avThumb == "" {
+				avThumb = item.Snippet.Thumbnails.Default.URL
+			}
+			var avSubs int64
+			if !item.Statistics.HiddenSubscriberCount {
+				avSubs, _ = strconv.ParseInt(item.Statistics.SubscriberCount, 10, 64)
+			}
+			avVids, _ := strconv.ParseInt(item.Statistics.VideoCount, 10, 64)
+			available = append(available, models.Channel{
+				ID:               "yt_" + item.ID,
+				SourceType:       models.SourceYouTube,
+				SourceID:         item.ID,
+				Name:             item.Snippet.Title,
+				Handle:           item.Snippet.CustomURL,
+				Description:      item.Snippet.Description,
+				AvatarURL:        avThumb,
+				SubscribersCount: avSubs,
+				VideosCount:      avVids,
+			})
+		}
+	}
+	now := time.Now().UTC()
+	expiry := now.Add(time.Duration(tok.ExpiresIn) * time.Second)
 	return &models.YouTubeConnection{
 		UserID:                userID,
 		ChannelID:             ch.ID,
@@ -571,8 +609,12 @@ func (g *GoogleService) FetchAuthorizedYouTubeChannel(ctx context.Context, userI
 		HiddenSubscriberCount: ch.Statistics.HiddenSubscriberCount,
 		ViewCount:             views,
 		VideoCount:            vids,
+		UploadsPlaylistID:     ch.ContentDetails.RelatedPlaylists.Uploads,
+		LikesPlaylistID:       ch.ContentDetails.RelatedPlaylists.Likes,
+		AvailableChannels:     available,
+		LastSyncedAt:          &now,
 		Scope:                 tok.Scope,
-		ConnectedAt:           time.Now().UTC(),
+		ConnectedAt:           now,
 		AccessToken:           tok.AccessToken,
 		RefreshToken:          tok.RefreshToken,
 		TokenExpiry:           expiry,
@@ -689,6 +731,7 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn 
 			ContentDetails struct {
 				RelatedPlaylists struct {
 					Uploads string `json:"uploads"`
+					Likes   string `json:"likes"`
 				} `json:"relatedPlaylists"`
 			} `json:"contentDetails"`
 		} `json:"items"`
@@ -724,6 +767,14 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn 
 		cpy.HiddenSubscriberCount = ch.Statistics.HiddenSubscriberCount
 		cpy.ViewCount = views
 		cpy.VideoCount = vids
+		if ch.ContentDetails.RelatedPlaylists.Uploads != "" {
+			cpy.UploadsPlaylistID = ch.ContentDetails.RelatedPlaylists.Uploads
+		}
+		if ch.ContentDetails.RelatedPlaylists.Likes != "" {
+			cpy.LikesPlaylistID = ch.ContentDetails.RelatedPlaylists.Likes
+		}
+		now := time.Now().UTC()
+		cpy.LastSyncedAt = &now
 		updatedConn = &cpy
 		details.Channel = &cpy
 		uploadsPlaylistID = ch.ContentDetails.RelatedPlaylists.Uploads
@@ -855,9 +906,9 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn 
 	}
 
 	// 4. Fetch all user's YouTube subscriptions via paginated subscriptions.list?mine=true&maxResults=50
-	if subs, st, sErr := g.FetchAllYouTubeSubscriptions(ctx, accessTok, conn.UserID, false); sErr == nil {
-		details.Subscriptions = subs
-	} else if st == 403 {
+	if subPage, sErr := g.FetchAllYouTubeSubscriptions(ctx, accessTok, conn.UserID, "", "relevance", false); sErr == nil && subPage != nil {
+		details.Subscriptions = subPage.Channels
+	} else if sErr != nil && errors.Is(sErr, ErrYouTubeForbiddenScope) {
 		details.PermissionNotes = append(details.PermissionNotes, "YouTube API permissions prevented listing account subscriptions (this scope is read-only and may be restricted by channel visibility).")
 	}
 

@@ -506,14 +506,22 @@ func (c *Client) FetchPopularByCategory(ctx context.Context, videoCategoryID str
 }
 
 func (c *Client) FetchPopularPaged(ctx context.Context, categoryOrID, pageToken string, maxResults int) (*SearchResponse, error) {
+	return c.FetchPopularPagedWithRegion(ctx, categoryOrID, "US", pageToken, maxResults)
+}
+
+func (c *Client) FetchPopularPagedWithRegion(ctx context.Context, categoryOrID, regionCode, pageToken string, maxResults int) (*SearchResponse, error) {
 	if !c.Enabled() {
 		return &SearchResponse{}, nil
 	}
 	if maxResults <= 0 || maxResults > 50 {
 		maxResults = 20
 	}
+	region := strings.ToUpper(strings.TrimSpace(regionCode))
+	if len(region) != 2 {
+		region = "US"
+	}
 	catID := MapCategoryToYouTubeID(categoryOrID)
-	cacheKey := fmt.Sprintf("yt:popular:v2:%s:%s:%d", catID, pageToken, maxResults)
+	cacheKey := fmt.Sprintf("yt:popular:v3:%s:%s:%s:%d", region, catID, pageToken, maxResults)
 	if c.cache != nil {
 		if cached, ok := c.cache.Get(cacheKey); ok {
 			res := cached.(SearchResponse)
@@ -524,7 +532,7 @@ func (c *Client) FetchPopularPaged(ctx context.Context, categoryOrID, pageToken 
 	q := url.Values{}
 	q.Set("part", "snippet,contentDetails,statistics,status")
 	q.Set("chart", "mostPopular")
-	q.Set("regionCode", "US")
+	q.Set("regionCode", region)
 	q.Set("maxResults", strconv.Itoa(maxResults))
 	q.Set("key", c.apiKey)
 	if catID != "" {

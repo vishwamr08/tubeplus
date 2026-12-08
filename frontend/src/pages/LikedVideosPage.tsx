@@ -1,0 +1,259 @@
+import { useMemo, useState } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Link2, RefreshCw, ThumbsUp, Youtube } from 'lucide-react';
+import { api } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { openOAuthUrl } from '../native/capacitor';
+import { VideoGrid } from '../components/VideoGrid';
+import { VideoGridSkeleton } from '../components/LoadingSkeleton';
+import { EmptyState } from '../components/EmptyState';
+import { ErrorState } from '../components/ErrorState';
+import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
+import type { VideoItem } from '../types';
+
+export function LikedVideosPage() {
+  const { user, openAuthModal } = useAuth();
+  const { showToast } = useToast();
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
+
+  const ytLikedQ = useInfiniteQuery({
+    queryKey: ['youtube-liked', user?.id, refreshNonce],
+    initialPageParam: '',
+    queryFn: ({ pageParam }) =>
+      api.getYouTubeLikedVideos({
+        pageToken: pageParam || undefined,
+        limit: 24,
+        refresh: refreshNonce > 0 && !pageParam,
+      }),
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore && lastPage.nextPageToken ? lastPage.nextPageToken : undefined,
+    enabled: Boolean(user),
+    retry: false,
+  });
+
+  const localLikedQ = useQuery({
+    queryKey: ['liked', user?.id],
+    queryFn: api.getLikedVideos,
+    enabled: Boolean(user),
+  });
+
+  const handleConnectYouTube = async () => {
+    try {
+      const res = await api.getYouTubeConnectUrl();
+      if (!res.enabled || !res.authUrl) {
+        showToast(res.error || 'YouTube account connection is temporarily unavailable.');
+        return;
+      }
+      await openOAuthUrl(res.authUrl);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to start YouTube connection');
+    }
+  };
+
+  const firstPage = ytLikedQ.data?.pages[0];
+  const ytItems = useMemo(() => {
+    const seen = new Set<string>();
+    const out: VideoItem[] = [];
+    for (const pg of ytLikedQ.data?.pages || []) {
+      for (const item of pg.items || []) {
+        if (item.id && !seen.has(item.id)) {
+          seen.add(item.id);
+          out.push(item);
+        }
+      }
+    }
+    return out;
+  }, [ytLikedQ.data]);
+
+  const localItems = localLikedQ.data?.items || [];
+
+  if (!user) {
+    return (
+      <div className="max-w-lg mx-auto py-16 px-4 text-center pb-24 md:pb-12">
+        <ThumbsUp className="w-12 h-12 mx-auto text-[#ff0000] mb-3" />
+        <h1 className="text-xl font-bold mb-2">Liked Videos</h1>
+        <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-5">
+          Sign in and connect your YouTube account to view your YouTube Liked Videos playlist and TubePlus likes.
+        </p>
+        <button
+          type="button"
+          onClick={openAuthModal}
+          className="px-5 py-2.5 rounded-full bg-[#065fd4] text-white text-sm font-medium hover:opacity-90"
+        >
+          Sign in
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="px-4 sm:px-6 py-4 pb-24 md:pb-10 space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-full bg-[#ff0000]/10 text-[#ff0000] flex items-center justify-center shrink-0">
+            <ThumbsUp className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold flex items-center gap-2 flex-wrap">
+              <span>Liked Videos</span>
+              {firstPage?.connected && firstPage.channel && (
+                <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
+                  {firstPage.channel.channelTitle}
+                </span>
+              )}
+            </h1>
+            <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+              {firstPage?.connected
+                ? ytItems.length > 0
+                  ? `${ytItems.length.toLocaleString()} loaded${
+                      firstPage.total > ytItems.length ? ` of ${firstPage.total.toLocaleString()} reported` : ''
+                    } from YouTube`
+                  : firstPage.errorCode
+                  ? 'YouTube Liked Videos require attention'
+                  : 'Connected YouTube account'
+                : 'Connect your YouTube account to sync your real YouTube Liked Videos'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {firstPage?.connected && (
+            <button
+              type="button"
+              onClick={() => setRefreshNonce((n) => n + 1)}
+              disabled={ytLikedQ.isFetching}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${ytLikedQ.isFetching ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Section 1: Connected YouTube Liked Videos */}
+      <section className="space-y-4">
+        {ytLikedQ.isLoading ? (
+          <VideoGridSkeleton count={8} />
+        ) : ytLikedQ.isError ? (
+          <ErrorState
+            message={
+              ytLikedQ.error instanceof Error
+                ? ytLikedQ.error.message
+                : 'Unable to load your YouTube Liked Videos right now.'
+            }
+            onRetry={() => void ytLikedQ.refetch()}
+          />
+        ) : !firstPage?.connected ? (
+          <div className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-[#fafafa] dark:bg-[#181818] p-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <Youtube className="w-8 h-8 text-[#ff0000] shrink-0" />
+              <div className="min-w-0">
+                <h2 className="text-base font-bold">Connect YouTube to see your Liked Videos</h2>
+                <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                  TubePlus retrieves your real YouTube liked videos via Google OAuth read-only permissions.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleConnectYouTube()}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold hover:opacity-90"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>Connect YouTube Account</span>
+            </button>
+          </div>
+        ) : firstPage.errorCode ? (
+          <div
+            role="alert"
+            className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-5 flex flex-wrap items-center justify-between gap-4"
+          >
+            <div className="space-y-1 min-w-0 flex-1">
+              <div className="text-sm font-bold text-amber-700 dark:text-amber-300">
+                {firstPage.quotaLimited
+                  ? 'YouTube API quota reached'
+                  : firstPage.reconnectNeeded
+                  ? 'YouTube authorization needs refresh'
+                  : 'Unable to fetch YouTube Liked Videos'}
+              </div>
+              <p className="text-xs text-[#404040] dark:text-[#d0d0d0]">
+                {firstPage.errorMessage || 'Could not retrieve your YouTube Liked Videos right now.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRefreshNonce((n) => n + 1)}
+                className="px-4 py-2 rounded-full bg-white dark:bg-[#272727] text-xs font-medium border border-[#d0d0d0] dark:border-[#3f3f3f]"
+              >
+                Retry
+              </button>
+              {firstPage.reconnectNeeded && (
+                <button
+                  type="button"
+                  onClick={() => void handleConnectYouTube()}
+                  className="px-4 py-2 rounded-full bg-[#ff0000] text-white text-xs font-semibold"
+                >
+                  Reconnect YouTube Account
+                </button>
+              )}
+            </div>
+          </div>
+        ) : ytItems.length === 0 ? (
+          <EmptyState
+            title="No liked videos on YouTube"
+            description="Videos you like on your connected YouTube channel will appear here. Note that videos marked private or removed by uploaders are not returned by YouTube."
+          />
+        ) : (
+          <>
+            {firstPage.maxReachableNote && (
+              <div className="rounded-xl bg-[#f2f2f2] dark:bg-[#1f1f1f] px-3.5 py-2 text-xs text-[#606060] dark:text-[#aaaaaa]">
+                {firstPage.maxReachableNote}
+              </div>
+            )}
+
+            <VideoGrid videos={ytItems} onSaveToPlaylist={setPlaylistVideo} />
+
+            {ytLikedQ.hasNextPage && (
+              <div className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => void ytLikedQ.fetchNextPage()}
+                  disabled={ytLikedQ.isFetchingNextPage}
+                  className="px-6 py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium disabled:opacity-60"
+                >
+                  {ytLikedQ.isFetchingNextPage ? 'Loading more...' : 'Load More Liked Videos'}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* Section 2: TubePlus Local Likes (distinct from connected YouTube Liked Videos) */}
+      <section className="space-y-4 pt-6 border-t border-[#e5e5e5] dark:border-[#272727]">
+        <div>
+          <h2 className="text-base font-bold">Liked in TubePlus</h2>
+          <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+            {firstPage?.connected && firstPage.channel?.scope?.includes('youtube.force-ssl')
+              ? 'Videos liked directly inside TubePlus.'
+              : 'Videos you liked inside TubePlus. Connected YouTube accounts use read-only permission unless write access is authorized, so TubePlus likes are saved to your TubePlus profile.'}
+          </p>
+        </div>
+
+        {localLikedQ.isLoading ? (
+          <VideoGridSkeleton count={4} />
+        ) : localItems.length === 0 ? (
+          <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">No TubePlus likes yet.</p>
+        ) : (
+          <VideoGrid videos={localItems} onSaveToPlaylist={setPlaylistVideo} />
+        )}
+      </section>
+
+      {playlistVideo && <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />}
+    </div>
+  );
+}
