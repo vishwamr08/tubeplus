@@ -925,6 +925,29 @@ func (s *Server) GetChannel(w http.ResponseWriter, r *http.Request) {
 			}
 			chObj.Videos = itCh.Videos
 			chObj.NextPageToken = itCh.NextPageToken
+			if pageToken == "" && (chObj.SubscribersCount == 0 || chObj.VideosCount == 0) && s.YT != nil && s.YT.Enabled() {
+				rawChID := strings.TrimPrefix(id, "yt_")
+				if chMap := s.YT.FetchChannelsMap(r.Context(), []string{rawChID}); len(chMap) > 0 {
+					if meta, ok := chMap[rawChID]; ok {
+						if chObj.SubscribersCount == 0 {
+							chObj.SubscribersCount = meta.SubscribersCount
+							chObj.HiddenSubscriberCount = meta.HiddenSubscriberCount
+						}
+						if chObj.VideosCount == 0 {
+							chObj.VideosCount = meta.VideosCount
+						}
+						if chObj.ViewCount == 0 {
+							chObj.ViewCount = meta.ViewCount
+						}
+						if chObj.Handle == "" {
+							chObj.Handle = meta.Handle
+						}
+						if chObj.AvatarURL == "" {
+							chObj.AvatarURL = meta.AvatarURL
+						}
+					}
+				}
+			}
 			if userID != "" {
 				if stored, sErr := s.Store.GetChannel(r.Context(), id, userID); sErr == nil && stored != nil {
 					chObj.SubscribedByMe = stored.SubscribedByMe
