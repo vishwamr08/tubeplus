@@ -1708,11 +1708,11 @@ func TestYouTubeLikedVideosFallbackScopeErrorsRateSyncAndHomePagination(t *testi
 	}
 	var p1 models.YouTubeLikedVideosResponse
 	_ = json.Unmarshal(rawBytes, &p1)
-	if !p1.Connected || len(p1.Items) != 1 || p1.Items[0].SourceID != "LK_1" || p1.NextPageToken != "mr:LIKED_P2" || p1.Method != "myRating" {
+	if !p1.Connected || len(p1.Items) != 1 || p1.Items[0].SourceID != "LK_1" || p1.NextPageToken != "LIKED_P2" || p1.Method != "videos_myRating" {
 		t.Fatalf("unexpected page 1 liked videos response: %+v", p1)
 	}
 
-	p2Resp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/liked?pageToken=mr:LIKED_P2", tokA, nil)
+	p2Resp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/liked?pageToken=LIKED_P2", tokA, nil)
 	var p2 models.YouTubeLikedVideosResponse
 	_ = json.NewDecoder(p2Resp.Body).Decode(&p2)
 	p2Resp.Body.Close()

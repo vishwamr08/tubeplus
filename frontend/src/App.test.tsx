@@ -123,6 +123,14 @@ describe('TubePlus Platform UI', () => {
     vi.restoreAllMocks();
     localStorage.clear();
     vi.spyOn(api, 'getProfile').mockRejectedValue(new ApiError('Unauthorized', 401));
+    vi.spyOn(api, 'getPreferences').mockResolvedValue({
+      userId: 'user-1',
+      theme: 'dark',
+      preferredCategories: [],
+      preferredSources: [],
+      aiPersonalizationEnabled: true,
+      autoplayEnabled: true,
+    });
   });
 
   it('renders vertical 9:16 ShortsPage with real short-form discovery and Watch on YouTube fallback', async () => {
@@ -919,8 +927,21 @@ describe('TubePlus Platform UI', () => {
       expect(screen.getByText('Zeta desc')).toBeInTheDocument();
     });
     r.unmount();
+  });
 
-    vi.spyOn(api, 'getYouTubeSubscriptionsFeed').mockResolvedValueOnce({
+  it('SubscriptionsPage displays explicit error alert on YouTube quota or API failure', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'fake-jwt-subs-err');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'user-1',
+      username: 'tester',
+      email: 'tester@example.com',
+      displayName: 'Test User',
+      avatarUrl: '',
+      role: 'user',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'getSubscriptions').mockResolvedValue({ channels: [], videos: [] });
+    vi.spyOn(api, 'getYouTubeSubscriptionsFeed').mockResolvedValue({
       connected: true,
       channels: [],
       items: [],
