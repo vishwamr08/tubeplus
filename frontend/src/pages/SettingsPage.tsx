@@ -488,7 +488,25 @@ export function SettingsPage() {
                   Your Google Client Secret is stored exclusively on the backend server and is never included in the Android APK or web client. Your watch history, TubePlus playlists, likes, and saved videos are isolated to your authenticated user ID.
                 </p>
                 <p>
-                  You can disconnect your YouTube channel or permanently delete your TubePlus account at any time from Profile & Security.
+                  You can disconnect your YouTube channel or permanently delete your TubePlus account at any time from Profile & Security, or revoke access directly in{' '}
+                  <a
+                    href="https://myaccount.google.com/permissions"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-500 hover:underline"
+                  >
+                    Google Account Permissions
+                  </a>
+                  . See the{' '}
+                  <a
+                    href="https://policies.google.com/privacy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-500 hover:underline"
+                  >
+                    Google Privacy Policy
+                  </a>
+                  .
                 </p>
               </div>
             ) : (
@@ -498,6 +516,18 @@ export function SettingsPage() {
                 </p>
                 <p>
                   Offline downloads in TubePlus are restricted strictly to user-owned TubePlus Creator uploads and explicitly authorized downloadable media. TubePlus does not bypass YouTube embedding restrictions, ads, or stream protections.
+                </p>
+                <p>
+                  By using YouTube features inside TubePlus, you also agree to the{' '}
+                  <a
+                    href="https://www.youtube.com/t/terms"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-500 hover:underline"
+                  >
+                    YouTube Terms of Service
+                  </a>
+                  .
                 </p>
               </div>
             )}

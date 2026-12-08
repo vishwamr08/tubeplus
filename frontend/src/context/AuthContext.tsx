@@ -70,7 +70,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearUserScopedCache = () => {
-    for (const key of ['history', 'watch-later', 'liked', 'user-playlists', 'creator-dashboard', 'user-preferences', 'youtube-account-details', 'recommendations', 'notifications', 'search-history']) {
+    for (const key of [
+      'home',
+      'home-shorts-shelf',
+      'shorts-feed',
+      'subscriptions',
+      'youtube-subscriptions-feed',
+      'youtube-account-details',
+      'history',
+      'watch-later',
+      'liked',
+      'user-playlists',
+      'creator-dashboard',
+      'user-preferences',
+      'recommendations',
+      'notifications',
+      'search-history',
+    ]) {
       qc.removeQueries({ queryKey: [key] });
     }
   };

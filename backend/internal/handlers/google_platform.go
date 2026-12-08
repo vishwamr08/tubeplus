@@ -331,6 +331,7 @@ func (s *Server) completeYouTubeCallback(w http.ResponseWriter, r *http.Request,
 		http.Redirect(w, r, pending.FrontendBase+"/profile?yt_error="+url.QueryEscape("failed saving YouTube channel"), http.StatusFound)
 		return
 	}
+	s.Google.InvalidateUserCache(pending.UserID)
 	http.Redirect(w, r, pending.FrontendBase+"/profile?yt=connected", http.StatusFound)
 }
 
@@ -349,6 +350,9 @@ func (s *Server) GetYouTubeAccount(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) DisconnectYouTube(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
+	if s.Google != nil {
+		s.Google.InvalidateUserCache(claims.UserID)
+	}
 	if err := s.Store.DeleteYouTubeConnection(r.Context(), claims.UserID); err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed disconnecting YouTube channel")
 		return

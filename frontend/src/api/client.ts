@@ -20,6 +20,7 @@ import type {
   VideoSummaryResponse,
   YouTubeAccountDetails,
   YouTubeConnection,
+  YouTubeSubscriptionsFeedResponse,
 } from '../types';
 
 import { getOAuthRedirectOrigin, isNativeApp } from '../native/capacitor';
@@ -231,6 +232,14 @@ export const api = {
     return request<PaginatedVideosResponse>(`/api/home${q ? `?${q}` : ''}`);
   },
 
+  getShorts: (params: { category?: string; pageToken?: string; limit?: number } = {}) => {
+    const qs = new URLSearchParams({ shorts: 'true' });
+    if (params.category && params.category !== 'All') qs.set('category', params.category);
+    if (params.pageToken) qs.set('pageToken', params.pageToken);
+    if (params.limit) qs.set('limit', String(params.limit));
+    return request<PaginatedVideosResponse>(`/api/home?${qs.toString()}`);
+  },
+
   getCategories: () => request<{ items: CategoryItem[] }>('/api/categories'),
 
   search: (params: {
@@ -437,6 +446,17 @@ export const api = {
   getYouTubeAccount: () => request<{ connected: boolean; channel?: YouTubeConnection }>('/api/youtube/account'),
 
   getYouTubeAccountDetails: () => request<YouTubeAccountDetails>('/api/youtube/account/details'),
+
+  getYouTubeSubscriptionsFeed: (params: { q?: string; channelId?: string; page?: number; limit?: number; refresh?: boolean } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.channelId) qs.set('channelId', params.channelId);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.refresh) qs.set('refresh', 'true');
+    const q = qs.toString();
+    return request<YouTubeSubscriptionsFeedResponse>(`/api/youtube/subscriptions/feed${q ? `?${q}` : ''}`);
+  },
 
   refreshYouTubeAccount: () => request<YouTubeAccountDetails>('/api/youtube/refresh', { method: 'POST' }),
 

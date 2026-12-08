@@ -96,7 +96,12 @@ export const ShortsPlayer = memo(function ShortsPlayer({
         </div>
 
         {/* Bottom Creator, Title, Description & Audio Overlay */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-11 bg-gradient-to-t from-black/95 via-black/60 to-transparent p-4 pr-16 sm:pr-6 text-white space-y-2">
+        <div
+          onDoubleClick={() => {
+            if (!isLiked) onLike();
+          }}
+          className="pointer-events-none absolute inset-x-0 bottom-11 bg-gradient-to-t from-black/95 via-black/60 to-transparent p-4 pr-16 sm:pr-6 text-white space-y-2"
+        >
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap">
             <Link
               to={`/channel/${encodeURIComponent(video.channelId)}`}

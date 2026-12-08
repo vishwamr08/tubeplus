@@ -142,6 +142,7 @@ type Video struct {
 	DislikedByMe          bool           `json:"dislikedByMe,omitempty"`
 	InWatchLater          bool           `json:"inWatchLater,omitempty"`
 	SubscribedToChannel   bool           `json:"subscribedToChannel,omitempty"`
+	PersonalizedReason    string         `json:"personalizedReason,omitempty"`
 	LocalFilePath         string         `json:"-"`
 	LocalHLSDir           string         `json:"-"`
 	LocalThumbPath        string         `json:"-"`
@@ -212,14 +213,43 @@ type CreatorDashboard struct {
 	Videos                []Video `json:"videos"`
 }
 
+type YouTubeActivityCheck struct {
+	Supported     bool     `json:"supported"`
+	StatusCode    int      `json:"statusCode"`
+	ItemCount     int      `json:"itemCount"`
+	ActivityTypes []string `json:"activityTypes,omitempty"`
+	NextPageToken string   `json:"nextPageToken,omitempty"`
+	Error         string   `json:"error,omitempty"`
+	Note          string   `json:"note,omitempty"`
+}
+
+type YouTubeSubscriptionsFeedResponse struct {
+	Connected       bool                  `json:"connected"`
+	Channel         *YouTubeConnection    `json:"channel,omitempty"`
+	Channels        []Channel             `json:"channels"`
+	Items           []Video               `json:"items"`
+	Page            int                   `json:"page"`
+	Limit           int                   `json:"limit"`
+	Total           int                   `json:"total"`
+	TotalChannels   int                   `json:"totalChannels"`
+	HasMore         bool                  `json:"hasMore"`
+	NextPageToken   string                `json:"nextPageToken,omitempty"`
+	Source          string                `json:"source"`
+	ActivityCheck   *YouTubeActivityCheck `json:"activityCheck,omitempty"`
+	PermissionNotes []string              `json:"permissionNotes,omitempty"`
+	QuotaLimited    bool                  `json:"quotaLimited,omitempty"`
+	ReconnectNeeded bool                  `json:"reconnectNeeded,omitempty"`
+}
+
 type YouTubeAccountDetails struct {
-	Connected       bool               `json:"connected"`
-	Channel         *YouTubeConnection `json:"channel,omitempty"`
-	Videos          []Video            `json:"videos"`
-	Playlists       []Playlist         `json:"playlists"`
-	Subscriptions   []Channel          `json:"subscriptions"`
-	PermissionNotes []string           `json:"permissionNotes,omitempty"`
-	ReconnectNeeded bool               `json:"reconnectNeeded,omitempty"`
+	Connected       bool                  `json:"connected"`
+	Channel         *YouTubeConnection    `json:"channel,omitempty"`
+	Videos          []Video               `json:"videos"`
+	Playlists       []Playlist            `json:"playlists"`
+	Subscriptions   []Channel             `json:"subscriptions"`
+	ActivityCheck   *YouTubeActivityCheck `json:"activityCheck,omitempty"`
+	PermissionNotes []string              `json:"permissionNotes,omitempty"`
+	ReconnectNeeded bool                  `json:"reconnectNeeded,omitempty"`
 }
 
 type WatchHistoryEntry struct {
@@ -250,14 +280,18 @@ type SourceHealth struct {
 }
 
 type PaginatedVideos struct {
-	Items         []Video       `json:"items"`
-	Page          int           `json:"page"`
-	Limit         int           `json:"limit"`
-	Total         int           `json:"total"`
-	HasMore       bool          `json:"hasMore"`
-	NextPageToken string        `json:"nextPageToken,omitempty"`
-	PrevPageToken string        `json:"prevPageToken,omitempty"`
-	SourcesActive SourcesStatus `json:"sourcesActive"`
+	Items         []Video               `json:"items"`
+	Page          int                   `json:"page"`
+	Limit         int                   `json:"limit"`
+	Total         int                   `json:"total"`
+	HasMore       bool                  `json:"hasMore"`
+	NextPageToken string                `json:"nextPageToken,omitempty"`
+	PrevPageToken string                `json:"prevPageToken,omitempty"`
+	SourcesActive SourcesStatus         `json:"sourcesActive"`
+	Personalized  bool                  `json:"personalized,omitempty"`
+	FeedSource    string                `json:"feedSource,omitempty"`
+	ChannelTitle  string                `json:"channelTitle,omitempty"`
+	ActivityCheck *YouTubeActivityCheck `json:"activityCheck,omitempty"`
 }
 
 type SearchResult struct {

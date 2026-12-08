@@ -20,6 +20,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/vishwamr08/tubeplus/backend/internal/cache"
 	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 )
@@ -50,6 +51,12 @@ type oneTimeSession struct {
 	ExpiresAt time.Time
 }
 
+type inflightTokenRefresh struct {
+	done chan struct{}
+	res  *TokenExchangeResult
+	err  error
+}
+
 type GoogleService struct {
 	ClientID           string
 	ClientSecret       string
@@ -62,12 +69,16 @@ type GoogleService struct {
 	YouTubeAPIURL      string
 	YouTubeAPIBase     string
 	HTTP               *http.Client
+	cache              *cache.Cache
 
 	mu        sync.Mutex
 	states    map[string]oauthPendingState
 	otCodes   map[string]oneTimeSession
 	jwksCache map[string]*rsa.PublicKey
 	jwksExp   time.Time
+
+	refreshMu       sync.Mutex
+	refreshInflight map[string]*inflightTokenRefresh
 }
 
 func NewGoogleService(clientID, clientSecret, googleRedirectURI, youtubeRedirectURI string) *GoogleService {
@@ -89,9 +100,23 @@ func NewGoogleService(clientID, clientSecret, googleRedirectURI, youtubeRedirect
 				IdleConnTimeout:     90 * time.Second,
 			},
 		},
-		states:    make(map[string]oauthPendingState),
-		otCodes:   make(map[string]oneTimeSession),
-		jwksCache: make(map[string]*rsa.PublicKey),
+		states:          make(map[string]oauthPendingState),
+		otCodes:         make(map[string]oneTimeSession),
+		jwksCache:       make(map[string]*rsa.PublicKey),
+		refreshInflight: make(map[string]*inflightTokenRefresh),
+	}
+}
+
+func (g *GoogleService) SetCache(c *cache.Cache) {
+	g.cache = c
+}
+
+func (g *GoogleService) InvalidateUserCache(userID string) {
+	if g.cache == nil || userID == "" {
+		return
+	}
+	for _, prefix := range []string{"yt:act:", "yt:subs:", "yt:subfeed:", "yt:details:"} {
+		g.cache.Delete(prefix + userID)
 	}
 }
 
@@ -613,28 +638,20 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn 
 	if conn == nil {
 		return &models.YouTubeAccountDetails{Connected: false}, nil, nil
 	}
-	accessTok := conn.AccessToken
-	var updatedConn *models.YouTubeConnection
-	if accessTok == "" || (!conn.TokenExpiry.IsZero() && time.Now().UTC().After(conn.TokenExpiry.Add(-2*time.Minute))) {
-		refreshed, err := g.RefreshYouTubeToken(ctx, conn.RefreshToken)
-		if err != nil {
-			return &models.YouTubeAccountDetails{
-				Connected:       true,
-				Channel:         conn,
-				Videos:          []models.Video{},
-				Playlists:       []models.Playlist{},
-				Subscriptions:   []models.Channel{},
-				PermissionNotes: []string{"YouTube access token expired or was revoked. Please click Reconnect YouTube Account."},
-				ReconnectNeeded: true,
-			}, nil, nil
-		}
-		accessTok = refreshed.AccessToken
-		cpy := *conn
-		cpy.AccessToken = refreshed.AccessToken
-		cpy.RefreshToken = refreshed.RefreshToken
-		cpy.TokenExpiry = time.Now().UTC().Add(time.Duration(refreshed.ExpiresIn) * time.Second)
-		updatedConn = &cpy
-		conn = &cpy
+	accessTok, updatedConn, tokErr := g.EnsureValidAccessToken(ctx, conn)
+	if tokErr != nil {
+		return &models.YouTubeAccountDetails{
+			Connected:       true,
+			Channel:         conn,
+			Videos:          []models.Video{},
+			Playlists:       []models.Playlist{},
+			Subscriptions:   []models.Channel{},
+			PermissionNotes: []string{"YouTube access token expired or was revoked. Please click Reconnect YouTube Account."},
+			ReconnectNeeded: true,
+		}, nil, nil
+	}
+	if updatedConn != nil {
+		conn = updatedConn
 	}
 
 	base := strings.TrimRight(g.YouTubeAPIBase, "/")
@@ -837,37 +854,9 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn 
 		details.PermissionNotes = append(details.PermissionNotes, "YouTube API permissions prevented reading account playlists.")
 	}
 
-	// 4. Fetch user's YouTube subscriptions via subscriptions.list?mine=true
-	var subResp struct {
-		Items []struct {
-			Snippet struct {
-				Title       string `json:"title"`
-				Description string `json:"description"`
-				ResourceID  struct {
-					ChannelID string `json:"channelId"`
-				} `json:"resourceId"`
-				Thumbnails struct {
-					High    struct{ URL string } `json:"high"`
-					Default struct{ URL string } `json:"default"`
-				} `json:"thumbnails"`
-			} `json:"snippet"`
-		} `json:"items"`
-	}
-	if st, sErr := g.ytGetJSON(ctx, accessTok, base+"/subscriptions?part=snippet&mine=true&maxResults=20", &subResp); sErr == nil {
-		for _, it := range subResp.Items {
-			thumb := it.Snippet.Thumbnails.High.URL
-			if thumb == "" {
-				thumb = it.Snippet.Thumbnails.Default.URL
-			}
-			details.Subscriptions = append(details.Subscriptions, models.Channel{
-				ID:          "yt_" + it.Snippet.ResourceID.ChannelID,
-				SourceType:  models.SourceYouTube,
-				SourceID:    it.Snippet.ResourceID.ChannelID,
-				Name:        it.Snippet.Title,
-				Description: it.Snippet.Description,
-				AvatarURL:   thumb,
-			})
-		}
+	// 4. Fetch all user's YouTube subscriptions via paginated subscriptions.list?mine=true&maxResults=50
+	if subs, st, sErr := g.FetchAllYouTubeSubscriptions(ctx, accessTok, conn.UserID, false); sErr == nil {
+		details.Subscriptions = subs
 	} else if st == 403 {
 		details.PermissionNotes = append(details.PermissionNotes, "YouTube API permissions prevented listing account subscriptions (this scope is read-only and may be restricted by channel visibility).")
 	}

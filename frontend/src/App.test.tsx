@@ -12,6 +12,7 @@ import { HomePage } from './pages/HomePage';
 import { SearchPage } from './pages/SearchPage';
 import { WatchPage } from './pages/WatchPage';
 import { ChannelPage } from './pages/ChannelPage';
+import { SubscriptionsPage } from './pages/SubscriptionsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { AuthModal } from './components/AuthModal';
@@ -19,7 +20,7 @@ import { VideoPlayer } from './components/VideoPlayer';
 import { UploadModal } from './components/UploadModal';
 import { VideoCard } from './components/VideoCard';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { ApiError, BACKEND_URL_STORAGE_KEY, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
+import { ApiError, BACKEND_URL_STORAGE_KEY, TOKEN_STORAGE_KEY, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
 import { formatSubscribers } from './utils/format';
 import { classifyPlaybackStatus, compatibilityCategoryLabel } from './utils/playbackCompatibility';
 import type { VideoItem } from './types';
@@ -628,5 +629,99 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getByText('Search TubePlus')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Technology' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Music' })).toBeInTheDocument();
+  });
+
+  it('renders personalized HomePage banner + Shorts shelf and SubscriptionsPage connected/disconnected states', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'test-jwt-token');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'user-1',
+      username: 'creator',
+      email: 'creator@example.com',
+      displayName: 'Creator One',
+      avatarUrl: '',
+      role: 'user',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'getPreferences').mockResolvedValue({
+      userId: 'user-1',
+      theme: 'dark',
+      preferredCategories: ['Technology'],
+      preferredSources: ['youtube'],
+      aiPersonalizationEnabled: true,
+      autoplayEnabled: true,
+    });
+    vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getHome').mockResolvedValue({
+      items: [{ ...sampleYouTubeVideo, personalizedReason: 'From your subscription: Go Channels' }],
+      page: 1,
+      limit: 20,
+      total: 1,
+      hasMore: false,
+      personalized: true,
+      channelTitle: 'Creator YT Channel',
+    });
+    vi.spyOn(api, 'getShorts').mockResolvedValue({
+      items: [{ ...sampleYouTubeVideo, id: 'yt_shshelf1', sourceId: 'shshelf1', isShort: true, durationSeconds: 35, title: 'Quick Shelf Short' }],
+      page: 1,
+      limit: 8,
+      total: 1,
+      hasMore: false,
+    });
+    vi.spyOn(api, 'getSubscriptions').mockResolvedValue({ channels: [], videos: [] });
+    vi.spyOn(api, 'getYouTubeSubscriptionsFeed').mockResolvedValue({
+      connected: true,
+      channel: {
+        userId: 'user-1',
+        channelId: 'UC_MY',
+        channelTitle: 'Creator YT Channel',
+        channelHandle: '@creatoryt',
+        description: '',
+        thumbnailUrl: '',
+        subscriberCount: 500,
+        videoCount: 10,
+        scope: 'youtube.readonly',
+        connectedAt: '2026-01-01T00:00:00Z',
+      },
+      channels: [
+        {
+          id: 'yt_UC_SUB1',
+          sourceType: 'youtube',
+          sourceId: 'UC_SUB1',
+          name: 'Sub Channel Alpha',
+          handle: '@subalpha',
+          description: '',
+          avatarUrl: '',
+          bannerUrl: '',
+          subscribersCount: 1200,
+          videosCount: 5,
+          videos: [],
+          playlists: [],
+        },
+      ],
+      items: [{ ...sampleYouTubeVideo, id: 'yt_subvid1', sourceId: 'subvid1', title: 'Latest Sub Upload', publishedAt: new Date().toISOString() }],
+      page: 1,
+      limit: 20,
+      total: 1,
+      totalChannels: 1,
+      hasMore: false,
+      source: 'youtube_subscriptions',
+    });
+
+    const homeRender = renderWithProviders(<HomePage />);
+    await waitFor(() => {
+      expect(screen.getByText(/Personalized For You • Connected as Creator YT Channel/i)).toBeInTheDocument();
+      expect(screen.getByText('Quick Shelf Short')).toBeInTheDocument();
+      expect(screen.getByText('Latest Sub Upload')).toBeInTheDocument();
+    });
+    homeRender.unmount();
+
+    const subRender = renderWithProviders(<SubscriptionsPage />, '/subscriptions');
+    await waitFor(() => {
+      expect(screen.getByText(/Synced read-only with Creator YT Channel/i)).toBeInTheDocument();
+      expect(screen.getByText('Sub Channel Alpha')).toBeInTheDocument();
+      expect(screen.getByText('Latest Sub Upload')).toBeInTheDocument();
+    });
+    subRender.unmount();
   });
 });

@@ -72,6 +72,7 @@ func newFullTestServer(t *testing.T, ytKey string) (*httptest.Server, *handlers.
 	store := database.NewMemoryStore()
 	c := cache.New(cfg.CacheTTL)
 	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
+	googleSvc.SetCache(c)
 	yt := youtube.NewClient(cfg.YouTubeAPIKey, c)
 	pt := peertube.NewClient(nil, c)
 	arch := sources.NewArchiveClient(true, c)
@@ -1253,5 +1254,231 @@ func TestOAuthDynamicRedirectAndMultiQueryShortsPagination(t *testing.T) {
 	c.Set("final-key", "ok")
 	if v, ok := c.Get("final-key"); !ok || v != "ok" {
 		t.Fatalf("expected cache to store new key cleanly after bounded eviction")
+	}
+}
+
+func TestPersonalizedHomeActivitiesSubscriptionsAndAccountIsolation(t *testing.T) {
+	ts, srv := newFullTestServer(t, "test-yt-key")
+	tokA, userA := registerUser(t, ts.URL, "yt_alpha", "alpha@example.com", "secret123")
+	tokB, _ := registerUser(t, ts.URL, "yt_beta", "beta@example.com", "secret123")
+
+	var activitiesHits, tokenRefreshHits int
+	mockQuota := false
+	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if mockQuota {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"quotaExceeded"}]}}`))
+			return
+		}
+		switch r.URL.Path {
+		case "/token":
+			tokenRefreshHits++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "fresh-access-tok",
+				"expires_in":   3600,
+			})
+		case "/activities":
+			activitiesHits++
+			if q.Get("home") == "true" {
+				// Simulate deprecated empty response per Google Data API v3 docs
+				_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		case "/subscriptions":
+			pt := q.Get("pageToken")
+			if pt == "" {
+				items := make([]map[string]any, 0, 50)
+				for i := 1; i <= 50; i++ {
+					items = append(items, map[string]any{
+						"snippet": map[string]any{
+							"title":       "SubChannel_" + strconv.Itoa(i),
+							"description": "Channel bio",
+							"resourceId":  map[string]string{"channelId": "UC_SUB_" + strconv.Itoa(i)},
+							"thumbnails":  map[string]any{"high": map[string]string{"url": "https://example.com/a.jpg"}},
+						},
+					})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"nextPageToken": "sub_page_2", "items": items})
+				return
+			}
+			items := make([]map[string]any, 0, 15)
+			for i := 51; i <= 65; i++ {
+				items = append(items, map[string]any{
+					"snippet": map[string]any{
+						"title":       "SubChannel_" + strconv.Itoa(i),
+						"description": "Channel bio",
+						"resourceId":  map[string]string{"channelId": "UC_SUB_" + strconv.Itoa(i)},
+						"thumbnails":  map[string]any{"high": map[string]string{"url": "https://example.com/a.jpg"}},
+					},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		case "/channels":
+			ids := strings.Split(q.Get("id"), ",")
+			items := make([]map[string]any, 0, len(ids))
+			for _, id := range ids {
+				items = append(items, map[string]any{
+					"id":             id,
+					"snippet":        map[string]any{"thumbnails": map[string]any{"high": map[string]string{"url": "https://example.com/" + id + ".jpg"}}},
+					"contentDetails": map[string]any{"relatedPlaylists": map[string]string{"uploads": "UU_" + id}},
+					"statistics":     map[string]string{"subscriberCount": "5000"},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		case "/playlistItems":
+			plID := q.Get("playlistId")
+			chSuffix := strings.TrimPrefix(plID, "UU_")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"snippet": map[string]any{
+							"title":       "Latest Upload " + chSuffix,
+							"publishedAt": "2026-12-08T10:00:00Z",
+							"resourceId":  map[string]string{"videoId": "VID_" + chSuffix},
+						},
+						"contentDetails": map[string]string{"videoId": "VID_" + chSuffix, "videoPublishedAt": "2026-12-08T10:00:00Z"},
+					},
+					{
+						"snippet": map[string]any{
+							"title":       "Short Upload #shorts " + chSuffix,
+							"publishedAt": "2026-12-08T09:00:00Z",
+							"resourceId":  map[string]string{"videoId": "SHRT_" + chSuffix},
+						},
+						"contentDetails": map[string]string{"videoId": "SHRT_" + chSuffix, "videoPublishedAt": "2026-12-08T09:00:00Z"},
+					},
+				},
+			})
+		case "/videos":
+			if q.Get("chart") == "mostPopular" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"items": []map[string]any{
+						{
+							"id": "GEN_POP_1",
+							"snippet": map[string]any{
+								"title":        "Generic Popular Video",
+								"channelId":    "UC_GENERIC",
+								"channelTitle": "Generic Channel",
+								"publishedAt":  "2026-12-07T00:00:00Z",
+								"thumbnails":   map[string]any{"high": map[string]string{"url": "https://example.com/gen.jpg"}},
+							},
+							"contentDetails": map[string]string{"duration": "PT4M20S"},
+							"statistics":     map[string]string{"viewCount": "99000", "likeCount": "1200"},
+							"status":         map[string]any{"embeddable": true},
+						},
+					},
+				})
+				return
+			}
+			ids := strings.Split(q.Get("id"), ",")
+			items := make([]map[string]any, 0, len(ids))
+			for _, id := range ids {
+				dur := "PT5M10S"
+				title := "Subscription Video " + id
+				if strings.HasPrefix(id, "SHRT_") {
+					dur = "PT35S"
+					title = "Sub Short #shorts " + id
+				}
+				items = append(items, map[string]any{
+					"id": id,
+					"snippet": map[string]any{
+						"title":        title,
+						"channelId":    "UC_SUB_1",
+						"channelTitle": "SubChannel_1",
+						"publishedAt":  "2026-12-08T10:00:00Z",
+						"thumbnails":   map[string]any{"high": map[string]string{"url": "https://example.com/subv.jpg"}},
+					},
+					"contentDetails": map[string]string{"duration": dur},
+					"statistics":     map[string]string{"viewCount": "24000", "likeCount": "800"},
+					"status":         map[string]any{"embeddable": true},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockYT.Close()
+	srv.YT.SetBaseURL(mockYT.URL)
+	srv.Google.TokenEndpoint = mockYT.URL + "/token"
+	srv.Google.YouTubeAPIBase = mockYT.URL
+
+	// Seed expired YouTube connection for userA
+	_ = srv.Store.SaveYouTubeConnection(context.Background(), models.YouTubeConnection{
+		UserID:       userA.ID,
+		ChannelID:    "UC_OWNER_A",
+		ChannelTitle: "Alpha Studio",
+		AccessToken:  "old-tok",
+		RefreshToken: "refresh-tok-a",
+		TokenExpiry:  time.Now().Add(-5 * time.Minute),
+	})
+
+	// 1. Concurrent token refresh deduplication
+	errCh := make(chan error, 5)
+	for i := 0; i < 5; i++ {
+		go func() {
+			conn, _ := srv.Store.GetYouTubeConnection(context.Background(), userA.ID)
+			_, _, e := srv.Google.EnsureValidAccessToken(context.Background(), conn)
+			errCh <- e
+		}()
+	}
+	for i := 0; i < 5; i++ {
+		if e := <-errCh; e != nil {
+			t.Fatalf("concurrent EnsureValidAccessToken failed: %v", e)
+		}
+	}
+	if tokenRefreshHits != 1 {
+		t.Fatalf("expected deduplicated single token refresh, got %d", tokenRefreshHits)
+	}
+
+	// 2. Subscriptions feed supports >50 subscriptions (65 returned across 2 pages)
+	subFeedResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/subscriptions/feed?limit=15&page=1", tokA, nil)
+	if subFeedResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on subscriptions feed, got %d", subFeedResp.StatusCode)
+	}
+	var subFeed models.YouTubeSubscriptionsFeedResponse
+	_ = json.NewDecoder(subFeedResp.Body).Decode(&subFeed)
+	subFeedResp.Body.Close()
+	if !subFeed.Connected || subFeed.TotalChannels != 65 || len(subFeed.Items) == 0 {
+		t.Fatalf("expected 65 subscriptions and enriched videos, got connected=%v totalChannels=%d items=%d", subFeed.Connected, subFeed.TotalChannels, len(subFeed.Items))
+	}
+
+	// 3. Personalized For You Home feed vs isolated disconnected user B
+	homeAResp := doAuthed(t, ts.URL, http.MethodGet, "/api/home?limit=12", tokA, nil)
+	var homeA models.PaginatedVideos
+	_ = json.NewDecoder(homeAResp.Body).Decode(&homeA)
+	homeAResp.Body.Close()
+	if !homeA.Personalized || homeA.ChannelTitle != "Alpha Studio" || homeA.ActivityCheck == nil || activitiesHits == 0 {
+		t.Fatalf("expected personalized home feed + activities check for connected user A, got %+v", homeA)
+	}
+
+	homeBResp := doAuthed(t, ts.URL, http.MethodGet, "/api/home?limit=12", tokB, nil)
+	var homeB models.PaginatedVideos
+	_ = json.NewDecoder(homeBResp.Body).Decode(&homeB)
+	homeBResp.Body.Close()
+	if homeB.Personalized || homeB.ChannelTitle != "" {
+		t.Fatalf("expected generic unpersonalized feed for user B without account leak, got %+v", homeB)
+	}
+
+	// 4. Quota limit handling + Disconnect cleanup
+	mockQuota = true
+	quotaResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/subscriptions/feed?refresh=true", tokA, nil)
+	var quotaFeed models.YouTubeSubscriptionsFeedResponse
+	_ = json.NewDecoder(quotaResp.Body).Decode(&quotaFeed)
+	quotaResp.Body.Close()
+	if !quotaFeed.QuotaLimited {
+		t.Fatalf("expected QuotaLimited=true on 429 quotaExceeded, got %+v", quotaFeed)
+	}
+	mockQuota = false
+
+	delResp := doAuthed(t, ts.URL, http.MethodDelete, "/api/youtube/connect", tokA, nil)
+	delResp.Body.Close()
+	afterDelResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/subscriptions/feed", tokA, nil)
+	var afterDel models.YouTubeSubscriptionsFeedResponse
+	_ = json.NewDecoder(afterDelResp.Body).Decode(&afterDel)
+	afterDelResp.Body.Close()
+	if afterDel.Connected {
+		t.Fatalf("expected Connected=false after disconnect, got %+v", afterDel)
 	}
 }

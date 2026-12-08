@@ -40,7 +40,7 @@ export function ShortsPage() {
   const wheelLockRef = useRef(0);
 
   const shortsQuery = useInfiniteQuery({
-    queryKey: ['shorts-feed'],
+    queryKey: ['shorts-feed', user?.id ?? 'anon'],
     initialPageParam: '',
     queryFn: ({ pageParam }) =>
       api.getHome({

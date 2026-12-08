@@ -320,6 +320,11 @@ export const VideoCard = memo(function VideoCard({ video, layout = 'grid', onSav
             <span>•</span>
             <span>{formatRelativeTime(video.publishedAt)}</span>
           </div>
+          {video.personalizedReason && (
+            <div className="text-[11px] text-[#065fd4] dark:text-[#3ea6ff] truncate mt-0.5">
+              {video.personalizedReason}
+            </div>
+          )}
         </div>
 
         <button

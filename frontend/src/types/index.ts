@@ -54,6 +54,7 @@ export interface VideoItem {
   dislikedByMe?: boolean;
   inWatchLater?: boolean;
   subscribedToChannel?: boolean;
+  personalizedReason?: string;
 }
 
 export interface CategoryItem {
@@ -145,12 +146,41 @@ export interface CreatorDashboard {
   videos: VideoItem[];
 }
 
+export interface YouTubeActivityCheck {
+  supported: boolean;
+  statusCode: number;
+  itemCount: number;
+  activityTypes?: string[];
+  nextPageToken?: string;
+  error?: string;
+  note?: string;
+}
+
+export interface YouTubeSubscriptionsFeedResponse {
+  connected: boolean;
+  channel?: YouTubeConnection;
+  channels: ChannelDetail[];
+  items: VideoItem[];
+  page: number;
+  limit: number;
+  total: number;
+  totalChannels: number;
+  hasMore: boolean;
+  nextPageToken?: string;
+  source: string;
+  activityCheck?: YouTubeActivityCheck;
+  permissionNotes?: string[];
+  quotaLimited?: boolean;
+  reconnectNeeded?: boolean;
+}
+
 export interface YouTubeAccountDetails {
   connected: boolean;
   channel?: YouTubeConnection;
   videos: VideoItem[];
   playlists: Playlist[];
   subscriptions: ChannelDetail[];
+  activityCheck?: YouTubeActivityCheck;
   permissionNotes?: string[];
   reconnectNeeded?: boolean;
 }
@@ -234,6 +264,10 @@ export interface PaginatedVideosResponse {
   prevPageToken?: string;
   source?: string;
   sourcesActive?: SourcesStatus;
+  personalized?: boolean;
+  feedSource?: string;
+  channelTitle?: string;
+  activityCheck?: YouTubeActivityCheck;
 }
 
 export interface SearchResponse extends PaginatedVideosResponse {

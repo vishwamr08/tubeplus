@@ -121,6 +121,7 @@ func (s *Server) Router() http.Handler {
 			authR.Get("/youtube/connect/url", s.YouTubeConnectURL)
 			authR.Get("/youtube/account", s.GetYouTubeAccount)
 			authR.Get("/youtube/account/details", s.GetYouTubeAccountDetails)
+			authR.Get("/youtube/subscriptions/feed", s.GetYouTubeSubscriptionsFeed)
 			authR.Post("/youtube/refresh", s.RefreshYouTubeAccount)
 			authR.Delete("/youtube/connect", s.DisconnectYouTube)
 			authR.Post("/discovery/sync", s.TriggerDiscoverySync)
@@ -247,6 +248,12 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 			shortsQuery = category + " #shorts"
 		}
 
+		if pageToken == "" && userID != "" {
+			for _, pv := range s.buildPersonalizedShortCandidates(ctx, userID, category) {
+				appendShort(pv)
+			}
+		}
+
 		if strings.HasPrefix(pageToken, "it:") && s.IT != nil && s.IT.Enabled() {
 			if itRes, err := s.IT.Search(ctx, innertube.SearchRequest{ContinuationToken: pageToken}); err == nil && itRes != nil {
 				for _, v := range itRes.Videos {
@@ -307,6 +314,38 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 			"sourcesActive": s.sourcesStatus(),
 		})
 		return
+	}
+
+	homeCatLower := strings.ToLower(category)
+	if homeCatLower == "subscriptions" && userID != "" {
+		if subFeed, ok := s.buildSubscriptionsHomeFeed(ctx, userID, page, limit); ok {
+			writeJSON(w, http.StatusOK, subFeed)
+			return
+		}
+	}
+
+	if userID != "" && !strings.HasPrefix(pageToken, "it:") &&
+		(homeCatLower == "for you" || ((category == "" || strings.EqualFold(category, "All")) && sortBy != "recent" && sortBy != "trending" && sortBy != "views")) {
+		if pRes := s.buildPersonalizedHomeFeed(ctx, userID, pageToken, limit); pRes != nil && len(pRes.Items) > 0 {
+			outItems := pRes.Items
+			if len(outItems) > limit {
+				outItems = outItems[:limit]
+			}
+			writeJSON(w, http.StatusOK, models.PaginatedVideos{
+				Items:         outItems,
+				Page:          page,
+				Limit:         limit,
+				Total:         len(pRes.Items),
+				HasMore:       pRes.NextPageToken != "",
+				NextPageToken: pRes.NextPageToken,
+				SourcesActive: s.sourcesStatus(),
+				Personalized:  true,
+				FeedSource:    "youtube_personalized",
+				ChannelTitle:  pRes.ChannelTitle,
+				ActivityCheck: pRes.ActivityCheck,
+			})
+			return
+		}
 	}
 
 	var nextPageToken, prevPageToken string
@@ -572,6 +611,8 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		NextPageToken: nextPageToken,
 		PrevPageToken: prevPageToken,
 		SourcesActive: s.sourcesStatus(),
+		Personalized:  false,
+		FeedSource:    "youtube_discovery",
 	})
 }
 
