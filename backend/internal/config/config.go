@@ -145,9 +145,19 @@ func Load() (*Config, error) {
 	if env == "production" && isLocalhostURL(rawYTRedirect) && !isLocalhostURL(appBase) {
 		rawYTRedirect = ""
 	}
-	ytRedirect := strings.TrimRight(firstNonEmpty(rawYTRedirect, googleRedirect), "/")
+	ytRedirect := strings.TrimRight(firstNonEmpty(rawYTRedirect, appBase+"/api/youtube/connect/callback"), "/")
 	if env == "production" && strings.HasPrefix(ytRedirect, "http://") && !isLocalhostURL(ytRedirect) {
 		ytRedirect = "https://" + strings.TrimPrefix(ytRedirect, "http://")
+	}
+
+	googleClientID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
+	if env == "production" && googleClientID != "" {
+		if !strings.HasPrefix(googleRedirect, "https://") || isLocalhostURL(googleRedirect) {
+			return nil, fmt.Errorf("GOOGLE_REDIRECT_URI must be an explicit non-localhost https:// URL in production (got %q)", googleRedirect)
+		}
+		if !strings.HasPrefix(ytRedirect, "https://") || isLocalhostURL(ytRedirect) {
+			return nil, fmt.Errorf("YOUTUBE_REDIRECT_URI must be an explicit non-localhost https:// URL in production (got %q)", ytRedirect)
+		}
 	}
 	r2AccountID := strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID"))
 	s3Endpoint := strings.TrimSpace(firstNonEmpty(os.Getenv("R2_ENDPOINT"), os.Getenv("S3_ENDPOINT")))

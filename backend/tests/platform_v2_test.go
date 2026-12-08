@@ -1022,32 +1022,41 @@ func TestRenderEnvNormalizationAndRootHealth(t *testing.T) {
 }
 
 func TestOAuthDynamicRedirectAndMultiQueryShortsPagination(t *testing.T) {
-	// 1. Verify production config never rewrites localhost into https://localhost when RENDER_EXTERNAL_URL is present
+	// 1. Verify production config resolves separate Google Sign-In and YouTube Connect HTTPS URIs
+	//    and never turns localhost into https://localhost or leaks localhost when RENDER_EXTERNAL_URL is set.
 	t.Setenv("ENV", "production")
 	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
 	t.Setenv("JWT_SECRET", "prod-jwt-secret-key-at-least-32-characters")
 	t.Setenv("MEDIA_SIGNING_SECRET", "prod-media-secret-key-at-least-32-characters")
+	t.Setenv("GOOGLE_CLIENT_ID", "470118975542-webclient.apps.googleusercontent.com")
 	t.Setenv("RENDER_EXTERNAL_URL", "https://tubeplus-backend.onrender.com")
 	t.Setenv("APP_BASE_URL", "http://localhost:8080")
 	t.Setenv("GOOGLE_REDIRECT_URI", "http://localhost:8080/api/auth/google/callback")
+	t.Setenv("YOUTUBE_REDIRECT_URI", "")
 
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatalf("production config.Load failed: %v", err)
 	}
 	if cfg.GoogleRedirectURI != "https://tubeplus-backend.onrender.com/api/auth/google/callback" {
-		t.Fatalf("expected RENDER_EXTERNAL_URL redirect override in production, got %q", cfg.GoogleRedirectURI)
+		t.Fatalf("expected RENDER_EXTERNAL_URL Google redirect override in production, got %q", cfg.GoogleRedirectURI)
+	}
+	if cfg.YouTubeRedirectURI != "https://tubeplus-backend.onrender.com/api/youtube/connect/callback" {
+		t.Fatalf("expected separate YouTube connect callback in production, got %q", cfg.YouTubeRedirectURI)
 	}
 
-	// 2. Verify GoogleAuthURL resolves forwarded HTTPS host when redirect is still localhost
+	// 2. Verify GoogleAuthURL and YouTubeConnectURL use explicit configured HTTPS URIs,
+	//    preserve state/nonce/PKCE, and ignore arbitrary forwarded Host/X-Forwarded-Proto headers.
 	_, srv := newFullTestServer(t, "test-shorts-key")
-	srv.Google.GoogleRedirectURI = "http://localhost:8080/api/auth/google/callback"
+	srv.Cfg.Env = "production"
+	srv.Google.GoogleRedirectURI = cfg.GoogleRedirectURI
+	srv.Google.YouTubeRedirectURI = cfg.YouTubeRedirectURI
 	ts := httptest.NewServer(srv.Router())
 	defer ts.Close()
 
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/auth/google/url?redirectOrigin="+url.QueryEscape("com.tubeplus.app://app"), nil)
-	req.Host = "tubeplus-backend.onrender.com"
-	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Host = "evil.attacker.example"
+	req.Header.Set("X-Forwarded-Proto", "http")
 	authResp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("google auth url request failed: %v", err)
@@ -1058,9 +1067,52 @@ func TestOAuthDynamicRedirectAndMultiQueryShortsPagination(t *testing.T) {
 	}
 	_ = json.NewDecoder(authResp.Body).Decode(&authBody)
 	authResp.Body.Close()
+	if !authBody.Enabled {
+		t.Fatalf("expected GoogleAuthURL enabled=true")
+	}
 	parsedAuth, _ := url.Parse(authBody.AuthURL)
-	if gotRedir := parsedAuth.Query().Get("redirect_uri"); gotRedir != "https://tubeplus-backend.onrender.com/api/auth/google/callback" {
-		t.Fatalf("expected forwarded HTTPS redirect_uri, got %q", gotRedir)
+	aq := parsedAuth.Query()
+	if gotRedir := aq.Get("redirect_uri"); gotRedir != "https://tubeplus-backend.onrender.com/api/auth/google/callback" {
+		t.Fatalf("expected explicit configured HTTPS redirect_uri (ignoring forwarded headers), got %q", gotRedir)
+	}
+	if aq.Get("response_type") != "code" || aq.Get("scope") != "openid email profile" || aq.Get("code_challenge_method") != "S256" || aq.Get("nonce") == "" || aq.Get("state") == "" {
+		t.Fatalf("expected state, nonce, PKCE S256, code, and openid email profile scope in %q", authBody.AuthURL)
+	}
+
+	// Check YouTube connect URL uses its separate /api/youtube/connect/callback URI
+	tok, _ := registerUser(t, ts.URL, "oauth_checker", "oauth_checker@example.com", "secret123")
+	ytReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/youtube/connect/url?redirectOrigin="+url.QueryEscape("com.tubeplus.app://app"), nil)
+	ytReq.Header.Set("Authorization", "Bearer "+tok)
+	ytReq.Host = "evil.attacker.example"
+	ytReq.Header.Set("X-Forwarded-Proto", "http")
+	ytResp, err := http.DefaultClient.Do(ytReq)
+	if err != nil {
+		t.Fatalf("youtube connect url request failed: %v", err)
+	}
+	var ytBody struct {
+		Enabled bool   `json:"enabled"`
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(ytResp.Body).Decode(&ytBody)
+	ytResp.Body.Close()
+	parsedYT, _ := url.Parse(ytBody.AuthURL)
+	if gotYTRedir := parsedYT.Query().Get("redirect_uri"); gotYTRedir != "https://tubeplus-backend.onrender.com/api/youtube/connect/callback" {
+		t.Fatalf("expected explicit YouTube connect callback URI, got %q", gotYTRedir)
+	}
+
+	// Refuse localhost OAuth redirect in production instead of deriving from request headers
+	srv.Google.GoogleRedirectURI = "http://localhost:8080/api/auth/google/callback"
+	badResp, err := http.Get(ts.URL + "/api/auth/google/url?redirectOrigin=" + url.QueryEscape("com.tubeplus.app://app"))
+	if err != nil {
+		t.Fatalf("bad redirect check failed: %v", err)
+	}
+	var badBody struct {
+		Enabled bool `json:"enabled"`
+	}
+	_ = json.NewDecoder(badResp.Body).Decode(&badBody)
+	badResp.Body.Close()
+	if badBody.Enabled {
+		t.Fatalf("expected production GoogleAuthURL to refuse localhost redirect URI")
 	}
 
 	// 3. Verify multi-query Shorts discovery advances across queries and deduplicates

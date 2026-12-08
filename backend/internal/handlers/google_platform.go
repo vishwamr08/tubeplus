@@ -34,28 +34,13 @@ func (s *Server) primaryFrontendOrigin(r *http.Request) string {
 	return "http://localhost:5173"
 }
 
-func isLocalHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	return h == "" || strings.HasPrefix(h, "localhost") || strings.HasPrefix(h, "127.0.0.1") || strings.HasPrefix(h, "[::1]")
-}
-
-func (s *Server) resolvedCallbackURI(r *http.Request, configured, callbackPath string) string {
-	cfgURI := strings.TrimRight(strings.TrimSpace(configured), "/")
-	if cfgURI != "" && !strings.Contains(strings.ToLower(cfgURI), "://localhost") && !strings.Contains(cfgURI, "://127.0.0.1") {
-		return cfgURI
+func isValidProductionRedirectURI(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return false
 	}
-	if r != nil && !isLocalHost(r.Host) {
-		proto := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")))
-		if proto == "" {
-			if r.TLS != nil || s.Cfg.Env == "production" {
-				proto = "https"
-			} else {
-				proto = "http"
-			}
-		}
-		return proto + "://" + r.Host + callbackPath
-	}
-	return cfgURI
+	host := strings.ToLower(u.Hostname())
+	return host != "localhost" && host != "127.0.0.1" && host != "::1"
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, token string) {
@@ -99,8 +84,17 @@ func (s *Server) GoogleAuthURL(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	redirectURI := s.resolvedCallbackURI(r, s.Google.GoogleRedirectURI, "/api/auth/google/callback")
-	authURL, _, err := s.Google.CreateGoogleSignInURLWithRedirect(s.primaryFrontendOrigin(r), redirectURI)
+	if s.Cfg != nil && s.Cfg.Env == "production" && !isValidProductionRedirectURI(s.Google.GoogleRedirectURI) {
+		if s.Logger != nil {
+			s.Logger.Error("google_oauth_invalid_redirect_uri")
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"enabled": false,
+			"error":   "Google sign-in is currently unavailable.",
+		})
+		return
+	}
+	authURL, _, err := s.Google.CreateGoogleSignInURL(s.primaryFrontendOrigin(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Unable to start Google sign-in.")
 		return
@@ -263,8 +257,21 @@ func (s *Server) YouTubeConnectURL(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	redirectURI := s.resolvedCallbackURI(r, s.Google.YouTubeRedirectURI, "/api/youtube/connect/callback")
-	authURL, _, err := s.Google.CreateYouTubeConnectURLWithRedirect(claims.UserID, s.primaryFrontendOrigin(r), redirectURI)
+	ytRedirectURI := s.Google.YouTubeRedirectURI
+	if ytRedirectURI == "" {
+		ytRedirectURI = s.Google.GoogleRedirectURI
+	}
+	if s.Cfg != nil && s.Cfg.Env == "production" && !isValidProductionRedirectURI(ytRedirectURI) {
+		if s.Logger != nil {
+			s.Logger.Error("youtube_oauth_invalid_redirect_uri")
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"enabled": false,
+			"error":   "Google account connection is currently unavailable.",
+		})
+		return
+	}
+	authURL, _, err := s.Google.CreateYouTubeConnectURL(claims.UserID, s.primaryFrontendOrigin(r))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "Unable to start YouTube account connection.")
 		return
