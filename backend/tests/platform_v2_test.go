@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -312,18 +313,50 @@ func TestGoogleOAuthPKCEAndAccountLinkingNoDuplicate(t *testing.T) {
 
 func TestYouTubeChannelConnectionFlow(t *testing.T) {
 	ts, srv := newFullTestServer(t, "")
-	tok, _ := registerUser(t, ts.URL, "ytlinker", "ytlinker@example.com", "secret123")
+	tok, user := registerUser(t, ts.URL, "ytlinker", "ytlinker@example.com", "secret123")
 
+	var expectedChallenge string
+	issueRefreshToken := true
 	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/token":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"access_token":  "secret-yt-access-token",
-				"refresh_token": "secret-yt-refresh-token",
-				"expires_in":    3600,
-				"scope":         "https://www.googleapis.com/auth/youtube.readonly",
-			})
+			if err := r.ParseForm(); err != nil {
+				t.Fatalf("failed parsing token exchange form: %v", err)
+			}
+			if got := r.Form.Get("client_id"); got != srv.Google.ClientID {
+				t.Fatalf("expected token client_id=%q, got %q", srv.Google.ClientID, got)
+			}
+			if got := r.Form.Get("client_secret"); got != srv.Google.ClientSecret {
+				t.Fatalf("expected matching client_secret, got %q", got)
+			}
+			if got := r.Form.Get("redirect_uri"); got != srv.Google.YouTubeRedirectURI {
+				t.Fatalf("expected token redirect_uri=%q, got %q", srv.Google.YouTubeRedirectURI, got)
+			}
+			if got := r.Form.Get("grant_type"); got != "authorization_code" {
+				t.Fatalf("expected authorization_code grant_type, got %q", got)
+			}
+			verifier := r.Form.Get("code_verifier")
+			if verifier == "" {
+				t.Fatal("expected non-empty PKCE code_verifier on YouTube callback exchange")
+			}
+			sum := sha256.Sum256([]byte(verifier))
+			gotChallenge := base64.RawURLEncoding.EncodeToString(sum[:])
+			if expectedChallenge != "" && gotChallenge != expectedChallenge {
+				t.Fatalf("PKCE challenge mismatch: got %q want %q", gotChallenge, expectedChallenge)
+			}
+			respMap := map[string]any{
+				"access_token": "secret-yt-access-token",
+				"expires_in":   3600,
+				"scope":        "https://www.googleapis.com/auth/youtube.readonly",
+			}
+			if issueRefreshToken {
+				respMap["refresh_token"] = "secret-yt-refresh-token"
+			}
+			_ = json.NewEncoder(w).Encode(respMap)
 		case "/channels":
+			if gotAuth := r.Header.Get("Authorization"); gotAuth != "Bearer secret-yt-access-token" {
+				t.Fatalf("expected bearer token on channels API, got %q", gotAuth)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
@@ -351,7 +384,7 @@ func TestYouTubeChannelConnectionFlow(t *testing.T) {
 		t.Fatalf("expected 401 on unauthenticated YouTube connect, got %d", unauthResp.StatusCode)
 	}
 
-	urlResp, err := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+"/api/youtube/connect/url?redirectOrigin=http://localhost:5173", tok, nil))
+	urlResp, err := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+"/api/youtube/connect/url?redirectOrigin=com.tubeplus.app://app", tok, nil))
 	if err != nil || urlResp.StatusCode != http.StatusOK {
 		t.Fatalf("youtube connect url failed: %v / %d", err, urlResp.StatusCode)
 	}
@@ -365,13 +398,27 @@ func TestYouTubeChannelConnectionFlow(t *testing.T) {
 	}
 	u, _ := url.Parse(urlOut.AuthURL)
 	state := u.Query().Get("state")
+	expectedChallenge = u.Query().Get("code_challenge")
+	if u.Query().Get("redirect_uri") != srv.Google.YouTubeRedirectURI {
+		t.Fatalf("expected redirect_uri=%q, got %q", srv.Google.YouTubeRedirectURI, u.Query().Get("redirect_uri"))
+	}
 
 	noRedirect := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	cbResp, err := noRedirect.Get(ts.URL + "/api/youtube/connect/callback?state=" + url.QueryEscape(state) + "&code=yt-code")
 	if err != nil || cbResp.StatusCode != http.StatusFound {
 		t.Fatalf("youtube connect callback failed: %v / %d", err, cbResp.StatusCode)
 	}
+	loc := cbResp.Header.Get("Location")
 	cbResp.Body.Close()
+	if loc != "com.tubeplus.app://app/profile?yt=connected" {
+		t.Fatalf("expected deep-link redirect to /profile?yt=connected, got %q", loc)
+	}
+
+	// Persisted to exact TubePlus user without leaking tokens
+	storedConn, err := srv.Store.GetYouTubeConnection(context.Background(), user.ID)
+	if err != nil || storedConn.ChannelID != "UC_TEST_123" || storedConn.RefreshToken != "secret-yt-refresh-token" {
+		t.Fatalf("expected persisted YouTube connection for user %s, got err=%v conn=%+v", user.ID, err, storedConn)
+	}
 
 	accResp, err := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+"/api/youtube/account", tok, nil))
 	if err != nil || accResp.StatusCode != http.StatusOK {
@@ -386,10 +433,42 @@ func TestYouTubeChannelConnectionFlow(t *testing.T) {
 		t.Fatalf("expected connected channel details, got %s", string(rawBytes))
 	}
 
+	// Reconnect without re-issued refresh token preserves existing refresh token
+	issueRefreshToken = false
+	reUrlResp, err := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+"/api/youtube/connect/url?redirectOrigin=com.tubeplus.app://app", tok, nil))
+	if err != nil || reUrlResp.StatusCode != http.StatusOK {
+		t.Fatalf("youtube reconnect url failed: %v / %d", err, reUrlResp.StatusCode)
+	}
+	var reUrlOut struct {
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(reUrlResp.Body).Decode(&reUrlOut)
+	reUrlResp.Body.Close()
+	reParsed, _ := url.Parse(reUrlOut.AuthURL)
+	expectedChallenge = reParsed.Query().Get("code_challenge")
+	reCbResp, err := noRedirect.Get(ts.URL + "/api/youtube/connect/callback?state=" + url.QueryEscape(reParsed.Query().Get("state")) + "&code=yt-code-2")
+	if err != nil || reCbResp.StatusCode != http.StatusFound {
+		t.Fatalf("youtube reconnect callback failed: %v / %d", err, reCbResp.StatusCode)
+	}
+	reCbResp.Body.Close()
+	storedAfterRe, err := srv.Store.GetYouTubeConnection(context.Background(), user.ID)
+	if err != nil || storedAfterRe.RefreshToken != "secret-yt-refresh-token" {
+		t.Fatalf("expected reconnect to preserve refresh token, got err=%v conn=%+v", err, storedAfterRe)
+	}
+
 	delResp, _ := http.DefaultClient.Do(authedReq(http.MethodDelete, ts.URL+"/api/youtube/connect", tok, nil))
 	delResp.Body.Close()
 	if delResp.StatusCode != http.StatusOK {
 		t.Fatalf("disconnect youtube failed: %d", delResp.StatusCode)
+	}
+	accAfterDelResp, err := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+"/api/youtube/account", tok, nil))
+	if err != nil {
+		t.Fatalf("get youtube account after disconnect failed: %v", err)
+	}
+	rawAfterDel, _ := io.ReadAll(accAfterDelResp.Body)
+	accAfterDelResp.Body.Close()
+	if !strings.Contains(string(rawAfterDel), `"connected":false`) {
+		t.Fatalf("expected connected:false after disconnect, got %s", string(rawAfterDel))
 	}
 }
 

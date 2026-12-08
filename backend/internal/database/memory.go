@@ -188,6 +188,11 @@ func (s *MemoryStore) SaveUserPreferences(_ context.Context, prefs models.UserPr
 func (s *MemoryStore) SaveYouTubeConnection(_ context.Context, conn models.YouTubeConnection) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if conn.RefreshToken == "" {
+		if prev, ok := s.ytConnections[conn.UserID]; ok {
+			conn.RefreshToken = prev.RefreshToken
+		}
+	}
 	s.ytConnections[conn.UserID] = conn
 	return nil
 }

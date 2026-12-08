@@ -80,14 +80,23 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   }, [user]);
 
   useEffect(() => {
-    if (searchParams.get('yt') === 'connected') {
+    const ytState = searchParams.get('yt');
+    const ytErr = searchParams.get('yt_error');
+    if (ytState === 'connected') {
+      void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
       showToast('YouTube channel connected');
       setActiveTab('youtube');
-    } else if (searchParams.get('yt_error')) {
-      showToast(searchParams.get('yt_error') || 'YouTube connection failed');
+    } else if (ytErr) {
+      const msg =
+        ytErr === 'access_denied'
+          ? 'YouTube account connection was cancelled.'
+          : ytErr.toLowerCase().includes('redirect_uri_mismatch')
+          ? 'YouTube account connection could not be completed right now.'
+          : ytErr;
+      showToast(msg || 'YouTube connection failed');
       setActiveTab('youtube');
     }
-  }, [searchParams]);
+  }, [qc, searchParams]);
 
   const ytDetailsQuery = useQuery({
     queryKey: ['youtube-account-details', user?.id],
@@ -185,7 +194,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     try {
       const res = await api.getYouTubeConnectUrl();
       if (!res.enabled || !res.authUrl) {
-        showToast(res.error || 'Google OAuth is not configured on backend');
+        showToast(res.error || 'YouTube account connection is temporarily unavailable.');
         return;
       }
       await openOAuthUrl(res.authUrl);
