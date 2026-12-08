@@ -33,9 +33,16 @@ var (
 type SearchResponse struct {
 	Videos        []models.Video
 	Channels      []models.Channel
+	Playlists     []models.Playlist
 	NextPageToken string
 	PrevPageToken string
 	TotalResults  int64
+}
+
+type inflightCall struct {
+	done chan struct{}
+	body []byte
+	err  error
 }
 
 type Client struct {
@@ -45,14 +52,17 @@ type Client struct {
 	cache             *cache.Cache
 	mu                sync.RWMutex
 	quotaBlockedUntil time.Time
+	inflightMu        sync.Mutex
+	inflight          map[string]*inflightCall
 }
 
 func NewClient(apiKey string, c *cache.Cache) *Client {
 	return &Client{
-		apiKey:  strings.TrimSpace(apiKey),
-		apiBase: defaultAPIBase,
-		http:    &http.Client{Timeout: 8 * time.Second},
-		cache:   c,
+		apiKey:   strings.TrimSpace(apiKey),
+		apiBase:  defaultAPIBase,
+		http:     &http.Client{Timeout: 8 * time.Second},
+		cache:    c,
+		inflight: make(map[string]*inflightCall),
 	}
 }
 
@@ -77,6 +87,10 @@ func (c *Client) markQuotaBlocked() {
 	c.mu.Unlock()
 }
 
+func (c *Client) QuotaCooldownActive() bool {
+	return c.isQuotaBlocked()
+}
+
 func (c *Client) SetTimeout(d time.Duration) {
 	if d > 0 {
 		c.http.Timeout = d
@@ -84,6 +98,38 @@ func (c *Client) SetTimeout(d time.Duration) {
 }
 
 func (c *Client) doGet(ctx context.Context, endpoint string) ([]byte, error) {
+	if c.isQuotaBlocked() {
+		return nil, ErrQuotaExceeded
+	}
+	c.inflightMu.Lock()
+	if c.inflight == nil {
+		c.inflight = make(map[string]*inflightCall)
+	}
+	if existing, ok := c.inflight[endpoint]; ok {
+		c.inflightMu.Unlock()
+		select {
+		case <-existing.done:
+			return existing.body, existing.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &inflightCall{done: make(chan struct{})}
+	c.inflight[endpoint] = call
+	c.inflightMu.Unlock()
+
+	body, err := c.doGetUncached(ctx, endpoint)
+	call.body = body
+	call.err = err
+	close(call.done)
+
+	c.inflightMu.Lock()
+	delete(c.inflight, endpoint)
+	c.inflightMu.Unlock()
+	return body, err
+}
+
+func (c *Client) doGetUncached(ctx context.Context, endpoint string) ([]byte, error) {
 	if c.isQuotaBlocked() {
 		return nil, ErrQuotaExceeded
 	}
@@ -162,6 +208,8 @@ type SearchOptions struct {
 	Order      string // relevance, date, viewCount, rating
 	Duration   string // any, short, medium, long
 	UploadDate string // any, hour, today, week, month, year
+	SearchType string // all, video, channel, playlist
+	EventType  string // "", live, completed, upcoming
 	PageToken  string
 	MaxResults int
 	Embeddable bool
@@ -177,6 +225,8 @@ func MapCategoryToYouTubeID(category string) string {
 		return c
 	}
 	switch strings.ToLower(c) {
+	case "movies", "movies and trailers", "film", "trailers":
+		return "1"
 	case "music":
 		return "10"
 	case "sports":
@@ -261,9 +311,11 @@ func (c *Client) SearchWithOptions(ctx context.Context, opts SearchOptions) (*Se
 	order := NormalizeOrder(opts.Order)
 	dur := NormalizeDuration(opts.Duration)
 	pubAfter := PublishedAfterFromRange(opts.UploadDate)
+	searchType := strings.ToLower(strings.TrimSpace(opts.SearchType))
+	eventType := strings.ToLower(strings.TrimSpace(opts.EventType))
 
-	cacheKey := fmt.Sprintf("yt:search:v2:%s:%s:%s:%s:%s:%s:%d:%v",
-		strings.ToLower(query), catID, order, dur, opts.UploadDate, opts.PageToken, maxResults, opts.Embeddable)
+	cacheKey := fmt.Sprintf("yt:search:v3:%s:%s:%s:%s:%s:%s:%s:%s:%d:%v",
+		strings.ToLower(query), catID, order, dur, opts.UploadDate, searchType, eventType, opts.PageToken, maxResults, opts.Embeddable)
 	if c.cache != nil {
 		if cached, ok := c.cache.Get(cacheKey); ok {
 			res := cached.(SearchResponse)
@@ -273,11 +325,28 @@ func (c *Client) SearchWithOptions(ctx context.Context, opts SearchOptions) (*Se
 
 	q := url.Values{}
 	q.Set("part", "snippet")
-	// YouTube API requires type=video whenever videoDuration, videoCategoryId, videoEmbeddable, or publishedAfter filters are present.
-	if catID != "" || dur != "" || pubAfter != "" || opts.Embeddable || order == "rating" || order == "viewCount" {
+	hasVideoOnlyFilter := catID != "" || dur != "" || pubAfter != "" || opts.Embeddable || order == "rating" || order == "viewCount" || eventType != ""
+	switch searchType {
+	case "video":
 		q.Set("type", "video")
-	} else {
-		q.Set("type", "video,channel")
+	case "channel":
+		if !hasVideoOnlyFilter {
+			q.Set("type", "channel")
+		} else {
+			q.Set("type", "video")
+		}
+	case "playlist":
+		if !hasVideoOnlyFilter {
+			q.Set("type", "playlist")
+		} else {
+			q.Set("type", "video")
+		}
+	default:
+		if hasVideoOnlyFilter {
+			q.Set("type", "video")
+		} else {
+			q.Set("type", "video,channel,playlist")
+		}
 	}
 	q.Set("maxResults", strconv.Itoa(maxResults))
 	q.Set("q", query)
@@ -298,6 +367,10 @@ func (c *Client) SearchWithOptions(ctx context.Context, opts SearchOptions) (*Se
 	if opts.Embeddable {
 		q.Set("videoEmbeddable", "true")
 	}
+	if eventType != "" {
+		q.Set("eventType", eventType)
+		q.Set("type", "video")
+	}
 
 	body, err := c.doGet(ctx, c.apiBase+"/search?"+q.Encode())
 	if err != nil {
@@ -312,9 +385,10 @@ func (c *Client) SearchWithOptions(ctx context.Context, opts SearchOptions) (*Se
 		} `json:"pageInfo"`
 		Items []struct {
 			ID struct {
-				Kind      string `json:"kind"`
-				VideoID   string `json:"videoId"`
-				ChannelID string `json:"channelId"`
+				Kind       string `json:"kind"`
+				VideoID    string `json:"videoId"`
+				ChannelID  string `json:"channelId"`
+				PlaylistID string `json:"playlistId"`
 			} `json:"id"`
 			Snippet struct {
 				Title        string `json:"title"`
@@ -336,6 +410,7 @@ func (c *Client) SearchWithOptions(ctx context.Context, opts SearchOptions) (*Se
 
 	var videoIDs []string
 	var channels []models.Channel
+	var playlists []models.Playlist
 	for _, it := range raw.Items {
 		thumb := it.Snippet.Thumbnails.High.URL
 		if thumb == "" {
@@ -354,6 +429,18 @@ func (c *Client) SearchWithOptions(ctx context.Context, opts SearchOptions) (*Se
 				Name:        it.Snippet.Title,
 				Description: it.Snippet.Description,
 				AvatarURL:   thumb,
+			})
+		} else if it.ID.PlaylistID != "" {
+			pub, _ := time.Parse(time.RFC3339, it.Snippet.PublishedAt)
+			playlists = append(playlists, models.Playlist{
+				ID:           "ytpl_" + it.ID.PlaylistID,
+				UserID:       it.Snippet.ChannelTitle,
+				Title:        it.Snippet.Title,
+				Description:  it.Snippet.Description,
+				IsPublic:     true,
+				ThumbnailURL: thumb,
+				CreatedAt:    pub,
+				UpdatedAt:    pub,
 			})
 		}
 	}
@@ -388,12 +475,13 @@ func (c *Client) SearchWithOptions(ctx context.Context, opts SearchOptions) (*Se
 	out := SearchResponse{
 		Videos:        videos,
 		Channels:      channels,
+		Playlists:     playlists,
 		NextPageToken: raw.NextPageToken,
 		PrevPageToken: raw.PrevPageToken,
 		TotalResults:  raw.PageInfo.TotalResults,
 	}
 	if c.cache != nil {
-		c.cache.Set(cacheKey, out, 10*time.Minute)
+		c.cache.Set(cacheKey, out, 15*time.Minute)
 	}
 	return &out, nil
 }
@@ -449,7 +537,7 @@ func (c *Client) FetchPopularPaged(ctx context.Context, categoryOrID, pageToken 
 	return res, nil
 }
 
-// FetchShortFormCandidates discovers short-form (<= 60s) embeddable YouTube videos via official Data API v3 search + videos.list.
+// FetchShortFormCandidates discovers short-form embeddable YouTube videos via official Data API v3 search + videos.list.
 func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string, maxResults int) (*SearchResponse, error) {
 	if !c.Enabled() {
 		return nil, ErrNotConfigured
@@ -457,7 +545,7 @@ func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string,
 	if maxResults <= 0 || maxResults > 25 {
 		maxResults = 12
 	}
-	cacheKey := fmt.Sprintf("yt:shorts:v1:%s:%d", pageToken, maxResults)
+	cacheKey := fmt.Sprintf("yt:shorts:v2:%s:%d", pageToken, maxResults)
 	if c.cache != nil {
 		if cached, ok := c.cache.Get(cacheKey); ok {
 			res := cached.(SearchResponse)
@@ -478,8 +566,13 @@ func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string,
 	}
 
 	shortVids := make([]models.Video, 0, len(res.Videos))
+	seen := make(map[string]bool, len(res.Videos))
 	for _, v := range res.Videos {
-		if v.DurationSeconds > 0 && v.DurationSeconds <= 60 {
+		if seen[v.ID] || v.AvailabilityStatus != "available" {
+			continue
+		}
+		if v.DurationSeconds > 0 && (v.DurationSeconds <= 60 || (v.DurationSeconds <= 180 && hasShortsSignal(v))) {
+			seen[v.ID] = true
 			v.IsShort = true
 			shortVids = append(shortVids, v)
 		}
@@ -491,9 +584,95 @@ func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string,
 		TotalResults:  int64(len(shortVids)),
 	}
 	if c.cache != nil {
-		c.cache.Set(cacheKey, out, 10*time.Minute)
+		c.cache.Set(cacheKey, out, 15*time.Minute)
 	}
 	return &out, nil
+}
+
+func hasShortsSignal(v models.Video) bool {
+	if strings.Contains(strings.ToLower(v.Title), "#short") || strings.Contains(strings.ToLower(v.Description), "#short") {
+		return true
+	}
+	for _, tag := range v.Tags {
+		if strings.Contains(strings.ToLower(tag), "short") {
+			return true
+		}
+	}
+	return false
+}
+
+// FetchPlaylist retrieves a public YouTube playlist and its playable items via YouTube Data API v3.
+func (c *Client) FetchPlaylist(ctx context.Context, ytPlaylistID string) (*models.Playlist, error) {
+	if !c.Enabled() {
+		return nil, ErrNotConfigured
+	}
+	rawID := strings.TrimPrefix(strings.TrimSpace(ytPlaylistID), "ytpl_")
+	if rawID == "" {
+		return nil, ErrInvalidRequest
+	}
+	cacheKey := "yt:playlist:v1:" + rawID
+	if c.cache != nil {
+		if cached, ok := c.cache.Get(cacheKey); ok {
+			pl := cached.(models.Playlist)
+			return &pl, nil
+		}
+	}
+
+	q := url.Values{}
+	q.Set("part", "snippet,contentDetails")
+	q.Set("id", rawID)
+	q.Set("key", c.apiKey)
+	body, err := c.doGet(ctx, c.apiBase+"/playlists?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Snippet struct {
+				Title        string `json:"title"`
+				Description  string `json:"description"`
+				ChannelTitle string `json:"channelTitle"`
+				PublishedAt  string `json:"publishedAt"`
+				Thumbnails   struct {
+					High   struct{ URL string } `json:"high"`
+					Medium struct{ URL string } `json:"medium"`
+				} `json:"thumbnails"`
+			} `json:"snippet"`
+			ContentDetails struct {
+				ItemCount int `json:"itemCount"`
+			} `json:"contentDetails"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || len(payload.Items) == 0 {
+		return nil, ErrInvalidRequest
+	}
+	it := payload.Items[0]
+	thumb := it.Snippet.Thumbnails.High.URL
+	if thumb == "" {
+		thumb = it.Snippet.Thumbnails.Medium.URL
+	}
+	pub, _ := time.Parse(time.RFC3339, it.Snippet.PublishedAt)
+	items, _ := c.fetchPlaylistVideos(ctx, rawID, 25)
+	if items == nil {
+		items = []models.Video{}
+	}
+	pl := models.Playlist{
+		ID:           "ytpl_" + it.ID,
+		UserID:       it.Snippet.ChannelTitle,
+		Title:        it.Snippet.Title,
+		Description:  it.Snippet.Description,
+		IsPublic:     true,
+		ThumbnailURL: thumb,
+		ItemCount:    it.ContentDetails.ItemCount,
+		CreatedAt:    pub,
+		UpdatedAt:    pub,
+		Items:        items,
+	}
+	if c.cache != nil {
+		c.cache.Set(cacheKey, pl, 15*time.Minute)
+	}
+	return &pl, nil
 }
 
 func (c *Client) FetchVideosByIDs(ctx context.Context, ids []string) ([]models.Video, error) {

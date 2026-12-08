@@ -4,17 +4,43 @@ import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
+function consumeReturnPath(): string {
+  try {
+    const saved = sessionStorage.getItem('tubeplus_oauth_return');
+    sessionStorage.removeItem('tubeplus_oauth_return');
+    if (saved && saved.startsWith('/') && !saved.startsWith('/auth/')) {
+      return saved;
+    }
+  } catch {
+    // ignore
+  }
+  return '/';
+}
+
+function friendlyOAuthError(raw: string): string {
+  if (raw === 'access_denied') {
+    return 'Google sign-in was cancelled. You can continue browsing TubePlus or try again.';
+  }
+  return raw;
+}
+
 export function AuthCallbackPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { setSession } = useAuth();
   const { showToast } = useToast();
-  const [error, setError] = useState(searchParams.get('error') || '');
+  const initialErr = searchParams.get('error');
+  const [error, setError] = useState(initialErr ? friendlyOAuthError(initialErr) : '');
 
   useEffect(() => {
     const errParam = searchParams.get('error');
     if (errParam) {
-      setError(errParam);
+      if (errParam === 'access_denied') {
+        showToast('Google sign-in cancelled');
+        navigate(consumeReturnPath(), { replace: true });
+        return;
+      }
+      setError(friendlyOAuthError(errParam));
       return;
     }
     const code = searchParams.get('code');
@@ -27,7 +53,7 @@ export function AuthCallbackPage() {
       .then((res) => {
         setSession(res.token, res.user);
         showToast(`Signed in as ${res.user.displayName || res.user.email}`);
-        navigate('/profile', { replace: true });
+        navigate(consumeReturnPath(), { replace: true });
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : 'Google sign-in failed');
@@ -42,10 +68,10 @@ export function AuthCallbackPage() {
           <p className="text-sm text-[#606060] dark:text-[#aaaaaa]">{error}</p>
           <button
             type="button"
-            onClick={() => navigate('/', { replace: true })}
-            className="px-5 py-2 rounded-full bg-[#065fd4] text-white text-sm font-medium"
+            onClick={() => navigate(consumeReturnPath(), { replace: true })}
+            className="px-5 py-2 rounded-full bg-[#ff0000] hover:bg-[#cc0000] text-white text-sm font-medium"
           >
-            Return Home
+            Return to TubePlus
           </button>
         </div>
       ) : (

@@ -18,11 +18,9 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/handlers"
 	"github.com/vishwamr08/tubeplus/backend/internal/history"
 	"github.com/vishwamr08/tubeplus/backend/internal/media"
-	"github.com/vishwamr08/tubeplus/backend/internal/peertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/playlists"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
 	"github.com/vishwamr08/tubeplus/backend/internal/search"
-	"github.com/vishwamr08/tubeplus/backend/internal/sources"
 	"github.com/vishwamr08/tubeplus/backend/internal/storage"
 	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
 	"github.com/vishwamr08/tubeplus/backend/internal/websocket"
@@ -79,23 +77,16 @@ func main() {
 	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
 	googleSvc.SetAndroidClientID(cfg.GoogleAndroidClientID)
 	ytClient := youtube.NewClient(cfg.YouTubeAPIKey, appCache)
-	ptClient := peertube.NewClient(nil, appCache)
-	archiveClient := sources.NewArchiveClient(false, appCache)
-	wikiClient := sources.NewWikimediaClient(false, appCache)
 	objStorage := storage.NewFromConfig(cfg)
 	streamSvc := streaming.NewService(cfg)
 	mediaPipeline := media.NewPipeline(cfg, store, logger, objStorage)
 	aiSvc := recommendations.NewService(cfg.GroqAPIKey, cfg.GroqModel, appCache)
-	searchSvc := search.NewService(store, ytClient, ptClient, aiSvc, streamSvc, archiveClient, wikiClient)
+	searchSvc := search.NewService(store, ytClient, nil, aiSvc, streamSvc)
 	ytSearchSvc := search.NewYouTubeSearchService(store, ytClient, aiSvc)
 	playlistSvc := playlists.NewService(store)
 	historySvc := history.NewService(store)
 	wsHub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
-	scheduler := discovery.NewScheduler(store, ytClient, ptClient, archiveClient, wikiClient, time.Duration(cfg.DiscoverySyncMinutes)*time.Minute, logger)
-
-	schedCtx, cancelSched := context.WithCancel(context.Background())
-	defer cancelSched()
-	scheduler.Start(schedCtx)
+	scheduler := discovery.NewScheduler(store, ytClient, nil, nil, nil, time.Duration(cfg.DiscoverySyncMinutes)*time.Minute, logger)
 
 	srv := &handlers.Server{
 		Cfg:              cfg,
@@ -103,9 +94,6 @@ func main() {
 		Logger:           logger,
 		Google:           googleSvc,
 		YT:               ytClient,
-		PT:               ptClient,
-		Archive:          archiveClient,
-		Wikimedia:        wikiClient,
 		Scheduler:        scheduler,
 		ObjStorage:       objStorage,
 		Media:            mediaPipeline,
@@ -133,7 +121,6 @@ func main() {
 			"port", cfg.Port,
 			"addr", httpServer.Addr,
 			"youtube_enabled", ytClient.Enabled(),
-			"peertube_enabled", ptClient.Enabled(),
 			"groq_enabled", aiSvc.Enabled(),
 		)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {

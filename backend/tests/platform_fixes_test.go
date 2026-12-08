@@ -307,3 +307,143 @@ func TestYouTubeChannelStatsCommentsAndOAuthCancel(t *testing.T) {
 		t.Fatalf("expected unified callback redirect to Android profile yt_error, got %q", ytLoc)
 	}
 }
+
+func TestHomeSectionsPlaylistSearchAndOAuthMissingCodeRedirect(t *testing.T) {
+	ts, srv := newFullTestServer(t, "test-yt-key")
+
+	mockYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search":
+			if r.URL.Query().Get("eventType") == "live" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"nextPageToken": "live_p2",
+					"items": []map[string]any{
+						{"id": map[string]string{"kind": "youtube#video", "videoId": "live1234567"}},
+						{"id": map[string]string{"kind": "youtube#video", "videoId": "live1234567"}},
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"nextPageToken": "srch_p2",
+				"items": []map[string]any{
+					{"id": map[string]string{"kind": "youtube#video", "videoId": "vid12345678"}},
+					{
+						"id": map[string]string{"kind": "youtube#playlist", "playlistId": "PL_TUBEPLUS_1"},
+						"snippet": map[string]any{
+							"title":        "Go Engineering Series",
+							"description":  "Full playlist",
+							"channelTitle": "Go Academy",
+							"publishedAt":  "2026-01-10T00:00:00Z",
+							"thumbnails":   map[string]any{"high": map[string]string{"url": "https://example.com/pl.jpg"}},
+						},
+					},
+				},
+			})
+		case "/videos":
+			ids := r.URL.Query().Get("id")
+			vidID := "vid12345678"
+			if strings.Contains(ids, "live1234567") {
+				vidID = "live1234567"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": vidID,
+						"snippet": map[string]any{
+							"title":        "Stream " + vidID,
+							"channelId":    "UC_CH1",
+							"channelTitle": "Channel One",
+							"publishedAt":  "2026-01-10T00:00:00Z",
+							"categoryId":   "28",
+							"thumbnails":   map[string]any{"high": map[string]string{"url": "https://example.com/v.jpg"}},
+						},
+						"contentDetails": map[string]string{"duration": "PT5M"},
+						"statistics":     map[string]string{"viewCount": "1000", "likeCount": "50"},
+						"status":         map[string]bool{"embeddable": true},
+					},
+				},
+			})
+		case "/channels":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		case "/playlists":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": "PL_TUBEPLUS_1",
+						"snippet": map[string]any{
+							"title":        "Go Engineering Series",
+							"description":  "Full playlist",
+							"channelTitle": "Go Academy",
+							"publishedAt":  "2026-01-10T00:00:00Z",
+							"thumbnails":   map[string]any{"high": map[string]string{"url": "https://example.com/pl.jpg"}},
+						},
+						"contentDetails": map[string]int{"itemCount": 1},
+					},
+				},
+			})
+		case "/playlistItems":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"snippet": map[string]any{"resourceId": map[string]string{"videoId": "vid12345678"}}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockYT.Close()
+	srv.YT.SetBaseURL(mockYT.URL)
+
+	// 1. Live streams category deduplicates and paginates
+	liveResp, err := http.Get(ts.URL + "/api/home?category=Live+streams&limit=10")
+	if err != nil {
+		t.Fatalf("live streams home failed: %v", err)
+	}
+	var liveOut models.PaginatedVideos
+	_ = json.NewDecoder(liveResp.Body).Decode(&liveOut)
+	liveResp.Body.Close()
+	if len(liveOut.Items) != 1 || liveOut.Items[0].ID != "yt_live1234567" || liveOut.NextPageToken != "live_p2" {
+		t.Fatalf("unexpected live streams response: %+v", liveOut)
+	}
+
+	// 2. Search returns playlists and /api/playlists/ytpl_... resolves inside TubePlus
+	srchResp, err := http.Get(ts.URL + "/api/youtube/search?q=golang")
+	if err != nil {
+		t.Fatalf("youtube search failed: %v", err)
+	}
+	var srchOut models.SearchResult
+	_ = json.NewDecoder(srchResp.Body).Decode(&srchOut)
+	srchResp.Body.Close()
+	if len(srchOut.Playlists) != 1 || srchOut.Playlists[0].ID != "ytpl_PL_TUBEPLUS_1" {
+		t.Fatalf("expected playlist result in search, got %+v", srchOut.Playlists)
+	}
+
+	plResp, err := http.Get(ts.URL + "/api/playlists/ytpl_PL_TUBEPLUS_1")
+	if err != nil {
+		t.Fatalf("GET youtube playlist failed: %v", err)
+	}
+	var plOut models.Playlist
+	_ = json.NewDecoder(plResp.Body).Decode(&plOut)
+	plResp.Body.Close()
+	if plOut.Title != "Go Engineering Series" || len(plOut.Items) != 1 {
+		t.Fatalf("unexpected YouTube playlist detail: %+v", plOut)
+	}
+
+	// 3. Missing OAuth code redirects cleanly back to frontend error route instead of raw JSON
+	srv.Google = auth.NewGoogleService("client-id", "client-secret", ts.URL+"/api/auth/google/callback", ts.URL+"/api/auth/google/callback")
+	noFollow := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	missingResp, err := noFollow.Get(ts.URL + "/api/auth/google/callback")
+	if err != nil {
+		t.Fatalf("missing callback failed: %v", err)
+	}
+	missingResp.Body.Close()
+	if missingResp.StatusCode != http.StatusFound || !strings.Contains(missingResp.Header.Get("Location"), "/auth/callback?error=") {
+		t.Fatalf("expected 302 redirect on missing state/code, got %d (%q)", missingResp.StatusCode, missingResp.Header.Get("Location"))
+	}
+}

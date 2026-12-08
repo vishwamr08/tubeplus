@@ -1,11 +1,16 @@
 package com.tubeplus.app;
 
 import android.content.res.Configuration;
+import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.Window;
 import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -15,7 +20,23 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(TubePlusNativePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        styleSystemBars();
         configureWebViewForMedia();
+    }
+
+    private void styleSystemBars() {
+        Window window = getWindow();
+        if (window == null) return;
+        int darkBg = Color.parseColor("#0F0F0F");
+        if (Build.VERSION.SDK_INT < 35) {
+            window.setStatusBarColor(darkBg);
+            window.setNavigationBarColor(darkBg);
+        }
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(false);
+            controller.setAppearanceLightNavigationBars(false);
+        }
     }
 
     private void configureWebViewForMedia() {
@@ -25,6 +46,7 @@ public class MainActivity extends BridgeActivity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setDomStorageEnabled(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
     }

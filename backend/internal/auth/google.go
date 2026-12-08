@@ -29,12 +29,15 @@ type GoogleIDClaims struct {
 	EmailVerified bool   `json:"email_verified"`
 	Name          string `json:"name"`
 	Picture       string `json:"picture"`
+	Nonce         string `json:"nonce"`
 	jwt.RegisteredClaims
 }
 
 type oauthPendingState struct {
 	Purpose      string
 	CodeVerifier string
+	Nonce        string
+	RedirectURI  string
 	UserID       string
 	FrontendBase string
 	ExpiresAt    time.Time
@@ -107,21 +110,26 @@ func (g *GoogleService) CreateGoogleSignInURL(frontendBase string) (string, stri
 	if !g.Enabled() {
 		return "", "", errors.New("Google OAuth is not configured (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)")
 	}
+	redirectURI := strings.TrimRight(strings.TrimSpace(g.GoogleRedirectURI), "/")
 	state := randomURLToken(24)
 	verifier := randomURLToken(32)
+	nonce := randomURLToken(16)
 	g.saveState(state, oauthPendingState{
 		Purpose:      "google_login",
 		CodeVerifier: verifier,
+		Nonce:        nonce,
+		RedirectURI:  redirectURI,
 		FrontendBase: frontendBase,
 		ExpiresAt:    time.Now().Add(10 * time.Minute),
 	})
 
 	q := url.Values{}
 	q.Set("client_id", g.ClientID)
-	q.Set("redirect_uri", g.GoogleRedirectURI)
+	q.Set("redirect_uri", redirectURI)
 	q.Set("response_type", "code")
 	q.Set("scope", "openid email profile")
 	q.Set("state", state)
+	q.Set("nonce", nonce)
 	q.Set("code_challenge", pkceS256Challenge(verifier))
 	q.Set("code_challenge_method", "S256")
 	q.Set("prompt", "select_account")
@@ -135,11 +143,16 @@ func (g *GoogleService) CreateYouTubeConnectURL(userID, frontendBase string) (st
 	if userID == "" {
 		return "", "", errors.New("authenticated user required")
 	}
+	redirectURI := strings.TrimRight(strings.TrimSpace(g.YouTubeRedirectURI), "/")
+	if redirectURI == "" {
+		redirectURI = strings.TrimRight(strings.TrimSpace(g.GoogleRedirectURI), "/")
+	}
 	state := randomURLToken(24)
 	verifier := randomURLToken(32)
 	g.saveState(state, oauthPendingState{
 		Purpose:      "youtube_connect",
 		CodeVerifier: verifier,
+		RedirectURI:  redirectURI,
 		UserID:       userID,
 		FrontendBase: frontendBase,
 		ExpiresAt:    time.Now().Add(10 * time.Minute),
@@ -147,7 +160,7 @@ func (g *GoogleService) CreateYouTubeConnectURL(userID, frontendBase string) (st
 
 	q := url.Values{}
 	q.Set("client_id", g.ClientID)
-	q.Set("redirect_uri", g.YouTubeRedirectURI)
+	q.Set("redirect_uri", redirectURI)
 	q.Set("response_type", "code")
 	q.Set("scope", "https://www.googleapis.com/auth/youtube.readonly")
 	q.Set("access_type", "offline")

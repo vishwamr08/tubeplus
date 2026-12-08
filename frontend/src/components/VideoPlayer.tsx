@@ -95,6 +95,8 @@ export function describeYouTubeError(code: number): string {
     case 101:
     case 150:
       return 'Embedding is disabled by the YouTube video owner for external sites.';
+    case 153:
+      return 'YouTube embedded playback requires an eligible referrer/client configuration.';
     default:
       return `This YouTube video is unavailable or restricted (code ${code}).`;
   }
@@ -115,6 +117,7 @@ interface VideoPlayerProps {
   video: VideoItem;
   offlineSrc?: string | null;
   initialTimeSeconds?: number;
+  variant?: 'default' | 'shorts';
   onProgress?: (seconds: number, duration: number) => void;
   onPlayStateChange?: (playing: boolean, currentTimeSeconds: number) => void;
   onSeeked?: (currentTimeSeconds: number) => void;
@@ -172,6 +175,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     video,
     offlineSrc = null,
     initialTimeSeconds = 0,
+    variant = 'default',
     onProgress,
     onPlayStateChange,
     onSeeked,
@@ -344,16 +348,18 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   // Sync native Android PiP eligibility state
   useEffect(() => {
     const activeSupportedPlayback = playing && !ytErrorMsg && !mediaError && (!isYouTube || Boolean(ytVideoId));
+    const aspectWidth = variant === 'shorts' ? 9 : 16;
+    const aspectHeight = variant === 'shorts' ? 16 : 9;
     void setNativePiPState({
       enabled: deviceSettings.pipEnabled,
       playing: activeSupportedPlayback,
-      aspectWidth: 16,
-      aspectHeight: 9,
+      aspectWidth,
+      aspectHeight,
     });
     return () => {
       void setNativePiPState({ enabled: deviceSettings.pipEnabled, playing: false });
     };
-  }, [deviceSettings.pipEnabled, playing, ytErrorMsg, mediaError, isYouTube, ytVideoId]);
+  }, [deviceSettings.pipEnabled, playing, ytErrorMsg, mediaError, isYouTube, ytVideoId, variant]);
 
   // Reset state whenever video changes
   useEffect(() => {
@@ -433,7 +439,6 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
           fs: 1,
           controls: 1,
           rel: 0,
-          modestbranding: 1,
           enablejsapi: 1,
           start: Math.floor(initialTimeSeconds || 0),
           origin: window.location.origin,
@@ -445,6 +450,8 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             const iframe = e.target.getIframe?.();
             if (iframe) {
               iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+              iframe.setAttribute('allowfullscreen', 'true');
+              iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
               iframe.className = 'w-full h-full border-0';
             }
             const d = e.target.getDuration();
@@ -927,10 +934,17 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     const watchOnYtUrl =
       video.sourceUrl ||
       (ytVideoId ? `https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}` : 'https://www.youtube.com');
+    const isShortsVariant = variant === 'shorts';
 
     return (
-      <div className="space-y-1.5" ref={ytWrapperRef}>
-        <div className="relative w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-[#121212]">
+      <div className={isShortsVariant ? 'w-full h-full' : 'space-y-1.5'} ref={ytWrapperRef}>
+        <div
+          className={
+            isShortsVariant
+              ? 'relative w-full h-full overflow-hidden bg-black'
+              : 'relative w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-[#121212]'
+          }
+        >
           {ytErrorMsg ? (
             <div className="relative w-full h-full flex items-center justify-center p-4 sm:p-6 overflow-hidden">
               {video.thumbnailUrl && (
@@ -997,9 +1011,10 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             </div>
           ) : ytFallbackIframe && ytVideoId ? (
             <iframe
-              src={`https://www.youtube.com/embed/${encodeURIComponent(ytVideoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1&enablejsapi=1`}
+              src={`https://www.youtube.com/embed/${encodeURIComponent(ytVideoId)}?autoplay=1&playsinline=1&rel=0&enablejsapi=1`}
               title={video.title}
               allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+              referrerPolicy="strict-origin-when-cross-origin"
               allowFullScreen
               className="w-full h-full border-0"
             />
@@ -1022,26 +1037,28 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             </>
           )}
         </div>
-        <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] flex flex-wrap items-center justify-between gap-2 px-1">
-          <span>Playing via official YouTube IFrame Player API • Standard YouTube ads & playback rules apply</span>
-          {ytVideoId && (
-            <a
-              href={`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => {
-                if (isNativeApp()) {
-                  e.preventDefault();
-                  void openExternalUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`);
-                }
-              }}
-              className="inline-flex items-center gap-1 hover:text-blue-500"
-            >
-              <span>Open on YouTube</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
-        </div>
+        {!isShortsVariant && (
+          <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] flex flex-wrap items-center justify-between gap-2 px-1">
+            <span>Playing via official YouTube IFrame Player API • Standard YouTube ads & playback rules apply</span>
+            {ytVideoId && (
+              <a
+                href={`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  if (isNativeApp()) {
+                    e.preventDefault();
+                    void openExternalUrl(`https://www.youtube.com/watch?v=${encodeURIComponent(ytVideoId)}`);
+                  }
+                }}
+                className="inline-flex items-center gap-1 hover:text-blue-500"
+              >
+                <span>Open on YouTube</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -1049,7 +1066,11 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   return (
     <div
       ref={containerRef}
-      className="group relative w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-black select-none"
+      className={
+        variant === 'shorts'
+          ? 'group relative w-full h-full overflow-hidden bg-black select-none'
+          : 'group relative w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-black select-none'
+      }
     >
       <video
         key={`${video.id}-${forceNoCors ? 'nocors' : 'cors'}`}

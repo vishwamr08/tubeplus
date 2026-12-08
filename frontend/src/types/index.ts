@@ -239,6 +239,7 @@ export interface SearchResponse extends PaginatedVideosResponse {
   enhancedQuery?: string;
   aiUsed?: boolean;
   channels: ChannelDetail[];
+  playlists?: Playlist[];
 }
 
 export interface RecommendationsResponse {

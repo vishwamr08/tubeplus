@@ -3,7 +3,7 @@ import { Flame, Home, ListVideo, Tv, UserCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export function MobileBottomNav() {
-  const { user } = useAuth();
+  useAuth();
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `flex flex-col items-center justify-center gap-0.5 flex-1 min-h-[52px] py-1.5 px-1 text-[11px] font-medium transition-colors active:scale-95 ${
@@ -36,7 +36,7 @@ export function MobileBottomNav() {
         </NavLink>
         <NavLink to="/profile" className={linkClass}>
           <UserCircle className="w-5 h-5" />
-          <span className="truncate">{user ? 'You' : 'Profile'}</span>
+          <span className="truncate">You</span>
         </NavLink>
       </div>
     </nav>

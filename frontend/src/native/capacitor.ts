@@ -223,18 +223,30 @@ export function initNativeShell(opts: {
     if (exitAnyFullscreen()) {
       return;
     }
-    if (window.location.pathname === '/' || !canGoBack) {
+    if (window.location.pathname === '/') {
       void App.exitApp();
+      return;
+    }
+    if (!canGoBack) {
+      opts.onNavigate('/');
       return;
     }
     window.history.back();
   });
 
-  const urlHandlePromise = App.addListener('appUrlOpen', ({ url }) => {
+  const handleDeepLinkUrl = (url?: string | null) => {
     if (!url || !url.startsWith(NATIVE_DEEP_LINK_BASE)) return;
     void Browser.close().catch(() => {});
     const relative = url.slice(NATIVE_DEEP_LINK_BASE.length) || '/';
     opts.onNavigate(relative.startsWith('/') ? relative : `/${relative}`);
+  };
+
+  void App.getLaunchUrl()
+    .then((res) => handleDeepLinkUrl(res?.url))
+    .catch(() => {});
+
+  const urlHandlePromise = App.addListener('appUrlOpen', ({ url }) => {
+    handleDeepLinkUrl(url);
   });
 
   return () => {

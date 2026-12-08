@@ -60,6 +60,7 @@ type SearchParams struct {
 	Sort       string
 	Duration   string
 	UploadDate string
+	Type       string
 	PageToken  string
 	Embeddable bool
 	UseAI      bool
@@ -95,6 +96,7 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 			Sort:       p.Sort,
 			Duration:   p.Duration,
 			UploadDate: p.UploadDate,
+			Type:       p.Type,
 			PageToken:  p.PageToken,
 			Embeddable: p.Embeddable,
 			UseAI:      false,

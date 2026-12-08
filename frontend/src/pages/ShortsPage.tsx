@@ -6,8 +6,11 @@ import {
   ChevronUp,
   ExternalLink,
   Flame,
+  ListPlus,
   Loader2,
   MessageSquare,
+  Pause,
+  Play,
   RefreshCw,
   Share2,
   ThumbsUp,
@@ -17,19 +20,32 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoPlayer, type PlayerHandle } from '../components/VideoPlayer';
+import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatRelativeTime, formatViews, resolveMediaUrl } from '../utils/format';
 import { isNativeApp, openExternalUrl } from '../native/capacitor';
 import type { VideoItem } from '../types';
 
+const SHORTS_INDEX_KEY = 'tubeplus_shorts_active_index';
+
 export function ShortsPage() {
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(() => {
+    try {
+      const saved = Number(sessionStorage.getItem(SHORTS_INDEX_KEY) || '0');
+      return Number.isFinite(saved) && saved >= 0 ? saved : 0;
+    } catch {
+      return 0;
+    }
+  });
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [descOpen, setDescOpen] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [subIds, setSubIds] = useState<Record<string, boolean>>({});
   const playerRef = useRef<PlayerHandle | null>(null);
@@ -45,7 +61,11 @@ export function ShortsPage() {
         pageToken: pageParam || undefined,
         limit: 10,
       }),
-    getNextPageParam: (lastPage) => lastPage.nextPageToken || undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
+    refetchOnMount: false,
   });
 
   const shorts = useMemo(() => {
@@ -61,7 +81,27 @@ export function ShortsPage() {
     return out;
   }, [shortsQuery.data?.pages]);
 
-  const currentVideo = shorts[activeIndex];
+  const safeIndex = shorts.length > 0 ? Math.min(activeIndex, shorts.length - 1) : 0;
+  const currentVideo = shorts[safeIndex];
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SHORTS_INDEX_KEY, String(safeIndex));
+    } catch {
+      // ignore
+    }
+  }, [safeIndex]);
+
+  // Preload only the next 2 upcoming Shorts thumbnails (never mount multiple heavy iframes)
+  useEffect(() => {
+    const upcoming = [shorts[safeIndex + 1], shorts[safeIndex + 2]].filter(Boolean) as VideoItem[];
+    for (const item of upcoming) {
+      if (item.thumbnailUrl) {
+        const img = new Image();
+        img.src = resolveMediaUrl(item.thumbnailUrl);
+      }
+    }
+  }, [safeIndex, shorts]);
 
   const commentsQuery = useQuery({
     queryKey: ['short-comments', currentVideo?.id],
@@ -97,6 +137,8 @@ export function ShortsPage() {
     setActiveIndex(nextIdx);
     setCommentsOpen(false);
     setDescOpen(false);
+    setIsPaused(false);
+    setDragOffsetY(0);
     if (nextIdx >= shorts.length - 3 && shortsQuery.hasNextPage && !shortsQuery.isFetchingNextPage) {
       void shortsQuery.fetchNextPage();
     }
@@ -104,23 +146,23 @@ export function ShortsPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (commentsOpen) return;
+      if (commentsOpen || playlistVideo) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        goToIndex(activeIndex + 1);
+        goToIndex(safeIndex + 1);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        goToIndex(activeIndex - 1);
+        goToIndex(safeIndex - 1);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeIndex, shorts.length, commentsOpen]);
+  }, [safeIndex, shorts.length, commentsOpen, playlistVideo]);
 
   if (shortsQuery.isLoading) {
     return (
-      <div className="min-h-[calc(100vh-5rem)] flex items-center justify-center px-4 py-6">
-        <div className="w-full max-w-[380px] aspect-[9/16] rounded-2xl bg-[#272727] animate-pulse flex flex-col items-center justify-center text-white/70 gap-2">
+      <div className="min-h-[calc(100dvh-5rem)] flex items-center justify-center px-4 py-6">
+        <div className="w-full max-w-[390px] aspect-[9/16] rounded-2xl bg-[#181818] animate-pulse flex flex-col items-center justify-center text-white/70 gap-2">
           <Loader2 className="w-7 h-7 animate-spin text-[#ff0000]" />
           <span className="text-xs">Loading short-form YouTube videos...</span>
         </div>
@@ -130,7 +172,7 @@ export function ShortsPage() {
 
   if (shortsQuery.isError) {
     return (
-      <div className="min-h-[calc(100vh-5rem)] flex items-center justify-center px-4 py-12 text-center">
+      <div className="min-h-[calc(100dvh-5rem)] flex items-center justify-center px-4 py-12 text-center">
         <div className="max-w-md space-y-3">
           <Flame className="w-8 h-8 text-[#ff0000] mx-auto" />
           <h1 className="text-lg font-bold">Unable to load Shorts</h1>
@@ -152,12 +194,12 @@ export function ShortsPage() {
 
   if (!currentVideo) {
     return (
-      <div className="min-h-[calc(100vh-5rem)] flex items-center justify-center px-4 py-12 text-center">
+      <div className="min-h-[calc(100dvh-5rem)] flex items-center justify-center px-4 py-12 text-center">
         <div className="max-w-md space-y-3">
           <Flame className="w-8 h-8 text-[#ff0000] mx-auto" />
           <h1 className="text-lg font-bold">No short-form YouTube videos available</h1>
           <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-            Short-form discovery uses official YouTube Data API v3 queries for videos up to 60 seconds.
+            Short-form discovery uses official YouTube Data API v3 queries for embeddable short-form videos.
           </p>
           <Link to="/" className="inline-block px-5 py-2 rounded-full bg-[#ff0000] text-white text-sm font-medium">
             Back to Home
@@ -173,59 +215,102 @@ export function ShortsPage() {
     currentVideo.sourceUrl ||
     `https://www.youtube.com/watch?v=${encodeURIComponent(currentVideo.sourceId || currentVideo.id.replace(/^yt_/, ''))}`;
 
+  const handleTogglePause = () => {
+    if (!playerRef.current) return;
+    if (isPaused) {
+      playerRef.current.play();
+      setIsPaused(false);
+    } else {
+      playerRef.current.pause();
+      setIsPaused(true);
+    }
+  };
+
+  const handleShare = async () => {
+    const shareUrl = `${window.location.origin}/watch/${encodeURIComponent(currentVideo.id)}`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: currentVideo.title, url: shareUrl });
+        return;
+      } catch {
+        // fallback to clipboard
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('Short link copied');
+    } catch {
+      showToast(shareUrl);
+    }
+  };
+
   return (
     <div
-      className="min-h-[calc(100dvh-4rem)] pb-20 md:pb-6 flex flex-col items-center justify-center px-2 sm:px-4 py-2 sm:py-4 select-none"
+      className="min-h-[calc(100dvh-4rem)] pb-20 md:pb-6 flex flex-col items-center justify-center px-1.5 sm:px-4 py-1.5 sm:py-4 select-none touch-pan-x"
       onTouchStart={(e) => {
+        if (commentsOpen || playlistVideo) return;
         touchStartYRef.current = e.touches[0]?.clientY ?? null;
+        setDragOffsetY(0);
+      }}
+      onTouchMove={(e) => {
+        if (touchStartYRef.current === null || commentsOpen || playlistVideo) return;
+        const curY = e.touches[0]?.clientY ?? touchStartYRef.current;
+        const dy = curY - touchStartYRef.current;
+        setDragOffsetY(Math.max(-90, Math.min(90, Math.round(dy * 0.35))));
       }}
       onTouchEnd={(e) => {
         if (touchStartYRef.current === null) return;
         const endY = e.changedTouches[0]?.clientY ?? touchStartYRef.current;
         const delta = touchStartYRef.current - endY;
         touchStartYRef.current = null;
+        setDragOffsetY(0);
         if (Math.abs(delta) > 45) {
-          if (delta > 0) goToIndex(activeIndex + 1);
-          else goToIndex(activeIndex - 1);
+          if (delta > 0) goToIndex(safeIndex + 1);
+          else goToIndex(safeIndex - 1);
         }
       }}
       onWheel={(e) => {
-        if (commentsOpen) return;
+        if (commentsOpen || playlistVideo) return;
         const now = Date.now();
         if (now - wheelLockRef.current < 450) return;
         if (Math.abs(e.deltaY) > 35) {
           wheelLockRef.current = now;
-          if (e.deltaY > 0) goToIndex(activeIndex + 1);
-          else goToIndex(activeIndex - 1);
+          if (e.deltaY > 0) goToIndex(safeIndex + 1);
+          else goToIndex(safeIndex - 1);
         }
       }}
     >
-      <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] mb-2 flex items-center gap-2">
+      <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] mb-1.5 flex items-center gap-2">
         <Flame className="w-3.5 h-3.5 text-[#ff0000]" />
-        <span>Short-form YouTube discovery (≤60s via YouTube Data API v3)</span>
+        <span>Short-form YouTube discovery (YouTube Data API v3)</span>
         <span>•</span>
         <span>
-          {activeIndex + 1} / {shorts.length}
+          {safeIndex + 1} / {shorts.length}
         </span>
       </div>
 
       <div className="relative flex items-center gap-3 sm:gap-4 w-full justify-center">
         {/* Vertical 9:16 Active Player */}
-        <div className="relative w-full max-w-[390px] aspect-[9/16] max-h-[calc(100dvh-10rem)] rounded-2xl overflow-hidden bg-black shadow-2xl border border-white/10">
-          <div className="w-full h-full flex items-center justify-center bg-black">
+        <div
+          style={{ transform: `translateY(${dragOffsetY}px)` }}
+          className="relative w-full max-w-[400px] h-[calc(100dvh-9.2rem)] sm:h-auto sm:aspect-[9/16] sm:max-h-[calc(100dvh-7.5rem)] rounded-2xl overflow-hidden bg-black shadow-2xl border border-white/10 transition-transform duration-200 ease-out"
+        >
+          <div className="w-full h-full bg-black">
             <VideoPlayer
               ref={playerRef}
               key={currentVideo.id}
               video={currentVideo}
-              hasNext={activeIndex + 1 < shorts.length}
-              hasPrevious={activeIndex > 0}
-              onNext={() => goToIndex(activeIndex + 1)}
-              onPrevious={() => goToIndex(activeIndex - 1)}
+              variant="shorts"
+              hasNext={safeIndex + 1 < shorts.length}
+              hasPrevious={safeIndex > 0}
+              onPlayStateChange={(playing) => setIsPaused(!playing)}
+              onNext={() => goToIndex(safeIndex + 1)}
+              onPrevious={() => goToIndex(safeIndex - 1)}
             />
           </div>
 
-          {/* Bottom Channel, Title & Description Overlay (positioned above player control bar) */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-11 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-3.5 pr-16 text-white space-y-1.5">
+          {/* Bottom Channel, Title & Description Overlay (positioned above YouTube player bar) */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-12 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-3.5 pr-16 text-white space-y-1.5">
             <div className="pointer-events-auto flex items-center gap-2 flex-wrap">
               <Link to={`/channel/${encodeURIComponent(currentVideo.channelId)}`} className="flex items-center gap-2 min-w-0">
                 {currentVideo.channelAvatar ? (
@@ -272,7 +357,19 @@ export function ShortsPage() {
           </div>
 
           {/* Right-side Shorts Action Rail */}
-          <div className="absolute right-2 bottom-20 flex flex-col items-center gap-2.5 text-white z-20">
+          <div className="absolute right-2 bottom-16 flex flex-col items-center gap-2 text-white z-20">
+            <button
+              type="button"
+              onClick={handleTogglePause}
+              aria-label={isPaused ? 'Resume Short' : 'Pause Short'}
+              className="flex flex-col items-center gap-0.5"
+            >
+              <div className="w-10 h-10 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur flex items-center justify-center">
+                {isPaused ? <Play className="w-4 h-4 ml-0.5" /> : <Pause className="w-4 h-4" />}
+              </div>
+              <span className="text-[10px] font-medium">{isPaused ? 'Play' : 'Pause'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -288,6 +385,7 @@ export function ShortsPage() {
               </div>
               <span className="text-[10px] font-medium">{muted ? 'Muted' : 'Sound'}</span>
             </button>
+
             <button
               type="button"
               onClick={() => {
@@ -326,15 +424,25 @@ export function ShortsPage() {
 
             <button
               type="button"
-              onClick={async () => {
-                const url = `${window.location.origin}/watch/${encodeURIComponent(currentVideo.id)}`;
-                try {
-                  await navigator.clipboard.writeText(url);
-                  showToast('Short link copied');
-                } catch {
-                  showToast(url);
+              onClick={() => {
+                if (!user) {
+                  openAuthModal();
+                  return;
                 }
+                setPlaylistVideo(currentVideo);
               }}
+              aria-label="Save Short"
+              className="flex flex-col items-center gap-0.5"
+            >
+              <div className="w-10 h-10 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur flex items-center justify-center">
+                <ListPlus className="w-4 h-4" />
+              </div>
+              <span className="text-[10px] font-medium">Save</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleShare()}
               aria-label="Share Short"
               className="flex flex-col items-center gap-0.5"
             >
@@ -369,8 +477,8 @@ export function ShortsPage() {
         <div className="hidden sm:flex flex-col gap-2">
           <button
             type="button"
-            disabled={activeIndex <= 0}
-            onClick={() => goToIndex(activeIndex - 1)}
+            disabled={safeIndex <= 0}
+            onClick={() => goToIndex(safeIndex - 1)}
             aria-label="Previous Short"
             className="w-11 h-11 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] disabled:opacity-35 flex items-center justify-center"
           >
@@ -378,8 +486,8 @@ export function ShortsPage() {
           </button>
           <button
             type="button"
-            disabled={activeIndex + 1 >= shorts.length && !shortsQuery.hasNextPage}
-            onClick={() => goToIndex(activeIndex + 1)}
+            disabled={safeIndex + 1 >= shorts.length && !shortsQuery.hasNextPage}
+            onClick={() => goToIndex(safeIndex + 1)}
             aria-label="Next Short"
             className="w-11 h-11 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] disabled:opacity-35 flex items-center justify-center"
           >
@@ -442,6 +550,8 @@ export function ShortsPage() {
           </div>
         </div>
       )}
+
+      <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
     </div>
   );
 }

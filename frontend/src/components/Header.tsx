@@ -178,8 +178,50 @@ export function Header({
   const recentItems = searchHistoryQ.data?.items || [];
   const suggestionItems = suggestionsQ.data?.items || [];
   const showDropdown =
-    searchFocused &&
+    (searchFocused || mobileSearchOpen) &&
     ((debouncedQ.length === 0 && recentItems.length > 0) || (debouncedQ.length > 0 && suggestionItems.length > 0));
+
+  const searchDropdown = showDropdown && (
+    <div className="absolute left-0 right-0 md:right-12 top-12 md:top-11 rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl py-2 z-50">
+      {debouncedQ.length === 0 ? (
+        <>
+          <div className="px-4 py-1 flex items-center justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
+            <span>Recent searches</span>
+            <button
+              type="button"
+              onClick={() => clearSearchHistoryMutation.mutate()}
+              className="text-[#ff0000] hover:underline"
+            >
+              Clear history
+            </button>
+          </div>
+          {recentItems.slice(0, 8).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => runSearch(item.query)}
+              className="w-full px-4 py-2 flex items-center gap-3 text-sm text-left hover:bg-[#f2f2f2] dark:hover:bg-[#303030]"
+            >
+              <Clock className="w-4 h-4 text-[#888] shrink-0" />
+              <span className="truncate">{item.query}</span>
+            </button>
+          ))}
+        </>
+      ) : (
+        suggestionItems.map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => runSearch(s)}
+            className="w-full px-4 py-2 flex items-center gap-3 text-sm text-left hover:bg-[#f2f2f2] dark:hover:bg-[#303030]"
+          >
+            <Search className="w-4 h-4 text-[#888] shrink-0" />
+            <span className="truncate">{s}</span>
+          </button>
+        ))
+      )}
+    </div>
+  );
 
   const unreadCount = notifQ.data?.unreadCount || 0;
   const notifications = notifQ.data?.items || [];
@@ -190,7 +232,10 @@ export function Header({
         <form onSubmit={handleSubmit} className="flex items-center w-full gap-1.5 py-1.5 relative">
           <button
             type="button"
-            onClick={() => setMobileSearchOpen(false)}
+            onClick={() => {
+              setMobileSearchOpen(false);
+              setSearchFocused(false);
+            }}
             className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
             aria-label="Close search"
           >
@@ -200,6 +245,7 @@ export function Header({
             <input
               type="text"
               value={query}
+              onFocus={() => setSearchFocused(true)}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={aiSearch ? 'Ask AI to find YouTube videos...' : 'Search YouTube videos'}
               className="w-full min-w-0 px-3.5 py-2 text-sm bg-transparent outline-none"
@@ -235,6 +281,7 @@ export function Header({
               <Search className="w-5 h-5" />
             </button>
           </div>
+          {searchDropdown}
         </form>
       ) : (
         <>
@@ -255,9 +302,6 @@ export function Header({
               </div>
               <span className="text-[17px] sm:text-[19px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
                 TubePlus
-              </span>
-              <span className="hidden sm:inline-block text-[10px] font-medium text-[#606060] dark:text-[#aaaaaa] self-start mt-0.5">
-                AI
               </span>
             </Link>
           </div>
@@ -307,47 +351,7 @@ export function Header({
               </button>
             </form>
 
-            {showDropdown && (
-              <div className="absolute left-0 right-12 top-11 rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl py-2 z-50">
-                {debouncedQ.length === 0 ? (
-                  <>
-                    <div className="px-4 py-1 flex items-center justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
-                      <span>Recent searches</span>
-                      <button
-                        type="button"
-                        onClick={() => clearSearchHistoryMutation.mutate()}
-                        className="text-blue-500 hover:underline"
-                      >
-                        Clear history
-                      </button>
-                    </div>
-                    {recentItems.slice(0, 8).map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => runSearch(item.query)}
-                        className="w-full px-4 py-2 flex items-center gap-3 text-sm text-left hover:bg-[#f2f2f2] dark:hover:bg-[#303030]"
-                      >
-                        <Clock className="w-4 h-4 text-[#888] shrink-0" />
-                        <span className="truncate">{item.query}</span>
-                      </button>
-                    ))}
-                  </>
-                ) : (
-                  suggestionItems.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => runSearch(s)}
-                      className="w-full px-4 py-2 flex items-center gap-3 text-sm text-left hover:bg-[#f2f2f2] dark:hover:bg-[#303030]"
-                    >
-                      <Search className="w-4 h-4 text-[#888] shrink-0" />
-                      <span className="truncate">{s}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
+            {searchDropdown}
 
             <button
               type="button"

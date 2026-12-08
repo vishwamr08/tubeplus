@@ -13,6 +13,7 @@ import { SearchPage } from './pages/SearchPage';
 import { WatchPage } from './pages/WatchPage';
 import { ChannelPage } from './pages/ChannelPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { AuthModal } from './components/AuthModal';
 import { VideoPlayer } from './components/VideoPlayer';
 import { UploadModal } from './components/UploadModal';
@@ -152,6 +153,8 @@ describe('TubePlus Platform UI', () => {
       expect(screen.getByText('Vertical Go Tip #shorts')).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: 'Like Short' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pause Short' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save Short' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Comments' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Watch on YouTube' })).toHaveAttribute(
       'href',
@@ -227,6 +230,8 @@ describe('TubePlus Platform UI', () => {
     expect(screen.queryByText('Creator Studio Sample Upload')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sports' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'News' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Movies and trailers' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Live streams' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Load More/i }));
     await waitFor(() => {
@@ -402,7 +407,7 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Library' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Profile' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
 
     expect(() => setCustomBackendUrl('http://insecure.example.com')).toThrow(/https/i);
     setCustomBackendUrl('https://api.tubeplus.example.com/');
@@ -484,5 +489,55 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getByText('Clear Cache')).toBeInTheDocument();
     expect(screen.getByText('Privacy Policy')).toBeInTheDocument();
     expect(screen.getByText('Terms and Conditions')).toBeInTheDocument();
+  });
+
+  it('supports SearchPage playlist results/type filters and AuthCallbackPage cancellation return', async () => {
+    vi.spyOn(api, 'searchYouTube').mockResolvedValueOnce({
+      query: 'react',
+      items: [sampleYouTubeVideo],
+      channels: [],
+      playlists: [
+        {
+          id: 'ytpl_PL_REACT_1',
+          userId: 'React Channel',
+          title: 'React 19 Full Course',
+          description: 'Complete guide',
+          isPublic: true,
+          itemCount: 12,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+      page: 1,
+      limit: 12,
+      total: 2,
+      hasMore: false,
+    });
+
+    const { unmount } = renderWithProviders(
+      <Routes>
+        <Route path="/search" element={<SearchPage />} />
+      </Routes>,
+      '/search?q=react'
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('React 19 Full Course')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Filters/i }));
+    expect(screen.getByRole('button', { name: 'Playlists' })).toBeInTheDocument();
+    unmount();
+
+    sessionStorage.setItem('tubeplus_oauth_return', '/watch/yt_dQw4w9WgXcQ');
+    renderWithProviders(
+      <Routes>
+        <Route path="/auth/callback" element={<AuthCallbackPage />} />
+        <Route path="/watch/:id" element={<div>Returned To Watch</div>} />
+      </Routes>,
+      '/auth/callback?error=access_denied'
+    );
+    await waitFor(() => {
+      expect(screen.getByText('Returned To Watch')).toBeInTheDocument();
+    });
   });
 });

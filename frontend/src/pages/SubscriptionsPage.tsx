@@ -81,7 +81,14 @@ export function SubscriptionsPage() {
         )}
 
         {subsQuery.isLoading ? (
-          <div className="text-sm text-[#606060]">Loading subscriptions...</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="animate-pulse space-y-3">
+                <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
+                <div className="h-4 w-3/4 rounded bg-[#e5e5e5] dark:bg-[#272727]" />
+              </div>
+            ))}
+          </div>
         ) : videos.length === 0 ? (
           <div className="py-10 text-center text-[#606060] dark:text-[#aaaaaa] border border-dashed border-[#ccc] dark:border-[#303030] rounded-xl">
             No TubePlus subscription videos yet. Subscribe to creators while watching videos!

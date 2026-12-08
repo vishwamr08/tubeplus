@@ -859,16 +859,14 @@ export function LibraryPage({ section }: LibraryPageProps) {
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {ytDetailsQ.data.playlists.map((pl) => (
-                  <a
+                  <Link
                     key={pl.id}
-                    href={`https://www.youtube.com/playlist?list=${encodeURIComponent(pl.id.replace(/^ytpl_/, ''))}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    to={`/playlists/${encodeURIComponent(pl.id)}`}
                     className="p-4 rounded-xl border border-[#e5e5e5] dark:border-[#303030] hover:bg-[#f9f9f9] dark:hover:bg-[#1e1e1e]"
                   >
                     <div className="font-medium text-sm truncate">{pl.title}</div>
                     <div className="text-xs text-[#888] mt-1">{pl.itemCount} videos (YouTube)</div>
-                  </a>
+                  </Link>
                 ))}
               </div>
             </div>

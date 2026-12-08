@@ -81,8 +81,9 @@ func (s *Server) GoogleAuthURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled": true,
-		"authUrl": authURL,
+		"enabled":     true,
+		"authUrl":     authURL,
+		"redirectUri": s.Google.GoogleRedirectURI,
 	})
 }
 
@@ -107,7 +108,7 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	code := r.URL.Query().Get("code")
 	if state == "" || code == "" {
-		writeErr(w, http.StatusBadRequest, "missing state or code")
+		http.Redirect(w, r, fallbackOrigin+"/auth/callback?error="+url.QueryEscape("Google sign-in did not return an authorization code. Please try again."), http.StatusFound)
 		return
 	}
 	pending, err := s.Google.ConsumeState(state, "google_login")
@@ -115,8 +116,12 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, fallbackOrigin+"/auth/callback?error="+url.QueryEscape(err.Error()), http.StatusFound)
 		return
 	}
+	redirectURI := pending.RedirectURI
+	if redirectURI == "" {
+		redirectURI = s.Google.GoogleRedirectURI
+	}
 
-	tokRes, err := s.Google.ExchangeCode(r.Context(), code, pending.CodeVerifier, s.Google.GoogleRedirectURI)
+	tokRes, err := s.Google.ExchangeCode(r.Context(), code, pending.CodeVerifier, redirectURI)
 	if err != nil || tokRes.IDToken == "" {
 		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape("Google token exchange failed"), http.StatusFound)
 		return
@@ -124,6 +129,10 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	idClaims, err := s.Google.VerifyGoogleIDToken(r.Context(), tokRes.IDToken)
 	if err != nil {
 		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape(err.Error()), http.StatusFound)
+		return
+	}
+	if pending.Nonce != "" && idClaims.Nonce != "" && idClaims.Nonce != pending.Nonce {
+		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape("Google OAuth nonce mismatch"), http.StatusFound)
 		return
 	}
 	user, err := auth.ResolveOrLinkUser(r.Context(), s.Store, idClaims)
@@ -257,10 +266,17 @@ func (s *Server) completeYouTubeCallback(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	code := r.URL.Query().Get("code")
+	if state == "" || code == "" {
+		http.Redirect(w, r, fallbackOrigin+"/profile?yt_error="+url.QueryEscape("YouTube authorization did not return a code. Please try again."), http.StatusFound)
+		return
+	}
 	pending, err := s.Google.ConsumeState(state, "youtube_connect")
 	if err != nil {
 		http.Redirect(w, r, fallbackOrigin+"/profile?yt_error="+url.QueryEscape(err.Error()), http.StatusFound)
 		return
+	}
+	if pending.RedirectURI != "" {
+		redirectURI = pending.RedirectURI
 	}
 	tokRes, err := s.Google.ExchangeCode(r.Context(), code, pending.CodeVerifier, redirectURI)
 	if err != nil {
@@ -400,6 +416,7 @@ func (s *Server) YouTubeSearch(w http.ResponseWriter, r *http.Request) {
 	sortBy := strings.TrimSpace(r.URL.Query().Get("sort"))
 	duration := strings.TrimSpace(r.URL.Query().Get("duration"))
 	uploadDate := strings.TrimSpace(r.URL.Query().Get("uploadDate"))
+	searchType := strings.TrimSpace(r.URL.Query().Get("type"))
 	embeddable := r.URL.Query().Get("embeddable") == "true"
 	useAI := r.URL.Query().Get("ai") == "true"
 	maxResults, _ := strconv.Atoi(r.URL.Query().Get("maxResults"))
@@ -413,6 +430,7 @@ func (s *Server) YouTubeSearch(w http.ResponseWriter, r *http.Request) {
 		Sort:       sortBy,
 		Duration:   duration,
 		UploadDate: uploadDate,
+		Type:       searchType,
 		PageToken:  pageToken,
 		Embeddable: embeddable,
 		UseAI:      useAI,
@@ -449,6 +467,7 @@ func (s *Server) YouTubeSearch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items":         res.Items,
 		"channels":      res.Channels,
+		"playlists":     res.Playlists,
 		"query":         res.Query,
 		"enhancedQuery": res.EnhancedQuery,
 		"aiUsed":        res.AIUsed,

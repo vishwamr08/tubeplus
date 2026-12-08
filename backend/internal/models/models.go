@@ -259,10 +259,11 @@ type PaginatedVideos struct {
 
 type SearchResult struct {
 	PaginatedVideos
-	Query         string    `json:"query"`
-	EnhancedQuery string    `json:"enhancedQuery,omitempty"`
-	AIUsed        bool      `json:"aiUsed"`
-	Channels      []Channel `json:"channels"`
+	Query         string     `json:"query"`
+	EnhancedQuery string     `json:"enhancedQuery,omitempty"`
+	AIUsed        bool       `json:"aiUsed"`
+	Channels      []Channel  `json:"channels"`
+	Playlists     []Playlist `json:"playlists,omitempty"`
 }
 
 type WatchRoomParticipant struct {

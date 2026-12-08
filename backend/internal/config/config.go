@@ -70,7 +70,7 @@ func Load() (*Config, error) {
 		}
 	}
 
-	originsRaw := getEnv("FRONTEND_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173")
+	originsRaw := getEnv("FRONTEND_ORIGINS", "")
 	var origins []string
 	originSeen := make(map[string]struct{})
 	addOrigin := func(raw string) {
@@ -86,10 +86,14 @@ func Load() (*Config, error) {
 			origins = append(origins, trimmed)
 		}
 	}
+	// Prefer explicit FRONTEND_URL first so deployed primaryFrontendOrigin never falls back to localhost
+	addOrigin(os.Getenv("FRONTEND_URL"))
+	if originsRaw == "" {
+		originsRaw = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+	}
 	for _, o := range strings.Split(originsRaw, ",") {
 		addOrigin(o)
 	}
-	addOrigin(os.Getenv("FRONTEND_URL"))
 	// Always allow native Capacitor mobile app WebView origins when connecting to hosted HTTPS backends
 	addOrigin("https://localhost")
 	addOrigin("capacitor://localhost")
@@ -120,8 +124,17 @@ func Load() (*Config, error) {
 	if !strings.Contains(appBase, "://") {
 		appBase = "https://" + appBase
 	}
-	googleRedirect := getEnv("GOOGLE_REDIRECT_URI", appBase+"/api/auth/google/callback")
-	ytRedirect := getEnv("YOUTUBE_REDIRECT_URI", googleRedirect)
+	if env == "production" && strings.HasPrefix(appBase, "http://") {
+		appBase = "https://" + strings.TrimPrefix(appBase, "http://")
+	}
+	googleRedirect := strings.TrimRight(getEnv("GOOGLE_REDIRECT_URI", appBase+"/api/auth/google/callback"), "/")
+	if env == "production" && strings.HasPrefix(googleRedirect, "http://") {
+		googleRedirect = "https://" + strings.TrimPrefix(googleRedirect, "http://")
+	}
+	ytRedirect := strings.TrimRight(getEnv("YOUTUBE_REDIRECT_URI", googleRedirect), "/")
+	if env == "production" && strings.HasPrefix(ytRedirect, "http://") {
+		ytRedirect = "https://" + strings.TrimPrefix(ytRedirect, "http://")
+	}
 	r2AccountID := strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID"))
 	s3Endpoint := strings.TrimSpace(firstNonEmpty(os.Getenv("R2_ENDPOINT"), os.Getenv("S3_ENDPOINT")))
 	if s3Endpoint == "" && r2AccountID != "" {

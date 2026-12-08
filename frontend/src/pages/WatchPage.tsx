@@ -469,8 +469,21 @@ export function WatchPage() {
             <button
               type="button"
               onClick={async () => {
-                await navigator.clipboard.writeText(window.location.href);
-                showToast('Video link copied');
+                const shareUrl = window.location.href;
+                if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                  try {
+                    await navigator.share({ title: video.title, url: shareUrl });
+                    return;
+                  } catch {
+                    // fallback to clipboard if share cancelled/unsupported
+                  }
+                }
+                try {
+                  await navigator.clipboard.writeText(shareUrl);
+                  showToast('Video link copied');
+                } catch {
+                  showToast(shareUrl);
+                }
               }}
               className="flex items-center gap-2 px-4 min-h-[40px] py-2 rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
             >
@@ -558,7 +571,10 @@ export function WatchPage() {
             <div className="font-medium flex items-center gap-2 flex-wrap">
               <span>{formatViews(video.viewsCount)}</span>
               <span>•</span>
-              <span>{formatRelativeTime(video.publishedAt)}</span>
+              <span>
+                {formatRelativeTime(video.publishedAt)}
+                {video.publishedAt ? ` (${new Date(video.publishedAt).toLocaleDateString()})` : ''}
+              </span>
               <span className="px-2 py-0.5 rounded text-[11px] bg-black/10 dark:bg-white/10">
                 Source: {getSourceLabel(video.sourceType)}
               </span>

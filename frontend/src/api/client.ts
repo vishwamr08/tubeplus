@@ -216,6 +216,7 @@ export const api = {
     sort?: string;
     duration?: string;
     uploadDate?: string;
+    type?: string;
     pageToken?: string;
     embeddable?: boolean;
     ai?: boolean;
@@ -226,6 +227,7 @@ export const api = {
     if (params.sort) qs.set('sort', params.sort);
     if (params.duration && params.duration !== 'all') qs.set('duration', params.duration);
     if (params.uploadDate && params.uploadDate !== 'any') qs.set('uploadDate', params.uploadDate);
+    if (params.type && params.type !== 'all') qs.set('type', params.type);
     if (params.pageToken) qs.set('pageToken', params.pageToken);
     if (params.embeddable) qs.set('embeddable', 'true');
     if (params.ai) qs.set('ai', 'true');
@@ -240,6 +242,7 @@ export const api = {
     sort?: string;
     duration?: string;
     uploadDate?: string;
+    type?: string;
     embeddable?: boolean;
     ai?: boolean;
     maxResults?: number;
@@ -250,6 +253,7 @@ export const api = {
     if (params.sort) qs.set('sort', params.sort);
     if (params.duration && params.duration !== 'all') qs.set('duration', params.duration);
     if (params.uploadDate && params.uploadDate !== 'any') qs.set('uploadDate', params.uploadDate);
+    if (params.type && params.type !== 'all') qs.set('type', params.type);
     if (params.embeddable) qs.set('embeddable', 'true');
     if (params.ai) qs.set('ai', 'true');
     if (params.maxResults) qs.set('maxResults', String(params.maxResults));

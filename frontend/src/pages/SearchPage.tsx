@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { Loader2, RefreshCw, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { ListVideo, Loader2, RefreshCw, SearchX, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
-import type { ChannelDetail, VideoItem } from '../types';
+import type { ChannelDetail, Playlist, VideoItem } from '../types';
 import { formatSubscribers, resolveMediaUrl } from '../utils/format';
 
 export function SearchPage() {
@@ -16,6 +16,7 @@ export function SearchPage() {
   const sort = searchParams.get('sort') || 'relevance';
   const duration = searchParams.get('duration') || 'all';
   const uploadDate = searchParams.get('uploadDate') || 'any';
+  const searchType = searchParams.get('type') || 'all';
   const embeddable = searchParams.get('embeddable') === 'true';
 
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -23,7 +24,7 @@ export function SearchPage() {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const searchQuery = useInfiniteQuery({
-    queryKey: ['yt-search', q, category, sort, duration, uploadDate, embeddable, ai],
+    queryKey: ['yt-search', q, category, sort, duration, uploadDate, searchType, embeddable, ai],
     initialPageParam: '',
     queryFn: ({ pageParam }) =>
       api.searchYouTube({
@@ -33,11 +34,18 @@ export function SearchPage() {
         sort,
         duration,
         uploadDate,
+        type: searchType,
         embeddable,
         ai,
         maxResults: 12,
       }),
-    getNextPageParam: (lastPage) => lastPage.nextPageToken || undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.nextPageToken &&
+      ((lastPage.items?.length ?? 0) > 0 ||
+        (lastPage.channels?.length ?? 0) > 0 ||
+        (lastPage.playlists?.length ?? 0) > 0)
+        ? lastPage.nextPageToken
+        : undefined,
     enabled: q.trim().length > 0,
   });
 
@@ -94,6 +102,29 @@ export function SearchPage() {
     return out;
   }, [searchQuery.data?.pages]);
 
+  const playlists = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Playlist[] = [];
+    for (const pg of searchQuery.data?.pages || []) {
+      for (const pl of pg.playlists || []) {
+        if (seen.has(pl.id)) continue;
+        seen.add(pl.id);
+        out.push(pl);
+      }
+    }
+    return out;
+  }, [searchQuery.data?.pages]);
+
+  const hasActiveFilters =
+    category !== 'All' || sort !== 'relevance' || duration !== 'all' || uploadDate !== 'any' || searchType !== 'all' || embeddable;
+
+  const clearFilters = () => {
+    const next = new URLSearchParams();
+    if (q) next.set('q', q);
+    if (ai) next.set('ai', 'true');
+    setSearchParams(next);
+  };
+
   const firstPage = searchQuery.data?.pages?.[0];
 
   if (!q.trim()) {
@@ -149,6 +180,28 @@ export function SearchPage() {
             </div>
 
             <div>
+              <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Type</div>
+              <div className="flex flex-wrap gap-2 md:gap-1.5 mb-3">
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'video', label: 'Videos' },
+                  { id: 'channel', label: 'Channels' },
+                  { id: 'playlist', label: 'Playlists' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateFilter('type', opt.id)}
+                    className={`px-3 md:px-2.5 min-h-[36px] md:min-h-0 md:py-1 rounded-full text-xs font-medium md:font-normal ${
+                      searchType === opt.id
+                        ? 'bg-[#ff0000] text-white'
+                        : 'bg-[#f2f2f2] dark:bg-[#2f2f2f] md:dark:bg-[#272727]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
               <div className="text-xs font-medium uppercase text-[#606060] dark:text-[#aaaaaa] mb-2">Category</div>
               <select
                 value={category}
@@ -238,8 +291,51 @@ export function SearchPage() {
                 />
                 <span>Embeddable videos only</span>
               </label>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="mt-2 text-xs font-medium text-[#ff0000] hover:underline"
+                >
+                  Reset all filters
+                </button>
+              )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* YouTube Playlist Results */}
+      {playlists.length > 0 && (
+        <div className="py-4 border-b border-[#e5e5e5] dark:border-[#303030] grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {playlists.map((pl) => (
+            <Link
+              key={pl.id}
+              to={`/playlists/${encodeURIComponent(pl.id)}`}
+              className="flex items-center gap-3.5 p-2.5 rounded-xl border border-[#e5e5e5] dark:border-[#2a2a2a] hover:bg-[#f9f9f9] dark:hover:bg-[#1a1a1a]"
+            >
+              <div className="relative w-32 aspect-video rounded-lg overflow-hidden bg-[#222] shrink-0">
+                {pl.thumbnailUrl ? (
+                  <img src={resolveMediaUrl(pl.thumbnailUrl)} alt={pl.title} className="w-full h-full object-cover" />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-white/60">
+                    <ListVideo className="w-6 h-6" />
+                  </div>
+                )}
+                <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-medium flex items-center gap-1">
+                  <ListVideo className="w-3 h-3" />
+                  <span>Playlist</span>
+                </span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="font-medium text-sm line-clamp-2">{pl.title}</div>
+                {pl.userId && (
+                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">{pl.userId}</div>
+                )}
+                <div className="text-[11px] text-[#888] mt-1">View full playlist →</div>
+              </div>
+            </Link>
+          ))}
         </div>
       )}
 
@@ -310,17 +406,30 @@ export function SearchPage() {
             {searchQuery.isFetching ? 'Retrying...' : 'Retry'}
           </button>
         </div>
-      ) : videos.length === 0 ? (
-        <div className="py-16 text-center text-[#606060] dark:text-[#aaaaaa]">
-          No matching YouTube videos found. Try enabling the AI search toggle or broadening your filters.
+      ) : videos.length === 0 && channels.length === 0 && playlists.length === 0 ? (
+        <div className="py-16 text-center max-w-md mx-auto space-y-3">
+          <SearchX className="w-10 h-10 text-[#888] mx-auto" />
+          <p className="text-base font-medium">No matching YouTube results found</p>
+          <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+            Try broadening your keywords, resetting filters, or enabling the AI search toggle.
+          </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="px-4 py-2 rounded-full bg-[#ff0000] text-white text-xs font-medium"
+            >
+              Clear filters
+            </button>
+          )}
         </div>
-      ) : (
+      ) : videos.length > 0 ? (
         <div className="flex flex-col gap-5 mt-5">
           {videos.map((video) => (
             <VideoCard key={video.id} video={video} layout="row" onSaveToPlaylist={setPlaylistVideo} />
           ))}
         </div>
-      )}
+      ) : null}
 
       {/* Load More & Infinite Scroll */}
       {searchQuery.hasNextPage && (

@@ -10,6 +10,7 @@ const config: CapacitorConfig = {
     allowNavigation: [
       'www.youtube.com',
       'youtube.com',
+      'm.youtube.com',
       'www.youtube-nocookie.com',
       'accounts.google.com',
     ],

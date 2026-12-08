@@ -36,6 +36,7 @@ type YouTubeQueryParams struct {
 	Sort       string
 	Duration   string
 	UploadDate string
+	Type       string
 	PageToken  string
 	Embeddable bool
 	UseAI      bool
@@ -77,6 +78,7 @@ func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams)
 		Order:      p.Sort,
 		Duration:   p.Duration,
 		UploadDate: p.UploadDate,
+		SearchType: p.Type,
 		PageToken:  p.PageToken,
 		MaxResults: maxRes,
 		Embeddable: p.Embeddable,
@@ -98,6 +100,10 @@ func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams)
 	channels := ytRes.Channels
 	if channels == nil {
 		channels = []models.Channel{}
+	}
+	playlists := ytRes.Playlists
+	if playlists == nil {
+		playlists = []models.Playlist{}
 	}
 
 	if p.UserID != "" && p.PageToken == "" {
@@ -128,5 +134,6 @@ func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams)
 		EnhancedQuery: enhanced,
 		AIUsed:        aiUsed,
 		Channels:      channels,
+		Playlists:     playlists,
 	}, nil
 }

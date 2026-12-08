@@ -548,9 +548,7 @@ func (s *PostgresStore) ListSubscriptions(ctx context.Context, userID string) ([
 		}
 	}
 	subRows.Close()
-	for i := range videos {
-		s.decoratePostgresVideo(ctx, &videos[i], userID)
-	}
+	s.decoratePostgresVideosBatch(ctx, videos, userID)
 	return channels, videos, subRows.Err()
 }
 
@@ -804,9 +802,7 @@ func (s *PostgresStore) ListLikedVideos(ctx context.Context, userID string) ([]m
 		}
 	}
 	rows.Close()
-	for i := range out {
-		s.decoratePostgresVideo(ctx, &out[i], userID)
-	}
+	s.decoratePostgresVideosBatch(ctx, out, userID)
 	return out, rows.Err()
 }
 
@@ -866,13 +862,15 @@ func (s *PostgresStore) RecordWatchHistory(ctx context.Context, userID, videoID 
 	return tx.Commit(ctx)
 }
 
-// ListWatchHistory uses a single JOIN query (zero nested pool queries).
+// ListWatchHistory uses a single JOIN query and batched user-state decoration (zero N+1 queries).
 func (s *PostgresStore) ListWatchHistory(ctx context.Context, userID string) ([]models.Video, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT v.id, COALESCE(v.owner_user_id::text, ''), v.channel_id, c.name, c.avatar_url, c.handle, c.subscribers_count,
 			COALESCE(vc.name, ''), v.source_type, v.source_id, v.title, v.description, v.thumbnail_url,
 			v.duration_seconds, v.views_count, v.likes_count, COALESCE(v.dislikes_count, 0), v.is_short, v.is_public, v.downloadable, v.status, v.transcript,
 			COALESCE(v.tags, '{}'), v.published_at, COALESCE(vs.hls_path, ''), COALESCE(vs.mp4_path, ''), COALESCE(vs.captions_path, ''),
+			COALESCE(v.source_url, ''), COALESCE(v.license, ''), COALESCE(v.license_url, ''), COALESCE(v.attribution, ''),
+			COALESCE(v.playback_method, 'html5'), COALESCE(v.availability_status, 'available'), COALESCE(v.media_metadata::text, '{}'),
 			wh.position_seconds
 		FROM watch_history wh
 		JOIN videos v ON v.id = wh.video_id
@@ -889,23 +887,41 @@ func (s *PostgresStore) ListWatchHistory(ctx context.Context, userID string) ([]
 	for rows.Next() {
 		var v models.Video
 		var st string
+		var metaStr string
 		var pos int
 		if err := rows.Scan(
 			&v.ID, &v.OwnerUserID, &v.ChannelID, &v.ChannelName, &v.ChannelAvatar, &v.ChannelHandle, &v.SubscribersCount,
 			&v.Category, &st, &v.SourceID, &v.Title, &v.Description, &v.ThumbnailURL,
 			&v.DurationSeconds, &v.ViewsCount, &v.LikesCount, &v.DislikesCount, &v.IsShort, &v.IsPublic, &v.Downloadable, &v.Status, &v.Transcript,
-			&v.Tags, &v.PublishedAt, &v.HLSURL, &v.MP4URL, &v.CaptionsURL, &pos,
+			&v.Tags, &v.PublishedAt, &v.HLSURL, &v.MP4URL, &v.CaptionsURL,
+			&v.SourceURL, &v.License, &v.LicenseURL, &v.Attribution, &v.PlaybackMethod, &v.AvailabilityStatus, &metaStr,
+			&pos,
 		); err == nil {
 			v.SourceType = models.SourceType(st)
 			v.StreamURL = v.MP4URL
+			if v.Tags == nil {
+				v.Tags = []string{}
+			}
+			if v.SourceType == models.SourceYouTube && v.SourceID != "" {
+				if v.EmbedURL == "" {
+					v.EmbedURL = "https://www.youtube.com/embed/" + v.SourceID
+				}
+				if v.PlaybackMethod == "" {
+					v.PlaybackMethod = "youtube_iframe"
+				}
+			}
+			if metaStr != "" && metaStr != "{}" {
+				var mm models.MediaMetadata
+				if json.Unmarshal([]byte(metaStr), &mm) == nil {
+					v.MediaMetadata = &mm
+				}
+			}
 			v.WatchProgressSeconds = pos
 			out = append(out, v)
 		}
 	}
 	rows.Close()
-	for i := range out {
-		s.decoratePostgresVideo(ctx, &out[i], userID)
-	}
+	s.decoratePostgresVideosBatch(ctx, out, userID)
 	return out, rows.Err()
 }
 
@@ -957,9 +973,7 @@ func (s *PostgresStore) ListWatchLater(ctx context.Context, userID string) ([]mo
 		}
 	}
 	rows.Close()
-	for i := range out {
-		s.decoratePostgresVideo(ctx, &out[i], userID)
-	}
+	s.decoratePostgresVideosBatch(ctx, out, userID)
 	return out, rows.Err()
 }
 

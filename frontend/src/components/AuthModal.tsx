@@ -61,6 +61,14 @@ export function AuthModal() {
   const handleGoogleSignIn = async () => {
     setError('');
     try {
+      const returnPath = window.location.pathname + window.location.search;
+      if (returnPath && !returnPath.startsWith('/auth/')) {
+        try {
+          sessionStorage.setItem('tubeplus_oauth_return', returnPath);
+        } catch {
+          // ignore storage errors
+        }
+      }
       const res = await api.getGoogleAuthUrl();
       if (!res.enabled || !res.authUrl) {
         setError(res.error || 'Google Sign-In is not configured on backend yet.');

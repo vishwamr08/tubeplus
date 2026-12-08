@@ -9,17 +9,20 @@ import { useAuth } from '../context/AuthContext';
 
 const HOME_CATEGORY_KEY = 'tubeplus_home_category';
 const HOME_SORT_KEY = 'tubeplus_home_sort';
+const HOME_SCROLL_PREFIX = 'tubeplus_home_scroll:';
 
 const DEFAULT_CATEGORIES = [
   'All',
   'Technology',
   'Education',
   'Gaming',
-  'Music',
   'Entertainment',
-  'Science',
+  'Music',
   'Sports',
   'News',
+  'Science',
+  'Movies and trailers',
+  'Live streams',
   'Programming',
 ];
 
@@ -42,7 +45,10 @@ export function HomePage() {
     }
   });
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
+  const [pullDistance, setPullDistance] = useState(0);
+  const pullStartYRef = useRef<number | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const restoredScrollRef = useRef<string>('');
 
   const handleSelectCategory = (cat: string) => {
     setSelectedCategory(cat);
@@ -77,7 +83,11 @@ export function HomePage() {
         pageToken: pageParam || undefined,
         limit: 16,
       }),
-    getNextPageParam: (lastPage) => lastPage.nextPageToken || undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
+    refetchOnMount: false,
   });
 
   const recQuery = useQuery({
@@ -130,6 +140,41 @@ export function HomePage() {
     return out;
   }, [homeQuery.data?.pages]);
 
+  // Preserve & restore scroll position per category/sort when navigating back from WatchPage
+  const scrollKey = `${HOME_SCROLL_PREFIX}${selectedCategory}:${sortBy}`;
+  useEffect(() => {
+    if (videos.length === 0 || restoredScrollRef.current === scrollKey) return;
+    restoredScrollRef.current = scrollKey;
+    try {
+      const raw = sessionStorage.getItem(scrollKey);
+      const y = raw ? Number(raw) : 0;
+      if (y > 0 && typeof window.scrollTo === 'function') {
+        requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }));
+      }
+    } catch {
+      // ignore storage/scroll errors in tests
+    }
+  }, [scrollKey, videos.length]);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        try {
+          sessionStorage.setItem(scrollKey, String(Math.max(0, Math.round(window.scrollY))));
+        } catch {
+          // ignore
+        }
+      }, 120);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, [scrollKey]);
+
   const historyItems = historyQuery.data?.items || [];
   const continueWatching = useMemo(
     () =>
@@ -152,7 +197,40 @@ export function HomePage() {
     'Unable to load videos from TubePlus backend. Ensure the Go backend server is running and reachable.';
 
   return (
-    <div className="px-3 sm:px-6 py-2 sm:py-3 pb-24 md:pb-12">
+    <div
+      className="px-3 sm:px-6 py-2 sm:py-3 pb-24 md:pb-12"
+      onTouchStart={(e) => {
+        if (window.scrollY <= 2 && !homeQuery.isFetching) {
+          pullStartYRef.current = e.touches[0]?.clientY ?? null;
+        } else {
+          pullStartYRef.current = null;
+        }
+      }}
+      onTouchMove={(e) => {
+        if (pullStartYRef.current === null || window.scrollY > 2) return;
+        const curY = e.touches[0]?.clientY ?? pullStartYRef.current;
+        const dy = curY - pullStartYRef.current;
+        if (dy > 10) {
+          setPullDistance(Math.min(84, Math.round(dy * 0.5)));
+        }
+      }}
+      onTouchEnd={() => {
+        if (pullDistance >= 56 && !homeQuery.isFetching) {
+          void homeQuery.refetch();
+        }
+        pullStartYRef.current = null;
+        setPullDistance(0);
+      }}
+    >
+      {pullDistance > 0 && (
+        <div
+          className="flex items-center justify-center text-xs text-[#606060] dark:text-[#aaaaaa] overflow-hidden transition-all"
+          style={{ height: `${Math.min(44, pullDistance)}px` }}
+        >
+          <RefreshCw className={`w-3.5 h-3.5 mr-2 ${pullDistance >= 56 ? 'text-[#ff0000] animate-spin' : ''}`} />
+          <span>{pullDistance >= 56 ? 'Release to refresh' : 'Pull to refresh'}</span>
+        </div>
+      )}
       {/* Category & Discovery Sort Bar (YouTube-only) */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3 sticky top-14 z-20 bg-white dark:bg-[#0f0f0f] py-2 sm:py-2.5 border-b border-[#e5e5e5] dark:border-[#272727]">
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
@@ -337,8 +415,24 @@ export function HomePage() {
       </section>
 
       {/* Load More & Infinite Scroll Sentinel */}
+      {homeQuery.isFetchingNextPage && (
+        <div className="mt-6 grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={`next-skel-${i}`} className="animate-pulse">
+              <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
+              <div className="flex gap-3 mt-3">
+                <div className="w-9 h-9 rounded-full bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded w-5/6" />
+                  <div className="h-3 bg-[#e5e5e5] dark:bg-[#272727] rounded w-1/2" />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {homeQuery.hasNextPage && (
-        <div ref={sentinelRef} className="mt-10 flex justify-center">
+        <div ref={sentinelRef} className="mt-8 flex justify-center">
           <button
             type="button"
             disabled={homeQuery.isFetchingNextPage}

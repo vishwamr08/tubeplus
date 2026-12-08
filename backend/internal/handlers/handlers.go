@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -266,10 +267,33 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	// Fast YouTube discovery via YouTube Data API + in-memory cache (zero blocking DB writes/reads on public feed)
 	if s.YT != nil && s.YT.Enabled() {
 		var ytRes *youtube.SearchResponse
-		if strings.EqualFold(category, "Programming") {
+		catLower := strings.ToLower(category)
+		switch {
+		case catLower == "live streams" || catLower == "live":
+			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+				Query:      "live stream",
+				EventType:  "live",
+				SearchType: "video",
+				Order:      "viewCount",
+				PageToken:  pageToken,
+				MaxResults: limit,
+				Embeddable: true,
+			})
+		case catLower == "movies and trailers" || catLower == "movies":
+			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+				Query:      "official movie trailer film",
+				Category:   "Movies and trailers",
+				SearchType: "video",
+				Order:      homeOrderForSort(sortBy),
+				PageToken:  pageToken,
+				MaxResults: limit,
+				Embeddable: true,
+			})
+		case catLower == "programming":
 			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
 				Query:      "programming coding software engineering",
-				Order:      sortBy,
+				SearchType: "video",
+				Order:      homeOrderForSort(sortBy),
 				PageToken:  pageToken,
 				MaxResults: limit,
 				Embeddable: true,
@@ -277,7 +301,35 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 			for i := range ytResVideos(ytRes) {
 				ytRes.Videos[i].Category = "Programming"
 			}
-		} else if sortBy == "recommended" && userID != "" && (category == "" || strings.EqualFold(category, "All")) {
+		case catLower == "science":
+			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+				Query:      "science physics space biology documentary",
+				Category:   "Science",
+				SearchType: "video",
+				Order:      homeOrderForSort(sortBy),
+				PageToken:  pageToken,
+				MaxResults: limit,
+				Embeddable: true,
+			})
+			for i := range ytResVideos(ytRes) {
+				ytRes.Videos[i].Category = "Science"
+			}
+		case sortBy == "recent" || sortBy == "date":
+			qTerm := "trending news tech music gaming"
+			if category != "" && !strings.EqualFold(category, "All") {
+				qTerm = category
+			}
+			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+				Query:      qTerm,
+				Category:   category,
+				SearchType: "video",
+				Order:      "date",
+				UploadDate: "week",
+				PageToken:  pageToken,
+				MaxResults: limit,
+				Embeddable: true,
+			})
+		case sortBy == "recommended" && userID != "" && (category == "" || strings.EqualFold(category, "All")):
 			// Tailor For You using user's TubePlus watch history / preferred categories
 			prefs, _ := s.Store.GetUserPreferences(ctx, userID)
 			hist, _ := s.Store.ListWatchHistory(ctx, userID)
@@ -289,14 +341,15 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 			if ytRes == nil || ytErr != nil || len(ytRes.Videos) == 0 {
 				ytRes, ytErr = s.YT.FetchPopularPaged(ctx, category, pageToken, limit)
 			}
-		} else {
+		default:
 			ytRes, ytErr = s.YT.FetchPopularPaged(ctx, category, pageToken, limit)
-			if ytErr != nil && category != "" && !strings.EqualFold(category, "All") {
-				// Some YouTube regions lack mostPopular charts for every category; fallback to category keyword search
+			if (ytErr != nil || ytRes == nil || len(ytRes.Videos) < 4) && category != "" && !strings.EqualFold(category, "All") {
+				// Some YouTube regions lack mostPopular charts for every category; fallback to embeddable keyword search
 				ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
 					Query:      category,
 					Category:   category,
-					Order:      sortBy,
+					SearchType: "video",
+					Order:      homeOrderForSort(sortBy),
 					PageToken:  pageToken,
 					MaxResults: limit,
 					Embeddable: true,
@@ -306,9 +359,12 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		if ytErr == nil && ytRes != nil {
 			nextPageToken = ytRes.NextPageToken
 			prevPageToken = ytRes.PrevPageToken
+			seenHome := make(map[string]bool, len(ytRes.Videos))
 			for i := range ytRes.Videos {
-				if ytRes.Videos[i].SourceType == models.SourceYouTube {
-					liveItems = append(liveItems, ytRes.Videos[i])
+				v := ytRes.Videos[i]
+				if v.SourceType == models.SourceYouTube && !seenHome[v.ID] {
+					seenHome[v.ID] = true
+					liveItems = append(liveItems, v)
 				}
 			}
 		}
@@ -399,6 +455,17 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func homeOrderForSort(sortBy string) string {
+	switch sortBy {
+	case "recent", "date":
+		return "date"
+	case "popular", "trending":
+		return "viewCount"
+	default:
+		return "relevance"
+	}
+}
+
 func ytResVideos(res *youtube.SearchResponse) []models.Video {
 	if res == nil {
 		return nil
@@ -431,6 +498,7 @@ func (s *Server) Search(w http.ResponseWriter, r *http.Request) {
 		Sort:       r.URL.Query().Get("sort"),
 		Duration:   r.URL.Query().Get("duration"),
 		UploadDate: r.URL.Query().Get("uploadDate"),
+		Type:       r.URL.Query().Get("type"),
 		PageToken:  r.URL.Query().Get("pageToken"),
 		Embeddable: r.URL.Query().Get("embeddable") == "true",
 		UseAI:      r.URL.Query().Get("ai") == "true",
@@ -477,19 +545,21 @@ func (s *Server) GetVideo(w http.ResponseWriter, r *http.Request) {
 	userID := currentUserID(r)
 	ytRawID := extractRawYouTubeID(id)
 
-	// Fast path for YouTube videos: check cache / YouTube API first, then merge any stored user state
+	// Fast path for YouTube videos: check cache / YouTube API first, then merge user state only when signed in
 	if ytRawID != "" && s.YT != nil && s.YT.Enabled() {
 		if vids, yErr := s.YT.FetchVideosByIDs(r.Context(), []string{ytRawID}); yErr == nil && len(vids) > 0 {
 			v := vids[0]
 			v.IsPublic = true
-			if stored, sErr := s.Store.GetVideo(r.Context(), v.ID, userID); sErr == nil && stored != nil {
-				v.LikedByMe = stored.LikedByMe
-				v.DislikedByMe = stored.DislikedByMe
-				v.InWatchLater = stored.InWatchLater
-				v.SubscribedToChannel = stored.SubscribedToChannel
-				v.WatchProgressSeconds = stored.WatchProgressSeconds
-				if stored.DislikesCount > 0 {
-					v.DislikesCount = stored.DislikesCount
+			if userID != "" {
+				if stored, sErr := s.Store.GetVideo(r.Context(), v.ID, userID); sErr == nil && stored != nil {
+					v.LikedByMe = stored.LikedByMe
+					v.DislikedByMe = stored.DislikedByMe
+					v.InWatchLater = stored.InWatchLater
+					v.SubscribedToChannel = stored.SubscribedToChannel
+					v.WatchProgressSeconds = stored.WatchProgressSeconds
+					if stored.DislikesCount > 0 {
+						v.DislikesCount = stored.DislikesCount
+					}
 				}
 			}
 			writeJSON(w, http.StatusOK, &v)
@@ -740,8 +810,10 @@ func (s *Server) GetChannel(w http.ResponseWriter, r *http.Request) {
 	// Always resolve official channel stats and uploads from YouTube Data API v3 for yt_ channels
 	if strings.HasPrefix(id, "yt_") && s.YT != nil && s.YT.Enabled() {
 		if ytCh, yErr := s.YT.FetchChannel(r.Context(), strings.TrimPrefix(id, "yt_")); yErr == nil && ytCh != nil {
-			if stored, sErr := s.Store.GetChannel(r.Context(), id, userID); sErr == nil && stored != nil {
-				ytCh.SubscribedByMe = stored.SubscribedByMe
+			if userID != "" {
+				if stored, sErr := s.Store.GetChannel(r.Context(), id, userID); sErr == nil && stored != nil {
+					ytCh.SubscribedByMe = stored.SubscribedByMe
+				}
 			}
 			if ytCh.Videos == nil {
 				ytCh.Videos = []models.Video{}
@@ -837,6 +909,12 @@ func (s *Server) ToggleLike(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) GetPlaylist(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	if strings.HasPrefix(id, "ytpl_") && s.YT != nil && s.YT.Enabled() {
+		if pl, err := s.YT.FetchPlaylist(r.Context(), id); err == nil && pl != nil {
+			writeJSON(w, http.StatusOK, pl)
+			return
+		}
+	}
 	pl, err := s.Playlists.Get(r.Context(), id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "playlist not found")
@@ -1090,6 +1168,48 @@ func (s *Server) GetSubscriptions(w http.ResponseWriter, r *http.Request) {
 	for i := range videos {
 		s.Streaming.SignVideoURLs(&videos[i])
 	}
+
+	// Enrich subscribed YouTube channels dynamically from YouTube Data API v3 (cached) without storing public YouTube catalogs in Supabase
+	if s.YT != nil && s.YT.Enabled() && len(channels) > 0 {
+		var ytChans []models.Channel
+		for _, ch := range channels {
+			if ch.SourceType == models.SourceYouTube || strings.HasPrefix(ch.ID, "yt_") {
+				ytChans = append(ytChans, ch)
+				if len(ytChans) >= 6 {
+					break
+				}
+			}
+		}
+		if len(ytChans) > 0 {
+			var mu sync.Mutex
+			var wg sync.WaitGroup
+			seen := make(map[string]bool, len(videos))
+			for _, v := range videos {
+				seen[v.ID] = true
+			}
+			for _, ch := range ytChans {
+				wg.Add(1)
+				go func(cid string) {
+					defer wg.Done()
+					if full, err := s.YT.FetchChannel(r.Context(), strings.TrimPrefix(cid, "yt_")); err == nil && full != nil {
+						mu.Lock()
+						for _, v := range full.Videos {
+							if !seen[v.ID] {
+								seen[v.ID] = true
+								videos = append(videos, v)
+							}
+						}
+						mu.Unlock()
+					}
+				}(ch.ID)
+			}
+			wg.Wait()
+			sort.SliceStable(videos, func(i, j int) bool {
+				return videos[i].PublishedAt.After(videos[j].PublishedAt)
+			})
+		}
+	}
+
 	if channels == nil {
 		channels = []models.Channel{}
 	}
