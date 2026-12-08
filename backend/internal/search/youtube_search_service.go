@@ -5,16 +5,18 @@ import (
 	"strings"
 
 	"github.com/vishwamr08/tubeplus/backend/internal/database"
+	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
 )
 
-// YouTubeSearchService orchestrates YouTube-only Data API v3 search, caching,
-// filter normalization, metadata hydration, pagination, and search history.
+// YouTubeSearchService orchestrates hybrid YouTube discovery across InnerTube (youtubei.js)
+// and YouTube Data API v3, with caching, filter normalization, continuation pagination, and history.
 type YouTubeSearchService struct {
 	store database.Store
 	yt    *youtube.Client
+	it    *innertube.Client
 	ai    *recommendations.Service
 }
 
@@ -26,8 +28,12 @@ func NewYouTubeSearchService(store database.Store, yt *youtube.Client, ai *recom
 	}
 }
 
+func (s *YouTubeSearchService) SetInnerTube(it *innertube.Client) {
+	s.it = it
+}
+
 func (s *YouTubeSearchService) Enabled() bool {
-	return s.yt != nil && s.yt.Enabled()
+	return (s.yt != nil && s.yt.Enabled()) || (s.it != nil && s.it.Enabled())
 }
 
 type YouTubeQueryParams struct {
@@ -44,13 +50,16 @@ type YouTubeQueryParams struct {
 	UserID     string
 }
 
-// Search executes a strict YouTube-only query via YouTube Data API v3.
+// Search executes YouTube search using InnerTube continuations when enabled/appropriate,
+// automatically falling back to official YouTube Data API v3 (and vice versa on quota cooldown).
 func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams) (*models.SearchResult, error) {
-	if s.yt == nil || !s.yt.Enabled() {
+	ytEnabled := s.yt != nil && s.yt.Enabled()
+	itEnabled := s.it != nil && s.it.Enabled()
+	if !ytEnabled && !itEnabled {
 		return nil, youtube.ErrNotConfigured
 	}
 	rawQuery := strings.TrimSpace(p.Query)
-	if rawQuery == "" {
+	if rawQuery == "" && !strings.HasPrefix(p.PageToken, "it:") {
 		return nil, youtube.ErrInvalidRequest
 	}
 	if len(rawQuery) > 200 {
@@ -68,21 +77,50 @@ func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams)
 	}
 
 	maxRes := p.MaxResults
-	if maxRes <= 0 || maxRes > 25 {
-		maxRes = 12
+	if maxRes <= 0 || maxRes > 40 {
+		maxRes = 20
 	}
 
-	ytRes, err := s.yt.SearchWithOptions(ctx, youtube.SearchOptions{
-		Query:      effectiveQuery,
-		Category:   p.Category,
-		Order:      p.Sort,
-		Duration:   p.Duration,
-		UploadDate: p.UploadDate,
-		SearchType: p.Type,
-		PageToken:  p.PageToken,
-		MaxResults: maxRes,
-		Embeddable: p.Embeddable,
-	})
+	hasCategoryFilter := p.Category != "" && !strings.EqualFold(p.Category, "All")
+	preferInnerTube := itEnabled && (strings.HasPrefix(p.PageToken, "it:") || (!p.Embeddable && !hasCategoryFilter))
+
+	var ytRes *youtube.SearchResponse
+	var err error
+
+	if preferInnerTube {
+		ytRes, err = s.searchViaInnerTube(ctx, effectiveQuery, p)
+		if (err != nil || ytRes == nil || (len(ytRes.Videos) == 0 && len(ytRes.Channels) == 0 && len(ytRes.Playlists) == 0)) && ytEnabled && !strings.HasPrefix(p.PageToken, "it:") {
+			ytRes, err = s.yt.SearchWithOptions(ctx, youtube.SearchOptions{
+				Query:      effectiveQuery,
+				Category:   p.Category,
+				Order:      p.Sort,
+				Duration:   p.Duration,
+				UploadDate: p.UploadDate,
+				SearchType: p.Type,
+				PageToken:  p.PageToken,
+				MaxResults: maxRes,
+				Embeddable: p.Embeddable,
+			})
+		}
+	} else if ytEnabled {
+		ytRes, err = s.yt.SearchWithOptions(ctx, youtube.SearchOptions{
+			Query:      effectiveQuery,
+			Category:   p.Category,
+			Order:      p.Sort,
+			Duration:   p.Duration,
+			UploadDate: p.UploadDate,
+			SearchType: p.Type,
+			PageToken:  p.PageToken,
+			MaxResults: maxRes,
+			Embeddable: p.Embeddable,
+		})
+		if err != nil && itEnabled {
+			ytRes, err = s.searchViaInnerTube(ctx, effectiveQuery, p)
+		}
+	} else {
+		ytRes, err = s.searchViaInnerTube(ctx, effectiveQuery, p)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +144,7 @@ func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams)
 		playlists = []models.Playlist{}
 	}
 
-	if p.UserID != "" && p.PageToken == "" {
+	if p.UserID != "" && p.PageToken == "" && rawQuery != "" {
 		_ = s.store.RecordSearchQuery(ctx, p.UserID, rawQuery, "youtube")
 	}
 
@@ -125,9 +163,10 @@ func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams)
 			NextPageToken: ytRes.NextPageToken,
 			PrevPageToken: ytRes.PrevPageToken,
 			SourcesActive: models.SourcesStatus{
-				YouTube: true,
-				Own:     true,
-				Groq:    s.ai != nil && s.ai.Enabled(),
+				YouTube:   ytEnabled || itEnabled,
+				Own:       true,
+				Groq:      s.ai != nil && s.ai.Enabled(),
+				InnerTube: itEnabled,
 			},
 		},
 		Query:         rawQuery,
@@ -135,5 +174,30 @@ func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams)
 		AIUsed:        aiUsed,
 		Channels:      channels,
 		Playlists:     playlists,
+	}, nil
+}
+
+func (s *YouTubeSearchService) searchViaInnerTube(ctx context.Context, effectiveQuery string, p YouTubeQueryParams) (*youtube.SearchResponse, error) {
+	q := effectiveQuery
+	if p.Category != "" && !strings.EqualFold(p.Category, "All") && !strings.HasPrefix(p.PageToken, "it:") {
+		q = strings.TrimSpace(q + " " + p.Category)
+	}
+	res, err := s.it.Search(ctx, innertube.SearchRequest{
+		Query:             q,
+		Type:              p.Type,
+		Sort:              p.Sort,
+		Duration:          p.Duration,
+		UploadDate:        p.UploadDate,
+		ContinuationToken: p.PageToken,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &youtube.SearchResponse{
+		Videos:        res.Videos,
+		Channels:      res.Channels,
+		Playlists:     res.Playlists,
+		NextPageToken: res.NextPageToken,
+		TotalResults:  int64(len(res.Videos) + len(res.Channels) + len(res.Playlists)),
 	}, nil
 }

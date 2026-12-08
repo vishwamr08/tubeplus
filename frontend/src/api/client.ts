@@ -262,7 +262,14 @@ export const api = {
 
   getVideo: (id: string) => request<VideoItem>(`/api/videos/${encodeURIComponent(id)}`),
 
-  getRelatedVideos: (id: string) => request<{ items: VideoItem[] }>(`/api/videos/${encodeURIComponent(id)}/related`),
+  getRelatedVideos: (id: string, pageToken?: string) => {
+    const qs = new URLSearchParams();
+    if (pageToken) qs.set('pageToken', pageToken);
+    const q = qs.toString();
+    return request<{ items: VideoItem[]; nextPageToken?: string; hasMore?: boolean }>(
+      `/api/videos/${encodeURIComponent(id)}/related${q ? `?${q}` : ''}`
+    );
+  },
 
   getComments: (id: string, sort: 'newest' | 'top' = 'newest', pageToken?: string) => {
     const qs = new URLSearchParams({ sort });
@@ -313,7 +320,13 @@ export const api = {
       method: 'POST',
     }),
 
-  getChannel: (id: string) => request<ChannelDetail>(`/api/channels/${encodeURIComponent(id)}`),
+  getChannel: (id: string, opts?: { tab?: string; pageToken?: string }) => {
+    const qs = new URLSearchParams();
+    if (opts?.tab) qs.set('tab', opts.tab);
+    if (opts?.pageToken) qs.set('pageToken', opts.pageToken);
+    const q = qs.toString();
+    return request<ChannelDetail>(`/api/channels/${encodeURIComponent(id)}${q ? `?${q}` : ''}`);
+  },
 
   toggleSubscribe: (channelId: string, channelMeta?: { name?: string; avatarUrl?: string; sourceType?: string }) =>
     request<{ subscribed: boolean; subscribersCount: number }>(
@@ -324,7 +337,12 @@ export const api = {
       }
     ),
 
-  getPlaylist: (id: string) => request<Playlist>(`/api/playlists/${encodeURIComponent(id)}`),
+  getPlaylist: (id: string, pageToken?: string) => {
+    const qs = new URLSearchParams();
+    if (pageToken) qs.set('pageToken', pageToken);
+    const q = qs.toString();
+    return request<Playlist>(`/api/playlists/${encodeURIComponent(id)}${q ? `?${q}` : ''}`);
+  },
 
   register: (payload: { username: string; email: string; password: string; displayName?: string }) =>
     request<AuthResponse>('/api/auth/register', {

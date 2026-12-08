@@ -36,7 +36,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useMiniPlayer } from '../context/MiniPlayerContext';
-import { useDeviceSettings } from '../utils/settings';
+import { saveDeviceSettings, useDeviceSettings } from '../utils/settings';
 import { getDownloadRecord, resolveOfflinePlayableUrl, useDownloads } from '../utils/downloads';
 import { isNativeApp, openExternalUrl } from '../native/capacitor';
 
@@ -106,9 +106,12 @@ export function WatchPage() {
     enabled: Boolean(id) && !(offlineMode && offlineRecord?.video),
   });
 
-  const relatedQuery = useQuery({
+  const relatedQuery = useInfiniteQuery({
     queryKey: ['related', id],
-    queryFn: () => api.getRelatedVideos(id),
+    initialPageParam: '',
+    queryFn: ({ pageParam }) => api.getRelatedVideos(id, pageParam || undefined),
+    getNextPageParam: (lastPage) =>
+      lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,
     enabled: Boolean(id) && !offlineMode,
   });
 
@@ -127,6 +130,20 @@ export function WatchPage() {
   });
 
   const video = videoQuery.data || (offlineRecord?.video ?? undefined);
+
+  const relatedList = useMemo(() => {
+    const out: VideoItem[] = [];
+    const seen = new Set<string>(video?.id ? [video.id] : []);
+    for (const pg of relatedQuery.data?.pages || []) {
+      for (const item of pg.items || []) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          out.push(item);
+        }
+      }
+    }
+    return out;
+  }, [relatedQuery.data?.pages, video?.id]);
 
   const commentPages = commentsQuery.data?.pages || [];
   const firstCommentPage = commentPages[0];
@@ -301,7 +318,6 @@ export function WatchPage() {
     );
   }
 
-  const relatedList = relatedQuery.data?.items || [];
   const playlistItems = playlistQuery.data?.items || [];
   const playlistIdx = playlistItems.findIndex((item) => item.id === video.id);
   const nextPlaylistVideo = playlistIdx >= 0 && playlistIdx + 1 < playlistItems.length ? playlistItems[playlistIdx + 1] : undefined;
@@ -352,7 +368,12 @@ export function WatchPage() {
             initialTimeSeconds={video.watchProgressSeconds || 0}
             hasNext={Boolean(nextVideo)}
             hasPrevious={window.history.length > 1}
-            onNext={autoplay && nextTargetUrl ? () => navigate(nextTargetUrl) : undefined}
+            autoplayEnabled={autoplay}
+            onToggleAutoplay={(next) => {
+              setAutoplay(next);
+              saveDeviceSettings({ autoplayEnabled: next });
+            }}
+            onNext={nextTargetUrl ? () => navigate(nextTargetUrl) : undefined}
             onPrevious={() => {
               if (document.fullscreenElement) {
                 void document.exitFullscreen();
@@ -1019,7 +1040,11 @@ export function WatchPage() {
             <input
               type="checkbox"
               checked={autoplay}
-              onChange={(e) => setAutoplay(e.target.checked)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setAutoplay(next);
+                saveDeviceSettings({ autoplayEnabled: next });
+              }}
               className="accent-[#ff0000]"
             />
             <span>Autoplay</span>
@@ -1030,6 +1055,16 @@ export function WatchPage() {
           {relatedList.map((rel) => (
             <VideoCard key={rel.id} video={rel} layout="compact" onSaveToPlaylist={setPlaylistVideo} />
           ))}
+          {relatedQuery.hasNextPage && (
+            <button
+              type="button"
+              disabled={relatedQuery.isFetchingNextPage}
+              onClick={() => void relatedQuery.fetchNextPage()}
+              className="w-full py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium disabled:opacity-60"
+            >
+              {relatedQuery.isFetchingNextPage ? 'Loading more...' : 'Show more related'}
+            </button>
+          )}
         </div>
       </aside>
 

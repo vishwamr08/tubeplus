@@ -84,6 +84,7 @@ type Channel struct {
 	SubscribedByMe        bool       `json:"subscribedByMe,omitempty"`
 	Videos                []Video    `json:"videos,omitempty"`
 	Playlists             []Playlist `json:"playlists,omitempty"`
+	NextPageToken         string     `json:"nextPageToken,omitempty"`
 }
 
 type MediaMetadata struct {
@@ -148,16 +149,17 @@ type Video struct {
 }
 
 type Playlist struct {
-	ID           string    `json:"id"`
-	UserID       string    `json:"userId"`
-	Title        string    `json:"title"`
-	Description  string    `json:"description"`
-	IsPublic     bool      `json:"isPublic"`
-	ThumbnailURL string    `json:"thumbnailUrl,omitempty"`
-	ItemCount    int       `json:"itemCount"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
-	Items        []Video   `json:"items,omitempty"`
+	ID            string    `json:"id"`
+	UserID        string    `json:"userId"`
+	Title         string    `json:"title"`
+	Description   string    `json:"description"`
+	IsPublic      bool      `json:"isPublic"`
+	ThumbnailURL  string    `json:"thumbnailUrl,omitempty"`
+	ItemCount     int       `json:"itemCount"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+	Items         []Video   `json:"items,omitempty"`
+	NextPageToken string    `json:"nextPageToken,omitempty"`
 }
 
 type Comment struct {
@@ -235,6 +237,7 @@ type SourcesStatus struct {
 	Own       bool `json:"own"`
 	Groq      bool `json:"groq"`
 	Google    bool `json:"google"`
+	InnerTube bool `json:"innertube,omitempty"`
 }
 
 type SourceHealth struct {

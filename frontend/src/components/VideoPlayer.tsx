@@ -19,9 +19,11 @@ import {
   Sliders,
   Volume2,
   VolumeX,
+  WifiOff,
 } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { formatDuration, resolveMediaUrl } from '../utils/format';
+import { classifyPlaybackStatus, compatibilityCategoryLabel } from '../utils/playbackCompatibility';
 import { TubePlusAudioEngine } from '../audio/AudioEngine';
 import { useMediaDiagnostics } from '../context/MediaDiagnosticsContext';
 import {
@@ -126,6 +128,8 @@ interface VideoPlayerProps {
   onPrevious?: () => void;
   hasNext?: boolean;
   hasPrevious?: boolean;
+  autoplayEnabled?: boolean;
+  onToggleAutoplay?: (next: boolean) => void;
   syncLockedByGuest?: boolean;
 }
 
@@ -167,6 +171,12 @@ interface YTPlayerInstance {
   getDuration: () => number;
   getPlayerState: () => number;
   getIframe?: () => HTMLIFrameElement;
+  getAvailableQualityLevels?: () => string[];
+  getPlaybackQuality?: () => string;
+  setPlaybackQuality?: (quality: string) => void;
+  loadModule?: (module: string) => void;
+  unloadModule?: (module: string) => void;
+  setOption?: (module: string, option: string, value: unknown) => void;
   destroy: () => void;
 }
 
@@ -184,6 +194,8 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     onPrevious,
     hasNext = false,
     hasPrevious = false,
+    autoplayEnabled = true,
+    onToggleAutoplay,
   },
   ref
 ) {
@@ -215,13 +227,21 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
   const [showDsp, setShowDsp] = useState(false);
 
   const [ytErrorMsg, setYtErrorMsg] = useState<string | null>(null);
+  const [ytErrorCode, setYtErrorCode] = useState<number | undefined>(undefined);
   const [ytPermanentError, setYtPermanentError] = useState(false);
   const [ytLoading, setYtLoading] = useState(false);
   const [ytFallbackIframe, setYtFallbackIframe] = useState(false);
   const [ytRetryKey, setYtRetryKey] = useState(0);
+  const [ytQualities, setYtQualities] = useState<string[]>([]);
+  const [ytQuality, setYtQuality] = useState<string>('default');
+  const [ytCaptionsOn, setYtCaptionsOn] = useState<boolean>(false);
+  const [ytMenuOpen, setYtMenuOpen] = useState<boolean>(false);
 
+  const [isOffline, setIsOffline] = useState<boolean>(typeof navigator !== 'undefined' ? !navigator.onLine : false);
   const [mediaLoading, setMediaLoading] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [audioTracks, setAudioTracks] = useState<Array<{ index: number; label: string }>>([]);
+  const [selectedAudioTrack, setSelectedAudioTrack] = useState<number>(0);
   const [forceNoCors, setForceNoCors] = useState(false);
   const [preferDirect, setPreferDirect] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
@@ -369,28 +389,45 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
     setPreferDirect(false);
     setMediaError(null);
     setMediaLoading(!isYouTube);
+    setAudioTracks([]);
+    setSelectedAudioTrack(0);
     setYtPermanentError(permanentlyBlocked);
     setYtErrorMsg(blockedReason);
+    setYtErrorCode(undefined);
     setYtFallbackIframe(false);
+    setYtQualities([]);
+    setYtQuality('default');
+    setYtMenuOpen(false);
     setPlaying(false);
     latestTimeRef.current = initialTimeSeconds || 0;
     setCurrentTime(initialTimeSeconds || 0);
     setDuration(video.durationSeconds || 0);
   }, [video.id, isYouTube, video.availabilityStatus]);
 
-  // Network recovery when connection returns
+  // Network offline / online auto-recovery
   useEffect(() => {
+    const onOffline = () => setIsOffline(true);
     const onOnline = () => {
+      setIsOffline(false);
       if (isYouTube && ytErrorMsg && !ytPermanentError) {
         setYtErrorMsg(null);
+        setYtErrorCode(undefined);
         setYtRetryKey((k) => k + 1);
+      } else if (!isYouTube && hlsRef.current) {
+        setMediaError(null);
+        setMediaLoading(true);
+        hlsRef.current.startLoad();
       } else if (!isYouTube && mediaError) {
         setMediaError(null);
         setRetryCount((c) => c + 1);
       }
     };
+    window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
   }, [isYouTube, ytErrorMsg, ytPermanentError, mediaError]);
 
   // Official YouTube IFrame Player API integration
@@ -456,10 +493,19 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             }
             const d = e.target.getDuration();
             if (d > 0) setDuration(d);
+            try {
+              const lvls = e.target.getAvailableQualityLevels?.() || [];
+              if (lvls.length > 0) setYtQualities(lvls);
+              const q = e.target.getPlaybackQuality?.();
+              if (q) setYtQuality(q);
+            } catch {
+              // ignore if unavailable
+            }
             if (e.target.isMuted?.()) setMuted(true);
             if (typeof e.target.getVolume === 'function') {
               setVolume((e.target.getVolume() || 100) / 100);
             }
+            let tick = 0;
             progressTimer = window.setInterval(() => {
               if (destroyed || !ytPlayerRef.current) return;
               try {
@@ -467,15 +513,25 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
                 const dur = ytPlayerRef.current.getDuration() || video.durationSeconds;
                 latestTimeRef.current = cur;
                 setCurrentTime(cur);
-                onProgress?.(cur, dur);
+                if (dur > 0) setDuration(dur);
+                tick += 1;
+                if (tick % 5 === 0) {
+                  onProgress?.(cur, dur);
+                }
               } catch {
                 // ignore destroyed iframe reads
               }
-            }, 5000);
+            }, 1000);
           },
           onStateChange: (e) => {
             const cur = e.target.getCurrentTime();
             latestTimeRef.current = cur;
+            try {
+              const lvls = e.target.getAvailableQualityLevels?.() || [];
+              if (lvls.length > 0) setYtQualities(lvls);
+            } catch {
+              // ignore
+            }
             if (e.data === 1) {
               announceActivePlayer();
               setPlaying(true);
@@ -484,12 +540,13 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             } else if (e.data === 2) {
               setPlaying(false);
               if (!suppressSyncEmitRef.current) onPlayStateChange?.(false, cur);
-            } else if (e.data === 0 && onNext) {
+            } else if (e.data === 0 && autoplayEnabled && onNext) {
               onNext();
             }
           },
           onError: (e) => {
             setYtLoading(false);
+            setYtErrorCode(e.data);
             if (e.data === 2 || e.data === 100 || e.data === 101 || e.data === 150) {
               setYtPermanentError(true);
             }
@@ -634,6 +691,14 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
         setQualities(levels);
         applyInitialSeek();
         void Promise.resolve(el.play()).catch(() => {});
+      });
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
+        const tracks = (data.audioTracks || []).map((tr, idx) => ({
+          index: idx,
+          label: tr.name || tr.lang || `Audio ${idx + 1}`,
+        }));
+        setAudioTracks(tracks);
+        setSelectedAudioTrack(hls.audioTrack >= 0 ? hls.audioTrack : 0);
       });
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal) return;
@@ -966,9 +1031,13 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
                   />
                 )}
                 <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex items-center justify-center sm:justify-start gap-1.5 text-xs text-red-400 font-semibold uppercase tracking-wide">
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-red-400 font-semibold uppercase tracking-wide">
                     <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>Playback restricted externally</span>
+                    <span>
+                      {compatibilityCategoryLabel(
+                        classifyPlaybackStatus(video.availabilityStatus, ytErrorCode, ytErrorMsg)
+                      )}
+                    </span>
                   </div>
                   <div className="text-sm sm:text-base font-bold line-clamp-2">{video.title}</div>
                   <div className="text-xs text-white/75 truncate">{video.channelName}</div>
@@ -980,6 +1049,7 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
                         type="button"
                         onClick={() => {
                           setYtErrorMsg(null);
+                          setYtErrorCode(undefined);
                           setYtRetryKey((k) => k + 1);
                         }}
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-medium"
@@ -1037,6 +1107,190 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
             </>
           )}
         </div>
+        {!isShortsVariant && !ytErrorMsg && (
+          <div className="relative rounded-b-xl bg-[#181818] text-white px-3 py-2 flex flex-col gap-2 border border-white/10">
+            {isOffline && (
+              <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-500/15 px-2.5 py-1 rounded-lg">
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                <span>Offline — player will recover automatically when network returns.</span>
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={0}
+                max={duration > 0 ? duration : 100}
+                step={1}
+                value={Math.min(currentTime, duration > 0 ? duration : currentTime)}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setCurrentTime(val);
+                  try {
+                    ytPlayerRef.current?.seekTo(val, true);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                aria-label="YouTube seek bar"
+                className="w-full h-1 accent-[#ff0000] cursor-pointer"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5">
+                {hasPrevious && onPrevious && (
+                  <button
+                    type="button"
+                    onClick={onPrevious}
+                    className="p-1.5 rounded-full hover:bg-white/10"
+                    title="Previous video"
+                    aria-label="Previous video"
+                  >
+                    <SkipBack className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      if (playing) ytPlayerRef.current?.pauseVideo();
+                      else ytPlayerRef.current?.playVideo();
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="p-1.5 rounded-full hover:bg-white/10"
+                  title={playing ? 'Pause' : 'Play'}
+                  aria-label={playing ? 'Pause' : 'Play'}
+                >
+                  {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-white" />}
+                </button>
+                {hasNext && onNext && (
+                  <button
+                    type="button"
+                    onClick={onNext}
+                    className="p-1.5 rounded-full hover:bg-white/10"
+                    title="Next video"
+                    aria-label="Next video"
+                  >
+                    <SkipForward className="w-4 h-4" />
+                  </button>
+                )}
+                <span className="tabular-nums text-white/80 ml-1">
+                  {formatDuration(currentTime)} / {formatDuration(duration)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 relative">
+                {onToggleAutoplay && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleAutoplay(!autoplayEnabled)}
+                    className={`px-2 py-1 rounded-full text-[11px] font-medium border ${
+                      autoplayEnabled ? 'border-white/40 bg-white/15 text-white' : 'border-white/15 text-white/60'
+                    }`}
+                    title="Toggle autoplay"
+                  >
+                    Autoplay {autoplayEnabled ? 'On' : 'Off'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextCap = !ytCaptionsOn;
+                    setYtCaptionsOn(nextCap);
+                    try {
+                      if (nextCap) {
+                        ytPlayerRef.current?.loadModule?.('captions');
+                        ytPlayerRef.current?.setOption?.('captions', 'reload', true);
+                      } else {
+                        ytPlayerRef.current?.unloadModule?.('captions');
+                      }
+                    } catch {
+                      // ignore if unsupported
+                    }
+                  }}
+                  className={`p-1.5 rounded-full hover:bg-white/10 ${ytCaptionsOn ? 'text-red-400' : ''}`}
+                  title="Captions"
+                  aria-label="Toggle YouTube captions"
+                >
+                  <Captions className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setYtMenuOpen((v) => !v)}
+                  className="px-2 py-1 rounded-full hover:bg-white/10 inline-flex items-center gap-1 text-[11px]"
+                  title="Speed & Resolution"
+                  aria-label="Player speed and quality"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  <span>{playbackRate}x</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFullscreen}
+                  className="p-1.5 rounded-full hover:bg-white/10"
+                  title="Fullscreen"
+                  aria-label="Fullscreen"
+                >
+                  <Maximize className="w-4 h-4" />
+                </button>
+
+                {ytMenuOpen && (
+                  <div className="absolute right-0 bottom-10 w-52 rounded-xl bg-[#1f1f1f] border border-white/15 shadow-xl p-2 text-xs z-30">
+                    <div className="px-2 py-1 text-white/60">Speed</div>
+                    <div className="grid grid-cols-5 gap-1 px-1 pb-2">
+                      {[0.5, 1, 1.25, 1.5, 2].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => {
+                            setPlaybackRateState(r);
+                            try {
+                              ytPlayerRef.current?.setPlaybackRate(r);
+                            } catch {
+                              // ignore
+                            }
+                            setYtMenuOpen(false);
+                          }}
+                          className={`py-1 rounded ${playbackRate === r ? 'bg-white text-black font-medium' : 'hover:bg-white/10'}`}
+                        >
+                          {r}x
+                        </button>
+                      ))}
+                    </div>
+                    {ytQualities.length > 0 && (
+                      <>
+                        <div className="px-2 py-1 border-t border-white/10 text-white/60">Resolution</div>
+                        <div className="flex flex-col gap-0.5 px-1 max-h-36 overflow-y-auto">
+                          {ytQualities.map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              onClick={() => {
+                                setYtQuality(q);
+                                try {
+                                  ytPlayerRef.current?.setPlaybackQuality?.(q);
+                                } catch {
+                                  // ignore
+                                }
+                                setYtMenuOpen(false);
+                              }}
+                              className={`text-left px-2 py-1 rounded uppercase ${
+                                ytQuality === q ? 'bg-white text-black font-medium' : 'hover:bg-white/10'
+                              }`}
+                            >
+                              {q}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
         {!isShortsVariant && (
           <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] flex flex-wrap items-center justify-between gap-2 px-1">
             <span>Playing via official YouTube IFrame Player API • Standard YouTube ads & playback rules apply</span>
@@ -1168,6 +1422,9 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
       {mediaError && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/85 text-white p-6 text-center gap-3">
           <AlertCircle className="w-8 h-8 text-red-400" />
+          <div className="text-[11px] uppercase tracking-wide font-semibold text-red-400">
+            {compatibilityCategoryLabel(classifyPlaybackStatus(undefined, undefined, mediaError))}
+          </div>
           <p className="text-sm font-medium max-w-md">{mediaError}</p>
           <button
             type="button"
@@ -1486,6 +1743,29 @@ export const VideoPlayer = forwardRef<PlayerHandle, VideoPlayerProps>(function V
                           }`}
                         >
                           {q.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+                {audioTracks.length > 1 && (
+                  <>
+                    <div className="px-2 py-1 border-t border-white/10 text-white/60">Audio Track</div>
+                    <div className="flex flex-col gap-0.5 px-1">
+                      {audioTracks.map((tr) => (
+                        <button
+                          key={tr.index}
+                          type="button"
+                          onClick={() => {
+                            setSelectedAudioTrack(tr.index);
+                            if (hlsRef.current) hlsRef.current.audioTrack = tr.index;
+                            setShowSettings(false);
+                          }}
+                          className={`text-left px-2 py-1 rounded ${
+                            selectedAudioTrack === tr.index ? 'bg-white text-black font-medium' : 'hover:bg-white/10'
+                          }`}
+                        >
+                          {tr.label}
                         </button>
                       ))}
                     </div>

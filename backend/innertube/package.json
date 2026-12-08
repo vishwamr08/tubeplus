@@ -1,0 +1,14 @@
+{
+  "name": "tubeplus-innertube-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Compliant InnerTube discovery and metadata bridge for TubePlus Go backend",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "youtubei.js": "^18.3.0"
+  }
+}

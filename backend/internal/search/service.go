@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/vishwamr08/tubeplus/backend/internal/database"
+	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/peertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
@@ -17,6 +18,7 @@ import (
 type Service struct {
 	store     database.Store
 	yt        *youtube.Client
+	it        *innertube.Client
 	pt        *peertube.Client
 	archive   *sources.ArchiveClient
 	wikimedia *sources.WikimediaClient
@@ -34,17 +36,21 @@ func NewService(
 ) *Service {
 	var arch *sources.ArchiveClient
 	var wiki *sources.WikimediaClient
+	var it *innertube.Client
 	for _, s := range openSources {
 		switch v := s.(type) {
 		case *sources.ArchiveClient:
 			arch = v
 		case *sources.WikimediaClient:
 			wiki = v
+		case *innertube.Client:
+			it = v
 		}
 	}
 	return &Service{
 		store:     store,
 		yt:        yt,
+		it:        it,
 		pt:        pt,
 		archive:   arch,
 		wikimedia: wiki,
@@ -74,8 +80,8 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 	if p.Page < 1 {
 		p.Page = 1
 	}
-	if p.Limit <= 0 || p.Limit > 25 {
-		p.Limit = 12
+	if p.Limit <= 0 || p.Limit > 40 {
+		p.Limit = 20
 	}
 
 	effectiveQuery := strings.TrimSpace(p.Query)
@@ -89,7 +95,8 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 	}
 
 	ytSvc := NewYouTubeSearchService(s.store, s.yt, s.ai)
-	if s.yt != nil && s.yt.Enabled() {
+	ytSvc.SetInnerTube(s.it)
+	if ytSvc.Enabled() {
 		res, err := ytSvc.Search(ctx, YouTubeQueryParams{
 			Query:      effectiveQuery,
 			Category:   p.Category,

@@ -37,7 +37,7 @@ export function SearchPage() {
         type: searchType,
         embeddable,
         ai,
-        maxResults: 12,
+        maxResults: 20,
       }),
     getNextPageParam: (lastPage) =>
       lastPage.nextPageToken &&

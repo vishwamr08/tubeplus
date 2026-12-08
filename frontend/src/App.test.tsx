@@ -21,6 +21,7 @@ import { VideoCard } from './components/VideoCard';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ApiError, BACKEND_URL_STORAGE_KEY, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
 import { formatSubscribers } from './utils/format';
+import { classifyPlaybackStatus, compatibilityCategoryLabel } from './utils/playbackCompatibility';
 import type { VideoItem } from './types';
 
 function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
@@ -370,11 +371,24 @@ describe('TubePlus Platform UI', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: /^shorts$/i }));
-    expect(screen.getByText('Shorts are not available yet.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText(sampleOwnVideo.title)).toBeInTheDocument();
+    });
 
     fireEvent.click(screen.getByRole('button', { name: /^about$/i }));
     expect(screen.getAllByText('Creator studio channel').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(/Handle:/i)).toBeInTheDocument();
+  });
+
+  it('classifies playback outcomes accurately into the 8 compatibility categories', () => {
+    expect(classifyPlaybackStatus('embed_disabled', 150)).toBe('requires_youtube_player');
+    expect(classifyPlaybackStatus('age_restricted')).toBe('requires_auth');
+    expect(classifyPlaybackStatus('region_restricted')).toBe('region_restricted');
+    expect(classifyPlaybackStatus(undefined, 100)).toBe('unavailable_or_deleted');
+    expect(classifyPlaybackStatus(undefined, 5)).toBe('network_failure');
+    expect(classifyPlaybackStatus(undefined, undefined, 'Widevine DRM protected')).toBe('drm_protected');
+    expect(classifyPlaybackStatus(undefined, undefined, 'Unsupported codec/format')).toBe('unsupported_format');
+    expect(compatibilityCategoryLabel('played')).toBe('1. Successfully played');
   });
 
   it('supports Login, Register, and Forgot Password reset flows in AuthModal', async () => {

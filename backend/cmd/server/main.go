@@ -17,6 +17,7 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/discovery"
 	"github.com/vishwamr08/tubeplus/backend/internal/handlers"
 	"github.com/vishwamr08/tubeplus/backend/internal/history"
+	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/media"
 	"github.com/vishwamr08/tubeplus/backend/internal/playlists"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
@@ -77,12 +78,21 @@ func main() {
 	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
 	googleSvc.SetAndroidClientID(cfg.GoogleAndroidClientID)
 	ytClient := youtube.NewClient(cfg.YouTubeAPIKey, appCache)
+	itClient := innertube.NewClient(innertube.Config{
+		Enabled: os.Getenv("INNERTUBE_DISABLED") != "true",
+		BaseURL: os.Getenv("INNERTUBE_URL"),
+		Port:    os.Getenv("INNERTUBE_PORT"),
+		Cache:   appCache,
+		Logger:  logger,
+	})
+	defer itClient.Close()
 	objStorage := storage.NewFromConfig(cfg)
 	streamSvc := streaming.NewService(cfg)
 	mediaPipeline := media.NewPipeline(cfg, store, logger, objStorage)
 	aiSvc := recommendations.NewService(cfg.GroqAPIKey, cfg.GroqModel, appCache)
-	searchSvc := search.NewService(store, ytClient, nil, aiSvc, streamSvc)
+	searchSvc := search.NewService(store, ytClient, nil, aiSvc, streamSvc, itClient)
 	ytSearchSvc := search.NewYouTubeSearchService(store, ytClient, aiSvc)
+	ytSearchSvc.SetInnerTube(itClient)
 	playlistSvc := playlists.NewService(store)
 	historySvc := history.NewService(store)
 	wsHub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
@@ -94,6 +104,7 @@ func main() {
 		Logger:           logger,
 		Google:           googleSvc,
 		YT:               ytClient,
+		IT:               itClient,
 		Scheduler:        scheduler,
 		ObjStorage:       objStorage,
 		Media:            mediaPipeline,
@@ -121,6 +132,7 @@ func main() {
 			"port", cfg.Port,
 			"addr", httpServer.Addr,
 			"youtube_enabled", ytClient.Enabled(),
+			"innertube_enabled", itClient.Enabled(),
 			"groq_enabled", aiSvc.Enabled(),
 		)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {

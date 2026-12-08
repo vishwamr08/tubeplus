@@ -78,6 +78,7 @@ export interface ChannelDetail {
   subscribedByMe?: boolean;
   videos: VideoItem[];
   playlists: Playlist[];
+  nextPageToken?: string;
 }
 
 export interface Playlist {
@@ -91,6 +92,7 @@ export interface Playlist {
   createdAt: string;
   updatedAt: string;
   items?: VideoItem[];
+  nextPageToken?: string;
 }
 
 export interface CommentItem {

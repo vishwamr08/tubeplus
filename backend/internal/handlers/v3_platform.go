@@ -412,7 +412,17 @@ func (s *Server) SearchSuggestionsHandler(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
-	if prefix != "" {
+	if prefix != "" && s.IT != nil && s.IT.Enabled() {
+		if items, err := s.IT.Suggestions(r.Context(), prefix); err == nil {
+			for _, item := range items {
+				addSuggestion(item)
+				if len(out) >= 12 {
+					break
+				}
+			}
+		}
+	}
+	if prefix != "" && len(out) < 10 {
 		if vids, err := s.Store.ListVideos(r.Context(), "", "", false, userID); err == nil {
 			sort.Slice(vids, func(i, j int) bool { return vids[i].ViewsCount > vids[j].ViewsCount })
 			for _, v := range vids {
