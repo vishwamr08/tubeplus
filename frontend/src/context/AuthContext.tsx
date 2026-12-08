@@ -56,11 +56,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    const onAuthExpired = () => {
+      setStoredToken(null);
+      setUser(null);
+    };
+    window.addEventListener('tubeplus-auth-expired', onAuthExpired);
     if (!getStoredToken()) {
       setLoading(false);
-      return;
+      return () => window.removeEventListener('tubeplus-auth-expired', onAuthExpired);
     }
     void refreshProfile();
+    return () => window.removeEventListener('tubeplus-auth-expired', onAuthExpired);
   }, []);
 
   const clearUserScopedCache = () => {

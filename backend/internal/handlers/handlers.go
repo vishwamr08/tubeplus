@@ -1156,7 +1156,15 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, err := s.Store.GetUserByEmail(r.Context(), req.Email)
-	if err != nil || !auth.CheckPassword(user.PasswordHash, req.Password) {
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, "invalid email or password")
+		return
+	}
+	if user.PasswordHash == "" && user.GoogleSub != "" {
+		writeErr(w, http.StatusUnauthorized, "this account uses Google Sign-In; continue with Google or reset your password")
+		return
+	}
+	if !auth.CheckPassword(user.PasswordHash, req.Password) {
 		writeErr(w, http.StatusUnauthorized, "invalid email or password")
 		return
 	}

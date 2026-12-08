@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -18,8 +18,21 @@ function consumeReturnPath(): string {
 }
 
 function friendlyOAuthError(raw: string): string {
-  if (raw === 'access_denied') {
+  const lower = raw.toLowerCase();
+  if (lower === 'access_denied') {
     return 'Google sign-in was cancelled. You can continue browsing TubePlus or try again.';
+  }
+  if (lower.includes('redirect_uri_mismatch')) {
+    return 'Google OAuth redirect URI is not yet registered in Google Cloud Console.';
+  }
+  if (lower.includes('invalid or expired oauth state') || lower.includes('expired oauth state')) {
+    return 'Your Google sign-in session expired. Please try signing in again.';
+  }
+  if (lower.includes('session exchange code')) {
+    return 'Your sign-in confirmation code expired or was already used. Please sign in again.';
+  }
+  if (lower.includes('unauthorized_client') || lower.includes('invalid_client')) {
+    return 'Google OAuth client credentials need verification in Google Cloud Console.';
   }
   return raw;
 }
@@ -27,15 +40,17 @@ function friendlyOAuthError(raw: string): string {
 export function AuthCallbackPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { setSession } = useAuth();
+  const { setSession, closeAuthModal } = useAuth();
   const { showToast } = useToast();
   const initialErr = searchParams.get('error');
   const [error, setError] = useState(initialErr ? friendlyOAuthError(initialErr) : '');
+  const handledCodeRef = useRef('');
 
   useEffect(() => {
     const errParam = searchParams.get('error');
     if (errParam) {
       if (errParam === 'access_denied') {
+        closeAuthModal();
         showToast('Google sign-in cancelled');
         navigate(consumeReturnPath(), { replace: true });
         return;
@@ -43,21 +58,33 @@ export function AuthCallbackPage() {
       setError(friendlyOAuthError(errParam));
       return;
     }
-    const code = searchParams.get('code');
+    const code = searchParams.get('code')?.trim() || '';
     if (!code) {
       setError('Missing OAuth authorization exchange code.');
       return;
     }
+    if (handledCodeRef.current === code) {
+      return;
+    }
+    handledCodeRef.current = code;
+
+    let active = true;
     void api
       .exchangeOAuthCode(code)
       .then((res) => {
+        if (!active) return;
         setSession(res.token, res.user);
+        closeAuthModal();
         showToast(`Signed in as ${res.user.displayName || res.user.email}`);
         navigate(consumeReturnPath(), { replace: true });
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Google sign-in failed');
+        if (!active) return;
+        setError(friendlyOAuthError(err instanceof Error ? err.message : 'Google sign-in failed'));
       });
+    return () => {
+      active = false;
+    };
   }, [searchParams]);
 
   return (

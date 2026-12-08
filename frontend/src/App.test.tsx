@@ -554,4 +554,36 @@ describe('TubePlus Platform UI', () => {
       expect(screen.getByText('Returned To Watch')).toBeInTheDocument();
     });
   });
+
+  it('prevents duplicate Google Sign-In requests and surfaces friendly OAuth callback errors', async () => {
+    let resolveUrl: (v: { enabled: boolean; authUrl?: string; error?: string }) => void = () => {};
+    const urlSpy = vi.spyOn(api, 'getGoogleAuthUrl').mockImplementation(
+      () =>
+        new Promise((res) => {
+          resolveUrl = res;
+        })
+    );
+
+    const { unmount } = renderWithProviders(<AuthModalHarness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open Sign In' }));
+    const googleBtn = screen.getByRole('button', { name: /Continue with Google/i });
+    fireEvent.click(googleBtn);
+    fireEvent.click(googleBtn);
+    expect(urlSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Connecting to Google...')).toBeInTheDocument();
+
+    resolveUrl({ enabled: false, error: 'Google OAuth disabled for test' });
+    await waitFor(() => {
+      expect(screen.getByText('Google OAuth disabled for test')).toBeInTheDocument();
+    });
+    unmount();
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/auth/callback" element={<AuthCallbackPage />} />
+      </Routes>,
+      '/auth/callback?error=redirect_uri_mismatch'
+    );
+    expect(screen.getByText(/redirect URI is not yet registered/i)).toBeInTheDocument();
+  });
 });

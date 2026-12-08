@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -19,6 +19,7 @@ export function AuthModal() {
   const [info, setInfo] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
 
   if (!authModalOpen) return null;
 
@@ -59,7 +60,10 @@ export function AuthModal() {
   };
 
   const handleGoogleSignIn = async () => {
+    if (googleLoading || submitting) return;
     setError('');
+    setInfo('');
+    setGoogleLoading(true);
     try {
       const returnPath = window.location.pathname + window.location.search;
       if (returnPath && !returnPath.startsWith('/auth/')) {
@@ -72,11 +76,14 @@ export function AuthModal() {
       const res = await api.getGoogleAuthUrl();
       if (!res.enabled || !res.authUrl) {
         setError(res.error || 'Google Sign-In is not configured on backend yet.');
+        setGoogleLoading(false);
         return;
       }
       await openOAuthUrl(res.authUrl);
+      setGoogleLoading(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to start Google Sign-In');
+      setGoogleLoading(false);
     }
   };
 
@@ -115,15 +122,20 @@ export function AuthModal() {
             <button
               type="button"
               onClick={handleGoogleSignIn}
-              className="w-full mb-4 flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-full border border-[#ccc] dark:border-[#444] hover:bg-[#f5f5f5] dark:hover:bg-[#2c2c2c] text-sm font-medium transition-colors"
+              disabled={googleLoading || submitting}
+              className="w-full mb-4 flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-full border border-[#ccc] dark:border-[#444] hover:bg-[#f5f5f5] dark:hover:bg-[#2c2c2c] text-sm font-medium transition-colors disabled:opacity-60"
             >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#EA4335"
-                  d="M12 10.2v3.9h5.4c-.2 1.3-1.6 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.5 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12S6.8 21.5 12 21.5c6.9 0 9.1-4.8 9.1-7.3 0-.5-.1-.9-.1-1.3H12z"
-                />
-              </svg>
-              <span>Continue with Google</span>
+              {googleLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#EA4335"
+                    d="M12 10.2v3.9h5.4c-.2 1.3-1.6 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.5 14.5 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12S6.8 21.5 12 21.5c6.9 0 9.1-4.8 9.1-7.3 0-.5-.1-.9-.1-1.3H12z"
+                  />
+                </svg>
+              )}
+              <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
             </button>
 
             <div className="relative flex py-1.5 items-center mb-4">

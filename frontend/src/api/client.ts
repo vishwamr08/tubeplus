@@ -88,6 +88,7 @@ export function setStoredToken(token: string | null): void {
 }
 
 const inflightGets = new Map<string, Promise<unknown>>();
+const inflightOAuthExchanges = new Map<string, Promise<AuthResponse>>();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -173,6 +174,19 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
           message = errData.error || errData.message || message;
         } catch {
           // ignore non-json error body
+        }
+        if (
+          res.status === 401 &&
+          token &&
+          !path.startsWith('/api/auth/login') &&
+          !path.startsWith('/api/auth/register') &&
+          !path.startsWith('/api/auth/oauth/exchange') &&
+          !path.startsWith('/api/auth/google/token')
+        ) {
+          setStoredToken(null);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('tubeplus-auth-expired'));
+          }
         }
         throw new ApiError(message, res.status);
       }
@@ -363,11 +377,21 @@ export const api = {
       `/api/auth/google/url?redirectOrigin=${encodeURIComponent(getOAuthRedirectOrigin())}`
     ),
 
-  exchangeOAuthCode: (code: string) =>
-    request<AuthResponse>('/api/auth/oauth/exchange', {
+  exchangeOAuthCode: (code: string) => {
+    const trimmed = code.trim();
+    const existing = inflightOAuthExchanges.get(trimmed);
+    if (existing) return existing;
+    const req = request<AuthResponse>('/api/auth/oauth/exchange', {
       method: 'POST',
-      body: JSON.stringify({ code }),
-    }),
+      body: JSON.stringify({ code: trimmed }),
+    }).finally(() => {
+      // Keep resolved result briefly? Only deduplicate concurrent calls; clear on settle.
+      setTimeout(() => inflightOAuthExchanges.delete(trimmed), 10000);
+    });
+    req.catch(() => {});
+    inflightOAuthExchanges.set(trimmed, req);
+    return req;
+  },
 
   loginWithGoogleIdToken: (idToken: string) =>
     request<AuthResponse>('/api/auth/google/token', {

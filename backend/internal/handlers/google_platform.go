@@ -103,7 +103,11 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	if oauthErr := r.URL.Query().Get("error"); oauthErr != "" {
 		_, _ = s.Google.ConsumeState(state, "google_login")
-		http.Redirect(w, r, fallbackOrigin+"/auth/callback?error="+url.QueryEscape(oauthErr), http.StatusFound)
+		errMsg := oauthErr
+		if desc := strings.TrimSpace(r.URL.Query().Get("error_description")); desc != "" && oauthErr != "access_denied" {
+			errMsg = oauthErr + ": " + desc
+		}
+		http.Redirect(w, r, fallbackOrigin+"/auth/callback?error="+url.QueryEscape(errMsg), http.StatusFound)
 		return
 	}
 	code := r.URL.Query().Get("code")
@@ -123,6 +127,9 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 
 	tokRes, err := s.Google.ExchangeCode(r.Context(), code, pending.CodeVerifier, redirectURI)
 	if err != nil || tokRes.IDToken == "" {
+		if s.Logger != nil {
+			s.Logger.Warn("google_oauth_token_exchange_failed", "error", err, "has_id_token", tokRes != nil && tokRes.IDToken != "")
+		}
 		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape("Google token exchange failed"), http.StatusFound)
 		return
 	}
@@ -131,7 +138,7 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape(err.Error()), http.StatusFound)
 		return
 	}
-	if pending.Nonce != "" && idClaims.Nonce != "" && idClaims.Nonce != pending.Nonce {
+	if pending.Nonce != "" && idClaims.Nonce != pending.Nonce {
 		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape("Google OAuth nonce mismatch"), http.StatusFound)
 		return
 	}

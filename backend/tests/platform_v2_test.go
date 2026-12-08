@@ -122,13 +122,14 @@ func TestGoogleOAuthPKCEAndAccountLinkingNoDuplicate(t *testing.T) {
 	nB64 := base64.RawURLEncoding.EncodeToString(privKey.PublicKey.N.Bytes())
 	eB64 := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(privKey.PublicKey.E)).Bytes())
 
-	signIDToken := func(issuer, email string, verified bool, exp time.Time) string {
+	signIDToken := func(issuer, sub, email, nonce string, verified bool, exp time.Time) string {
 		claims := auth.GoogleIDClaims{
-			Sub:           "google-sub-123456",
+			Sub:           sub,
 			Email:         email,
 			EmailVerified: verified,
 			Name:          "Linked Google User",
 			Picture:       "https://lh3.googleusercontent.com/avatar.png",
+			Nonce:         nonce,
 			RegisteredClaims: jwt.RegisteredClaims{
 				Issuer:    issuer,
 				Audience:  jwt.ClaimStrings{srv.Cfg.GoogleClientID},
@@ -142,6 +143,7 @@ func TestGoogleOAuthPKCEAndAccountLinkingNoDuplicate(t *testing.T) {
 		return signed
 	}
 
+	var nextNonce, nextSub, nextEmail string
 	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/certs":
@@ -159,7 +161,7 @@ func TestGoogleOAuthPKCEAndAccountLinkingNoDuplicate(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"access_token": "mock-access-token",
 				"expires_in":   3600,
-				"id_token":     signIDToken("https://accounts.google.com", "shared@example.com", true, time.Now().Add(time.Hour)),
+				"id_token":     signIDToken("https://accounts.google.com", nextSub, nextEmail, nextNonce, true, time.Now().Add(time.Hour)),
 				"token_type":   "Bearer",
 			})
 		}
@@ -173,11 +175,11 @@ func TestGoogleOAuthPKCEAndAccountLinkingNoDuplicate(t *testing.T) {
 	_, existingUser := registerUser(t, ts.URL, "shareduser", "shared@example.com", "secret123")
 
 	// Reject untrusted issuer & expired Google ID token directly
-	badIss := signIDToken("https://evil.example.com", "shared@example.com", true, time.Now().Add(time.Hour))
+	badIss := signIDToken("https://evil.example.com", "google-sub-123456", "shared@example.com", "", true, time.Now().Add(time.Hour))
 	if _, err := srv.Google.VerifyGoogleIDToken(context.Background(), badIss); err == nil {
 		t.Fatal("expected untrusted issuer to fail Google ID token verification")
 	}
-	expiredID := signIDToken("https://accounts.google.com", "shared@example.com", true, time.Now().Add(-5*time.Minute))
+	expiredID := signIDToken("https://accounts.google.com", "google-sub-123456", "shared@example.com", "", true, time.Now().Add(-5*time.Minute))
 	if _, err := srv.Google.VerifyGoogleIDToken(context.Background(), expiredID); err == nil {
 		t.Fatal("expected expired Google ID token to fail verification")
 	}
@@ -198,6 +200,9 @@ func TestGoogleOAuthPKCEAndAccountLinkingNoDuplicate(t *testing.T) {
 	}
 	parsedAuthURL, _ := url.Parse(urlOut.AuthURL)
 	state := parsedAuthURL.Query().Get("state")
+	nextNonce = parsedAuthURL.Query().Get("nonce")
+	nextSub = "google-sub-123456"
+	nextEmail = "shared@example.com"
 
 	// Step 2: Simulate callback without following redirect to localhost:5173
 	noRedirectClient := &http.Client{
@@ -234,6 +239,73 @@ func TestGoogleOAuthPKCEAndAccountLinkingNoDuplicate(t *testing.T) {
 	}
 	if exOut.User.GoogleSub != "google-sub-123456" {
 		t.Fatalf("expected linked googleSub, got %q", exOut.User.GoogleSub)
+	}
+
+	// Step 4: Verify one-time exchange code cannot be replayed
+	replayResp, _ := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/auth/oauth/exchange", "", map[string]string{"code": oneTimeCode}))
+	replayResp.Body.Close()
+	if replayResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on replayed exchange code, got %d", replayResp.StatusCode)
+	}
+
+	// Step 5: Verify invalid state & cancelled OAuth redirect cleanly with error
+	badStateResp, _ := noRedirectClient.Get(ts.URL + "/api/auth/google/callback?state=tampered&code=mock")
+	badStateResp.Body.Close()
+	if !strings.Contains(badStateResp.Header.Get("Location"), "error=") {
+		t.Fatalf("expected error redirect on tampered state, got %s", badStateResp.Header.Get("Location"))
+	}
+	cancelResp, _ := noRedirectClient.Get(ts.URL + "/api/auth/google/callback?error=access_denied")
+	cancelResp.Body.Close()
+	if !strings.Contains(cancelResp.Header.Get("Location"), "error=access_denied") {
+		t.Fatalf("expected access_denied redirect, got %s", cancelResp.Header.Get("Location"))
+	}
+
+	// Step 6: Verify mismatched OIDC nonce is rejected
+	u2Resp, _ := http.Get(ts.URL + "/api/auth/google/url?redirectOrigin=http://localhost:5173")
+	var u2Out struct {
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(u2Resp.Body).Decode(&u2Out)
+	u2Resp.Body.Close()
+	u2Parsed, _ := url.Parse(u2Out.AuthURL)
+	nextNonce = "wrong-nonce"
+	badNonceResp, _ := noRedirectClient.Get(ts.URL + "/api/auth/google/callback?state=" + url.QueryEscape(u2Parsed.Query().Get("state")) + "&code=mock")
+	badNonceResp.Body.Close()
+	if !strings.Contains(badNonceResp.Header.Get("Location"), "nonce") {
+		t.Fatalf("expected nonce mismatch redirect, got %s", badNonceResp.Header.Get("Location"))
+	}
+
+	// Step 7: Verify brand-new Google user registration + Google-only email login rejection
+	u3Resp, _ := http.Get(ts.URL + "/api/auth/google/url?redirectOrigin=http://localhost:5173")
+	var u3Out struct {
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(u3Resp.Body).Decode(&u3Out)
+	u3Resp.Body.Close()
+	u3Parsed, _ := url.Parse(u3Out.AuthURL)
+	nextNonce = u3Parsed.Query().Get("nonce")
+	nextSub = "google-new-sub-999"
+	nextEmail = "brandnewgoogle@example.com"
+	cb3Resp, _ := noRedirectClient.Get(ts.URL + "/api/auth/google/callback?state=" + url.QueryEscape(u3Parsed.Query().Get("state")) + "&code=mock3")
+	cb3Resp.Body.Close()
+	loc3, _ := url.Parse(cb3Resp.Header.Get("Location"))
+	ex3Resp, _ := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/auth/oauth/exchange", "", map[string]string{"code": loc3.Query().Get("code")}))
+	var ex3Out struct {
+		Token string             `json:"token"`
+		User  models.UserProfile `json:"user"`
+	}
+	_ = json.NewDecoder(ex3Resp.Body).Decode(&ex3Out)
+	ex3Resp.Body.Close()
+	if ex3Resp.StatusCode != http.StatusOK || ex3Out.User.Email != "brandnewgoogle@example.com" {
+		t.Fatalf("expected brand-new Google user registration, got %d (%+v)", ex3Resp.StatusCode, ex3Out)
+	}
+	passLoginResp, _ := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/auth/login", "", map[string]string{
+		"email":    "brandnewgoogle@example.com",
+		"password": "anypassword123",
+	}))
+	passLoginResp.Body.Close()
+	if passLoginResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when Google-only account tries password login, got %d", passLoginResp.StatusCode)
 	}
 }
 
