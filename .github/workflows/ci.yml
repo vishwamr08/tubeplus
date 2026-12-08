@@ -73,6 +73,9 @@ jobs:
         with:
           distribution: "temurin"
           java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
       - name: Accept Android SDK Licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
       - name: Build Frontend & Sync Capacitor Android
@@ -102,12 +105,19 @@ jobs:
             export TUBEPLUS_KEYSTORE_PATH="${RUNNER_TEMP}/tubeplus-release.jks"
           fi
           chmod +x ./gradlew
-          ./gradlew assembleDebug assembleRelease --no-daemon 2>&1 | tee /tmp/gradle-build.log || {
-            tail -n 40 /tmp/gradle-build.log | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
-            exit 1
-          }
+          for attempt in 1 2; do
+            if ./gradlew assembleDebug assembleRelease --no-daemon 2>&1 | tee /tmp/gradle-build.log; then
+              break
+            fi
+            if [ "$attempt" -eq 2 ]; then
+              tail -n 40 /tmp/gradle-build.log | while IFS= read -r line; do
+                echo "::error::${line}"
+              done
+              exit 1
+            fi
+            echo "Retrying Gradle build after transient repository error..."
+            sleep 10
+          done
       - name: Prepare Release APK Output
         run: |
           mkdir -p apk-dist

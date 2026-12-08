@@ -218,8 +218,8 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		page = 1
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 25 {
-		limit = 16
+	if limit <= 0 || limit > 40 {
+		limit = 20
 	}
 	userID := currentUserID(r)
 
@@ -268,92 +268,115 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	if s.YT != nil && s.YT.Enabled() {
 		var ytRes *youtube.SearchResponse
 		catLower := strings.ToLower(category)
-		switch {
-		case catLower == "live streams" || catLower == "live":
-			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
-				Query:      "live stream",
-				EventType:  "live",
-				SearchType: "video",
-				Order:      "viewCount",
-				PageToken:  pageToken,
-				MaxResults: limit,
-				Embeddable: true,
-			})
-		case catLower == "movies and trailers" || catLower == "movies":
-			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
-				Query:      "official movie trailer film",
-				Category:   "Movies and trailers",
-				SearchType: "video",
-				Order:      homeOrderForSort(sortBy),
-				PageToken:  pageToken,
-				MaxResults: limit,
-				Embeddable: true,
-			})
-		case catLower == "programming":
-			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
-				Query:      "programming coding software engineering",
-				SearchType: "video",
-				Order:      homeOrderForSort(sortBy),
-				PageToken:  pageToken,
-				MaxResults: limit,
-				Embeddable: true,
-			})
-			for i := range ytResVideos(ytRes) {
-				ytRes.Videos[i].Category = "Programming"
-			}
-		case catLower == "science":
-			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
-				Query:      "science physics space biology documentary",
-				Category:   "Science",
-				SearchType: "video",
-				Order:      homeOrderForSort(sortBy),
-				PageToken:  pageToken,
-				MaxResults: limit,
-				Embeddable: true,
-			})
-			for i := range ytResVideos(ytRes) {
-				ytRes.Videos[i].Category = "Science"
-			}
-		case sortBy == "recent" || sortBy == "date":
-			qTerm := "trending news tech music gaming"
-			if category != "" && !strings.EqualFold(category, "All") {
-				qTerm = category
+		if strings.HasPrefix(pageToken, "srch:") {
+			rawTok := strings.TrimPrefix(pageToken, "srch:")
+			qTerm := category
+			if qTerm == "" || strings.EqualFold(qTerm, "All") {
+				qTerm = "trending videos tutorials music gaming"
 			}
 			ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
 				Query:      qTerm,
 				Category:   category,
 				SearchType: "video",
-				Order:      "date",
-				UploadDate: "week",
-				PageToken:  pageToken,
+				Order:      homeOrderForSort(sortBy),
+				PageToken:  rawTok,
 				MaxResults: limit,
 				Embeddable: true,
 			})
-		case sortBy == "recommended" && userID != "" && (category == "" || strings.EqualFold(category, "All")):
-			// Tailor For You using user's TubePlus watch history / preferred categories
-			prefs, _ := s.Store.GetUserPreferences(ctx, userID)
-			hist, _ := s.Store.ListWatchHistory(ctx, userID)
-			if len(hist) > 0 && hist[0].Category != "" {
-				ytRes, ytErr = s.YT.FetchPopularPaged(ctx, hist[0].Category, pageToken, limit)
-			} else if prefs != nil && len(prefs.PreferredCategories) > 0 {
-				ytRes, ytErr = s.YT.FetchPopularPaged(ctx, prefs.PreferredCategories[0], pageToken, limit)
+			if ytErr == nil && ytRes != nil && ytRes.NextPageToken != "" {
+				ytRes.NextPageToken = "srch:" + ytRes.NextPageToken
 			}
-			if ytRes == nil || ytErr != nil || len(ytRes.Videos) == 0 {
-				ytRes, ytErr = s.YT.FetchPopularPaged(ctx, category, pageToken, limit)
-			}
-		default:
-			ytRes, ytErr = s.YT.FetchPopularPaged(ctx, category, pageToken, limit)
-			if (ytErr != nil || ytRes == nil || len(ytRes.Videos) < 4) && category != "" && !strings.EqualFold(category, "All") {
-				// Some YouTube regions lack mostPopular charts for every category; fallback to embeddable keyword search
+		} else {
+			switch {
+			case catLower == "live streams" || catLower == "live":
 				ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
-					Query:      category,
-					Category:   category,
+					Query:      "live stream",
+					EventType:  "live",
+					SearchType: "video",
+					Order:      "viewCount",
+					PageToken:  pageToken,
+					MaxResults: limit,
+					Embeddable: true,
+				})
+			case catLower == "movies and trailers" || catLower == "movies":
+				ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+					Query:      "official movie trailer film",
+					Category:   "Movies and trailers",
 					SearchType: "video",
 					Order:      homeOrderForSort(sortBy),
 					PageToken:  pageToken,
 					MaxResults: limit,
 					Embeddable: true,
 				})
+			case catLower == "programming":
+				ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+					Query:      "programming coding software engineering",
+					SearchType: "video",
+					Order:      homeOrderForSort(sortBy),
+					PageToken:  pageToken,
+					MaxResults: limit,
+					Embeddable: true,
+				})
+				for i := range ytResVideos(ytRes) {
+					ytRes.Videos[i].Category = "Programming"
+				}
+			case catLower == "science":
+				ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+					Query:      "science physics space biology documentary",
+					Category:   "Science",
+					SearchType: "video",
+					Order:      homeOrderForSort(sortBy),
+					PageToken:  pageToken,
+					MaxResults: limit,
+					Embeddable: true,
+				})
+				for i := range ytResVideos(ytRes) {
+					ytRes.Videos[i].Category = "Science"
+				}
+			case sortBy == "recent" || sortBy == "date":
+				qTerm := "trending news tech music gaming"
+				if category != "" && !strings.EqualFold(category, "All") {
+					qTerm = category
+				}
+				ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+					Query:      qTerm,
+					Category:   category,
+					SearchType: "video",
+					Order:      "date",
+					UploadDate: "month",
+					PageToken:  pageToken,
+					MaxResults: limit,
+					Embeddable: true,
+				})
+			case sortBy == "recommended" && userID != "" && (category == "" || strings.EqualFold(category, "All")):
+				// Tailor For You using user's TubePlus watch history / preferred categories
+				prefs, _ := s.Store.GetUserPreferences(ctx, userID)
+				hist, _ := s.Store.ListWatchHistory(ctx, userID)
+				if len(hist) > 0 && hist[0].Category != "" {
+					ytRes, ytErr = s.YT.FetchPopularPaged(ctx, hist[0].Category, pageToken, limit)
+				} else if prefs != nil && len(prefs.PreferredCategories) > 0 {
+					ytRes, ytErr = s.YT.FetchPopularPaged(ctx, prefs.PreferredCategories[0], pageToken, limit)
+				}
+				if ytRes == nil || ytErr != nil || len(ytRes.Videos) == 0 {
+					ytRes, ytErr = s.YT.FetchPopularPaged(ctx, category, pageToken, limit)
+				}
+			default:
+				ytRes, ytErr = s.YT.FetchPopularPaged(ctx, category, pageToken, limit)
+				if (ytErr != nil || ytRes == nil || len(ytRes.Videos) < 4) && category != "" && !strings.EqualFold(category, "All") {
+					// Some YouTube regions lack mostPopular charts for every category; fallback to embeddable keyword search
+					ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+						Query:      category,
+						Category:   category,
+						SearchType: "video",
+						Order:      homeOrderForSort(sortBy),
+						PageToken:  pageToken,
+						MaxResults: limit,
+						Embeddable: true,
+					})
+				} else if ytErr == nil && ytRes != nil && ytRes.NextPageToken == "" && len(ytRes.Videos) > 0 {
+					// Continue smoothly into embeddable search pagination once mostPopular chart ends
+					ytRes.NextPageToken = "srch:"
+				}
 			}
 		}
 		if ytErr == nil && ytRes != nil {

@@ -304,8 +304,8 @@ func (c *Client) SearchWithOptions(ctx context.Context, opts SearchOptions) (*Se
 		return nil, ErrInvalidRequest
 	}
 	maxResults := opts.MaxResults
-	if maxResults <= 0 || maxResults > 25 {
-		maxResults = 12
+	if maxResults <= 0 || maxResults > 50 {
+		maxResults = 16
 	}
 	catID := MapCategoryToYouTubeID(opts.Category)
 	order := NormalizeOrder(opts.Order)
@@ -502,8 +502,8 @@ func (c *Client) FetchPopularPaged(ctx context.Context, categoryOrID, pageToken 
 	if !c.Enabled() {
 		return &SearchResponse{}, nil
 	}
-	if maxResults <= 0 || maxResults > 25 {
-		maxResults = 16
+	if maxResults <= 0 || maxResults > 50 {
+		maxResults = 20
 	}
 	catID := MapCategoryToYouTubeID(categoryOrID)
 	cacheKey := fmt.Sprintf("yt:popular:v2:%s:%s:%d", catID, pageToken, maxResults)
@@ -542,10 +542,10 @@ func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string,
 	if !c.Enabled() {
 		return nil, ErrNotConfigured
 	}
-	if maxResults <= 0 || maxResults > 25 {
-		maxResults = 12
+	if maxResults <= 0 || maxResults > 50 {
+		maxResults = 15
 	}
-	cacheKey := fmt.Sprintf("yt:shorts:v2:%s:%d", pageToken, maxResults)
+	cacheKey := fmt.Sprintf("yt:shorts:v3:%s:%d", pageToken, maxResults)
 	if c.cache != nil {
 		if cached, ok := c.cache.Get(cacheKey); ok {
 			res := cached.(SearchResponse)
@@ -553,12 +553,20 @@ func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string,
 		}
 	}
 
+	// Request a larger batch (up to 40) for the same 100-unit search quota so filtered embeddable Shorts fill the page
+	fetchCount := maxResults * 2
+	if fetchCount < 25 {
+		fetchCount = 25
+	}
+	if fetchCount > 40 {
+		fetchCount = 40
+	}
 	res, err := c.SearchWithOptions(ctx, SearchOptions{
 		Query:      "#shorts",
 		Order:      "viewCount",
 		Duration:   "short",
 		PageToken:  pageToken,
-		MaxResults: maxResults,
+		MaxResults: fetchCount,
 		Embeddable: true,
 	})
 	if err != nil {
@@ -906,8 +914,8 @@ func (c *Client) fetchPlaylistVideos(ctx context.Context, playlistID string, max
 	if !c.Enabled() || playlistID == "" {
 		return nil, nil
 	}
-	if maxResults <= 0 || maxResults > 25 {
-		maxResults = 16
+	if maxResults <= 0 || maxResults > 50 {
+		maxResults = 20
 	}
 	q := url.Values{}
 	q.Set("part", "snippet")

@@ -59,7 +59,7 @@ export function ShortsPage() {
       api.getHome({
         shorts: true,
         pageToken: pageParam || undefined,
-        limit: 10,
+        limit: 15,
       }),
     getNextPageParam: (lastPage) =>
       lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,

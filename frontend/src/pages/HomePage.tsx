@@ -81,7 +81,7 @@ export function HomePage() {
         category: selectedCategory,
         sort: sortBy,
         pageToken: pageParam || undefined,
-        limit: 16,
+        limit: 20,
       }),
     getNextPageParam: (lastPage) =>
       lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,
