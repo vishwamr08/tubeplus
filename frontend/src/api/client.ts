@@ -188,7 +188,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const promise = exec();
   if (dedupeKey) {
     inflightGets.set(dedupeKey, promise);
-    void promise.finally(() => inflightGets.delete(dedupeKey));
+    promise.finally(() => inflightGets.delete(dedupeKey)).catch(() => {});
   }
   return promise;
 }

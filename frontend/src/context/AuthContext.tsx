@@ -56,6 +56,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    if (!getStoredToken()) {
+      setLoading(false);
+      return;
+    }
     void refreshProfile();
   }, []);
 
