@@ -125,6 +125,7 @@ describe('TubePlus Platform UI', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Network disabled in unit tests'));
     vi.spyOn(api, 'getProfile').mockRejectedValue(new ApiError('Unauthorized', 401));
     vi.spyOn(api, 'getPreferences').mockResolvedValue({
       userId: 'user-1',
