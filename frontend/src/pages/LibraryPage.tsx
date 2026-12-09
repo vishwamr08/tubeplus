@@ -24,6 +24,7 @@ import {
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { ShortsShelf } from '../components/ShortsShelf';
+import { PlaylistCard } from '../components/PlaylistCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -937,21 +938,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
               {playlistsQ.data.items.map((pl) => (
-                <Link
-                  key={pl.id}
-                  to={`/playlists/${encodeURIComponent(pl.id)}`}
-                  className="p-4 rounded-xl border border-[#e5e5e5] dark:border-[#303030] hover:bg-[#f9f9f9] dark:hover:bg-[#1e1e1e] flex items-center gap-3"
-                >
-                  <div className="w-12 h-12 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] flex items-center justify-center shrink-0">
-                    <ListVideo className="w-6 h-6" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-medium truncate">{pl.title}</div>
-                    <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                      {pl.itemCount} videos • {pl.isPublic ? 'Public' : 'Private'}
-                    </div>
-                  </div>
-                </Link>
+                <PlaylistCard key={pl.id} playlist={pl} />
               ))}
             </div>
           )}
@@ -964,14 +951,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {ytDetailsQ.data.playlists.map((pl) => (
-                  <Link
-                    key={pl.id}
-                    to={`/playlists/${encodeURIComponent(pl.id)}`}
-                    className="p-4 rounded-xl border border-[#e5e5e5] dark:border-[#303030] hover:bg-[#f9f9f9] dark:hover:bg-[#1e1e1e]"
-                  >
-                    <div className="font-medium text-sm truncate">{pl.title}</div>
-                    <div className="text-xs text-[#888] mt-1">{pl.itemCount} videos (YouTube)</div>
-                  </Link>
+                  <PlaylistCard key={pl.id} playlist={pl} />
                 ))}
               </div>
             </div>

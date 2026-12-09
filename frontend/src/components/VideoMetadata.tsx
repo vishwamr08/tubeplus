@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Play } from 'lucide-react';
-import { formatRelativeTime, formatViews } from '../utils/format';
+import { formatCompactCount, formatShortRelativeTime } from '../utils/format';
 
 interface VideoMetadataProps {
   channelName: string;
@@ -21,7 +21,7 @@ export const VideoMetadata = memo(function VideoMetadata({
   showPlayIcon = true,
 }: VideoMetadataProps) {
   const displayHandle = channelHandle?.trim() || channelName;
-  const rel = formatRelativeTime(publishedAt);
+  const rel = formatShortRelativeTime(publishedAt);
 
   return (
     <div className="min-w-0">
@@ -33,14 +33,9 @@ export const VideoMetadata = memo(function VideoMetadata({
           compact ? 'text-[11px]' : ''
         }`}
       >
-        {showPlayIcon && <Play className="w-3 h-3 shrink-0 opacity-80" />}
-        <span>{formatViews(viewsCount).replace(/ views?$/, '')}</span>
-        {rel && (
-          <>
-            <span>•</span>
-            <span>{rel}</span>
-          </>
-        )}
+        {showPlayIcon && <Play className="w-3 h-3 shrink-0 opacity-85" />}
+        <span>{formatCompactCount(viewsCount)}</span>
+        {rel && <span className="ml-1">{rel}</span>}
       </div>
     </div>
   );

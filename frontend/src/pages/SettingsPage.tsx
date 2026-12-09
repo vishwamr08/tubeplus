@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Bell,
-  ChevronRight,
+  Clock,
   Download,
   Globe,
   HardDrive,
@@ -30,6 +30,7 @@ import { api, getApiBaseUrl, setCustomBackendUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
+import { SettingsNavRow, SettingsSelectRow, SettingsToggleRow } from '../components/SettingsRow';
 import { formatBytes, formatSubscribers } from '../utils/format';
 import { getDownloadStorageUsage, useDownloads } from '../utils/downloads';
 import {
@@ -172,70 +173,60 @@ export function SettingsPage() {
         </p>
       </div>
 
-      {/* SECTION 1: ACCOUNT (grouped list matching Reference Screenshot 4) */}
+      {/* SECTION 1: ACCOUNT (grouped list matching Reference Screenshot 3) */}
       <section className="py-2 border-b border-[#e5e5e5] dark:border-[#272727]">
-        <h2 className="px-1 py-2 text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+        <h2 className="px-1.5 py-2 text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
           Account
         </h2>
 
         {user ? (
-          <div className="divide-y divide-transparent">
-            <Link
+          <>
+            <SettingsNavRow
               to="/profile"
-              className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
-            >
-              <div className="flex items-center gap-4 min-w-0">
-                <UserCircle className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-[15px] font-normal text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
-                    Switch or manage account
-                  </div>
-                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">
-                    {user.displayName || user.username} • {user.email}
-                  </div>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-            </Link>
-
-            <Link
+              icon={<UserCircle className="w-[22px] h-[22px]" />}
+              label="Switch or manage account"
+              subtitle={`${user.displayName || user.username} • ${user.email}`}
+            />
+            <SettingsNavRow
               to="/profile?tab=youtube"
-              className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
-            >
-              <div className="flex items-center gap-4 min-w-0">
-                <Youtube className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-[15px] font-normal text-[#0f0f0f] dark:text-[#f1f1f1]">
-                    Connected YouTube Account
-                  </div>
-                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">
-                    {ytConn
-                      ? `${ytConn.channelTitle} • ${formatSubscribers(ytConn.subscriberCount, ytConn.hiddenSubscriberCount)}`
-                      : 'Not connected (optional read-only sync)'}
-                  </div>
-                </div>
-              </div>
-              <span className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] shrink-0">
-                {ytConn ? 'Manage' : 'Connect'}
-              </span>
-            </Link>
-
-            <button
-              type="button"
+              icon={<Youtube className="w-[22px] h-[22px]" />}
+              label="Connected YouTube Account"
+              subtitle={
+                ytConn
+                  ? `${ytConn.channelTitle} • ${formatSubscribers(ytConn.subscriberCount, ytConn.hiddenSubscriberCount)}`
+                  : 'Not connected (optional read-only sync)'
+              }
+              trailing={
+                <span className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] shrink-0">
+                  {ytConn ? 'Manage' : 'Connect'}
+                </span>
+              }
+            />
+            <SettingsNavRow
+              to="/history"
+              icon={<Clock className="w-[22px] h-[22px]" />}
+              label="Manage all history"
+              subtitle="Watch history, Shorts history, and search history"
+            />
+            <SettingsNavRow
+              to="/profile?tab=settings"
+              icon={<Shield className="w-[22px] h-[22px]" />}
+              label="Your data in TubePlus"
+              subtitle="Categories, sources, and account controls"
+            />
+            <SettingsNavRow
+              icon={<LogOut className="w-[22px] h-[22px] text-red-500" />}
+              label="Sign out"
+              labelClassName="text-red-500"
+              showChevron={false}
               onClick={() => {
                 logout();
                 showToast('Signed out of TubePlus');
               }}
-              className="w-full min-h-[52px] px-1 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left transition-colors"
-            >
-              <div className="flex items-center gap-4">
-                <LogOut className="w-[22px] h-[22px] text-red-500 shrink-0" />
-                <span className="text-[15px] text-red-500">Sign out</span>
-              </div>
-            </button>
-          </div>
+            />
+          </>
         ) : (
-          <div className="px-1 py-3 flex items-center justify-between gap-3">
+          <div className="px-1.5 py-3 flex items-center justify-between gap-3">
             <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
               Sign in with Google to sync your profile, playlists, watch history, and YouTube channel.
             </div>
@@ -249,306 +240,173 @@ export function SettingsPage() {
           </div>
         )}
 
-        <div className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <Globe className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Languages</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                Interface language (supported translations only)
-              </div>
-            </div>
-          </div>
-          <select
-            aria-label="Interface language"
-            value={settings.language}
-            onChange={(e) => persistSetting({ language: e.target.value as LanguageSetting })}
-            className="px-3 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium outline-none shrink-0"
-          >
-            {SUPPORTED_LANGUAGES.map((lang) => (
-              <option key={lang.code} value={lang.code}>
-                {lang.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <SettingsSelectRow
+          icon={<Globe className="w-[22px] h-[22px]" />}
+          label="Languages"
+          subtitle="Supported interface language"
+          ariaLabel="Interface language"
+          value={settings.language}
+          options={SUPPORTED_LANGUAGES.map((l) => ({ value: l.code, label: l.label }))}
+          onChange={(val) => persistSetting({ language: val as LanguageSetting })}
+        />
 
-        <label className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-4 cursor-pointer">
-          <div className="flex items-center gap-4 min-w-0">
-            <Bell className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Notifications</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                In-app alerts for comments, subscribers, and uploads
-              </div>
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={settings.notificationsEnabled}
-            onChange={(e) => persistSetting({ notificationsEnabled: e.target.checked })}
-            className="w-4 h-4 accent-[#ff0000] shrink-0"
-          />
-        </label>
+        <SettingsToggleRow
+          icon={<Bell className="w-[22px] h-[22px]" />}
+          label="Notifications"
+          subtitle="In-app alerts for comments, subscribers, and uploads"
+          checked={settings.notificationsEnabled}
+          onChange={(checked) => persistSetting({ notificationsEnabled: checked })}
+        />
 
-        <label className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-4 cursor-pointer">
-          <div className="flex items-center gap-4 min-w-0">
-            <Sparkles className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Personalized For You</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                Rank For You recommendations using your history and liked topics
-              </div>
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={settings.aiPersonalizationEnabled}
-            onChange={(e) => persistSetting({ aiPersonalizationEnabled: e.target.checked })}
-            className="w-4 h-4 accent-[#ff0000] shrink-0"
-          />
-        </label>
+        <SettingsToggleRow
+          icon={<Sparkles className="w-[22px] h-[22px]" />}
+          label="Personalized For You"
+          subtitle="Rank recommendations using watch history and liked topics"
+          checked={settings.aiPersonalizationEnabled}
+          onChange={(checked) => persistSetting({ aiPersonalizationEnabled: checked })}
+        />
       </section>
 
       {/* SECTION 2: VIDEO AND AUDIO PREFERENCES */}
       <section className="py-2 border-b border-[#e5e5e5] dark:border-[#272727]">
-        <h2 className="px-1 py-2 text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+        <h2 className="px-1.5 py-2 text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
           Video and audio preferences
         </h2>
 
-        <div className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <SlidersHorizontal className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Video quality preferences</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                Default playback resolution for adaptive streams
-              </div>
-            </div>
-          </div>
-          <select
-            aria-label="Default playback quality"
-            value={settings.defaultQuality}
-            onChange={(e) => persistSetting({ defaultQuality: e.target.value as PlaybackQualitySetting })}
-            className="px-3 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium outline-none shrink-0"
-          >
-            <option value="auto">Auto</option>
-            <option value="1080p">1080p</option>
-            <option value="720p">720p</option>
-            <option value="480p">480p</option>
-            <option value="360p">360p</option>
-          </select>
-        </div>
+        <SettingsSelectRow
+          icon={<SlidersHorizontal className="w-[22px] h-[22px]" />}
+          label="Video quality preferences"
+          subtitle="Default playback resolution for adaptive streams"
+          ariaLabel="Default playback quality"
+          value={settings.defaultQuality}
+          options={[
+            { value: 'auto', label: 'Auto' },
+            { value: '1080p', label: '1080p' },
+            { value: '720p', label: '720p' },
+            { value: '480p', label: '480p' },
+            { value: '360p', label: '360p' },
+          ]}
+          onChange={(val) => persistSetting({ defaultQuality: val as PlaybackQualitySetting })}
+        />
 
-        <label className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-4 cursor-pointer">
-          <div className="flex items-center gap-4 min-w-0">
-            <PlayCircle className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Autoplay next video</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                Automatically advance in your queue or Up Next list
-              </div>
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={settings.autoplayEnabled}
-            onChange={(e) => persistSetting({ autoplayEnabled: e.target.checked })}
-            className="w-4 h-4 accent-[#ff0000] shrink-0"
-          />
-        </label>
+        <SettingsToggleRow
+          icon={<PlayCircle className="w-[22px] h-[22px]" />}
+          label="Autoplay next video"
+          subtitle="Automatically advance in your queue or Up Next list"
+          checked={settings.autoplayEnabled}
+          onChange={(checked) => persistSetting({ autoplayEnabled: checked })}
+        />
 
-        <div className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-4 min-w-0 flex-1">
-            <PictureInPicture2 className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Picture-in-Picture</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                {pipSupported
-                  ? 'Floating window playback when leaving the app'
-                  : 'Not supported on this browser/device'}
-              </div>
-            </div>
-          </div>
-          <select
-            aria-label="Picture-in-Picture"
-            value={settings.pipEnabled ? 'enabled' : 'disabled'}
-            onChange={(e) => persistSetting({ pipEnabled: e.target.value === 'enabled' })}
-            className="px-3 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium outline-none shrink-0"
-          >
-            <option value="enabled">Enabled</option>
-            <option value="disabled">Disabled</option>
-          </select>
-        </div>
+        <SettingsSelectRow
+          icon={<PictureInPicture2 className="w-[22px] h-[22px]" />}
+          label="Picture-in-Picture"
+          subtitle={
+            pipSupported
+              ? 'Floating window playback when leaving the app'
+              : 'Not supported on this browser/device'
+          }
+          ariaLabel="Picture-in-Picture"
+          value={settings.pipEnabled ? 'enabled' : 'disabled'}
+          options={[
+            { value: 'enabled', label: 'Enabled' },
+            { value: 'disabled', label: 'Disabled' },
+          ]}
+          onChange={(val) => persistSetting({ pipEnabled: val === 'enabled' })}
+        />
 
-        <label className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-4 cursor-pointer">
-          <div className="flex items-center gap-4 min-w-0">
-            <Wifi className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Data-saving mode</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                Caps streams at 360p, loads lighter thumbnails, disables background Shorts prefetch
-              </div>
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            aria-label="Data-saving mode"
-            checked={settings.dataSaverEnabled}
-            onChange={(e) => persistSetting({ dataSaverEnabled: e.target.checked })}
-            className="w-4 h-4 accent-[#ff0000] shrink-0"
-          />
-        </label>
+        <SettingsToggleRow
+          icon={<Wifi className="w-[22px] h-[22px]" />}
+          label="Data-saving mode"
+          ariaLabel="Data-saving mode"
+          subtitle="Caps streams at 360p, loads lighter thumbnails, disables background Shorts prefetch"
+          checked={settings.dataSaverEnabled}
+          onChange={(checked) => persistSetting({ dataSaverEnabled: checked })}
+        />
 
-        <div className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <Download className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Download quality</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                {storageStats.fileCount} offline file{storageStats.fileCount === 1 ? '' : 's'} • {formatBytes(storageStats.usedBytes)}
-                {storageStats.availableBytes !== null ? ` • ${formatBytes(storageStats.availableBytes)} free` : ''}
-              </div>
-            </div>
-          </div>
-          <select
-            aria-label="Download quality"
-            value={settings.downloadQuality}
-            onChange={(e) => persistSetting({ downloadQuality: e.target.value as DownloadQualitySetting })}
-            className="px-3 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium outline-none shrink-0"
-          >
-            <option value="highest">Highest available</option>
-            <option value="1080p">1080p</option>
-            <option value="720p">720p</option>
-            <option value="480p">480p</option>
-            <option value="360p">360p</option>
-          </select>
-        </div>
+        <SettingsSelectRow
+          icon={<Download className="w-[22px] h-[22px]" />}
+          label="Download quality"
+          subtitle={`${storageStats.fileCount} offline file${storageStats.fileCount === 1 ? '' : 's'} • ${formatBytes(storageStats.usedBytes)}${
+            storageStats.availableBytes !== null ? ` • ${formatBytes(storageStats.availableBytes)} free` : ''
+          }`}
+          ariaLabel="Download quality"
+          value={settings.downloadQuality}
+          options={[
+            { value: 'highest', label: 'Highest' },
+            { value: '1080p', label: '1080p' },
+            { value: '720p', label: '720p' },
+            { value: '480p', label: '480p' },
+            { value: '360p', label: '360p' },
+          ]}
+          onChange={(val) => persistSetting({ downloadQuality: val as DownloadQualitySetting })}
+        />
 
-        <Link
+        <SettingsNavRow
           to="/downloads"
-          className="min-h-[52px] px-1 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
-        >
-          <div className="flex items-center gap-4 min-w-0">
-            <HardDrive className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Downloads library</div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-        </Link>
+          icon={<HardDrive className="w-[22px] h-[22px]" />}
+          label="Downloads library"
+        />
 
-        <div className="min-h-[54px] px-1 py-2.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            {theme === 'dark' ? (
-              <Moon className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            ) : (
-              <Sun className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            )}
-            <div className="min-w-0">
-              <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Appearance</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                {theme === 'dark' ? 'Dark theme enabled' : 'Light theme enabled'}
-              </div>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              toggleTheme();
-              showToast(`Switched to ${theme === 'dark' ? 'light' : 'dark'} theme`);
-            }}
-            className="px-3.5 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium shrink-0"
-          >
-            {theme === 'dark' ? 'Dark' : 'Light'}
-          </button>
-        </div>
+        <SettingsNavRow
+          icon={theme === 'dark' ? <Moon className="w-[22px] h-[22px]" /> : <Sun className="w-[22px] h-[22px]" />}
+          label="Appearance"
+          subtitle={theme === 'dark' ? 'Dark theme' : 'Light theme'}
+          trailing={
+            <span className="text-[13px] font-medium text-[#606060] dark:text-[#aaaaaa]">
+              {theme === 'dark' ? 'Dark' : 'Light'}
+            </span>
+          }
+          onClick={() => {
+            toggleTheme();
+            showToast(`Switched to ${theme === 'dark' ? 'light' : 'dark'} theme`);
+          }}
+        />
       </section>
 
       {/* SECTION 3: HELP AND POLICIES */}
-      <section className="py-2 space-y-1">
-        <h2 className="px-1 py-2 text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+      <section className="py-2 space-y-0.5">
+        <h2 className="px-1.5 py-2 text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
           Help and policies
         </h2>
 
-        <button
-          type="button"
+        <SettingsNavRow
+          icon={<Trash2 className="w-[22px] h-[22px]" />}
+          label="Clear Cache"
+          subtitle="Remove temporary app caches without deleting downloads"
+          showChevron={false}
           onClick={() => void handleClearCache()}
-          className="w-full min-h-[52px] px-1 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left transition-colors"
-        >
-          <div className="flex items-center gap-4 min-w-0">
-            <Trash2 className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div>
-              <div className="text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">Clear Cache</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                Remove temporary app caches without deleting downloads
-              </div>
-            </div>
-          </div>
-        </button>
+        />
 
-        <button
-          type="button"
+        <SettingsNavRow
+          icon={<HelpCircle className="w-[22px] h-[22px]" />}
+          label="Help"
           onClick={() => setLegalModal('help')}
-          className="w-full min-h-[52px] px-1 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left transition-colors"
-        >
-          <div className="flex items-center gap-4">
-            <HelpCircle className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <span className="text-[15px]">Help</span>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-        </button>
+        />
 
-        <button
-          type="button"
+        <SettingsNavRow
+          icon={<MessageSquarePlus className="w-[22px] h-[22px]" />}
+          label="Feedback"
           onClick={() => setLegalModal('feedback')}
-          className="w-full min-h-[52px] px-1 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left transition-colors"
-        >
-          <div className="flex items-center gap-4">
-            <MessageSquarePlus className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <span className="text-[15px]">Feedback</span>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-        </button>
+        />
 
-        <button
-          type="button"
+        <SettingsNavRow
+          icon={<Shield className="w-[22px] h-[22px]" />}
+          label="Privacy Policy"
           onClick={() => setLegalModal('privacy')}
-          className="w-full min-h-[52px] px-1 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left transition-colors"
-        >
-          <div className="flex items-center gap-4">
-            <Shield className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <span className="text-[15px]">Privacy Policy</span>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-        </button>
+        />
 
-        <button
-          type="button"
+        <SettingsNavRow
+          icon={<Shield className="w-[22px] h-[22px]" />}
+          label="Terms and Conditions"
           onClick={() => setLegalModal('terms')}
-          className="w-full min-h-[52px] px-1 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left transition-colors"
-        >
-          <div className="flex items-center gap-4">
-            <Shield className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <span className="text-[15px]">Terms and Conditions</span>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-        </button>
+        />
 
-        <button
-          type="button"
+        <SettingsNavRow
+          icon={<Info className="w-[22px] h-[22px]" />}
+          label="About TubePlus"
+          subtitle={`Version 1.0.0 • ${isNativeApp() ? 'Android App' : 'Web App'}`}
           onClick={() => setLegalModal('about')}
-          className="w-full min-h-[52px] px-1 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left transition-colors"
-        >
-          <div className="flex items-center gap-4">
-            <Info className="w-[22px] h-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0" />
-            <div>
-              <div className="text-[15px]">About TubePlus</div>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                Version 1.0.0 • {isNativeApp() ? 'Android App' : 'Web App'}
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-        </button>
+        />
 
         {/* Backend URL Configuration + Privacy Summary */}
         <div className="pt-3 mt-2 border-t border-[#e5e5e5] dark:border-[#272727] space-y-3">

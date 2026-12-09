@@ -6,7 +6,7 @@ import { api } from '../api/client';
 import { CategoryBar, type HomeSortOption } from '../components/CategoryBar';
 import { VideoGrid } from '../components/VideoGrid';
 import { ShortsShelf } from '../components/ShortsShelf';
-import { VideoGridSkeleton } from '../components/LoadingSkeleton';
+import { VideoGridSkeleton, ShortsGridSkeleton } from '../components/LoadingSkeleton';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
@@ -145,7 +145,7 @@ export function HomePage() {
   const shortsShelfQuery = useQuery({
     queryKey: ['home-shorts-shelf', user?.id ?? 'anon'],
     queryFn: () => api.getShorts({ limit: SOURCE_LIMITS.shorts }),
-    enabled: isMainFeedTab && homeQuery.isSuccess,
+    enabled: isMainFeedTab,
     staleTime: 5 * 60_000,
   });
 
@@ -367,10 +367,16 @@ export function HomePage() {
               }
             />
           </>
-        ) : isMainFeedTab && shortsShelfItems.length > 0 ? (
+        ) : isMainFeedTab && (shortsShelfItems.length > 0 || shortsShelfQuery.isLoading) ? (
           <>
             <VideoGrid videos={videos.slice(0, 1)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="lead" />
-            <ShortsShelf videos={shortsShelfItems} />
+            {shortsShelfQuery.isLoading && shortsShelfItems.length === 0 ? (
+              <div className="my-4">
+                <ShortsGridSkeleton count={4} />
+              </div>
+            ) : (
+              <ShortsShelf videos={shortsShelfItems} />
+            )}
             {videos.length > 1 && (
               <VideoGrid videos={videos.slice(1)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="rest" />
             )}

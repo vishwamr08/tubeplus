@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { VideoPlayer, type PlayerHandle } from './VideoPlayer';
-import { formatViews, resolveMediaUrl } from '../utils/format';
+import { formatCompactCount, formatViews, resolveMediaUrl } from '../utils/format';
 import { isNativeApp, openExternalUrl } from '../native/capacitor';
 
 interface ShortsPlayerProps {
@@ -242,7 +242,7 @@ function ActionRailButtons({
         >
           <ThumbsUp className="w-4 h-4 sm:w-5 sm:h-5" />
         </div>
-        <span className={labelCls}>{likesCount > 0 ? likesCount.toLocaleString() : 'Like'}</span>
+        <span className={labelCls}>{likesCount > 0 ? formatCompactCount(likesCount) : 'Like'}</span>
       </button>
 
       <button type="button" onClick={onDislike} aria-label="Dislike Short" className="flex flex-col items-center gap-0.5 sm:gap-1">

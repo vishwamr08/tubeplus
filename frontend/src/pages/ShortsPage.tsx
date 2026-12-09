@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp, Flame, Loader2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Loader2, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { PlayerHandle } from '../components/VideoPlayer';
 import { ShortsPlayer } from '../components/ShortsPlayer';
+import { YouTubeShortsIcon } from '../components/YouTubeIcons';
 import { ShortsSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
@@ -245,7 +246,7 @@ export function ShortsPage() {
     return (
       <div className="min-h-[calc(100dvh-5rem)] flex items-center justify-center">
         <EmptyState
-          icon={<Flame className="w-6 h-6 text-[#ff0000]" />}
+          icon={<YouTubeShortsIcon className="w-6 h-6 text-[#ff0000]" filled />}
           title="No Shorts available right now"
           description="Check back soon or browse trending videos on Home."
           action={
@@ -320,7 +321,7 @@ export function ShortsPage() {
     >
       {/* Progress & Browsing Status Indicator */}
       <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mb-1.5 flex items-center gap-2">
-        <Flame className="w-3.5 h-3.5 text-[#ff0000]" />
+        <YouTubeShortsIcon className="w-3.5 h-3.5 text-[#ff0000]" filled />
         <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">Shorts</span>
         <span>•</span>
         <span>

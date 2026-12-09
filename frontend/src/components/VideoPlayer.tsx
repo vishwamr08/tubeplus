@@ -1053,8 +1053,8 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         <div
           className={
             isShortsVariant
-              ? 'relative w-full h-full overflow-hidden bg-black'
-              : 'relative w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-[#121212]'
+              ? 'relative w-full h-full overflow-hidden bg-black [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
+              : 'relative w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-[#121212] [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
           }
         >
           {ytErrorMsg ? (
@@ -1138,16 +1138,18 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           ) : (
             <>
               {ytLoading && (
-                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/75 text-white gap-2 pointer-events-none">
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/45 text-white gap-2 pointer-events-none">
                   {video.thumbnailUrl && (
                     <img
                       src={resolveMediaUrl(video.thumbnailUrl)}
                       alt=""
-                      className="absolute inset-0 w-full h-full object-cover opacity-35"
+                      className={`absolute inset-0 w-full h-full object-cover ${
+                        isShortsVariant ? 'opacity-75' : 'opacity-40'
+                      }`}
                     />
                   )}
-                  <Loader2 className="relative z-10 w-7 h-7 animate-spin" />
-                  <span className="relative z-10 text-xs text-white/90">Loading official YouTube player...</span>
+                  <Loader2 className="relative z-10 w-7 h-7 animate-spin drop-shadow" />
+                  <span className="relative z-10 text-xs text-white/95 drop-shadow">Loading official YouTube player...</span>
                 </div>
               )}
               <div ref={ytContainerRef} className="w-full h-full [&>iframe]:w-full [&>iframe]:h-full" />
@@ -1155,7 +1157,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           )}
         </div>
         {!isShortsVariant && !ytErrorMsg && (
-          <div className="relative rounded-b-xl bg-[#181818] text-white px-3 py-2 flex flex-col gap-2 border border-white/10">
+          <div className="hidden sm:flex relative rounded-b-xl bg-[#181818] text-white px-3 py-2 flex-col gap-2 border border-white/10">
             {isOffline && (
               <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-500/15 px-2.5 py-1 rounded-lg">
                 <WifiOff className="w-3.5 h-3.5 shrink-0" />
@@ -1339,7 +1341,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           </div>
         )}
         {!isShortsVariant && (
-          <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="hidden sm:flex text-[11px] text-[#606060] dark:text-[#aaaaaa] flex-wrap items-center justify-between gap-2 px-1">
             <span>Playing via official YouTube IFrame Player API • Standard YouTube ads & playback rules apply</span>
             {ytVideoId && (
               <a

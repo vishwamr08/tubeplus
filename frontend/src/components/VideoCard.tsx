@@ -6,44 +6,43 @@ import {
   MessageSquare,
   MoreHorizontal,
   MoreVertical,
-  Play,
   ThumbsUp,
 } from 'lucide-react';
 import type { VideoItem } from '../types';
 import {
-  formatDuration,
   formatRelativeTime,
   formatViews,
-  getSourceLabel,
-  resolveMediaUrl,
 } from '../utils/format';
-import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoMetadata } from './VideoMetadata';
 import { VideoActionMenu } from './VideoActionMenu';
+import { VideoThumbnail } from './VideoThumbnail';
 
 interface VideoCardProps {
   video: VideoItem;
   layout?: 'grid' | 'row' | 'compact';
+  eager?: boolean;
   onSaveToPlaylist?: (video: VideoItem) => void;
 }
 
-export const VideoCard = memo(function VideoCard({ video, layout = 'grid', onSaveToPlaylist }: VideoCardProps) {
+export const VideoCard = memo(function VideoCard({
+  video,
+  layout = 'grid',
+  eager = false,
+  onSaveToPlaylist,
+}: VideoCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [thumbFailed, setThumbFailed] = useState(false);
   const [liked, setLiked] = useState(Boolean(video.likedByMe));
   const [savedLater, setSavedLater] = useState(Boolean(video.inWatchLater));
   const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
-  const [deviceSettings] = useDeviceSettings();
 
   const watchUrl = `/watch/${encodeURIComponent(video.id)}`;
   const channelUrl = `/channel/${encodeURIComponent(video.channelId)}`;
-  const thumb = optimizeThumbnailUrl(resolveMediaUrl(video.thumbnailUrl), deviceSettings.dataSaverEnabled);
   const isLive = video.durationSeconds === 0 && video.sourceType === 'youtube' && video.category.toLowerCase().includes('live');
 
   const progressPct =
@@ -127,35 +126,22 @@ export const VideoCard = memo(function VideoCard({ video, layout = 'grid', onSav
 
   if (layout === 'compact') {
     return (
-      <div className="group flex gap-2.5 relative">
-        <Link to={watchUrl} className="relative w-40 aspect-video rounded-xl overflow-hidden bg-[#222] shrink-0">
-          {thumb && !thumbFailed ? (
-            <img
-              src={thumb}
-              alt={video.title}
-              loading="lazy"
-              decoding="async"
-              onError={() => setThumbFailed(true)}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center bg-[#181818] text-[#888]">
-              <Play className="w-6 h-6" />
-            </div>
-          )}
-          <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded text-[11px] font-semibold bg-black/80 text-white">
-            {formatDuration(video.durationSeconds)}
-          </span>
-          {progressPct > 0 && (
-            <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/30">
-              <div className="h-full bg-[#ff0000]" style={{ width: `${progressPct}%` }} />
-            </div>
-          )}
+      <div className="group flex flex-col sm:flex-row gap-2.5 relative rounded-2xl sm:rounded-none bg-[#f5f5f5] dark:bg-[#1b1b1b] sm:bg-transparent sm:dark:bg-transparent pb-3 sm:pb-0">
+        <Link to={watchUrl} className="w-full sm:w-40 shrink-0 block">
+          <VideoThumbnail
+            src={video.thumbnailUrl}
+            alt={video.title}
+            durationSeconds={video.durationSeconds}
+            isLive={isLive}
+            progressPct={progressPct}
+            roundedClassName="rounded-t-2xl sm:rounded-xl"
+            eager={eager}
+          />
         </Link>
-        <div className="flex-1 min-w-0 pr-7">
+        <div className="flex-1 min-w-0 px-3 sm:px-0 pr-9 sm:pr-7 relative">
           <Link
             to={watchUrl}
-            className="text-sm font-medium leading-snug line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
+            className="text-[15px] sm:text-sm font-semibold sm:font-medium leading-snug line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
           >
             {video.title}
           </Link>
@@ -170,11 +156,19 @@ export const VideoCard = memo(function VideoCard({ video, layout = 'grid', onSav
             <span>•</span>
             <span>{formatRelativeTime(video.publishedAt)}</span>
           </div>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((p) => !p)}
+            className="sm:hidden absolute right-1 top-0 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+            aria-label="Video options"
+          >
+            <MoreVertical className="w-4 h-4" />
+          </button>
         </div>
         <button
           type="button"
           onClick={() => setMenuOpen((p) => !p)}
-          className="absolute right-0 top-0 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          className="hidden sm:flex absolute right-0 top-0 min-w-[36px] min-h-[36px] items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           aria-label="Video options"
         >
           <MoreVertical className="w-4 h-4" />
@@ -186,56 +180,46 @@ export const VideoCard = memo(function VideoCard({ video, layout = 'grid', onSav
 
   if (layout === 'row') {
     return (
-      <div className="group flex flex-col sm:flex-row gap-3.5 relative">
+      <div className="group flex flex-col sm:flex-row gap-3 sm:gap-3.5 relative rounded-2xl sm:rounded-none bg-[#f5f5f5] dark:bg-[#1b1b1b] sm:bg-transparent sm:dark:bg-transparent pb-3 sm:pb-0 border border-black/[0.04] dark:border-white/[0.06] sm:border-0">
         <Link
           to={watchUrl}
-          className="relative w-full sm:w-[340px] shrink-0 aspect-video rounded-xl overflow-hidden bg-[#222]"
+          className="w-full sm:w-[340px] shrink-0"
         >
-          {thumb && !thumbFailed ? (
-            <img
-              src={thumb}
-              alt={video.title}
-              loading="lazy"
-              decoding="async"
-              onError={() => setThumbFailed(true)}
-              className="w-full h-full object-cover md:group-hover:scale-[1.01] transition-transform duration-200"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center bg-[#181818] text-[#888]">
-              <Play className="w-10 h-10" />
-            </div>
-          )}
-          {video.sourceType === 'own' && (
-            <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded text-[11px] font-medium bg-blue-600/90 text-white">
-              {getSourceLabel(video.sourceType)}
-            </span>
-          )}
-          <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded text-xs font-semibold bg-black/80 text-white">
-            {formatDuration(video.durationSeconds)}
-          </span>
+          <VideoThumbnail
+            src={video.thumbnailUrl}
+            alt={video.title}
+            durationSeconds={video.durationSeconds}
+            isLive={isLive}
+            progressPct={progressPct}
+            sourceType={video.sourceType}
+            roundedClassName="rounded-t-2xl sm:rounded-xl"
+            eager={eager}
+          />
         </Link>
-        <div className="flex-1 min-w-0 pr-8">
+        <div className="flex-1 min-w-0 px-3 sm:px-0 pr-10 sm:pr-8">
           <Link
             to={watchUrl}
-            className="text-base sm:text-lg font-semibold leading-snug line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
+            className="text-[15px] sm:text-lg font-semibold leading-snug line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
           >
             {video.title}
           </Link>
           <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1">
             {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
           </div>
-          <Link to={channelUrl} className="flex items-center gap-2 my-2.5 w-fit">
+          <Link to={channelUrl} className="flex items-center gap-2 my-2 w-fit">
             <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="xs" />
             <span className="text-xs text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-white">
               {video.channelName}
             </span>
           </Link>
-          <p className="text-xs text-[#606060] dark:text-[#aaaaaa] line-clamp-2">{video.description}</p>
+          {video.description && (
+            <p className="hidden sm:line-clamp-2 text-xs text-[#606060] dark:text-[#aaaaaa]">{video.description}</p>
+          )}
         </div>
         <button
           type="button"
           onClick={() => setMenuOpen((p) => !p)}
-          className="absolute right-0 top-0 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          className="hidden sm:flex absolute right-0 top-0 min-w-[40px] min-h-[40px] items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           aria-label="Video options"
         >
           <MoreVertical className="w-4 h-4" />
@@ -248,43 +232,17 @@ export const VideoCard = memo(function VideoCard({ video, layout = 'grid', onSav
   // Primary YouTube-style Feed Card (matching Reference Screenshots 1 & 5)
   return (
     <article className="group flex flex-col relative rounded-2xl overflow-visible bg-[#f5f5f5] dark:bg-[#1b1b1b] border border-black/[0.04] dark:border-white/[0.06] transition-colors">
-      <Link to={watchUrl} className="relative w-full aspect-video rounded-t-2xl overflow-hidden bg-[#181818] block">
-        {thumb && !thumbFailed ? (
-          <img
-            src={thumb}
-            alt={video.title}
-            loading="lazy"
-            decoding="async"
-            onError={() => setThumbFailed(true)}
-            className="w-full h-full object-cover md:group-hover:scale-[1.01] transition-transform duration-200"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center bg-[#181818] text-[#888]">
-            <Play className="w-10 h-10" />
-          </div>
-        )}
-
-        {video.sourceType === 'own' && (
-          <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-blue-600/90 text-white">
-            {getSourceLabel(video.sourceType)}
-          </span>
-        )}
-
-        {isLive ? (
-          <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded text-[11px] font-bold bg-[#ff0033] text-white uppercase">
-            LIVE
-          </span>
-        ) : (
-          <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded text-[11px] font-semibold bg-black/80 text-white tabular-nums">
-            {formatDuration(video.durationSeconds)}
-          </span>
-        )}
-
-        {progressPct > 0 && (
-          <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/30">
-            <div className="h-full bg-[#ff0000]" style={{ width: `${progressPct}%` }} />
-          </div>
-        )}
+      <Link to={watchUrl} className="block w-full">
+        <VideoThumbnail
+          src={video.thumbnailUrl}
+          alt={video.title}
+          durationSeconds={video.durationSeconds}
+          isLive={isLive}
+          progressPct={progressPct}
+          sourceType={video.sourceType}
+          roundedClassName="rounded-t-2xl"
+          eager={eager}
+        />
       </Link>
 
       <div className="px-3 pt-2.5 pb-3 flex flex-col gap-2">

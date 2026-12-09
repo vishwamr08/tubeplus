@@ -1,7 +1,13 @@
 import { NavLink } from 'react-router-dom';
-import { Flame, Home, ListVideo, Tv, UserCircle } from 'lucide-react';
+import { UserCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { resolveMediaUrl } from '../utils/format';
+import {
+  YouTubeHomeIcon,
+  YouTubeLibraryIcon,
+  YouTubeShortsIcon,
+  YouTubeSubscriptionsIcon,
+} from './YouTubeIcons';
 
 export function MobileBottomNav() {
   const { user } = useAuth();
@@ -22,7 +28,7 @@ export function MobileBottomNav() {
         <NavLink to="/" end className={linkClass}>
           {({ isActive }) => (
             <>
-              <Home className={`w-[22px] h-[22px] ${isActive ? 'stroke-[2.4]' : 'stroke-[1.75]'}`} />
+              <YouTubeHomeIcon className="w-6 h-6" filled={isActive} />
               <span className="truncate">Home</span>
             </>
           )}
@@ -30,7 +36,7 @@ export function MobileBottomNav() {
         <NavLink to="/shorts" className={linkClass}>
           {({ isActive }) => (
             <>
-              <Flame className={`w-[22px] h-[22px] ${isActive ? 'text-[#ff0000] stroke-[2.4]' : 'stroke-[1.75]'}`} />
+              <YouTubeShortsIcon className="w-6 h-6" filled={isActive} />
               <span className="truncate">Shorts</span>
             </>
           )}
@@ -38,7 +44,7 @@ export function MobileBottomNav() {
         <NavLink to="/subscriptions" className={linkClass}>
           {({ isActive }) => (
             <>
-              <Tv className={`w-[22px] h-[22px] ${isActive ? 'stroke-[2.4]' : 'stroke-[1.75]'}`} />
+              <YouTubeSubscriptionsIcon className="w-6 h-6" filled={isActive} />
               <span className="truncate">Subscriptions</span>
             </>
           )}
@@ -46,7 +52,7 @@ export function MobileBottomNav() {
         <NavLink to="/library" className={linkClass}>
           {({ isActive }) => (
             <>
-              <ListVideo className={`w-[22px] h-[22px] ${isActive ? 'stroke-[2.4]' : 'stroke-[1.75]'}`} />
+              <YouTubeLibraryIcon className="w-6 h-6" filled={isActive} />
               <span className="truncate">Library</span>
             </>
           )}
@@ -58,12 +64,12 @@ export function MobileBottomNav() {
                 <img
                   src={resolveMediaUrl(user.avatarUrl)}
                   alt={user.displayName || user.username}
-                  className={`w-[22px] h-[22px] rounded-full object-cover ${
+                  className={`w-6 h-6 rounded-full object-cover ${
                     isActive ? 'ring-2 ring-[#0f0f0f] dark:ring-white' : ''
                   }`}
                 />
               ) : (
-                <UserCircle className={`w-[22px] h-[22px] ${isActive ? 'stroke-[2.4]' : 'stroke-[1.75]'}`} />
+                <UserCircle className={`w-6 h-6 ${isActive ? 'stroke-[2.2]' : 'stroke-[1.65]'}`} />
               )}
               <span className="truncate">You</span>
             </>

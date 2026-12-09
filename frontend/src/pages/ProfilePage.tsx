@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -28,10 +28,12 @@ import { api, getApiBaseUrl, setCustomBackendUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import { formatDuration, formatSubscribers, formatViews, resolveMediaUrl } from '../utils/format';
+import { formatSubscribers, formatViews, resolveMediaUrl } from '../utils/format';
 import { isNativeApp, openOAuthUrl } from '../native/capacitor';
 import { ChannelAvatar } from '../components/ChannelAvatar';
 import { VideoCard } from '../components/VideoCard';
+import { VideoThumbnail } from '../components/VideoThumbnail';
+import { YouTubeShortsIcon } from '../components/YouTubeIcons';
 import { useDownloads } from '../utils/downloads';
 import { saveDeviceSettings } from '../utils/settings';
 import type { UserPreferences } from '../types';
@@ -74,6 +76,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState<'recents' | 'downloaded' | 'playlists' | 'watch-later'>('recents');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const manageSectionRef = useRef<HTMLDivElement>(null);
   const downloads = useDownloads(user?.id);
 
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
@@ -386,20 +389,11 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
             <ChannelAvatar src={user.avatarUrl} name={user.displayName || user.username} size="xl" />
             <div className="min-w-0 flex-1">
-              <h1 className="text-[20px] sm:text-2xl font-bold truncate leading-tight">
+              <h1 className="text-[22px] sm:text-2xl font-bold truncate leading-tight">
                 {user.displayName || user.username}
               </h1>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#606060] dark:text-[#aaaaaa]">
-                <span>@{user.username}</span>
-                <span>•</span>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('youtube')}
-                  className="inline-flex items-center gap-0.5 hover:text-[#0f0f0f] dark:hover:text-white"
-                >
-                  <span>View channel</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
+              <div className="mt-0.5 text-[13px] text-[#606060] dark:text-[#aaaaaa] truncate">
+                @{user.username}
               </div>
               <div className="mt-1 hidden sm:flex flex-wrap items-center gap-2 text-xs text-[#606060] dark:text-[#aaaaaa]">
                 <span className="truncate">{user.email}</span>
@@ -444,14 +438,20 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         <div className="grid grid-cols-2 gap-2.5 sm:max-w-md">
           <button
             type="button"
-            onClick={() => setActiveTab('youtube')}
+            onClick={() => {
+              setActiveTab('youtube');
+              manageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
             className="min-h-[40px] py-2 px-4 rounded-full bg-[#d3e3fd] text-[#0f0f0f] text-[13px] font-semibold hover:opacity-90 transition-opacity"
           >
-            {ytConn ? 'YouTube connected' : 'Connect YouTube'}
+            {ytConn ? 'View channel' : 'Connect YouTube'}
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('profile')}
+            onClick={() => {
+              setActiveTab('profile');
+              manageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
             className="min-h-[40px] py-2 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[13px] font-semibold hover:opacity-90 transition-opacity"
           >
             Edit profile
@@ -474,25 +474,23 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           </Link>
         </div>
 
-        <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+        <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar items-start">
           {shortsHistory.length > 0 && (
-            <Link
-              to="/shorts"
-              className="w-[152px] shrink-0 rounded-xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-2 hover:opacity-90 transition-opacity"
-            >
-              <div className="relative aspect-video rounded-lg overflow-hidden bg-[#272727] mb-2">
-                {shortsHistory[0]?.thumbnailUrl && (
-                  <img
-                    src={resolveMediaUrl(shortsHistory[0].thumbnailUrl)}
-                    alt="Shorts history"
-                    className="w-full h-full object-cover opacity-85"
-                  />
-                )}
-                <span className="absolute bottom-1.5 right-1.5 bg-black/85 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded">
-                  Shorts
+            <Link to="/shorts" className="w-[152px] shrink-0 group">
+              <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] mb-1.5">
+                <VideoThumbnail
+                  src={shortsHistory[0]?.thumbnailUrl}
+                  alt="Shorts history"
+                  showDuration={false}
+                />
+                <span className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-md bg-black/75 flex items-center justify-center">
+                  <YouTubeShortsIcon className="w-4 h-4 text-[#ff0000]" filled />
                 </span>
               </div>
-              <div className="text-[13px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Shorts</div>
+              <div className="flex items-center justify-between gap-1">
+                <div className="text-[13px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">Shorts</div>
+                <MoreHorizontal className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+              </div>
               <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">
                 {shortsHistory.length} watched
               </div>
@@ -503,25 +501,20 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
             <Link
               key={`you-hist-${v.id}`}
               to={`/watch/${encodeURIComponent(v.id)}`}
-              className="w-[156px] shrink-0 group"
+              className="w-[152px] shrink-0 group"
             >
               <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] mb-1.5">
-                {v.thumbnailUrl && (
-                  <img
-                    src={resolveMediaUrl(v.thumbnailUrl)}
-                    alt={v.title}
-                    loading="lazy"
-                    className="w-full h-full object-cover"
-                  />
-                )}
-                {v.durationSeconds > 0 && (
-                  <span className="absolute bottom-1.5 right-1.5 bg-black/80 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded">
-                    {formatDuration(v.durationSeconds)}
-                  </span>
-                )}
+                <VideoThumbnail
+                  src={v.thumbnailUrl}
+                  alt={v.title}
+                  durationSeconds={v.durationSeconds}
+                />
               </div>
-              <div className="text-[13px] font-medium line-clamp-2 leading-snug text-[#0f0f0f] dark:text-[#f1f1f1]">
-                {v.title}
+              <div className="flex items-start justify-between gap-1">
+                <div className="text-[13px] font-medium line-clamp-2 leading-snug text-[#0f0f0f] dark:text-[#f1f1f1] flex-1">
+                  {v.title}
+                </div>
+                <MoreHorizontal className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0 mt-0.5" />
               </div>
               <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
                 {v.channelName}
@@ -582,14 +575,11 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
             >
               <div className="relative w-32 sm:w-36 aspect-video rounded-xl overflow-hidden bg-[#272727] shrink-0 flex items-center justify-center">
                 {likedItems[0]?.thumbnailUrl ? (
-                  <img
-                    src={resolveMediaUrl(likedItems[0].thumbnailUrl)}
-                    alt="Liked videos"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <ThumbsUp className="w-6 h-6 text-[#aaaaaa]" />
-                )}
+                  <VideoThumbnail src={likedItems[0].thumbnailUrl} alt="Liked videos" showDuration={false} />
+                ) : null}
+                <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center">
+                  <ThumbsUp className="w-3.5 h-3.5" />
+                </span>
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-[14px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Liked videos</div>
@@ -608,14 +598,11 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
             >
               <div className="relative w-32 sm:w-36 aspect-video rounded-xl overflow-hidden bg-[#272727] shrink-0 flex items-center justify-center">
                 {watchLaterItems[0]?.thumbnailUrl ? (
-                  <img
-                    src={resolveMediaUrl(watchLaterItems[0].thumbnailUrl)}
-                    alt="Watch later"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <Clock className="w-6 h-6 text-[#aaaaaa]" />
-                )}
+                  <VideoThumbnail src={watchLaterItems[0].thumbnailUrl} alt="Watch later" showDuration={false} />
+                ) : null}
+                <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center">
+                  <Clock className="w-3.5 h-3.5" />
+                </span>
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-[14px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Watch later</div>
@@ -675,7 +662,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
       </section>
 
       {/* Account Management Tabs (Profile & Security / Connected YouTube / Settings & Privacy) */}
-      <div className="flex gap-4 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] dark:border-[#303030] text-sm font-medium">
+      <div ref={manageSectionRef} className="flex gap-4 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] dark:border-[#303030] text-sm font-medium pt-2">
         {[
           { id: 'profile', label: 'Profile & Security', icon: UserIcon },
           { id: 'youtube', label: 'Connected YouTube Channel', icon: Youtube },

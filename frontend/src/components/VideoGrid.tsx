@@ -22,10 +22,11 @@ export const VideoGrid = memo(function VideoGrid({
 
   return (
     <div className={gridCols}>
-      {videos.map((video) => (
+      {videos.map((video, idx) => (
         <VideoCard
           key={keyPrefix ? `${keyPrefix}-${video.id}` : video.id}
           video={video}
+          eager={idx < 2}
           onSaveToPlaylist={onSaveToPlaylist}
         />
       ))}

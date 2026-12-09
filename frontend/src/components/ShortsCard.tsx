@@ -1,19 +1,19 @@
 import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal, Play } from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { resolveMediaUrl } from '../utils/format';
-import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { VideoActionMenu } from './VideoActionMenu';
+import { VideoThumbnail } from './VideoThumbnail';
 
 interface ShortsCardProps {
   video: VideoItem;
   onSelect?: () => void;
   fullWidth?: boolean;
+  seamlessOnMobile?: boolean;
 }
 
 const isNewUpload = (publishedAt: string | undefined): boolean => {
@@ -24,16 +24,17 @@ const isNewUpload = (publishedAt: string | undefined): boolean => {
   return diffDays >= 0 && diffDays <= 7;
 };
 
-export const ShortsCard = memo(function ShortsCard({ video, onSelect, fullWidth = true }: ShortsCardProps) {
+export const ShortsCard = memo(function ShortsCard({
+  video,
+  onSelect,
+  fullWidth = true,
+  seamlessOnMobile = false,
+}: ShortsCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [thumbFailed, setThumbFailed] = useState(false);
   const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
-  const [deviceSettings] = useDeviceSettings();
 
-  const rawThumb = resolveMediaUrl(video.thumbnailUrl);
-  const thumb = optimizeThumbnailUrl(rawThumb, deviceSettings.dataSaverEnabled);
   const isNew = isNewUpload(video.publishedAt);
   const watchUrl = `/watch/${encodeURIComponent(video.id)}`;
 
@@ -69,21 +70,18 @@ export const ShortsCard = memo(function ShortsCard({ video, onSelect, fullWidth 
   };
 
   const cardBody = (
-    <div className="group relative aspect-[9/15] w-full rounded-xl overflow-hidden bg-[#181818]">
-      {thumb && !thumbFailed ? (
-        <img
-          src={thumb}
-          alt={video.title}
-          loading="lazy"
-          decoding="async"
-          onError={() => setThumbFailed(true)}
-          className="w-full h-full object-cover md:group-hover:scale-[1.02] transition-transform duration-200"
-        />
-      ) : (
-        <div className="w-full h-full flex items-center justify-center text-white/60 bg-[#181818]">
-          <Play className="w-8 h-8" />
-        </div>
-      )}
+    <div
+      className={`group relative aspect-[9/15] w-full overflow-hidden bg-[#181818] ${
+        seamlessOnMobile ? 'rounded-none sm:rounded-xl' : 'rounded-xl'
+      }`}
+    >
+      <VideoThumbnail
+        src={video.thumbnailUrl}
+        alt={video.title}
+        aspectRatio="shorts"
+        showDuration={false}
+        eager={seamlessOnMobile}
+      />
 
       {/* White pill "New" badge matching YouTube reference */}
       {isNew && (

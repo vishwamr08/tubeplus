@@ -5,13 +5,14 @@ import { CheckCircle2, LayoutGrid, Link2, Loader2, RefreshCw, Search, Video as V
 import { api } from '../api/client';
 import { VideoGrid } from '../components/VideoGrid';
 import { VideoGridSkeleton } from '../components/LoadingSkeleton';
+import { ChannelAvatar } from '../components/ChannelAvatar';
+import { SubscriptionChannel } from '../components/SubscriptionChannel';
 import { EmptyState } from '../components/EmptyState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { ChannelDetail, VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { openOAuthUrl } from '../native/capacitor';
-import { resolveMediaUrl } from '../utils/format';
 
 type SubSortOption = 'relevance' | 'alphabetical' | 'recent';
 type SubTabOption = 'videos' | 'channels';
@@ -356,20 +357,9 @@ export function SubscriptionsPage() {
               {filteredChannels.map((ch) => (
                 <div
                   key={`dir-${ch.id}`}
-                  className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-4 flex items-center gap-3"
+                  className="rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-4 flex items-center gap-3"
                 >
-                  {ch.avatarUrl ? (
-                    <img
-                      src={resolveMediaUrl(ch.avatarUrl)}
-                      alt={ch.name}
-                      loading="lazy"
-                      className="w-12 h-12 rounded-full object-cover bg-[#272727] shrink-0"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 rounded-full bg-[#3ea6ff] text-white font-bold flex items-center justify-center shrink-0">
-                      {ch.name.charAt(0).toUpperCase()}
-                    </div>
-                  )}
+                  <ChannelAvatar src={ch.avatarUrl} name={ch.name} size="lg" />
                   <div className="min-w-0 flex-1">
                     <Link
                       to={`/channel/${encodeURIComponent(ch.id)}`}
@@ -470,35 +460,14 @@ export function SubscriptionsPage() {
                 {filteredChannels.map((ch) => {
                   const active = selectedChannelId === ch.id;
                   return (
-                    <div key={ch.id} className="flex flex-col items-center gap-1 w-[72px] shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedChannelId(active ? '' : ch.id)}
-                        className={`flex flex-col items-center gap-1.5 w-full p-1 rounded-xl transition-colors ${
-                          active ? 'bg-[#f2f2f2] dark:bg-[#272727] ring-1 ring-[#0f0f0f] dark:ring-[#f1f1f1]' : 'hover:bg-[#f2f2f2] dark:hover:bg-[#1b1b1b]'
-                        }`}
-                      >
-                        {ch.avatarUrl ? (
-                          <img
-                            src={resolveMediaUrl(ch.avatarUrl)}
-                            alt={ch.name}
-                            loading="lazy"
-                            className="w-12 h-12 rounded-full object-cover bg-[#272727]"
-                          />
-                        ) : (
-                          <div className="w-12 h-12 rounded-full bg-[#3ea6ff] text-white font-bold flex items-center justify-center">
-                            {ch.name.charAt(0).toUpperCase()}
-                          </div>
-                        )}
-                        <span className="text-[11px] text-center truncate w-full">{ch.name}</span>
-                      </button>
-                      <Link
-                        to={`/channel/${encodeURIComponent(ch.id)}`}
-                        className="text-[10px] text-[#606060] dark:text-[#aaaaaa] hover:underline"
-                      >
-                        View
-                      </Link>
-                    </div>
+                    <SubscriptionChannel
+                      key={ch.id}
+                      id={ch.id}
+                      name={ch.name}
+                      avatarUrl={ch.avatarUrl}
+                      active={active}
+                      onSelect={() => setSelectedChannelId(active ? '' : ch.id)}
+                    />
                   );
                 })}
               </div>
@@ -554,18 +523,7 @@ export function SubscriptionsPage() {
                   to={`/channel/${encodeURIComponent(ch.id)}`}
                   className="flex flex-col items-center gap-1.5 w-20 shrink-0"
                 >
-                  {ch.avatarUrl ? (
-                    <img
-                      src={resolveMediaUrl(ch.avatarUrl)}
-                      alt={ch.name}
-                      loading="lazy"
-                      className="w-12 h-12 rounded-full object-cover bg-[#272727]"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 rounded-full bg-[#3ea6ff] text-white font-bold flex items-center justify-center">
-                      {ch.name.charAt(0).toUpperCase()}
-                    </div>
-                  )}
+                  <ChannelAvatar src={ch.avatarUrl} name={ch.name} size="lg" />
                   <span className="text-xs text-center truncate w-full">{ch.name}</span>
                 </Link>
               ))}

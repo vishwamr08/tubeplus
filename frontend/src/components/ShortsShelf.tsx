@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { MoreHorizontal } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { ShortsCard } from './ShortsCard';
+import { YouTubeShortsIcon } from './YouTubeIcons';
 
 interface ShortsShelfProps {
   videos: VideoItem[];
@@ -13,10 +14,11 @@ export const ShortsShelf = memo(function ShortsShelf({ videos, title = 'Shorts' 
   if (!videos.length) return null;
 
   return (
-    <section className="mt-4 mb-5">
-      <div className="flex items-center justify-between gap-2 mb-3 px-0.5">
+    <section className="my-3.5 sm:my-5 rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] sm:bg-transparent sm:dark:bg-transparent p-2.5 sm:p-0">
+      <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3 px-0.5">
         <Link to="/shorts" className="flex items-center gap-2 group">
-          <h2 className="text-[20px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
+          <YouTubeShortsIcon className="w-5 h-5 text-[#ff0000]" filled />
+          <h2 className="text-[18px] sm:text-[20px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
             {title}
           </h2>
         </Link>
@@ -29,10 +31,10 @@ export const ShortsShelf = memo(function ShortsShelf({ videos, title = 'Shorts' 
         </Link>
       </div>
 
-      {/* 2x2 vertical grid on mobile matching YouTube Shorts shelf reference; multi-column on larger viewports */}
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-6">
+      {/* 2x2 grid clipped cleanly at outer container on mobile matching YouTube Reference Image 4 */}
+      <div className="grid grid-cols-2 gap-[2px] rounded-xl overflow-hidden sm:rounded-none sm:overflow-visible sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-6">
         {videos.slice(0, 4).map((s) => (
-          <ShortsCard key={s.id} video={s} fullWidth />
+          <ShortsCard key={s.id} video={s} fullWidth seamlessOnMobile />
         ))}
       </div>
     </section>

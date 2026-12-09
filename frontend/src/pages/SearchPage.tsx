@@ -1,21 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { ListVideo, Loader2, Search, SearchX, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { ArrowLeft, Clock, Loader2, Search, SearchX, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
+import { PlaylistCard } from '../components/PlaylistCard';
+import { ShortsShelf } from '../components/ShortsShelf';
+import { ChannelAvatar } from '../components/ChannelAvatar';
 import { SearchListSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { ChannelDetail, Playlist, VideoItem } from '../types';
-import { formatSubscribers, resolveMediaUrl } from '../utils/format';
+import { formatSubscribers } from '../utils/format';
+import { useAuth } from '../context/AuthContext';
 import { useDeviceSettings } from '../utils/settings';
 
 const POPULAR_TOPICS = ['Trending', 'Music', 'Gaming', 'Technology', 'Education', 'Programming', 'Science', 'News'];
 
 export function SearchPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const q = searchParams.get('q') || '';
   const ai = searchParams.get('ai') === 'true';
@@ -26,10 +31,21 @@ export function SearchPage() {
   const searchType = searchParams.get('type') || 'all';
   const embeddable = searchParams.get('embeddable') === 'true';
 
+  const [draftQuery, setDraftQuery] = useState(q);
   const [deviceSettings] = useDeviceSettings();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setDraftQuery(q);
+  }, [q]);
+
+  const searchHistoryQ = useQuery({
+    queryKey: ['search-history', user?.id],
+    queryFn: api.getSearchHistory,
+    enabled: Boolean(user) && !q.trim(),
+  });
 
   const searchQuery = useInfiniteQuery({
     queryKey: ['yt-search', q, category, sort, duration, uploadDate, searchType, embeddable, ai],
@@ -135,40 +151,193 @@ export function SearchPage() {
   };
 
   const firstPage = searchQuery.data?.pages?.[0];
+  const shortResults = useMemo(
+    () => (searchType === 'all' ? videos.filter((v) => v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65)) : []),
+    [videos, searchType]
+  );
+  const longVideoResults = useMemo(() => {
+    if (shortResults.length === 0) return videos;
+    const shortIds = new Set(shortResults.map((s) => s.id));
+    return videos.filter((v) => !shortIds.has(v.id));
+  }, [videos, shortResults]);
+
+  const submitSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = draftQuery.trim();
+    if (!trimmed) return;
+    const next = new URLSearchParams(searchParams);
+    next.set('q', trimmed);
+    setSearchParams(next);
+  };
 
   if (!q.trim()) {
+    const recents = searchHistoryQ.data?.items || [];
     return (
-      <div className="max-w-3xl mx-auto px-4 py-14 text-center space-y-5">
-        <div className="w-12 h-12 rounded-full bg-[#f2f2f2] dark:bg-[#272727] flex items-center justify-center mx-auto">
-          <Search className="w-6 h-6 text-[#606060] dark:text-[#aaaaaa]" />
+      <div className="max-w-3xl mx-auto px-3 sm:px-6 pt-3 pb-24 md:pb-12 space-y-6">
+        {/* Inline YouTube-style Mobile Search Input Bar */}
+        <form onSubmit={submitSearch} className="md:hidden flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            aria-label="Back"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div className="flex-1 flex items-center h-10 px-3 rounded-full bg-[#f2f2f2] dark:bg-[#272727]">
+            <input
+              type="search"
+              value={draftQuery}
+              onChange={(e) => setDraftQuery(e.target.value)}
+              placeholder="Search TubePlus"
+              aria-label="Search TubePlus"
+              className="flex-1 min-w-0 bg-transparent text-sm outline-none text-[#0f0f0f] dark:text-[#f1f1f1]"
+            />
+            {draftQuery && (
+              <button
+                type="button"
+                onClick={() => setDraftQuery('')}
+                aria-label="Clear search"
+                className="p-1 text-[#606060] dark:text-[#aaaaaa]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </form>
+
+        <div className="py-6 text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-[#f2f2f2] dark:bg-[#272727] flex items-center justify-center mx-auto">
+            <Search className="w-6 h-6 text-[#606060] dark:text-[#aaaaaa]" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-lg font-bold">Search TubePlus</h1>
+            <p className="text-sm text-[#606060] dark:text-[#aaaaaa]">
+              Find videos, Shorts, channels, and playlists or jump into a topic below.
+            </p>
+          </div>
+          <div className="flex flex-wrap justify-center gap-2">
+            {POPULAR_TOPICS.map((topic) => (
+              <button
+                key={topic}
+                type="button"
+                onClick={() => navigate(`/search?q=${encodeURIComponent(topic)}`)}
+                className="px-4 py-2 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium transition-colors"
+              >
+                {topic}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="space-y-1.5">
-          <h1 className="text-lg font-bold">Search TubePlus</h1>
-          <p className="text-sm text-[#606060] dark:text-[#aaaaaa]">
-            Find videos, channels, and playlists or jump into a popular topic below.
-          </p>
-        </div>
-        <div className="flex flex-wrap justify-center gap-2">
-          {POPULAR_TOPICS.map((topic) => (
-            <button
-              key={topic}
-              type="button"
-              onClick={() => navigate(`/search?q=${encodeURIComponent(topic)}`)}
-              className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium transition-colors"
-            >
-              {topic}
-            </button>
-          ))}
-        </div>
+
+        {recents.length > 0 && (
+          <div className="space-y-1">
+            <div className="text-xs font-semibold text-[#606060] dark:text-[#aaaaaa] px-2 mb-2">
+              Recent searches
+            </div>
+            {recents.slice(0, 8).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigate(`/search?q=${encodeURIComponent(item.query)}`)}
+                className="w-full min-h-[44px] px-2 py-2 rounded-xl flex items-center gap-3.5 hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left"
+              >
+                <Clock className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+                <span className="text-sm flex-1 truncate">{item.query}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 pb-24 md:pb-12">
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 pb-3 border-b border-[#e5e5e5] dark:border-[#303030]">
+    <div className="max-w-5xl mx-auto px-2.5 sm:px-6 pt-2 sm:py-4 pb-24 md:pb-12">
+      {/* Mobile Inline Search Box + Back Navigation */}
+      <form onSubmit={submitSearch} className="md:hidden flex items-center gap-1.5 mb-2.5">
+        <button
+          type="button"
+          onClick={() => navigate(-1)}
+          aria-label="Back"
+          className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <div className="flex-1 flex items-center h-10 px-3 rounded-full bg-[#f2f2f2] dark:bg-[#272727]">
+          <input
+            type="search"
+            value={draftQuery}
+            onChange={(e) => setDraftQuery(e.target.value)}
+            placeholder="Search TubePlus"
+            aria-label="Search TubePlus"
+            className="flex-1 min-w-0 bg-transparent text-sm outline-none text-[#0f0f0f] dark:text-[#f1f1f1]"
+          />
+          {draftQuery && (
+            <button
+              type="button"
+              onClick={() => setDraftQuery('')}
+              aria-label="Clear search"
+              className="p-1 text-[#606060] dark:text-[#aaaaaa]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </form>
+
+      {/* Quick YouTube Search Filter Chips */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2">
+        {[
+          { id: 'reset', label: 'Explore all', active: !hasActiveFilters },
+          { id: 'shorts', label: 'Shorts', active: duration === 'short' },
+          { id: 'today', label: 'Today', active: uploadDate === 'today' },
+          { id: 'week', label: 'This week', active: uploadDate === 'week' },
+          { id: 'date', label: 'Newest', active: sort === 'date' },
+        ].map((chip) => (
+          <button
+            key={chip.id}
+            type="button"
+            onClick={() => {
+              const next = new URLSearchParams(searchParams);
+              if (chip.id === 'reset') {
+                clearFilters();
+                return;
+              }
+              if (chip.id === 'shorts') {
+                if (duration === 'short') next.delete('duration');
+                else next.set('duration', 'short');
+              } else if (chip.id === 'today' || chip.id === 'week') {
+                if (uploadDate === chip.id) next.delete('uploadDate');
+                else next.set('uploadDate', chip.id);
+              } else if (chip.id === 'date') {
+                if (sort === 'date') next.delete('sort');
+                else next.set('sort', 'date');
+              }
+              setSearchParams(next);
+            }}
+            className={`px-3 min-h-[32px] py-1 rounded-lg text-[13px] font-medium whitespace-nowrap transition-colors ${
+              chip.active
+                ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1]'
+            }`}
+          >
+            {chip.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setFiltersOpen((p) => !p)}
+          className="inline-flex items-center gap-1.5 px-3 min-h-[32px] rounded-lg text-[13px] font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          <span>Filters</span>
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-black/[0.06] dark:border-white/[0.08]">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
-          <span className="text-sm text-[#606060] dark:text-[#aaaaaa]">
+          <span className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa]">
             Results for <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">"{q}"</strong>
           </span>
           {firstPage?.aiUsed && firstPage.enhancedQuery && (
@@ -178,15 +347,6 @@ export function SearchPage() {
             </span>
           )}
         </div>
-
-        <button
-          type="button"
-          onClick={() => setFiltersOpen((p) => !p)}
-          className="flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
-        >
-          <SlidersHorizontal className="w-4 h-4" />
-          <span>Filters</span>
-        </button>
       </div>
 
       {filtersOpen && (
@@ -336,66 +496,33 @@ export function SearchPage() {
 
       {/* YouTube Playlist Results */}
       {playlists.length > 0 && (
-        <div className="py-4 border-b border-[#e5e5e5] dark:border-[#303030] grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="py-3 border-b border-black/[0.06] dark:border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 gap-3">
           {playlists.map((pl) => (
-            <Link
-              key={pl.id}
-              to={`/playlists/${encodeURIComponent(pl.id)}`}
-              className="flex items-center gap-3.5 p-2.5 rounded-xl border border-[#e5e5e5] dark:border-[#2a2a2a] hover:bg-[#f9f9f9] dark:hover:bg-[#1a1a1a]"
-            >
-              <div className="relative w-32 aspect-video rounded-lg overflow-hidden bg-[#222] shrink-0">
-                {pl.thumbnailUrl ? (
-                  <img src={resolveMediaUrl(pl.thumbnailUrl)} alt={pl.title} className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-white/60">
-                    <ListVideo className="w-6 h-6" />
-                  </div>
-                )}
-                <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-medium flex items-center gap-1">
-                  <ListVideo className="w-3 h-3" />
-                  <span>Playlist</span>
-                </span>
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-medium text-sm line-clamp-2">{pl.title}</div>
-                {pl.userId && (
-                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">{pl.userId}</div>
-                )}
-                <div className="text-[11px] text-[#888] mt-1">View full playlist →</div>
-              </div>
-            </Link>
+            <PlaylistCard key={pl.id} playlist={pl} layout="row" />
           ))}
         </div>
       )}
 
       {/* YouTube Channel Results */}
       {channels.length > 0 && (
-        <div className="py-4 border-b border-[#e5e5e5] dark:border-[#303030] flex flex-col gap-3">
+        <div className="py-3 border-b border-black/[0.06] dark:border-white/[0.08] flex flex-col gap-2">
           {channels.map((ch) => (
             <Link
               key={ch.id}
               to={`/channel/${encodeURIComponent(ch.id)}`}
-              className="flex items-center gap-4 p-2 rounded-xl hover:bg-[#f9f9f9] dark:hover:bg-[#1a1a1a]"
+              className="flex items-center gap-3.5 p-2 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
             >
-              {ch.avatarUrl ? (
-                <img
-                  src={resolveMediaUrl(ch.avatarUrl)}
-                  alt={ch.name}
-                  className="w-16 h-16 rounded-full object-cover bg-[#272727]"
-                />
-              ) : (
-                <div className="w-16 h-16 rounded-full bg-[#3ea6ff] text-white text-xl font-bold flex items-center justify-center">
-                  {ch.name.charAt(0).toUpperCase()}
-                </div>
-              )}
+              <ChannelAvatar src={ch.avatarUrl} name={ch.name} size="xl" />
               <div className="min-w-0 flex-1">
-                <div className="font-medium text-base">{ch.name}</div>
-                <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                  {ch.handle || 'YouTube Channel'} • {formatSubscribers(ch.subscribersCount, ch.hiddenSubscriberCount)}
+                <div className="font-semibold text-[15px] truncate text-[#0f0f0f] dark:text-[#f1f1f1]">{ch.name}</div>
+                <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">
+                  {ch.handle || 'Channel'} • {formatSubscribers(ch.subscribersCount, ch.hiddenSubscriberCount)}
                 </div>
-                <div className="text-xs text-[#606060] dark:text-[#aaaaaa] line-clamp-1 mt-1">{ch.description}</div>
+                {ch.description && (
+                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa] line-clamp-1 mt-0.5">{ch.description}</div>
+                )}
               </div>
-              <span className="px-4 py-1.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium">
+              <span className="px-4 py-1.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold shrink-0">
                 View channel
               </span>
             </Link>
@@ -435,10 +562,15 @@ export function SearchPage() {
           }
         />
       ) : videos.length > 0 ? (
-        <div className="flex flex-col gap-5 mt-5">
-          {videos.map((video) => (
-            <VideoCard key={video.id} video={video} layout="row" onSaveToPlaylist={setPlaylistVideo} />
-          ))}
+        <div className="space-y-4 mt-4">
+          {shortResults.length > 0 && <ShortsShelf videos={shortResults} title="Shorts" />}
+          {longVideoResults.length > 0 && (
+            <div className="flex flex-col gap-3.5 sm:gap-5">
+              {longVideoResults.map((video, idx) => (
+                <VideoCard key={video.id} video={video} layout="row" eager={idx < 2} onSaveToPlaylist={setPlaylistVideo} />
+              ))}
+            </div>
+          )}
         </div>
       ) : null}
 
