@@ -127,7 +127,7 @@ export const VideoCard = memo(function VideoCard({
   if (layout === 'compact') {
     return (
       <div className="group flex flex-col sm:flex-row gap-2.5 relative rounded-2xl sm:rounded-none bg-[#f5f5f5] dark:bg-[#1b1b1b] sm:bg-transparent sm:dark:bg-transparent pb-3 sm:pb-0">
-        <Link to={watchUrl} className="w-full sm:w-40 shrink-0 block">
+        <Link to={watchUrl} className="w-full sm:w-[168px] shrink-0 block">
           <VideoThumbnail
             src={video.thumbnailUrl}
             alt={video.title}
@@ -153,11 +153,17 @@ export const VideoCard = memo(function VideoCard({
           </Link>
           <div className="text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1 mt-0.5">
             <span>{formatViews(video.viewsCount)}</span>
-            <span>•</span>
-            <span>{formatRelativeTime(video.publishedAt)}</span>
+            {formatRelativeTime(video.publishedAt) && (
+              <>
+                <span>•</span>
+                <span>{formatRelativeTime(video.publishedAt)}</span>
+              </>
+            )}
           </div>
           <button
             type="button"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
             onClick={() => setMenuOpen((p) => !p)}
             className="sm:hidden absolute right-1 top-0 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
             aria-label="Video options"
@@ -167,6 +173,8 @@ export const VideoCard = memo(function VideoCard({
         </div>
         <button
           type="button"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
           onClick={() => setMenuOpen((p) => !p)}
           className="hidden sm:flex absolute right-0 top-0 min-w-[36px] min-h-[36px] items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           aria-label="Video options"
@@ -180,10 +188,10 @@ export const VideoCard = memo(function VideoCard({
 
   if (layout === 'row') {
     return (
-      <div className="group flex flex-col sm:flex-row gap-3 sm:gap-3.5 relative rounded-2xl sm:rounded-none bg-[#f5f5f5] dark:bg-[#1b1b1b] sm:bg-transparent sm:dark:bg-transparent pb-3 sm:pb-0 border border-black/[0.04] dark:border-white/[0.06] sm:border-0">
+      <div className="group flex flex-row gap-3 sm:gap-4 relative py-1 sm:py-0">
         <Link
           to={watchUrl}
-          className="w-full sm:w-[340px] shrink-0"
+          className="w-[44%] max-w-[168px] sm:max-w-none sm:w-[360px] shrink-0"
         >
           <VideoThumbnail
             src={video.thumbnailUrl}
@@ -192,23 +200,24 @@ export const VideoCard = memo(function VideoCard({
             isLive={isLive}
             progressPct={progressPct}
             sourceType={video.sourceType}
-            roundedClassName="rounded-t-2xl sm:rounded-xl"
+            roundedClassName="rounded-lg sm:rounded-xl"
             eager={eager}
           />
         </Link>
-        <div className="flex-1 min-w-0 px-3 sm:px-0 pr-10 sm:pr-8">
+        <div className="flex-1 min-w-0 pr-8">
           <Link
             to={watchUrl}
-            className="text-[15px] sm:text-lg font-semibold leading-snug line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
+            className="text-[14px] sm:text-lg font-medium sm:font-semibold leading-snug line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
           >
             {video.title}
           </Link>
-          <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1">
-            {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
+          <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] mt-1">
+            {formatViews(video.viewsCount)}
+            {formatRelativeTime(video.publishedAt) ? ` • ${formatRelativeTime(video.publishedAt)}` : ''}
           </div>
-          <Link to={channelUrl} className="flex items-center gap-2 my-2 w-fit">
+          <Link to={channelUrl} className="flex items-center gap-2 my-1.5 sm:my-2 w-fit">
             <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="xs" />
-            <span className="text-xs text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-white">
+            <span className="text-xs text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-white truncate">
               {video.channelName}
             </span>
           </Link>
@@ -218,8 +227,10 @@ export const VideoCard = memo(function VideoCard({
         </div>
         <button
           type="button"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
           onClick={() => setMenuOpen((p) => !p)}
-          className="hidden sm:flex absolute right-0 top-0 min-w-[40px] min-h-[40px] items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          className="flex absolute right-0 top-0 min-w-[36px] min-h-[36px] items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           aria-label="Video options"
         >
           <MoreVertical className="w-4 h-4" />
@@ -229,9 +240,9 @@ export const VideoCard = memo(function VideoCard({
     );
   }
 
-  // Primary YouTube-style Feed Card (matching Reference Screenshots 1 & 5)
+  // Primary YouTube-style Feed Card (mobile rounded card matching References 1 & 5, borderless clean YouTube grid on desktop)
   return (
-    <article className="group flex flex-col relative rounded-2xl overflow-visible bg-[#f5f5f5] dark:bg-[#1b1b1b] border border-black/[0.04] dark:border-white/[0.06] transition-colors">
+    <article className="group flex flex-col relative rounded-2xl sm:rounded-none overflow-visible bg-[#f5f5f5] dark:bg-[#1b1b1b] sm:bg-transparent sm:dark:bg-transparent border border-black/[0.04] dark:border-white/[0.06] sm:border-0 transition-colors">
       <Link to={watchUrl} className="block w-full">
         <VideoThumbnail
           src={video.thumbnailUrl}
@@ -240,12 +251,12 @@ export const VideoCard = memo(function VideoCard({
           isLive={isLive}
           progressPct={progressPct}
           sourceType={video.sourceType}
-          roundedClassName="rounded-t-2xl"
+          roundedClassName="rounded-t-2xl sm:rounded-xl"
           eager={eager}
         />
       </Link>
 
-      <div className="px-3 pt-2.5 pb-3 flex flex-col gap-2">
+      <div className="px-3 sm:px-0 pt-2.5 pb-3 sm:pb-1 flex flex-col gap-2">
         <Link
           to={watchUrl}
           className="text-[15px] font-semibold leading-[1.32] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
@@ -295,6 +306,8 @@ export const VideoCard = memo(function VideoCard({
             </button>
             <button
               type="button"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
               onClick={() => setMenuOpen((p) => !p)}
               aria-label="Video options"
               className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition-colors"

@@ -95,6 +95,26 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           />
         </div>
 
+        {/* Top-right Play/Pause & Audio Quick Controls (clear of channel overlay at top-left) */}
+        <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onTogglePause}
+            aria-label={isPaused ? 'Resume Short' : 'Pause Short'}
+            className="w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 text-white backdrop-blur flex items-center justify-center transition-colors"
+          >
+            {isPaused ? <Play className="w-4 h-4 ml-0.5" /> : <Pause className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-label={muted ? 'Unmute Short' : 'Mute Short'}
+            className="w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 text-white backdrop-blur flex items-center justify-center transition-colors"
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+        </div>
+
         {/* Bottom Creator, Title, Description & Audio Overlay */}
         <div
           onDoubleClick={() => {
@@ -166,7 +186,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
       </div>
 
       {/* Responsive Right Action Rail (overlay on mobile, beside player on desktop) */}
-      <div className="absolute right-2 bottom-4 sm:static sm:pb-2 flex flex-col items-center gap-1.5 sm:gap-2.5 z-20">
+      <div className="absolute right-2 bottom-4 sm:static sm:pb-2 flex flex-col items-center gap-2 sm:gap-3 z-20">
         <ActionRailButtons
           isPaused={isPaused}
           muted={muted}
@@ -174,6 +194,8 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           isDisliked={isDisliked}
           likesCount={video.likesCount}
           ytWatchUrl={ytWatchUrl}
+          channelName={video.channelName}
+          channelAvatar={video.channelAvatar}
           moreOpen={moreOpen}
           onToggleMore={() => setMoreOpen((p) => !p)}
           onTogglePause={onTogglePause}
@@ -223,12 +245,14 @@ function ActionRailButtons({
   onOpenComments,
   onSaveToPlaylist,
   onShare,
-}: ActionRailButtonsProps) {
+  channelName,
+  channelAvatar,
+}: ActionRailButtonsProps & { channelName: string; channelAvatar?: string }) {
   const btnBg =
-    'w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-black/60 hover:bg-black/80 text-white backdrop-blur sm:backdrop-blur-none sm:bg-[#f2f2f2] sm:dark:bg-[#272727] sm:hover:bg-[#e5e5e5] sm:dark:hover:bg-[#3f3f3f] sm:text-[#0f0f0f] sm:dark:text-[#f1f1f1] flex items-center justify-center transition-colors';
+    'w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-black/55 hover:bg-black/75 text-white backdrop-blur sm:backdrop-blur-none sm:bg-[#f2f2f2] sm:dark:bg-[#272727] sm:hover:bg-[#e5e5e5] sm:dark:hover:bg-[#3f3f3f] sm:text-[#0f0f0f] sm:dark:text-[#f1f1f1] flex items-center justify-center transition-colors';
 
   const labelCls =
-    'text-[10px] sm:text-[11px] font-medium text-white drop-shadow sm:drop-shadow-none sm:text-[#606060] sm:dark:text-[#aaaaaa]';
+    'text-[11px] font-medium text-white drop-shadow sm:drop-shadow-none sm:text-[#606060] sm:dark:text-[#aaaaaa]';
 
   return (
     <>
@@ -240,7 +264,7 @@ function ActionRailButtons({
               : btnBg
           }
         >
-          <ThumbsUp className="w-4 h-4 sm:w-5 sm:h-5" />
+          <ThumbsUp className="w-5 h-5" />
         </div>
         <span className={labelCls}>{likesCount > 0 ? formatCompactCount(likesCount) : 'Like'}</span>
       </button>
@@ -253,91 +277,76 @@ function ActionRailButtons({
               : btnBg
           }
         >
-          <ThumbsDown className="w-4 h-4 sm:w-5 sm:h-5" />
+          <ThumbsDown className="w-5 h-5" />
         </div>
         <span className={labelCls}>Dislike</span>
       </button>
 
       <button type="button" onClick={onOpenComments} aria-label="Comments" className="flex flex-col items-center gap-0.5 sm:gap-1">
         <div className={btnBg}>
-          <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5" />
+          <MessageSquare className="w-5 h-5" />
         </div>
         <span className={labelCls}>Comments</span>
       </button>
 
       <button type="button" onClick={onShare} aria-label="Share Short" className="flex flex-col items-center gap-0.5 sm:gap-1">
         <div className={btnBg}>
-          <Share2 className="w-4 h-4 sm:w-5 sm:h-5" />
+          <Share2 className="w-5 h-5" />
         </div>
         <span className={labelCls}>Share</span>
       </button>
 
       <button type="button" onClick={onSaveToPlaylist} aria-label="Save Short" className="flex flex-col items-center gap-0.5 sm:gap-1">
         <div className={btnBg}>
-          <ListPlus className="w-4 h-4 sm:w-5 sm:h-5" />
+          <ListPlus className="w-5 h-5" />
         </div>
         <span className={labelCls}>Save</span>
-      </button>
-
-      <button
-        type="button"
-        onClick={onTogglePause}
-        aria-label={isPaused ? 'Resume Short' : 'Pause Short'}
-        className="flex flex-col items-center gap-0.5 sm:gap-1"
-      >
-        <div className={btnBg}>
-          {isPaused ? <Play className="w-4 h-4 sm:w-5 sm:h-5 ml-0.5" /> : <Pause className="w-4 h-4 sm:w-5 sm:h-5" />}
-        </div>
-        <span className={labelCls}>{isPaused ? 'Play' : 'Pause'}</span>
-      </button>
-
-      <button
-        type="button"
-        onClick={onToggleMute}
-        aria-label={muted ? 'Unmute Short' : 'Mute Short'}
-        className="flex flex-col items-center gap-0.5 sm:gap-1"
-      >
-        <div className={btnBg}>
-          {muted ? <VolumeX className="w-4 h-4 sm:w-5 sm:h-5" /> : <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />}
-        </div>
-        <span className={labelCls}>{muted ? 'Muted' : 'Sound'}</span>
       </button>
 
       <div className="relative">
         <button
           type="button"
+          aria-haspopup="menu"
+          aria-expanded={moreOpen}
           onClick={onToggleMore}
           aria-label="More options"
           className="flex flex-col items-center gap-0.5 sm:gap-1"
         >
           <div className={btnBg}>
-            <MoreVertical className="w-4 h-4 sm:w-5 sm:h-5" />
+            <MoreVertical className="w-5 h-5" />
           </div>
+          <span className={labelCls}>More</span>
         </button>
 
         {moreOpen && (
           <div className="absolute right-14 bottom-0 w-48 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl py-1.5 text-sm text-[#0f0f0f] dark:text-[#f1f1f1] z-30">
-            <a
-              href={ytWatchUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => {
+            <button
+              type="button"
+              onClick={() => {
                 onToggleMore();
-                if (isNativeApp()) {
-                  e.preventDefault();
-                  void openExternalUrl(ytWatchUrl);
-                }
+                onTogglePause();
               }}
-              aria-label="Open on YouTube"
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-left"
             >
-              <ExternalLink className="w-4 h-4 text-[#ff0000]" />
-              <span>Open on YouTube</span>
-            </a>
+              {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+              <span>{isPaused ? 'Resume' : 'Pause'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onToggleMore();
+                onToggleMute();
+              }}
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-left"
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              <span>{muted ? 'Unmute audio' : 'Mute audio'}</span>
+            </button>
           </div>
         )}
       </div>
 
+      {/* Bottom Channel Square / Open on YouTube link (matching YouTube Shorts bottom rail) */}
       <a
         href={ytWatchUrl}
         target="_blank"
@@ -349,12 +358,21 @@ function ActionRailButtons({
           }
         }}
         aria-label="Watch on YouTube"
-        className="flex flex-col items-center gap-0.5 sm:gap-1"
+        title="Watch on YouTube"
+        className="flex flex-col items-center gap-0.5 sm:gap-1 mt-0.5"
       >
-        <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-[#ff0000] hover:bg-[#cc0000] text-white flex items-center justify-center">
-          <ExternalLink className="w-4 h-4 sm:w-5 sm:h-5" />
+        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg overflow-hidden bg-[#272727] border border-white/25 relative">
+          {channelAvatar ? (
+            <img src={resolveMediaUrl(channelAvatar)} alt={channelName} className="w-full h-full object-cover" />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-white text-xs font-bold">
+              {channelName.charAt(0).toUpperCase()}
+            </div>
+          )}
+          <span className="absolute bottom-0 right-0 w-3.5 h-3.5 bg-[#ff0000] rounded-tl flex items-center justify-center">
+            <ExternalLink className="w-2.5 h-2.5 text-white" />
+          </span>
         </div>
-        <span className={labelCls}>YouTube</span>
       </a>
     </>
   );

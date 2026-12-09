@@ -24,7 +24,7 @@ import { UploadModal } from './components/UploadModal';
 import { VideoCard } from './components/VideoCard';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ApiError, BACKEND_URL_STORAGE_KEY, TOKEN_STORAGE_KEY, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
-import { formatSubscribers } from './utils/format';
+import { formatRelativeTime, formatShortRelativeTime, formatSubscribers } from './utils/format';
 import { classifyPlaybackStatus, compatibilityCategoryLabel } from './utils/playbackCompatibility';
 import { optimizeThumbnailUrl } from './utils/settings';
 import type { VideoItem } from './types';
@@ -1066,5 +1066,9 @@ describe('TubePlus Platform UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Short options' }));
     expect(screen.getByText('Play in Shorts')).toBeInTheDocument();
     expect(screen.getByText('Save to Watch later')).toBeInTheDocument();
+
+    expect(formatRelativeTime('0001-01-01T00:00:00Z')).toBe('');
+    expect(formatShortRelativeTime('0001-01-01T00:00:00Z')).toBe('');
+    expect(formatShortRelativeTime('invalid-date')).toBe('');
   });
 });

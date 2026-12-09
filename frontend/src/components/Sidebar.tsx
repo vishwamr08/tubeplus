@@ -3,12 +3,9 @@ import {
   Clock,
   Cpu,
   Download,
-  Film,
-  Flame,
   Gamepad2,
   GraduationCap,
   History,
-  Home,
   ListVideo,
   Music,
   PlaySquare,
@@ -16,13 +13,19 @@ import {
   Sparkles,
   ThumbsUp,
   TrendingUp,
-  Tv,
   UserCircle,
   Users,
 } from 'lucide-react';
+import {
+  YouTubeHomeIcon,
+  YouTubeLibraryIcon,
+  YouTubeShortsIcon,
+  YouTubeSubscriptionsIcon,
+} from './YouTubeIcons';
 
 interface SidebarProps {
   collapsed: boolean;
+  hidePermanent?: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onOpenAI: () => void;
@@ -30,9 +33,9 @@ interface SidebarProps {
 }
 
 const primaryItems = [
-  { to: '/', label: 'Home', icon: Home, end: true },
-  { to: '/shorts', label: 'Shorts', icon: Flame },
-  { to: '/subscriptions', label: 'Subscriptions', icon: Tv },
+  { to: '/', label: 'Home', icon: YouTubeHomeIcon, end: true },
+  { to: '/shorts', label: 'Shorts', icon: YouTubeShortsIcon },
+  { to: '/subscriptions', label: 'Subscriptions', icon: YouTubeSubscriptionsIcon },
 ];
 
 const libraryItems = [
@@ -54,6 +57,7 @@ const exploreCategories = [
 
 export function Sidebar({
   collapsed,
+  hidePermanent = false,
   mobileOpen,
   onCloseMobile,
   onOpenAI,
@@ -70,7 +74,7 @@ export function Sidebar({
     }`;
 
   const miniLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex flex-col items-center justify-center gap-1 py-4 px-1 rounded-xl text-[10px] transition-colors ${
+    `flex flex-col items-center justify-center gap-1 py-4 px-0.5 rounded-xl text-[9.5px] leading-tight text-center transition-colors ${
       isActive
         ? 'bg-[#f2f2f2] dark:bg-[#272727] font-medium'
         : 'hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
@@ -80,8 +84,12 @@ export function Sidebar({
     <nav className="flex flex-col gap-1 p-3 select-none">
       {primaryItems.map((item) => (
         <NavLink key={item.to} to={item.to} end={item.end} className={linkClass} onClick={onCloseMobile}>
-          <item.icon className="w-5 h-5 shrink-0" />
-          <span className="truncate flex-1">{item.label}</span>
+          {({ isActive }) => (
+            <>
+              <item.icon filled={isActive} className="w-5 h-5 shrink-0" />
+              <span className="truncate flex-1">{item.label}</span>
+            </>
+          )}
         </NavLink>
       ))}
 
@@ -130,7 +138,7 @@ export function Sidebar({
         More
       </div>
       <NavLink to="/library" className={linkClass} onClick={onCloseMobile}>
-        <Film className="w-5 h-5 shrink-0" />
+        <YouTubeLibraryIcon className="w-5 h-5 shrink-0" />
         <span className="truncate">Library</span>
       </NavLink>
       <NavLink to="/profile" className={linkClass} onClick={onCloseMobile}>
@@ -168,35 +176,45 @@ export function Sidebar({
 
   return (
     <>
-      <aside
-        className={`hidden md:block shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] overflow-y-auto bg-white dark:bg-[#0f0f0f] ${
-          collapsed ? 'w-[72px]' : 'w-[240px]'
-        }`}
-      >
-        {collapsed ? (
-          <nav className="flex flex-col gap-1 p-1.5 select-none">
-            {primaryItems.map((item) => (
-              <NavLink key={item.to} to={item.to} end={item.end} className={miniLinkClass}>
-                <item.icon className="w-5 h-5" />
-                <span className="truncate max-w-full">{item.label}</span>
+      {!hidePermanent && (
+        <aside
+          className={`hidden md:block shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] overflow-y-auto bg-white dark:bg-[#0f0f0f] ${
+            collapsed ? 'w-[78px]' : 'w-[240px]'
+          }`}
+        >
+          {collapsed ? (
+            <nav className="flex flex-col gap-1 p-1.5 select-none">
+              {primaryItems.map((item) => (
+                <NavLink key={item.to} to={item.to} end={item.end} className={miniLinkClass}>
+                  {({ isActive }) => (
+                    <>
+                      <item.icon filled={isActive} className="w-5 h-5" />
+                      <span className="truncate max-w-full">{item.label}</span>
+                    </>
+                  )}
+                </NavLink>
+              ))}
+              <NavLink to="/library" className={miniLinkClass}>
+                {({ isActive }) => (
+                  <>
+                    <YouTubeLibraryIcon filled={isActive} className="w-5 h-5" />
+                    <span>Library</span>
+                  </>
+                )}
               </NavLink>
-            ))}
-            <NavLink to="/library" className={miniLinkClass}>
-              <Film className="w-5 h-5" />
-              <span>Library</span>
-            </NavLink>
-            <NavLink to="/settings" className={miniLinkClass}>
-              <Settings className="w-5 h-5" />
-              <span>Settings</span>
-            </NavLink>
-          </nav>
-        ) : (
-          fullNav
-        )}
-      </aside>
+              <NavLink to="/settings" className={miniLinkClass}>
+                <Settings className="w-5 h-5" />
+                <span>Settings</span>
+              </NavLink>
+            </nav>
+          ) : (
+            fullNav
+          )}
+        </aside>
+      )}
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex" role="dialog" aria-modal="true" aria-label="Navigation drawer">
+        <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Navigation drawer">
           <div className="fixed inset-0 bg-black/60 backdrop-blur-[1px]" onClick={onCloseMobile} />
           <div className="relative w-72 max-w-[85vw] h-full bg-white dark:bg-[#0f0f0f] overflow-y-auto z-10 shadow-2xl pt-safe pb-safe">
             <div className="h-14 px-4 flex items-center justify-between gap-3 border-b border-[#e5e5e5] dark:border-[#303030]">

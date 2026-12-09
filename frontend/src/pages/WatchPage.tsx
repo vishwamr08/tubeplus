@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ChevronDown,
   Edit3,
   ExternalLink,
   Flag,
@@ -63,6 +64,7 @@ export function WatchPage() {
   const [summaryData, setSummaryData] = useState<VideoSummaryResponse | null>(null);
   const [offlineSrc, setOfflineSrc] = useState<string | null>(null);
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
+  const [mobileCommentsOpen, setMobileCommentsOpen] = useState(false);
   const [isPipMode, setIsPipMode] = useState(false);
 
   const offlineRecord = useMemo(() => getDownloadRecord(id), [id, downloads]);
@@ -460,70 +462,131 @@ export function WatchPage() {
           onOpenDownload={() => setDownloadVideo(video)}
         />
 
-        {/* Expandable Description & Authorized AI Summary Box */}
-        {descExpanded && (
-          <div className="mt-3 rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-3.5 text-sm space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-medium text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center gap-2 flex-wrap">
-                <span>{formatViews(video.viewsCount)}</span>
-                <span>•</span>
-                <span>
-                  {formatRelativeTime(video.publishedAt)}
-                  {video.publishedAt ? ` (${new Date(video.publishedAt).toLocaleDateString()})` : ''}
+        {/* YouTube-style rounded Description Box (teaser on desktop, full when expanded on any width) */}
+        <div
+          className={`mt-3 rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3 text-sm space-y-2 ${
+            descExpanded ? 'block' : 'hidden lg:block cursor-pointer hover:bg-[#e8e8e8] dark:hover:bg-[#323232]'
+          }`}
+          onClick={() => {
+            if (!descExpanded) setDescExpanded(true);
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-semibold text-xs text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center gap-2 flex-wrap">
+              <span>{formatViews(video.viewsCount)}</span>
+              <span>•</span>
+              <span>
+                {formatRelativeTime(video.publishedAt)}
+                {descExpanded && video.publishedAt ? ` (${new Date(video.publishedAt).toLocaleDateString()})` : ''}
+              </span>
+              {video.license && video.sourceType === 'own' && (
+                <span className="px-2 py-0.5 rounded text-[11px] bg-black/10 dark:bg-white/10">
+                  {video.license}
                 </span>
-                {video.license && video.sourceType === 'own' && (
-                  <span className="px-2 py-0.5 rounded text-[11px] bg-black/10 dark:bg-white/10">
-                    {video.license}
-                  </span>
-                )}
-              </div>
-
-              {video.sourceType !== 'youtube' && (
-                <button
-                  type="button"
-                  onClick={() => summarizeMutation.mutate()}
-                  disabled={summarizeMutation.isPending}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#065fd4] text-white text-xs font-medium hover:opacity-90 disabled:opacity-60"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{summarizeMutation.isPending ? 'Summarizing...' : 'AI Summary'}</span>
-                </button>
               )}
             </div>
 
-            <p className="whitespace-pre-line text-[#0f0f0f] dark:text-[#f1f1f1]">
-              {video.description || 'No description provided.'}
-            </p>
-
-            {summaryData && (
-              <div className="pt-2.5 border-t border-black/10 dark:border-white/10">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#065fd4] dark:text-[#3ea6ff] mb-1">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>AI Summary (from authorized transcript/metadata)</span>
-                </div>
-                <p className="text-sm mb-2">{summaryData.summary}</p>
-                {summaryData.keyPoints.length > 0 && (
-                  <ul className="list-disc pl-5 text-xs space-y-1 text-[#606060] dark:text-[#cccccc]">
-                    {summaryData.keyPoints.map((pt, i) => (
-                      <li key={i}>{pt}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+            {descExpanded && video.sourceType !== 'youtube' && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  summarizeMutation.mutate();
+                }}
+                disabled={summarizeMutation.isPending}
+                className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#065fd4] text-white text-xs font-medium hover:opacity-90 disabled:opacity-60"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{summarizeMutation.isPending ? 'Summarizing...' : 'AI Summary'}</span>
+              </button>
             )}
+          </div>
 
+          <p className={`whitespace-pre-line text-[#0f0f0f] dark:text-[#f1f1f1] ${descExpanded ? '' : 'line-clamp-2'}`}>
+            {video.description || 'No description provided.'}
+          </p>
+
+          {!descExpanded ? (
             <button
               type="button"
-              onClick={() => setDescExpanded(false)}
-              className="font-semibold text-xs text-[#0f0f0f] dark:text-[#f1f1f1] hover:underline"
+              aria-expanded={descExpanded}
+              onClick={(e) => {
+                e.stopPropagation();
+                setDescExpanded(true);
+              }}
+              className="font-semibold text-xs text-[#0f0f0f] dark:text-[#f1f1f1]"
             >
-              Show less
+              ...more
             </button>
-          </div>
-        )}
+          ) : (
+            <>
+              {summaryData && (
+                <div className="pt-2.5 border-t border-black/10 dark:border-white/10">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#065fd4] dark:text-[#3ea6ff] mb-1">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>AI Summary (from authorized transcript/metadata)</span>
+                  </div>
+                  <p className="text-sm mb-2">{summaryData.summary}</p>
+                  {summaryData.keyPoints.length > 0 && (
+                    <ul className="list-disc pl-5 text-xs space-y-1 text-[#606060] dark:text-[#cccccc]">
+                      {summaryData.keyPoints.map((pt, i) => (
+                        <li key={i}>{pt}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
-        {/* Comments (YouTube Data API v3 for YouTube videos, TubePlus native for uploads) */}
-        <section id="comments" className="mt-4 rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-3.5 sm:p-4">
+              <button
+                type="button"
+                aria-expanded={descExpanded}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDescExpanded(false);
+                }}
+                className="font-semibold text-xs text-[#0f0f0f] dark:text-[#f1f1f1] hover:underline"
+              >
+                Show less
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Mobile Comments Teaser Pill (keeps Related / Up next immediately reachable like YouTube mobile) */}
+        <button
+          type="button"
+          aria-expanded={mobileCommentsOpen}
+          onClick={() => setMobileCommentsOpen((p) => !p)}
+          className="lg:hidden mt-3 w-full text-left rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3 flex items-center justify-between gap-2"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+              <span>
+                {video.sourceType === 'youtube'
+                  ? `Comments ${allComments.length > 0 ? `${allComments.length}+` : ''}`
+                  : `TubePlus Comments (${allComments.length})`}
+              </span>
+            </div>
+            <span className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 block truncate">
+              {mobileCommentsOpen
+                ? 'Tap to collapse comments'
+                : allComments.length > 0
+                ? `${allComments.length} loaded — tap to read discussion`
+                : 'Tap to view comments'}
+            </span>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 shrink-0 text-[#606060] dark:text-[#aaaaaa] transition-transform ${
+              mobileCommentsOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {/* Comments (desktop always visible, mobile expandable via teaser card above) */}
+        <section
+          id="comments"
+          className={`mt-4 sm:mt-5 ${mobileCommentsOpen ? 'block' : 'hidden lg:block'}`}
+        >
           <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
             <h2 className="text-base sm:text-lg font-bold">
               {video.sourceType === 'youtube'

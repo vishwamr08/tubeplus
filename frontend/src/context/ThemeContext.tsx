@@ -11,6 +11,12 @@ const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('theme');
+      if (param === 'light' || param === 'dark') return param;
+    } catch {
+      // ignore invalid location
+    }
     const saved = localStorage.getItem('tubeplus_theme');
     return saved === 'light' ? 'light' : 'dark';
   });

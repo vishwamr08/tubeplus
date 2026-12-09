@@ -22,8 +22,9 @@ export function formatCompactCount(count: number): string {
 export function formatShortRelativeTime(isoDate: string): string {
   if (!isoDate) return '';
   const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) return '';
-  const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() < 1990) return '';
+  const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (diffSec < 0) return '';
   if (diffSec < 60) return 'Just now';
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) return `${mins}m ago`;
@@ -70,8 +71,9 @@ export function formatDuration(seconds: number): string {
 export function formatRelativeTime(isoDate: string): string {
   if (!isoDate) return '';
   const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) return '';
-  const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() < 1990) return '';
+  const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (diffSec < 0) return '';
   if (diffSec < 60) return 'Just now';
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'} ago`;

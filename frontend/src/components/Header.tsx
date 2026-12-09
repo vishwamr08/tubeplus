@@ -6,7 +6,8 @@ import {
   CheckCheck,
   Menu,
   Moon,
-  PlusSquare,
+  MoreVertical,
+  Plus,
   Search,
   Sparkles,
   Sun,
@@ -46,12 +47,14 @@ export function Header({
   const [listening, setListening] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const { user, openAuthModal, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { showToast } = useToast();
   const notifRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -67,6 +70,7 @@ export function Header({
     const onDocClick = (e: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) setNotifOpen(false);
       if (userRef.current && !userRef.current.contains(e.target as Node)) setUserMenuOpen(false);
+      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) setToolsMenuOpen(false);
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) setSearchFocused(false);
     };
     document.addEventListener('mousedown', onDocClick);
@@ -254,34 +258,14 @@ export function Header({
             />
           </div>
 
-          <div className="flex items-center gap-0.5 sm:gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setMobileSearchOpen(true)}
-                className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
-                aria-label="Open search"
-              >
-                <Search className="w-5 h-5" />
-              </button>
-
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={onOpenAI}
-              className="hidden sm:flex items-center gap-1.5 px-3 min-h-[40px] rounded-full text-sm font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
-              title="Open AI Discovery Assistant"
+              onClick={() => setMobileSearchOpen(true)}
+              className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+              aria-label="Open search"
             >
-              <Sparkles className="w-4 h-4 text-blue-500" />
-              <span className="hidden lg:inline">Discover AI</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenWatchTogether}
-              className="hidden sm:flex min-w-[40px] min-h-[40px] items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
-              title="Watch Together Room"
-              aria-label="Watch Together"
-            >
-              <Users className="w-5 h-5" />
+              <Search className="w-5 h-5" />
             </button>
 
             <button
@@ -293,27 +277,19 @@ export function Header({
                 }
                 onOpenUpload();
               }}
-              className="hidden sm:flex items-center gap-1.5 px-2 sm:px-3 min-h-[40px] rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors text-sm font-medium"
+              className="hidden sm:flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors text-sm font-medium"
               title="Create / Upload video"
               aria-label="Create or upload video"
             >
-              <PlusSquare className="w-5 h-5" />
-              <span className="hidden lg:inline">Create</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="hidden sm:flex min-w-[40px] min-h-[40px] items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
-              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              aria-label="Toggle theme"
-            >
-              {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+              <Plus className="w-4 h-4" />
+              <span>Create</span>
             </button>
 
             <div className="relative" ref={notifRef}>
               <button
                 type="button"
+                aria-haspopup="menu"
+                aria-expanded={notifOpen}
                 onClick={() => setNotifOpen((p) => !p)}
                 className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors relative"
                 aria-label="Notifications"
@@ -399,6 +375,8 @@ export function Header({
               <div className="relative" ref={userRef}>
                 <button
                   type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={userMenuOpen}
                   onClick={() => setUserMenuOpen((p) => !p)}
                   className="ml-1 w-8 h-8 rounded-full overflow-hidden bg-[#ff0000] text-white font-medium text-sm flex items-center justify-center focus:outline-none ring-1 ring-black/10 dark:ring-white/10"
                   aria-label="Account menu"
@@ -447,6 +425,28 @@ export function Header({
                       type="button"
                       onClick={() => {
                         setUserMenuOpen(false);
+                        onOpenAI();
+                      }}
+                      className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2"
+                    >
+                      <Sparkles className="w-4 h-4 text-blue-500" />
+                      <span>AI Discovery</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        onOpenWatchTogether();
+                      }}
+                      className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2"
+                    >
+                      <Users className="w-4 h-4" />
+                      <span>Watch Together</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
                         toggleTheme();
                       }}
                       className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
@@ -468,15 +468,67 @@ export function Header({
                 )}
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={openAuthModal}
-                className="ml-0.5 sm:ml-1 flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-full border border-[#ccc] dark:border-[#3f3f3f] text-xs sm:text-sm font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] transition-colors whitespace-nowrap"
-                aria-label="Sign in"
-              >
-                <User className="w-4 h-4 shrink-0" />
-                <span className="hidden min-[360px]:inline">Sign in</span>
-              </button>
+              <div className="flex items-center gap-1" ref={toolsRef}>
+                <div className="relative hidden sm:block">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={toolsMenuOpen}
+                    onClick={() => setToolsMenuOpen((p) => !p)}
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
+                    aria-label="TubePlus tools and appearance"
+                    title="More tools & appearance"
+                  >
+                    <MoreVertical className="w-5 h-5" />
+                  </button>
+                  {toolsMenuOpen && (
+                    <div className="absolute right-0 mt-2 w-56 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl py-1.5 z-50 text-sm">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          toggleTheme();
+                        }}
+                        className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2.5"
+                      >
+                        {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                        <span>Appearance: {theme === 'dark' ? 'Dark' : 'Light'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          onOpenAI();
+                        }}
+                        className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2.5"
+                      >
+                        <Sparkles className="w-4 h-4 text-blue-500" />
+                        <span>AI Discovery</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          onOpenWatchTogether();
+                        }}
+                        className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2.5"
+                      >
+                        <Users className="w-4 h-4" />
+                        <span>Watch Together</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={openAuthModal}
+                  className="ml-0.5 flex items-center gap-1.5 px-3 min-h-[36px] rounded-full border border-black/15 dark:border-white/20 text-xs sm:text-sm font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] transition-colors whitespace-nowrap"
+                  aria-label="Sign in"
+                >
+                  <User className="w-4 h-4 shrink-0" />
+                  <span className="hidden min-[360px]:inline">Sign in</span>
+                </button>
+              </div>
             )}
           </div>
         </>

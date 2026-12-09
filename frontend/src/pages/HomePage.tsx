@@ -79,9 +79,23 @@ export function HomePage() {
   });
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [pullDistance, setPullDistance] = useState(0);
+  const [leadCount, setLeadCount] = useState<number>(() => {
+    if (typeof window === 'undefined') return 1;
+    const w = window.innerWidth;
+    return w >= 1280 ? 4 : w >= 1024 ? 3 : w >= 560 ? 2 : 1;
+  });
   const pullStartYRef = useRef<number | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const restoredScrollRef = useRef<string>('');
+
+  useEffect(() => {
+    const onResize = () => {
+      const w = window.innerWidth;
+      setLeadCount(w >= 1280 ? 4 : w >= 1024 ? 3 : w >= 560 ? 2 : 1);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const handleSelectCategory = (cat: string) => {
     setSelectedCategory(cat);
@@ -369,16 +383,16 @@ export function HomePage() {
           </>
         ) : isMainFeedTab && (shortsShelfItems.length > 0 || shortsShelfQuery.isLoading) ? (
           <>
-            <VideoGrid videos={videos.slice(0, 1)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="lead" />
+            <VideoGrid videos={videos.slice(0, leadCount)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="lead" />
             {shortsShelfQuery.isLoading && shortsShelfItems.length === 0 ? (
               <div className="my-4">
-                <ShortsGridSkeleton count={4} />
+                <ShortsGridSkeleton count={leadCount >= 4 ? 6 : 4} />
               </div>
             ) : (
               <ShortsShelf videos={shortsShelfItems} />
             )}
-            {videos.length > 1 && (
-              <VideoGrid videos={videos.slice(1)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="rest" />
+            {videos.length > leadCount && (
+              <VideoGrid videos={videos.slice(leadCount)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="rest" />
             )}
           </>
         ) : (

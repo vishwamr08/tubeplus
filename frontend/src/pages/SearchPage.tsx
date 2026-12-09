@@ -287,7 +287,7 @@ export function SearchPage() {
       </form>
 
       {/* Quick YouTube Search Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2">
+      <div role="tablist" aria-label="Search result filters" className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2">
         {[
           { id: 'reset', label: 'Explore all', active: !hasActiveFilters },
           { id: 'shorts', label: 'Shorts', active: duration === 'short' },
@@ -298,6 +298,8 @@ export function SearchPage() {
           <button
             key={chip.id}
             type="button"
+            role="tab"
+            aria-selected={chip.active}
             onClick={() => {
               const next = new URLSearchParams(searchParams);
               if (chip.id === 'reset') {
@@ -327,6 +329,7 @@ export function SearchPage() {
         ))}
         <button
           type="button"
+          aria-expanded={filtersOpen}
           onClick={() => setFiltersOpen((p) => !p)}
           className="inline-flex items-center gap-1.5 px-3 min-h-[32px] rounded-lg text-[13px] font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
         >
@@ -563,10 +566,10 @@ export function SearchPage() {
         />
       ) : videos.length > 0 ? (
         <div className="space-y-4 mt-4">
-          {shortResults.length > 0 && <ShortsShelf videos={shortResults} title="Shorts" />}
-          {longVideoResults.length > 0 && (
+          {shortResults.length >= 2 && <ShortsShelf videos={shortResults} title="Shorts" />}
+          {(shortResults.length === 1 ? [...shortResults, ...longVideoResults] : longVideoResults).length > 0 && (
             <div className="flex flex-col gap-3.5 sm:gap-5">
-              {longVideoResults.map((video, idx) => (
+              {(shortResults.length === 1 ? [...shortResults, ...longVideoResults] : longVideoResults).map((video, idx) => (
                 <VideoCard key={video.id} video={video} layout="row" eager={idx < 2} onSaveToPlaylist={setPlaylistVideo} />
               ))}
             </div>

@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import type { VideoItem } from '../types';
-import { formatRelativeTime, formatSubscribers, formatViews } from '../utils/format';
+import { formatShortRelativeTime, formatSubscribers, formatCompactCount } from '../utils/format';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoActions } from './VideoActions';
 
@@ -48,24 +48,22 @@ export const WatchPageHeader = memo(function WatchPageHeader({
         </h1>
         <button
           type="button"
+          aria-expanded={descExpanded}
           onClick={onToggleDesc}
-          className="mt-1 text-left text-xs text-[#606060] dark:text-[#aaaaaa] flex flex-wrap items-center gap-1.5 hover:text-[#0f0f0f] dark:hover:text-white"
+          className="mt-1 lg:hidden text-left text-xs text-[#606060] dark:text-[#aaaaaa] flex flex-wrap items-center gap-1.5 hover:text-[#0f0f0f] dark:hover:text-white"
         >
-          <span>{formatViews(video.viewsCount)}</span>
-          {video.publishedAt && (
-            <>
-              <span>•</span>
-              <span>{formatRelativeTime(video.publishedAt)}</span>
-            </>
-          )}
-          <span className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] ml-1">
+          <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">
+            {formatCompactCount(video.viewsCount)} views
+          </span>
+          {video.publishedAt && <span>{formatShortRelativeTime(video.publishedAt)}</span>}
+          <span className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] ml-0.5">
             {descExpanded ? 'less' : '...more'}
           </span>
         </button>
       </div>
 
-      {/* Channel + Subscribe Pill + Action Pills */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
+      {/* Channel + Subscribe Pill + Single-Row Action Pills */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex items-center justify-between sm:justify-start gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <Link to={`/channel/${encodeURIComponent(video.channelId)}`} className="shrink-0">
@@ -90,7 +88,7 @@ export const WatchPageHeader = memo(function WatchPageHeader({
           <button
             type="button"
             onClick={onSubscribe}
-            className={`px-4 min-h-[38px] py-1.5 rounded-full text-[13px] font-semibold transition-colors shrink-0 ${
+            className={`px-4 h-9 rounded-full text-[13px] font-semibold transition-colors shrink-0 ${
               video.subscribedToChannel
                 ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
                 : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90'

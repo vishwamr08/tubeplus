@@ -31,11 +31,17 @@ export const ShortsShelf = memo(function ShortsShelf({ videos, title = 'Shorts' 
         </Link>
       </div>
 
-      {/* 2x2 grid clipped cleanly at outer container on mobile matching YouTube Reference Image 4 */}
+      {/* Symmetric 2x2 grid clipped on mobile; full 4..6 column row on desktop */}
       <div className="grid grid-cols-2 gap-[2px] rounded-xl overflow-hidden sm:rounded-none sm:overflow-visible sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-6">
-        {videos.slice(0, 4).map((s) => (
-          <ShortsCard key={s.id} video={s} fullWidth seamlessOnMobile />
-        ))}
+        {videos.slice(0, 6).map((s, idx) => {
+          const mobileOddHidden = videos.length < 4 && idx >= 2;
+          const mobileExtraHidden = idx >= 4 ? 'hidden xl:block' : mobileOddHidden ? 'hidden sm:block' : '';
+          return (
+            <div key={s.id} className={mobileExtraHidden}>
+              <ShortsCard video={s} fullWidth seamlessOnMobile />
+            </div>
+          );
+        })}
       </div>
     </section>
   );

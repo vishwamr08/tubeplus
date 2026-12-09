@@ -1,10 +1,11 @@
-import { Flame, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import { YouTubeShortsIcon } from './YouTubeIcons';
 
 export function VideoCardSkeleton() {
   return (
-    <div className="animate-pulse rounded-2xl overflow-hidden bg-[#f5f5f5] dark:bg-[#1b1b1b]">
-      <div className="w-full aspect-video bg-[#e5e5e5] dark:bg-[#272727]" />
-      <div className="px-3 pt-2.5 pb-3 space-y-2.5">
+    <div className="animate-pulse rounded-2xl sm:rounded-none overflow-hidden bg-[#f5f5f5] dark:bg-[#1b1b1b] sm:bg-transparent sm:dark:bg-transparent">
+      <div className="w-full aspect-video sm:rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
+      <div className="px-3 sm:px-0 pt-2.5 pb-3 space-y-2.5">
         <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded w-5/6" />
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 flex-1">
@@ -98,7 +99,7 @@ export function ShortsSkeleton() {
     <div className="min-h-[calc(100dvh-5rem)] flex items-center justify-center px-4 py-6">
       <div className="w-full max-w-[400px] h-[calc(100dvh-9.5rem)] sm:h-auto sm:aspect-[9/16] sm:max-h-[calc(100dvh-7.5rem)] rounded-2xl bg-[#181818] animate-pulse flex flex-col items-center justify-center text-white/80 gap-2.5 border border-white/10">
         <div className="w-11 h-11 rounded-full bg-[#ff0000]/15 flex items-center justify-center">
-          <Flame className="w-5 h-5 text-[#ff0000]" />
+          <YouTubeShortsIcon filled className="w-5 h-5 text-[#ff0000]" />
         </div>
         <Loader2 className="w-5 h-5 animate-spin text-white/70" />
         <span className="text-xs font-medium">Loading Shorts...</span>

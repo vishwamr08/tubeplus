@@ -158,15 +158,16 @@ export function SearchBar({
         <button
           type="button"
           onClick={onToggleAI}
+          aria-pressed={aiSearch}
           title={aiSearch ? 'AI Query Enhancement enabled' : 'Enable AI Natural-Language Search'}
-          className={`px-2.5 h-full flex items-center gap-1 text-xs font-medium transition-colors border-l border-[#e5e5e5] dark:border-[#303030] ${
+          aria-label="Toggle AI search mode"
+          className={`px-2.5 h-full flex items-center justify-center transition-colors ${
             aiSearch
-              ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
-              : 'text-[#606060] dark:text-[#aaaaaa] hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
+              ? 'text-blue-600 dark:text-blue-400 bg-blue-600/10'
+              : 'text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-white'
           }`}
         >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>AI</span>
+          <Sparkles className="w-4 h-4" />
         </button>
         <button
           type="submit"

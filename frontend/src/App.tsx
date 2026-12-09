@@ -74,8 +74,11 @@ function AppShell() {
     });
   }, [navigate]);
 
+  const isWatchRoute = location.pathname.startsWith('/watch');
+  const isShortsRoute = location.pathname === '/shorts' || location.pathname.startsWith('/shorts/');
+
   const handleToggleSidebar = () => {
-    if (window.innerWidth < 768) {
+    if (window.innerWidth < 768 || isWatchRoute) {
       setMobileMenuOpen((p) => !p);
     } else {
       setSidebarCollapsed((p) => !p);
@@ -108,7 +111,8 @@ function AppShell() {
       <div className="flex flex-1 min-w-0">
         {!inPip && (
           <Sidebar
-            collapsed={sidebarCollapsed}
+            collapsed={sidebarCollapsed || isShortsRoute}
+            hidePermanent={isWatchRoute}
             mobileOpen={mobileMenuOpen}
             onCloseMobile={() => setMobileMenuOpen(false)}
             onOpenAI={() => setAiOpen(true)}
