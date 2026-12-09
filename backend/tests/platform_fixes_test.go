@@ -447,3 +447,43 @@ func TestHomeSectionsPlaylistSearchAndOAuthMissingCodeRedirect(t *testing.T) {
 		t.Fatalf("expected 302 redirect on missing state/code, got %d (%q)", missingResp.StatusCode, missingResp.Header.Get("Location"))
 	}
 }
+
+func TestFeedbackAndPreferencesPersistence(t *testing.T) {
+	ts, _ := newFullTestServer(t, "")
+	tok, _ := registerUser(t, ts.URL, "prefsuser", "prefs@example.com", "secret123")
+
+	// Update preferences including dataSaverEnabled and language
+	prefResp := doAuthed(t, ts.URL, http.MethodPut, "/api/user/preferences", tok, map[string]any{
+		"theme":                    "dark",
+		"preferredCategories":      []string{"Technology"},
+		"preferredSources":         []string{"youtube"},
+		"aiPersonalizationEnabled": true,
+		"autoplayEnabled":          false,
+		"pipEnabled":               true,
+		"defaultQuality":           "480p",
+		"downloadQuality":          "720p",
+		"dataSaverEnabled":         true,
+		"language":                 "es",
+	})
+	if prefResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 saving preferences, got %d", prefResp.StatusCode)
+	}
+	var savedPrefs models.UserPreferences
+	_ = json.NewDecoder(prefResp.Body).Decode(&savedPrefs)
+	prefResp.Body.Close()
+	if !savedPrefs.DataSaverEnabled || savedPrefs.Language != "en" {
+		t.Fatalf("expected dataSaverEnabled=true and normalized language=en, got %+v", savedPrefs)
+	}
+
+	// Submit feedback
+	fbResp := doAuthed(t, ts.URL, http.MethodPost, "/api/feedback", tok, map[string]any{
+		"category":   "feature",
+		"message":    "Please add keyboard shortcuts help.",
+		"appVersion": "1.0.0",
+		"platform":   "web",
+	})
+	if fbResp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 from POST /api/feedback, got %d", fbResp.StatusCode)
+	}
+	fbResp.Body.Close()
+}

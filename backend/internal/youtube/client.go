@@ -687,6 +687,11 @@ func hasShortsSignal(v models.Video) bool {
 
 // FetchPlaylist retrieves a public YouTube playlist and its playable items via YouTube Data API v3.
 func (c *Client) FetchPlaylist(ctx context.Context, ytPlaylistID string) (*models.Playlist, error) {
+	return c.FetchPlaylistPaged(ctx, ytPlaylistID, "")
+}
+
+// FetchPlaylistPaged retrieves a public YouTube playlist and a paginated slice of its items via YouTube Data API v3.
+func (c *Client) FetchPlaylistPaged(ctx context.Context, ytPlaylistID, pageToken string) (*models.Playlist, error) {
 	if !c.Enabled() {
 		return nil, ErrNotConfigured
 	}
@@ -694,7 +699,8 @@ func (c *Client) FetchPlaylist(ctx context.Context, ytPlaylistID string) (*model
 	if rawID == "" {
 		return nil, ErrInvalidRequest
 	}
-	cacheKey := "yt:playlist:v1:" + rawID
+	pageToken = strings.TrimSpace(pageToken)
+	cacheKey := "yt:playlist:v2:" + rawID + ":" + pageToken
 	if c.cache != nil {
 		if cached, ok := c.cache.Get(cacheKey); ok {
 			pl := cached.(models.Playlist)
@@ -737,21 +743,22 @@ func (c *Client) FetchPlaylist(ctx context.Context, ytPlaylistID string) (*model
 		thumb = it.Snippet.Thumbnails.Medium.URL
 	}
 	pub, _ := time.Parse(time.RFC3339, it.Snippet.PublishedAt)
-	items, _ := c.fetchPlaylistVideos(ctx, rawID, 25)
+	items, nextTok, _ := c.fetchPlaylistVideosPaged(ctx, rawID, 25, pageToken)
 	if items == nil {
 		items = []models.Video{}
 	}
 	pl := models.Playlist{
-		ID:           "ytpl_" + it.ID,
-		UserID:       it.Snippet.ChannelTitle,
-		Title:        it.Snippet.Title,
-		Description:  it.Snippet.Description,
-		IsPublic:     true,
-		ThumbnailURL: thumb,
-		ItemCount:    it.ContentDetails.ItemCount,
-		CreatedAt:    pub,
-		UpdatedAt:    pub,
-		Items:        items,
+		ID:            "ytpl_" + it.ID,
+		UserID:        it.Snippet.ChannelTitle,
+		Title:         it.Snippet.Title,
+		Description:   it.Snippet.Description,
+		IsPublic:      true,
+		ThumbnailURL:  thumb,
+		ItemCount:     it.ContentDetails.ItemCount,
+		CreatedAt:     pub,
+		UpdatedAt:     pub,
+		Items:         items,
+		NextPageToken: nextTok,
 	}
 	if c.cache != nil {
 		c.cache.Set(cacheKey, pl, 15*time.Minute)
@@ -987,8 +994,13 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 }
 
 func (c *Client) fetchPlaylistVideos(ctx context.Context, playlistID string, maxResults int) ([]models.Video, error) {
+	items, _, err := c.fetchPlaylistVideosPaged(ctx, playlistID, maxResults, "")
+	return items, err
+}
+
+func (c *Client) fetchPlaylistVideosPaged(ctx context.Context, playlistID string, maxResults int, pageToken string) ([]models.Video, string, error) {
 	if !c.Enabled() || playlistID == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 	if maxResults <= 0 || maxResults > 50 {
 		maxResults = 20
@@ -997,13 +1009,17 @@ func (c *Client) fetchPlaylistVideos(ctx context.Context, playlistID string, max
 	q.Set("part", "snippet")
 	q.Set("playlistId", playlistID)
 	q.Set("maxResults", strconv.Itoa(maxResults))
+	if strings.TrimSpace(pageToken) != "" {
+		q.Set("pageToken", strings.TrimSpace(pageToken))
+	}
 	q.Set("key", c.apiKey)
 	body, err := c.doGet(ctx, c.apiBase+"/playlistItems?"+q.Encode())
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var piResp struct {
-		Items []struct {
+		NextPageToken string `json:"nextPageToken"`
+		Items         []struct {
 			Snippet struct {
 				ResourceID struct {
 					VideoID string `json:"videoId"`
@@ -1012,7 +1028,7 @@ func (c *Client) fetchPlaylistVideos(ctx context.Context, playlistID string, max
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(body, &piResp); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	ids := make([]string, 0, len(piResp.Items))
 	for _, item := range piResp.Items {
@@ -1021,9 +1037,10 @@ func (c *Client) fetchPlaylistVideos(ctx context.Context, playlistID string, max
 		}
 	}
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, piResp.NextPageToken, nil
 	}
-	return c.FetchVideosByIDs(ctx, ids)
+	vids, err := c.FetchVideosByIDs(ctx, ids)
+	return vids, piResp.NextPageToken, err
 }
 
 // FetchChannelsMap fetches channel snippet & statistics in batches of up to 50 channels.

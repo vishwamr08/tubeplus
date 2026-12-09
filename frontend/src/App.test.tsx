@@ -15,6 +15,8 @@ import { ChannelPage } from './pages/ChannelPage';
 import { SubscriptionsPage } from './pages/SubscriptionsPage';
 import { LikedVideosPage } from './pages/LikedVideosPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { LibraryPage } from './pages/LibraryPage';
+import { ShortsCard } from './components/ShortsCard';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { AuthModal } from './components/AuthModal';
 import { VideoPlayer } from './components/VideoPlayer';
@@ -24,6 +26,7 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { ApiError, BACKEND_URL_STORAGE_KEY, TOKEN_STORAGE_KEY, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
 import { formatSubscribers } from './utils/format';
 import { classifyPlaybackStatus, compatibilityCategoryLabel } from './utils/playbackCompatibility';
+import { optimizeThumbnailUrl } from './utils/settings';
 import type { VideoItem } from './types';
 
 function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
@@ -960,5 +963,107 @@ describe('TubePlus Platform UI', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(/YouTube API quota exceeded right now/i);
     });
     rErr.unmount();
+  });
+
+  it('persists Data-saving mode and Language preference, supports About/Help/Feedback, and optimizes thumbnails', async () => {
+    expect(optimizeThumbnailUrl('https://i.ytimg.com/vi/abc123/hqdefault.jpg', true)).toBe(
+      'https://i.ytimg.com/vi/abc123/mqdefault.jpg'
+    );
+    expect(optimizeThumbnailUrl('https://i.ytimg.com/vi/abc123/hqdefault.jpg', false)).toBe(
+      'https://i.ytimg.com/vi/abc123/hqdefault.jpg'
+    );
+
+    const fbSpy = vi.spyOn(api, 'submitFeedback').mockResolvedValue({ ok: true, id: 'fb-1' });
+    const { unmount } = renderWithProviders(<SettingsPage />, '/settings');
+
+    const langSelect = screen.getByLabelText('Interface language') as HTMLSelectElement;
+    expect(langSelect.options.length).toBe(1);
+    expect(langSelect.value).toBe('en');
+
+    const dataSaverToggle = screen.getByLabelText('Data-saving mode') as HTMLInputElement;
+    expect(dataSaverToggle.checked).toBe(false);
+    fireEvent.click(dataSaverToggle);
+    expect(dataSaverToggle.checked).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /About TubePlus/i }));
+    expect(screen.getByText(/independent video discovery/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Help$/i }));
+    expect(screen.getByText(/Connecting your YouTube account/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Send Feedback/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Describe what happened/i), {
+      target: { value: 'Great playback controls on mobile!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Submit Feedback/i }));
+
+    await waitFor(() => {
+      expect(fbSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: 'general',
+          message: 'Great playback controls on mobile!',
+        })
+      );
+    });
+    unmount();
+
+    // Verify Data-saving mode persisted across remount
+    renderWithProviders(<SettingsPage />, '/settings');
+    expect((screen.getByLabelText('Data-saving mode') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('renders LibraryPage with Recently watched Shorts, history, watch later, playlists, and ShortsCard More menu', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'fake-jwt-lib');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'user-1',
+      username: 'tester',
+      email: 'tester@example.com',
+      displayName: 'Test User',
+      avatarUrl: '',
+      role: 'user',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    const recentShort: VideoItem = {
+      ...sampleYouTubeVideo,
+      id: 'yt_recshort1',
+      sourceId: 'recshort1',
+      title: 'Recent Watched Short',
+      isShort: true,
+      durationSeconds: 28,
+      publishedAt: new Date().toISOString(),
+    };
+    vi.spyOn(api, 'getHistory').mockResolvedValue({
+      items: [sampleYouTubeVideo, recentShort],
+    });
+    vi.spyOn(api, 'getWatchLater').mockResolvedValue({ items: [sampleOwnVideo] });
+    vi.spyOn(api, 'getLikedVideos').mockResolvedValue({ items: [sampleYouTubeVideo] });
+    vi.spyOn(api, 'getPlaylists').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getYouTubeAccountDetails').mockResolvedValue({
+      connected: false,
+      videos: [],
+      playlists: [],
+      subscriptions: [],
+    });
+    vi.spyOn(api, 'getCreatorDashboard').mockResolvedValue({
+      totalVideos: 1,
+      totalViews: 100,
+      totalLikes: 10,
+      totalWatchTimeSeconds: 60,
+      videos: [sampleOwnVideo],
+    });
+
+    const lib = renderWithProviders(<LibraryPage section="library" />, '/library');
+    await waitFor(() => {
+      expect(screen.getByText('Recently watched Shorts')).toBeInTheDocument();
+      expect(screen.getByText('Recent Watched Short')).toBeInTheDocument();
+      expect(screen.getAllByText('Creator Studio Sample Upload').length).toBeGreaterThan(0);
+    });
+    lib.unmount();
+
+    renderWithProviders(<ShortsCard video={recentShort} />);
+    expect(screen.getByText('New')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Short options' }));
+    expect(screen.getByText('Play in Shorts')).toBeInTheDocument();
+    expect(screen.getByText('Save to Watch later')).toBeInTheDocument();
   });
 });

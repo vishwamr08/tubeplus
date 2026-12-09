@@ -1,4 +1,7 @@
 import type { SourceType } from '../types';
+import { isNativeApp } from '../native/capacitor';
+
+const PRODUCTION_BACKEND_URL = 'https://tubeplus-backend.onrender.com';
 
 export function formatViews(views: number): string {
   if (!views || views < 0) return '0 views';
@@ -79,6 +82,9 @@ export function resolveMediaUrl(url?: string): string {
     return url;
   }
   let base = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+  if (!base && isNativeApp()) {
+    base = PRODUCTION_BACKEND_URL;
+  }
   try {
     const custom = localStorage.getItem('tubeplus_backend_url')?.trim().replace(/\/$/, '');
     if (custom && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(custom)) {

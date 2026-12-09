@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, Flame, Loader2, X } from 'lucide-react';
 import { api } from '../api/client';
@@ -12,6 +12,7 @@ import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatRelativeTime, resolveMediaUrl } from '../utils/format';
+import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
 import type { VideoItem } from '../types';
 
 const SHORTS_INDEX_KEY = 'tubeplus_shorts_active_index';
@@ -19,6 +20,9 @@ const SHORTS_INDEX_KEY = 'tubeplus_shorts_active_index';
 export function ShortsPage() {
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
+  const [searchParams] = useSearchParams();
+  const targetVideoId = searchParams.get('v') || '';
+  const [deviceSettings] = useDeviceSettings();
   const [activeIndex, setActiveIndex] = useState(() => {
     try {
       const saved = Number(sessionStorage.getItem(SHORTS_INDEX_KEY) || '0');
@@ -38,15 +42,19 @@ export function ShortsPage() {
   const playerRef = useRef<PlayerHandle | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const wheelLockRef = useRef(0);
+  const preloadedThumbsRef = useRef<Set<string>>(new Set());
+  const appliedQueryVideoRef = useRef<string>('');
+
+  const batchLimit = deviceSettings.dataSaverEnabled ? 10 : 20;
 
   const shortsQuery = useInfiniteQuery({
-    queryKey: ['shorts-feed', user?.id ?? 'anon'],
+    queryKey: ['shorts-feed', user?.id ?? 'anon', batchLimit],
     initialPageParam: '',
     queryFn: ({ pageParam }) =>
       api.getHome({
         shorts: true,
         pageToken: pageParam || undefined,
-        limit: 15,
+        limit: batchLimit,
       }),
     getNextPageParam: (lastPage) =>
       lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,
@@ -68,6 +76,15 @@ export function ShortsPage() {
     return out;
   }, [shortsQuery.data?.pages]);
 
+  useEffect(() => {
+    if (!targetVideoId || appliedQueryVideoRef.current === targetVideoId || shorts.length === 0) return;
+    const foundIdx = shorts.findIndex((s) => s.id === targetVideoId || s.sourceId === targetVideoId);
+    if (foundIdx >= 0) {
+      appliedQueryVideoRef.current = targetVideoId;
+      setActiveIndex(foundIdx);
+    }
+  }, [targetVideoId, shorts]);
+
   const safeIndex = shorts.length > 0 ? Math.min(activeIndex, shorts.length - 1) : 0;
   const currentVideo = shorts[safeIndex];
 
@@ -79,23 +96,36 @@ export function ShortsPage() {
     }
   }, [safeIndex]);
 
-  // Preload only the next 2 upcoming Shorts thumbnails (only active Short mounts a player)
+  // Record Shorts watch history when authenticated
   useEffect(() => {
+    if (user && currentVideo?.id) {
+      void api.recordHistory({ videoId: currentVideo.id, positionSeconds: 1 }).catch(() => {});
+    }
+  }, [user?.id, currentVideo?.id]);
+
+  // Preload only the next 2 upcoming Shorts thumbnails (skipped when Data Saver is active)
+  useEffect(() => {
+    if (deviceSettings.dataSaverEnabled) return;
     const upcoming = [shorts[safeIndex + 1], shorts[safeIndex + 2]].filter(Boolean) as VideoItem[];
     for (const item of upcoming) {
       if (item.thumbnailUrl) {
-        const img = new Image();
-        img.src = resolveMediaUrl(item.thumbnailUrl);
+        const thumbUrl = optimizeThumbnailUrl(resolveMediaUrl(item.thumbnailUrl), false);
+        if (thumbUrl && !preloadedThumbsRef.current.has(thumbUrl)) {
+          preloadedThumbsRef.current.add(thumbUrl);
+          const img = new Image();
+          img.src = thumbUrl;
+        }
       }
     }
-  }, [safeIndex, shorts]);
+  }, [safeIndex, shorts, deviceSettings.dataSaverEnabled]);
 
-  // Pre-fetch next batch automatically before user reaches the end of the current batch
+  // Pre-fetch next batch automatically before user reaches the end of the current batch (respecting Data Saver)
   useEffect(() => {
+    if (deviceSettings.dataSaverEnabled) return;
     if (shorts.length > 0 && safeIndex >= shorts.length - 4 && shortsQuery.hasNextPage && !shortsQuery.isFetchingNextPage) {
       void shortsQuery.fetchNextPage();
     }
-  }, [safeIndex, shorts.length, shortsQuery.hasNextPage, shortsQuery.isFetchingNextPage, shortsQuery.fetchNextPage]);
+  }, [safeIndex, shorts.length, shortsQuery.hasNextPage, shortsQuery.isFetchingNextPage, shortsQuery.fetchNextPage, deviceSettings.dataSaverEnabled]);
 
   const commentsQuery = useQuery({
     queryKey: ['short-comments', currentVideo?.id],
@@ -139,13 +169,19 @@ export function ShortsPage() {
 
   const goToIndex = useCallback(
     (nextIdx: number) => {
-      if (nextIdx < 0 || nextIdx >= shorts.length) return;
+      if (nextIdx < 0) return;
+      if (nextIdx >= shorts.length) {
+        if (shortsQuery.hasNextPage && !shortsQuery.isFetchingNextPage) {
+          void shortsQuery.fetchNextPage();
+        }
+        return;
+      }
       setActiveIndex(nextIdx);
       setCommentsOpen(false);
       setIsPaused(false);
       setDragOffsetY(0);
     },
-    [shorts.length]
+    [shorts.length, shortsQuery.hasNextPage, shortsQuery.isFetchingNextPage, shortsQuery.fetchNextPage]
   );
 
   const handleTogglePause = useCallback(() => {
@@ -295,7 +331,7 @@ export function ShortsPage() {
             <span>•</span>
             <span className="inline-flex items-center gap-1">
               <Loader2 className="w-3 h-3 animate-spin" />
-              Loading more videos...
+              Loading videos...
             </span>
           </>
         )}

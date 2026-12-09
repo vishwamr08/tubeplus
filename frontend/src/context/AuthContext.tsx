@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, getStoredToken, setStoredToken } from '../api/client';
 import type { UserProfile } from '../types';
-import { saveDeviceSettings } from '../utils/settings';
+import { saveDeviceSettings, normalizeLanguage } from '../utils/settings';
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -34,6 +34,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         aiPersonalizationEnabled: prefs.aiPersonalizationEnabled ?? true,
         defaultQuality: (prefs.defaultQuality as 'auto' | '1080p' | '720p' | '480p' | '360p') || 'auto',
         downloadQuality: (prefs.downloadQuality as 'highest' | '1080p' | '720p' | '480p' | '360p') || '720p',
+        dataSaverEnabled: prefs.dataSaverEnabled ?? false,
+        language: normalizeLanguage(prefs.language),
       });
     } catch {
       // keep local device settings if offline or unauthorized

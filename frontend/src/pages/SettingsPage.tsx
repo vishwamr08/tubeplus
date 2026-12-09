@@ -5,8 +5,12 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Globe,
   HardDrive,
+  HelpCircle,
+  Info,
   LogOut,
+  MessageSquarePlus,
   Moon,
   PictureInPicture2,
   PlayCircle,
@@ -15,6 +19,7 @@ import {
   Sun,
   Trash2,
   User as UserIcon,
+  Wifi,
   X,
   Youtube,
 } from 'lucide-react';
@@ -25,8 +30,10 @@ import { useToast } from '../context/ToastContext';
 import { formatBytes, formatSubscribers } from '../utils/format';
 import { getDownloadStorageUsage, useDownloads } from '../utils/downloads';
 import {
+  SUPPORTED_LANGUAGES,
   useDeviceSettings,
   type DownloadQualitySetting,
+  type LanguageSetting,
   type PlaybackQualitySetting,
 } from '../utils/settings';
 import { isNativeApp, isNativePiPSupported } from '../native/capacitor';
@@ -46,7 +53,9 @@ export function SettingsPage() {
     fileCount: number;
   }>({ usedBytes: 0, availableBytes: null, fileCount: 0 });
   const [backendUrlInput, setBackendUrlInput] = useState(() => getApiBaseUrl());
-  const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
+  const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | 'about' | 'help' | 'feedback' | null>(null);
+  const [fbCategory, setFbCategory] = useState('general');
+  const [fbMessage, setFbMessage] = useState('');
 
   const ytAccountQ = useQuery({
     queryKey: ['youtube-account', user?.id],
@@ -65,6 +74,22 @@ export function SettingsPage() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['user-preferences'] });
     },
+  });
+
+  const feedbackMutation = useMutation({
+    mutationFn: () =>
+      api.submitFeedback({
+        category: fbCategory,
+        message: fbMessage.trim(),
+        appVersion: '1.0.0',
+        platform: isNativeApp() ? 'android' : 'web',
+      }),
+    onSuccess: () => {
+      setFbMessage('');
+      setLegalModal(null);
+      showToast('Thank you! Your feedback has been submitted.');
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : 'Unable to submit feedback right now'),
   });
 
   useEffect(() => {
@@ -86,6 +111,8 @@ export function SettingsPage() {
         autoplayEnabled: next.autoplayEnabled,
         downloadQuality: next.downloadQuality,
         aiPersonalizationEnabled: next.aiPersonalizationEnabled,
+        dataSaverEnabled: next.dataSaverEnabled,
+        language: next.language,
         notifyComments: next.notificationsEnabled,
         notifySubscriptions: next.notificationsEnabled,
         notifyUploads: next.notificationsEnabled,
@@ -407,6 +434,49 @@ export function SettingsPage() {
             />
           </label>
 
+          <label className="flex items-center justify-between gap-4 pt-3 border-t border-[#e5e5e5] dark:border-[#2a2a2a] cursor-pointer">
+            <div className="flex items-start gap-2.5">
+              <Wifi className="w-4 h-4 text-[#888] mt-0.5 shrink-0" />
+              <div>
+                <div className="font-medium">Data-saving mode</div>
+                <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                  Caps adaptive video quality at 360p, loads lighter thumbnails, and disables background Shorts preloading and auto-prefetch.
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              aria-label="Data-saving mode"
+              checked={settings.dataSaverEnabled}
+              onChange={(e) => persistSetting({ dataSaverEnabled: e.target.checked })}
+              className="w-4 h-4 accent-[#ff0000] shrink-0"
+            />
+          </label>
+
+          <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#e5e5e5] dark:border-[#2a2a2a]">
+            <div className="flex items-start gap-2.5">
+              <Globe className="w-4 h-4 text-[#888] mt-0.5 shrink-0" />
+              <div>
+                <div className="font-medium">Language</div>
+                <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                  Interface language (only fully supported translations are listed).
+                </p>
+              </div>
+            </div>
+            <select
+              aria-label="Interface language"
+              value={settings.language}
+              onChange={(e) => persistSetting({ language: e.target.value as LanguageSetting })}
+              className="px-3 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium outline-none shrink-0"
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#e5e5e5] dark:border-[#2a2a2a]">
             <div>
               <div className="font-medium">Clear cache</div>
@@ -447,8 +517,25 @@ export function SettingsPage() {
           </div>
 
           <div className="pt-3 border-t border-[#e5e5e5] dark:border-[#2a2a2a] flex flex-wrap items-center justify-between gap-3 text-xs text-[#606060] dark:text-[#aaaaaa]">
-            <div>App version: <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">1.0.0</strong></div>
-            <div className="flex items-center gap-4">
+            <div>
+              App version: <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">1.0.0</strong>{' '}
+              <span className="px-2 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] ml-1">
+                {isNativeApp() ? 'Android App' : 'Web App'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <button type="button" onClick={() => setLegalModal('about')} className="hover:underline inline-flex items-center gap-1">
+                <Info className="w-3.5 h-3.5" />
+                <span>About TubePlus</span>
+              </button>
+              <button type="button" onClick={() => setLegalModal('help')} className="hover:underline inline-flex items-center gap-1">
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>Help</span>
+              </button>
+              <button type="button" onClick={() => setLegalModal('feedback')} className="hover:underline inline-flex items-center gap-1">
+                <MessageSquarePlus className="w-3.5 h-3.5" />
+                <span>Feedback</span>
+              </button>
               <button type="button" onClick={() => setLegalModal('privacy')} className="hover:underline inline-flex items-center gap-1">
                 <Shield className="w-3.5 h-3.5" />
                 <span>Privacy Policy</span>
@@ -458,6 +545,20 @@ export function SettingsPage() {
                 <span>Terms and Conditions</span>
               </button>
             </div>
+          </div>
+
+          <div className="pt-3 border-t border-[#e5e5e5] dark:border-[#2a2a2a] rounded-xl bg-[#f8f8f8] dark:bg-[#141414] p-3.5 text-xs text-[#606060] dark:text-[#aaaaaa] space-y-1">
+            <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center gap-1.5">
+              <Shield className="w-3.5 h-3.5 text-[#ff0000]" />
+              <span>Privacy Information</span>
+            </div>
+            <p>
+              TubePlus stores your watch history, playlists, and preferences under your authenticated profile, uses official Google OAuth read-only permissions when you connect YouTube, and never embeds secrets in the client or APK.{' '}
+              <Link to="/profile?tab=settings" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+                Manage profile privacy
+              </Link>
+              .
+            </p>
           </div>
         </div>
       </section>
@@ -476,10 +577,123 @@ export function SettingsPage() {
             >
               <X className="w-4 h-4" />
             </button>
-            <h2 className="text-lg font-bold">
-              {legalModal === 'privacy' ? 'TubePlus Privacy Policy' : 'TubePlus Terms and Conditions'}
+            <h2 className="text-lg font-bold pr-8">
+              {legalModal === 'privacy'
+                ? 'TubePlus Privacy Policy'
+                : legalModal === 'terms'
+                ? 'TubePlus Terms and Conditions'
+                : legalModal === 'about'
+                ? 'About TubePlus'
+                : legalModal === 'help'
+                ? 'TubePlus Help & Support'
+                : 'Send Feedback'}
             </h2>
-            {legalModal === 'privacy' ? (
+            {legalModal === 'about' ? (
+              <div className="text-xs text-[#606060] dark:text-[#cccccc] space-y-2.5 leading-relaxed">
+                <p>
+                  <strong>TubePlus v1.0.0</strong> is an independent video discovery, Shorts, Watch Together, and Creator Studio application built with React, Go, and Capacitor.
+                </p>
+                <p>
+                  TubePlus integrates with the official YouTube Data API v3 and official YouTube IFrame Player API for public discovery and playback. TubePlus is an independent project and is not an official YouTube or Google LLC product.
+                </p>
+                <div className="pt-2 flex flex-wrap gap-2">
+                  <Link
+                    to="/diagnostics"
+                    onClick={() => setLegalModal(null)}
+                    className="px-3.5 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#2f2f2f] font-medium"
+                  >
+                    Open Media Diagnostics
+                  </Link>
+                </div>
+              </div>
+            ) : legalModal === 'help' ? (
+              <div className="text-xs text-[#606060] dark:text-[#cccccc] space-y-3 leading-relaxed">
+                <div>
+                  <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Connecting your YouTube account</div>
+                  <p>Open Profile → Connected YouTube Channel to authorize read-only access for your subscriptions, playlists, and liked videos.</p>
+                </div>
+                <div>
+                  <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Unavailable or restricted videos</div>
+                  <p>Some YouTube creators disable external embedding. When embedding is disabled, TubePlus displays an honest notice with an external Watch on YouTube link.</p>
+                </div>
+                <div>
+                  <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Offline downloads & Data Saver</div>
+                  <p>Offline downloads apply exclusively to authorized TubePlus Creator uploads. Enable Data-saving mode to reduce thumbnail sizes, cap adaptive streams at 360p, and disable automatic background preloading.</p>
+                </div>
+                <div className="pt-1 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLegalModal('feedback')}
+                    className="px-3.5 py-1.5 rounded-full bg-[#065fd4] text-white font-medium"
+                  >
+                    Send Feedback
+                  </button>
+                  <Link
+                    to="/diagnostics"
+                    onClick={() => setLegalModal(null)}
+                    className="px-3.5 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#2f2f2f] font-medium"
+                  >
+                    Media Diagnostics
+                  </Link>
+                </div>
+              </div>
+            ) : legalModal === 'feedback' ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (fbMessage.trim().length < 5) {
+                    showToast('Please enter at least 5 characters');
+                    return;
+                  }
+                  feedbackMutation.mutate();
+                }}
+                className="space-y-3 text-xs"
+              >
+                <div>
+                  <label className="block font-medium mb-1">Category</label>
+                  <select
+                    aria-label="Feedback category"
+                    value={fbCategory}
+                    onChange={(e) => setFbCategory(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[#f2f2f2] dark:bg-[#2a2a2a] outline-none"
+                  >
+                    <option value="general">General feedback</option>
+                    <option value="bug">Bug report</option>
+                    <option value="playback">Playback issue</option>
+                    <option value="feature">Feature request</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Details</label>
+                  <textarea
+                    rows={4}
+                    required
+                    minLength={5}
+                    maxLength={2000}
+                    value={fbMessage}
+                    onChange={(e) => setFbMessage(e.target.value)}
+                    placeholder="Describe what happened or what we can improve..."
+                    className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent outline-none"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLegalModal(null)}
+                    className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#2a2a2a] font-medium"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={feedbackMutation.isPending || fbMessage.trim().length < 5}
+                    className="px-4 py-2 rounded-full bg-[#065fd4] text-white font-medium disabled:opacity-60"
+                  >
+                    {feedbackMutation.isPending ? 'Sending...' : 'Submit Feedback'}
+                  </button>
+                </div>
+              </form>
+            ) : legalModal === 'privacy' ? (
               <div className="text-xs text-[#606060] dark:text-[#cccccc] space-y-2 leading-relaxed">
                 <p>
                   TubePlus uses Google OAuth 2.0 (`openid`, `email`, `profile`) to authenticate your account and optionally requests read-only YouTube access (`youtube.readonly`) to display your channel metadata, playlists, and subscriptions.

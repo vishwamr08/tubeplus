@@ -1,23 +1,30 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
   ArrowUp,
+  Bookmark,
   Check,
+  Clock,
   Download,
   Edit3,
+  Flame,
+  History,
   ListVideo,
+  Loader2,
   Pause,
   Play,
   Plus,
   Search,
   Share2,
+  ThumbsUp,
   Trash2,
   Youtube,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
+import { ShortsCard } from '../components/ShortsCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -88,7 +95,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
   const ytDetailsQ = useQuery({
     queryKey: ['youtube-account-details', user?.id],
     queryFn: api.getYouTubeAccountDetails,
-    enabled: Boolean(user) && section === 'playlists',
+    enabled: Boolean(user) && (section === 'playlists' || section === 'library'),
   });
 
   const creatorDashQ = useQuery({
@@ -97,9 +104,12 @@ export function LibraryPage({ section }: LibraryPageProps) {
     enabled: Boolean(user) && (section === 'library' || section === 'your-videos'),
   });
 
-  const playlistDetailQ = useQuery({
+  const playlistDetailQ = useInfiniteQuery({
     queryKey: ['playlist', id],
-    queryFn: () => api.getPlaylist(id),
+    initialPageParam: '',
+    queryFn: ({ pageParam }) => api.getPlaylist(id, pageParam || undefined),
+    getNextPageParam: (lastPage) =>
+      lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,
     enabled: section === 'playlist-detail' && Boolean(id),
   });
 
@@ -209,6 +219,16 @@ export function LibraryPage({ section }: LibraryPageProps) {
     },
   });
 
+  const allHistory = historyQ.data?.items || [];
+  const shortsHistory = useMemo(
+    () => allHistory.filter((v) => v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65)),
+    [allHistory]
+  );
+  const videoHistory = useMemo(
+    () => allHistory.filter((v) => !v.isShort && (v.durationSeconds === 0 || v.durationSeconds > 65)),
+    [allHistory]
+  );
+
   if (!user && section !== 'playlist-detail' && section !== 'downloads') {
     return (
       <div className="py-20 text-center px-4">
@@ -228,12 +248,21 @@ export function LibraryPage({ section }: LibraryPageProps) {
   }
 
   if (section === 'playlist-detail') {
-    const pl = playlistDetailQ.data;
+    const pl = playlistDetailQ.data?.pages?.[0];
     if (playlistDetailQ.isLoading) return <div className="p-6 text-sm text-[#606060]">Loading playlist...</div>;
     if (!pl) return <div className="p-6 text-sm text-[#606060]">Playlist not found.</div>;
 
-    const items = pl.items || [];
-    const isOwner = Boolean(user && user.id === pl.userId);
+    const seenPl = new Set<string>();
+    const items: VideoItem[] = [];
+    for (const pg of playlistDetailQ.data?.pages || []) {
+      for (const item of pg.items || []) {
+        if (!seenPl.has(item.id)) {
+          seenPl.add(item.id);
+          items.push(item);
+        }
+      }
+    }
+    const isOwner = Boolean(user && user.id === pl.userId && !pl.id.startsWith('ytpl_'));
     const moveItem = (idx: number, delta: -1 | 1) => {
       const target = idx + delta;
       if (target < 0 || target >= items.length) return;
@@ -372,6 +401,19 @@ export function LibraryPage({ section }: LibraryPageProps) {
                 )}
               </div>
             ))}
+            {playlistDetailQ.hasNextPage && (
+              <div className="pt-4 flex justify-center">
+                <button
+                  type="button"
+                  disabled={playlistDetailQ.isFetchingNextPage}
+                  onClick={() => void playlistDetailQ.fetchNextPage()}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium disabled:opacity-60"
+                >
+                  {playlistDetailQ.isFetchingNextPage && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{playlistDetailQ.isFetchingNextPage ? 'Loading more...' : 'Load More Videos'}</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -397,7 +439,6 @@ export function LibraryPage({ section }: LibraryPageProps) {
     createPlaylistMutation.mutate(newPlTitle.trim());
   };
 
-  const allHistory = historyQ.data?.items || [];
   const filteredHistory = historyFilter.trim()
     ? allHistory.filter(
         (v) =>
@@ -414,17 +455,75 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
   return (
     <div className="px-3 sm:px-6 py-4 pb-24 md:pb-12 space-y-8">
+      {section === 'library' && (
+        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          {[
+            { to: '/history', label: 'History', count: allHistory.length, icon: History },
+            { to: '/watch-later', label: 'Watch later', count: watchLaterQ.data?.items.length ?? 0, icon: Clock },
+            { to: '/liked', label: 'Liked videos', count: likedQ.data?.items.length ?? 0, icon: ThumbsUp },
+            { to: '/playlists', label: 'Playlists', count: (playlistsQ.data?.items.length ?? 0) + (ytDetailsQ.data?.playlists.length ?? 0), icon: ListVideo },
+            { to: '/downloads', label: 'Saved offline', count: downloads.length, icon: Download },
+            { to: '/your-videos', label: 'Your videos', count: creatorDash?.totalVideos ?? 0, icon: Bookmark },
+          ].map((tile) => (
+            <Link
+              key={tile.to}
+              to={tile.to}
+              className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-3 hover:bg-[#f9f9f9] dark:hover:bg-[#222222] transition-colors flex items-center gap-2.5 min-h-[56px]"
+            >
+              <tile.icon className="w-4 h-4 text-[#ff0000] shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold truncate">{tile.label}</div>
+                <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">{tile.count} items</div>
+              </div>
+            </Link>
+          ))}
+        </section>
+      )}
+
       {section === 'library' && continueWatching.length > 0 && (
         <section>
-          <h1 className="text-xl font-bold mb-4">Continue watching</h1>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h1 className="text-xl font-bold">Continue watching</h1>
+            <Link to="/history" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+              See all
+            </Link>
+          </div>
           {renderGrid(continueWatching.slice(0, 4), '')}
+        </section>
+      )}
+
+      {(section === 'library' || section === 'history') && shortsHistory.length > 0 && (
+        <section>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-lg font-bold flex items-center gap-2">
+              <Flame className="w-4 h-4 text-[#ff0000]" />
+              <span>Recently watched Shorts</span>
+            </h2>
+            <Link to="/shorts" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+              Watch Shorts
+            </Link>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
+            {shortsHistory.slice(0, 12).map((s) => (
+              <ShortsCard key={`hist-short-${s.id}`} video={s} />
+            ))}
+          </div>
         </section>
       )}
 
       {(section === 'library' || section === 'history') && (
         <section>
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <h1 className="text-xl font-bold">Watch history</h1>
+            <div className="flex items-center gap-3">
+              <h1 className="text-xl font-bold">
+                {section === 'library' ? 'Recently watched videos' : 'Watch history'}
+              </h1>
+              {section === 'library' && (
+                <Link to="/history" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+                  See all
+                </Link>
+              )}
+            </div>
             <div className="flex items-center gap-2 flex-wrap">
               {section === 'history' && allHistory.length > 0 && (
                 <div className="flex items-center gap-1.5 px-3 min-h-[40px] py-1.5 rounded-full border border-[#ccc] dark:border-[#3f3f3f] text-xs w-full sm:w-auto">
@@ -474,14 +573,24 @@ export function LibraryPage({ section }: LibraryPageProps) {
               </div>
             )
           ) : (
-            renderGrid(allHistory.slice(0, 4), 'Videos you watch appear here.')
+            renderGrid(
+              (videoHistory.length > 0 ? videoHistory : allHistory).slice(0, 4),
+              'Videos you watch appear here.'
+            )
           )}
         </section>
       )}
 
       {(section === 'library' || section === 'watch-later') && (
         <section>
-          <h1 className="text-xl font-bold mb-4">Watch later</h1>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h1 className="text-xl font-bold">Saved videos & Watch later</h1>
+            {section === 'library' && (
+              <Link to="/watch-later" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+                See all
+              </Link>
+            )}
+          </div>
           {section === 'watch-later' ? (
             !watchLaterQ.data?.items.length ? (
               <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-4">No videos saved to Watch later.</div>
@@ -815,7 +924,14 @@ export function LibraryPage({ section }: LibraryPageProps) {
       {(section === 'library' || section === 'playlists') && (
         <section className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-xl font-bold">TubePlus Playlists</h1>
+            <div className="flex items-center gap-3">
+              <h1 className="text-xl font-bold">TubePlus Playlists</h1>
+              {section === 'library' && (
+                <Link to="/playlists" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+                  See all
+                </Link>
+              )}
+            </div>
             <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2 w-full sm:w-auto">
               <input
                 type="text"

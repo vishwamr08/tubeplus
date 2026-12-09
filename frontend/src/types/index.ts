@@ -251,6 +251,8 @@ export interface UserPreferences {
   pipEnabled?: boolean;
   defaultQuality?: string;
   downloadQuality?: string;
+  dataSaverEnabled?: boolean;
+  language?: string;
   privacyPublicPlaylists?: boolean;
   privacyShowSubscriptions?: boolean;
   notifyComments?: boolean;

@@ -33,7 +33,7 @@ import {
   openNativeMedia3Player,
   setNativePiPState,
 } from '../native/capacitor';
-import { useDeviceSettings } from '../utils/settings';
+import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
 
 export function extractYouTubeVideoID(video: VideoItem): string {
   const candidates = [video.sourceId, video.embedUrl, video.sourceUrl, video.id].filter(Boolean) as string[];
@@ -496,8 +496,23 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
             try {
               const lvls = e.target.getAvailableQualityLevels?.() || [];
               if (lvls.length > 0) setYtQualities(lvls);
-              const q = e.target.getPlaybackQuality?.();
-              if (q) setYtQuality(q);
+              if (deviceSettings.dataSaverEnabled && lvls.includes('medium')) {
+                e.target.setPlaybackQuality?.('medium');
+                setYtQuality('medium');
+              } else if (deviceSettings.defaultQuality && deviceSettings.defaultQuality !== 'auto') {
+                const mapQ: Record<string, string> = { '1080p': 'hd1080', '720p': 'hd720', '480p': 'large', '360p': 'medium' };
+                const targetYtQ = mapQ[deviceSettings.defaultQuality];
+                if (targetYtQ && lvls.includes(targetYtQ)) {
+                  e.target.setPlaybackQuality?.(targetYtQ);
+                  setYtQuality(targetYtQ);
+                } else {
+                  const q = e.target.getPlaybackQuality?.();
+                  if (q) setYtQuality(q);
+                }
+              } else {
+                const q = e.target.getPlaybackQuality?.();
+                if (q) setYtQuality(q);
+              }
             } catch {
               // ignore if unavailable
             }
@@ -683,6 +698,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           const hls = new Hls({
             enableWorker: true,
             lowLatencyMode: false,
+            maxMaxBufferLength: deviceSettings.dataSaverEnabled ? 15 : 30,
           });
           hlsRef.current = hls;
           hls.loadSource(hlsSrc);
@@ -693,6 +709,25 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
               label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
             }));
             setQualities(levels);
+            const targetHeight = deviceSettings.dataSaverEnabled
+              ? 360
+              : deviceSettings.defaultQuality !== 'auto'
+              ? parseInt(deviceSettings.defaultQuality, 10)
+              : 0;
+            if (targetHeight > 0 && data.levels.length > 0) {
+              let bestIdx = 0;
+              let bestDiff = Infinity;
+              data.levels.forEach((lvl, idx) => {
+                const h = lvl.height || 0;
+                const diff = Math.abs(h - targetHeight);
+                if (h <= targetHeight && diff < bestDiff) {
+                  bestDiff = diff;
+                  bestIdx = idx;
+                }
+              });
+              hls.currentLevel = bestIdx;
+              setSelectedQuality(bestIdx);
+            }
             applyInitialSeek();
             void Promise.resolve(el.play()).catch(() => {});
           });
@@ -1341,7 +1376,8 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       <video
         key={`${video.id}-${forceNoCors ? 'nocors' : 'cors'}`}
         ref={videoRef}
-        poster={resolveMediaUrl(video.thumbnailUrl)}
+        poster={optimizeThumbnailUrl(resolveMediaUrl(video.thumbnailUrl), deviceSettings.dataSaverEnabled)}
+        preload={deviceSettings.dataSaverEnabled ? 'metadata' : 'auto'}
         playsInline
         crossOrigin={useCorsAnonymous ? 'anonymous' : undefined}
         onClick={handleTogglePlay}

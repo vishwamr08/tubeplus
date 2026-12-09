@@ -13,6 +13,7 @@ import {
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
 
 interface VideoCardProps {
   video: VideoItem;
@@ -26,10 +27,11 @@ export const VideoCard = memo(function VideoCard({ video, layout = 'grid', onSav
   const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
+  const [deviceSettings] = useDeviceSettings();
 
   const watchUrl = `/watch/${encodeURIComponent(video.id)}`;
   const channelUrl = `/channel/${encodeURIComponent(video.channelId)}`;
-  const thumb = resolveMediaUrl(video.thumbnailUrl);
+  const thumb = optimizeThumbnailUrl(resolveMediaUrl(video.thumbnailUrl), deviceSettings.dataSaverEnabled);
   const avatar = resolveMediaUrl(video.channelAvatar);
 
   const progressPct =

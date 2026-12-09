@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
 import { isNativeApp } from './native/capacitor';
+import { loadDeviceSettings } from './utils/settings';
+
+document.documentElement.lang = loadDeviceSettings().language;
 
 if (import.meta.env.PROD && !isNativeApp() && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

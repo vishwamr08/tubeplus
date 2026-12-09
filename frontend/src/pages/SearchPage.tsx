@@ -10,6 +10,7 @@ import { EmptyState } from '../components/EmptyState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { ChannelDetail, Playlist, VideoItem } from '../types';
 import { formatSubscribers, resolveMediaUrl } from '../utils/format';
+import { useDeviceSettings } from '../utils/settings';
 
 const POPULAR_TOPICS = ['Trending', 'Music', 'Gaming', 'Technology', 'Education', 'Programming', 'Science', 'News'];
 
@@ -25,6 +26,7 @@ export function SearchPage() {
   const searchType = searchParams.get('type') || 'all';
   const embeddable = searchParams.get('embeddable') === 'true';
 
+  const [deviceSettings] = useDeviceSettings();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -56,6 +58,7 @@ export function SearchPage() {
   });
 
   useEffect(() => {
+    if (deviceSettings.dataSaverEnabled) return;
     const el = sentinelRef.current;
     if (typeof IntersectionObserver === 'undefined' || !el || !searchQuery.hasNextPage || searchQuery.isFetchingNextPage) {
       return;
@@ -70,7 +73,7 @@ export function SearchPage() {
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [searchQuery.hasNextPage, searchQuery.isFetchingNextPage, searchQuery.fetchNextPage]);
+  }, [searchQuery.hasNextPage, searchQuery.isFetchingNextPage, searchQuery.fetchNextPage, deviceSettings.dataSaverEnabled]);
 
   const updateFilter = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);

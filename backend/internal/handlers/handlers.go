@@ -98,6 +98,7 @@ func (s *Server) Router() http.Handler {
 
 		api.Get("/recommendations", s.Recommendations)
 		api.Post("/ai/assistant", s.AIAssistant)
+		api.Post("/feedback", s.SubmitFeedback)
 
 		api.Get("/media/{id}", s.GetVideo)
 		api.Get("/media/{id}/download-options", s.GetDownloadOptions)
@@ -1189,7 +1190,7 @@ func (s *Server) GetPlaylist(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	pageToken := strings.TrimSpace(r.URL.Query().Get("pageToken"))
 	if strings.HasPrefix(id, "ytpl_") && s.YT != nil && s.YT.Enabled() && !strings.HasPrefix(pageToken, "it:") {
-		if pl, err := s.YT.FetchPlaylist(r.Context(), id); err == nil && pl != nil {
+		if pl, err := s.YT.FetchPlaylistPaged(r.Context(), id, pageToken); err == nil && pl != nil {
 			writeJSON(w, http.StatusOK, pl)
 			return
 		}

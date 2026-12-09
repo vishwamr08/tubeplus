@@ -696,6 +696,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  submitFeedback: (payload: { category: string; message: string; appVersion?: string; platform?: string }) =>
+    request<{ ok: boolean; id: string }>('/api/feedback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export function getWatchTogetherWsUrl(roomCode: string): string {

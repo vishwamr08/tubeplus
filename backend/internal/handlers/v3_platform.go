@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
 	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
@@ -506,4 +507,49 @@ func (s *Server) DeleteCreatorVideoHandler(w http.ResponseWriter, r *http.Reques
 		_ = os.Remove(filepath.Join(s.Cfg.MediaStorageDir, "thumbs", id+".jpg"))
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// SubmitFeedback stores user-submitted feedback, bug reports, or feature requests.
+func (s *Server) SubmitFeedback(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Category   string `json:"category"`
+		Message    string `json:"message"`
+		AppVersion string `json:"appVersion"`
+		Platform   string `json:"platform"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid feedback payload")
+		return
+	}
+	msg := strings.TrimSpace(req.Message)
+	if len(msg) < 5 || len(msg) > 2000 {
+		writeErr(w, http.StatusBadRequest, "feedback message must be between 5 and 2000 characters")
+		return
+	}
+	cat := strings.TrimSpace(req.Category)
+	if cat == "" {
+		cat = "general"
+	}
+	ver := strings.TrimSpace(req.AppVersion)
+	if ver == "" {
+		ver = "1.0.0"
+	}
+	plat := strings.TrimSpace(req.Platform)
+	if plat == "" {
+		plat = "web"
+	}
+	fb := models.FeedbackItem{
+		ID:         uuid.NewString(),
+		UserID:     currentUserID(r),
+		Category:   cat,
+		Message:    msg,
+		AppVersion: ver,
+		Platform:   plat,
+		CreatedAt:  time.Now().UTC(),
+	}
+	if err := s.Store.SaveFeedback(r.Context(), fb); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed saving feedback")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "id": fb.ID})
 }

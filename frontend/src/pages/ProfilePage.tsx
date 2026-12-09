@@ -3,9 +3,12 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
+  ArrowLeftRight,
   CheckCircle2,
+  ExternalLink,
   KeyRound,
   Link2,
+  ListVideo,
   RefreshCw,
   Settings,
   ShieldAlert,
@@ -20,6 +23,7 @@ import { useToast } from '../context/ToastContext';
 import { formatSubscribers, formatViews } from '../utils/format';
 import { isNativeApp, openOAuthUrl } from '../native/capacitor';
 import { VideoCard } from '../components/VideoCard';
+import { saveDeviceSettings } from '../utils/settings';
 import type { UserPreferences } from '../types';
 
 const ALL_CATEGORIES = ['Technology', 'Education', 'Gaming', 'Music', 'Entertainment', 'Science', 'Sports', 'News', 'Programming'];
@@ -137,6 +141,12 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     enabled: Boolean(user),
   });
 
+  const watchLaterSummaryQ = useQuery({
+    queryKey: ['watch-later', user?.id],
+    queryFn: api.getWatchLater,
+    enabled: Boolean(user),
+  });
+
   useEffect(() => {
     if (prefsQuery.data) {
       setPrefs(prefsQuery.data);
@@ -176,6 +186,13 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     mutationFn: (next: UserPreferences) => api.savePreferences(next),
     onSuccess: (saved) => {
       setPrefs(saved);
+      saveDeviceSettings({
+        pipEnabled: saved.pipEnabled ?? true,
+        autoplayEnabled: saved.autoplayEnabled ?? true,
+        aiPersonalizationEnabled: saved.aiPersonalizationEnabled ?? true,
+        dataSaverEnabled: saved.dataSaverEnabled ?? false,
+        language: saved.language === 'en' ? 'en' : 'en',
+      });
       void qc.invalidateQueries({ queryKey: ['user-preferences'] });
       showToast('Settings & preferences saved');
     },
@@ -312,6 +329,17 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           </Link>
           <button
             type="button"
+            onClick={() => {
+              logout();
+              openAuthModal();
+            }}
+            className="flex items-center gap-1.5 px-3.5 min-h-[40px] py-2 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+            <span>Switch account</span>
+          </button>
+          <button
+            type="button"
             onClick={logout}
             className="px-4 min-h-[40px] py-2 rounded-full text-xs font-medium text-red-500 bg-red-500/10 hover:bg-red-500/20"
           >
@@ -321,16 +349,20 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
       </section>
 
       {/* Quick Activity Counters */}
-      <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2.5 sm:gap-3">
-        <Link to="/playlists" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-3.5 sm:p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+        <Link to="/playlists" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-3.5 sm:p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020] transition-colors">
           <div className="text-lg font-bold">{playlistsSummaryQ.data?.items.length ?? 0}</div>
-          <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">TubePlus Playlists</div>
+          <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">Playlists</div>
         </Link>
-        <Link to="/history" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-3.5 sm:p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
+        <Link to="/history" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-3.5 sm:p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020] transition-colors">
           <div className="text-lg font-bold">{historySummaryQ.data?.items.length ?? 0}</div>
-          <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">Watched Videos</div>
+          <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">Watch History</div>
         </Link>
-        <Link to="/liked" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-3.5 sm:p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020]">
+        <Link to="/watch-later" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-3.5 sm:p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020] transition-colors">
+          <div className="text-lg font-bold">{watchLaterSummaryQ.data?.items.length ?? 0}</div>
+          <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">Watch Later</div>
+        </Link>
+        <Link to="/liked" className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-3.5 sm:p-4 hover:bg-[#f9f9f9] dark:hover:bg-[#202020] transition-colors">
           <div className="text-lg font-bold">{likedSummaryQ.data?.items.length ?? 0}</div>
           <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">Liked Videos</div>
         </Link>
@@ -448,6 +480,60 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
             >
               Update Password
             </button>
+          </section>
+
+          {/* Playlists & Watch History Overview */}
+          <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <ListVideo className="w-4 h-4 text-[#ff0000]" />
+                <span>Library, Playlists & History</span>
+              </h2>
+              <div className="flex items-center gap-3 text-xs font-medium">
+                <Link to="/library" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+                  Open Library
+                </Link>
+                <Link to="/downloads" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+                  Saved Downloads
+                </Link>
+                <Link to="/settings" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+                  App Settings
+                </Link>
+              </div>
+            </div>
+            {(playlistsSummaryQ.data?.items.length ?? 0) > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {playlistsSummaryQ.data!.items.slice(0, 3).map((pl) => (
+                  <Link
+                    key={pl.id}
+                    to={`/playlists/${encodeURIComponent(pl.id)}`}
+                    className="p-3 rounded-xl border border-[#e5e5e5] dark:border-[#303030] hover:bg-[#f9f9f9] dark:hover:bg-[#222222] text-xs"
+                  >
+                    <div className="font-semibold truncate">{pl.title}</div>
+                    <div className="text-[#606060] dark:text-[#aaaaaa] mt-0.5">{pl.itemCount} videos</div>
+                  </Link>
+                ))}
+              </div>
+            )}
+            {(historySummaryQ.data?.items.length ?? 0) > 0 ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
+                  <span>Recently watched</span>
+                  <Link to="/history" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+                    See all history
+                  </Link>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {historySummaryQ.data!.items.slice(0, 4).map((v) => (
+                    <VideoCard key={`prof-hist-${v.id}`} video={v} />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                Videos and Shorts you watch will appear in your history and library.
+              </p>
+            )}
           </section>
 
           <section className="rounded-2xl border border-red-500/30 bg-red-500/5 p-6">
@@ -613,16 +699,27 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                   <h3 className="text-sm font-bold mb-3">Connected YouTube Playlists (Read-Only)</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {ytDetails.playlists.map((pl) => (
-                      <a
+                      <div
                         key={pl.id}
-                        href={`https://www.youtube.com/playlist?list=${encodeURIComponent(pl.id.replace(/^ytpl_/, ''))}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="p-3 rounded-xl border border-[#e5e5e5] dark:border-[#303030] hover:bg-[#f9f9f9] dark:hover:bg-[#222] text-sm"
+                        className="p-3 rounded-xl border border-[#e5e5e5] dark:border-[#303030] hover:bg-[#f9f9f9] dark:hover:bg-[#222] text-sm flex items-center justify-between gap-2"
                       >
-                        <div className="font-medium truncate">{pl.title}</div>
-                        <div className="text-xs text-[#888]">{pl.itemCount} videos</div>
-                      </a>
+                        <Link
+                          to={`/playlists/${encodeURIComponent(pl.id)}`}
+                          className="min-w-0 flex-1"
+                        >
+                          <div className="font-medium truncate hover:underline">{pl.title}</div>
+                          <div className="text-xs text-[#888]">{pl.itemCount} videos</div>
+                        </Link>
+                        <a
+                          href={`https://www.youtube.com/playlist?list=${encodeURIComponent(pl.id.replace(/^ytpl_/, ''))}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Open ${pl.title} on YouTube`}
+                          className="p-2 rounded-full hover:bg-[#e5e5e5] dark:hover:bg-[#333] text-[#606060] dark:text-[#aaaaaa] shrink-0"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -704,7 +801,16 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               />
               <span>Notify when video uploads finish processing</span>
             </label>
-            <div>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={prefs.dataSaverEnabled ?? false}
+                onChange={(e) => setPrefs({ ...prefs, dataSaverEnabled: e.target.checked })}
+                className="accent-[#ff0000]"
+              />
+              <span>Data-saving mode</span>
+            </label>
+            <div className="flex items-center gap-3 flex-wrap">
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -712,6 +818,16 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               >
                 Theme: {theme === 'dark' ? 'Dark' : 'Light'}
               </button>
+              <label className="inline-flex items-center gap-1.5 text-xs">
+                <span className="text-[#606060] dark:text-[#aaaaaa]">Language:</span>
+                <select
+                  value={prefs.language || 'en'}
+                  onChange={(e) => setPrefs({ ...prefs, language: e.target.value })}
+                  className="px-2.5 py-1 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium outline-none"
+                >
+                  <option value="en">English</option>
+                </select>
+              </label>
             </div>
           </div>
 

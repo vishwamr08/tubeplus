@@ -14,10 +14,19 @@ import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { openOAuthUrl } from '../native/capacitor';
 import { useToast } from '../context/ToastContext';
+import { useDeviceSettings } from '../utils/settings';
 
 const HOME_CATEGORY_KEY = 'tubeplus_home_category';
 const HOME_SORT_KEY = 'tubeplus_home_sort';
 const HOME_SCROLL_PREFIX = 'tubeplus_home_scroll:';
+
+const SOURCE_LIMITS = {
+  home: 30,
+  subscriptions: 30,
+  liked: 30,
+  shorts: 20,
+  recommendations: 10,
+};
 
 const DEFAULT_CATEGORIES = [
   'All',
@@ -40,6 +49,7 @@ const DEFAULT_CATEGORIES = [
 export function HomePage() {
   const { user } = useAuth();
   const { showToast } = useToast();
+  const [deviceSettings] = useDeviceSettings();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlCategory = searchParams.get('category');
 
@@ -102,15 +112,17 @@ export function HomePage() {
     queryFn: api.getCategories,
   });
 
+  const homeLimit = deviceSettings.dataSaverEnabled ? 12 : SOURCE_LIMITS.home;
+
   const homeQuery = useInfiniteQuery({
-    queryKey: ['home', user?.id ?? 'anon', selectedCategory, sortBy],
+    queryKey: ['home', user?.id ?? 'anon', selectedCategory, sortBy, homeLimit],
     initialPageParam: '',
     queryFn: ({ pageParam }) =>
       api.getHome({
         category: selectedCategory,
         sort: sortBy,
         pageToken: pageParam || undefined,
-        limit: 20,
+        limit: homeLimit,
       }),
     getNextPageParam: (lastPage) =>
       !lastPage.endOfFeed && lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0
@@ -125,14 +137,14 @@ export function HomePage() {
 
   const ytSubFeedQuery = useQuery({
     queryKey: ['youtube-subscriptions-feed', user?.id, 'preview'],
-    queryFn: () => api.getYouTubeSubscriptionsFeed({ page: 1, limit: 8 }),
+    queryFn: () => api.getYouTubeSubscriptionsFeed({ page: 1, limit: SOURCE_LIMITS.subscriptions }),
     enabled: Boolean(user) && isMainFeedTab && homeQuery.isSuccess,
     staleTime: 5 * 60_000,
   });
 
   const shortsShelfQuery = useQuery({
     queryKey: ['home-shorts-shelf', user?.id ?? 'anon'],
-    queryFn: () => api.getShorts({ limit: 8 }),
+    queryFn: () => api.getShorts({ limit: SOURCE_LIMITS.shorts }),
     enabled: isMainFeedTab && homeQuery.isSuccess,
     staleTime: 5 * 60_000,
   });
@@ -150,6 +162,7 @@ export function HomePage() {
   });
 
   useEffect(() => {
+    if (deviceSettings.dataSaverEnabled) return;
     const el = sentinelRef.current;
     if (typeof IntersectionObserver === 'undefined' || !el || !homeQuery.hasNextPage || homeQuery.isFetchingNextPage) {
       return;
@@ -164,7 +177,7 @@ export function HomePage() {
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [homeQuery.hasNextPage, homeQuery.isFetchingNextPage, homeQuery.fetchNextPage]);
+  }, [homeQuery.hasNextPage, homeQuery.isFetchingNextPage, homeQuery.fetchNextPage, deviceSettings.dataSaverEnabled]);
 
   const categories = useMemo(() => {
     const set = new Set<string>(DEFAULT_CATEGORIES);
@@ -235,14 +248,14 @@ export function HomePage() {
 
   const ytLikedShelfQuery = useQuery({
     queryKey: ['youtube-liked', user?.id, 'shelf'],
-    queryFn: () => api.getYouTubeLikedVideos({ limit: 8 }),
-    enabled: Boolean(user) && isMainFeedTab && isPersonalizedFeed,
+    queryFn: () => api.getYouTubeLikedVideos({ limit: SOURCE_LIMITS.liked }),
+    enabled: Boolean(user) && isMainFeedTab && homeQuery.isSuccess,
     staleTime: 5 * 60_000,
     retry: false,
   });
 
-  const subPreviewItems = ytSubFeedQuery.data?.connected ? ytSubFeedQuery.data.items.slice(0, 4) : [];
-  const ytLikedPreviewItems = ytLikedShelfQuery.data?.connected ? (ytLikedShelfQuery.data.items || []).slice(0, 4) : [];
+  const subPreviewItems = ytSubFeedQuery.data?.connected ? ytSubFeedQuery.data.items.slice(0, 6) : [];
+  const ytLikedPreviewItems = ytLikedShelfQuery.data?.connected ? (ytLikedShelfQuery.data.items || []).slice(0, 6) : [];
   const shortsShelfItems = useMemo(() => {
     const items = shortsShelfQuery.data?.items || [];
     const seen = new Set<string>();
@@ -250,7 +263,7 @@ export function HomePage() {
       if (v.sourceType !== 'youtube' || seen.has(v.id)) return false;
       seen.add(v.id);
       return true;
-    }).slice(0, 8);
+    }).slice(0, 12);
   }, [shortsShelfQuery.data?.items]);
 
   const handleConnectYouTube = async () => {

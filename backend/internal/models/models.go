@@ -58,6 +58,8 @@ type UserPreferences struct {
 	PictureInPictureEnabled  bool     `json:"pipEnabled"`
 	DefaultPlaybackQuality   string   `json:"defaultQuality"`
 	DownloadQuality          string   `json:"downloadQuality"`
+	DataSaverEnabled         bool     `json:"dataSaverEnabled"`
+	Language                 string   `json:"language"`
 	PrivacyPublicPlaylists   bool     `json:"privacyPublicPlaylists"`
 	PrivacyShowSubscriptions bool     `json:"privacyShowSubscriptions"`
 	NotifyComments           bool     `json:"notifyComments"`
@@ -391,6 +393,16 @@ type DownloadOptionsResponse struct {
 	Downloadable bool             `json:"downloadable"`
 	Reason       string           `json:"reason,omitempty"`
 	Options      []DownloadOption `json:"options"`
+}
+
+type FeedbackItem struct {
+	ID         string    `json:"id"`
+	UserID     string    `json:"userId,omitempty"`
+	Category   string    `json:"category"`
+	Message    string    `json:"message"`
+	AppVersion string    `json:"appVersion"`
+	Platform   string    `json:"platform"`
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 type CachedHomePool struct {

@@ -218,6 +218,7 @@ func (s *PostgresStore) GetUserPreferences(ctx context.Context, userID string) (
 		SELECT user_id::text, theme, COALESCE(preferred_categories, '{}'), COALESCE(preferred_sources, '{}'),
 			ai_personalization_enabled, autoplay_enabled,
 			COALESCE(pip_enabled, TRUE), COALESCE(NULLIF(default_quality, ''), 'auto'), COALESCE(NULLIF(download_quality, ''), '720p'),
+			COALESCE(data_saver_enabled, FALSE), COALESCE(NULLIF(language, ''), 'en'),
 			COALESCE(privacy_public_playlists, TRUE), COALESCE(privacy_show_subscriptions, FALSE),
 			COALESCE(notify_comments, TRUE), COALESCE(notify_subscriptions, TRUE), COALESCE(notify_uploads, TRUE)
 		FROM user_preferences WHERE user_id = $1::uuid`, userID,
@@ -225,6 +226,7 @@ func (s *PostgresStore) GetUserPreferences(ctx context.Context, userID string) (
 		&p.UserID, &p.Theme, &p.PreferredCategories, &p.PreferredSources,
 		&p.AIPersonalizationEnable, &p.AutoplayEnabled,
 		&p.PictureInPictureEnabled, &p.DefaultPlaybackQuality, &p.DownloadQuality,
+		&p.DataSaverEnabled, &p.Language,
 		&p.PrivacyPublicPlaylists, &p.PrivacyShowSubscriptions,
 		&p.NotifyComments, &p.NotifySubscriptions, &p.NotifyUploads,
 	)
@@ -239,6 +241,8 @@ func (s *PostgresStore) GetUserPreferences(ctx context.Context, userID string) (
 			PictureInPictureEnabled:  true,
 			DefaultPlaybackQuality:   "auto",
 			DownloadQuality:          "720p",
+			DataSaverEnabled:         false,
+			Language:                 "en",
 			PrivacyPublicPlaylists:   true,
 			PrivacyShowSubscriptions: true,
 			NotifyComments:           true,
@@ -266,13 +270,17 @@ func (s *PostgresStore) SaveUserPreferences(ctx context.Context, prefs models.Us
 	if dlQ == "" {
 		dlQ = "720p"
 	}
+	lang := strings.TrimSpace(prefs.Language)
+	if lang != "en" {
+		lang = "en"
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO user_preferences (
 			user_id, theme, preferred_categories, preferred_sources, ai_personalization_enabled, autoplay_enabled,
-			pip_enabled, default_quality, download_quality,
+			pip_enabled, default_quality, download_quality, data_saver_enabled, language,
 			privacy_public_playlists, privacy_show_subscriptions, notify_comments, notify_subscriptions, notify_uploads, updated_at
 		)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
 		ON CONFLICT (user_id) DO UPDATE SET
 			theme = EXCLUDED.theme,
 			preferred_categories = EXCLUDED.preferred_categories,
@@ -282,6 +290,8 @@ func (s *PostgresStore) SaveUserPreferences(ctx context.Context, prefs models.Us
 			pip_enabled = EXCLUDED.pip_enabled,
 			default_quality = EXCLUDED.default_quality,
 			download_quality = EXCLUDED.download_quality,
+			data_saver_enabled = EXCLUDED.data_saver_enabled,
+			language = EXCLUDED.language,
 			privacy_public_playlists = EXCLUDED.privacy_public_playlists,
 			privacy_show_subscriptions = EXCLUDED.privacy_show_subscriptions,
 			notify_comments = EXCLUDED.notify_comments,
@@ -289,7 +299,7 @@ func (s *PostgresStore) SaveUserPreferences(ctx context.Context, prefs models.Us
 			notify_uploads = EXCLUDED.notify_uploads,
 			updated_at = NOW()`,
 		prefs.UserID, prefs.Theme, cats, srcs, prefs.AIPersonalizationEnable, prefs.AutoplayEnabled,
-		prefs.PictureInPictureEnabled, defQ, dlQ,
+		prefs.PictureInPictureEnabled, defQ, dlQ, prefs.DataSaverEnabled, lang,
 		prefs.PrivacyPublicPlaylists, prefs.PrivacyShowSubscriptions, prefs.NotifyComments, prefs.NotifySubscriptions, prefs.NotifyUploads,
 	)
 	return err
@@ -1207,4 +1217,13 @@ func (s *PostgresStore) decoratePostgresVideosBatch(ctx context.Context, videos 
 		v.SubscribedToChannel = subscribed[v.ChannelID]
 		v.WatchProgressSeconds = progress[v.ID]
 	}
+}
+
+func (s *PostgresStore) SaveFeedback(ctx context.Context, fb models.FeedbackItem) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO user_feedback (id, user_id, category, message, app_version, platform, created_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)`,
+		fb.ID, fb.UserID, fb.Category, fb.Message, fb.AppVersion, fb.Platform, fb.CreatedAt,
+	)
+	return err
 }

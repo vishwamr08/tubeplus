@@ -42,6 +42,7 @@ type MemoryStore struct {
 	notifications  map[string][]models.Notification
 	searchHistory  map[string][]models.SearchHistoryItem
 	passwordResets map[string]passwordResetEntry
+	feedbacks      []models.FeedbackItem
 }
 
 type passwordResetEntry struct {
@@ -170,6 +171,8 @@ func (s *MemoryStore) GetUserPreferences(_ context.Context, userID string) (*mod
 		PictureInPictureEnabled:  true,
 		DefaultPlaybackQuality:   "auto",
 		DownloadQuality:          "720p",
+		DataSaverEnabled:         false,
+		Language:                 "en",
 		PrivacyPublicPlaylists:   true,
 		PrivacyShowSubscriptions: true,
 		NotifyComments:           true,
@@ -774,4 +777,11 @@ func (s *MemoryStore) decorateVideoLocked(v models.Video, userID string) models.
 		}
 	}
 	return v
+}
+
+func (s *MemoryStore) SaveFeedback(_ context.Context, fb models.FeedbackItem) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.feedbacks = append(s.feedbacks, fb)
+	return nil
 }

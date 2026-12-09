@@ -95,4 +95,7 @@ type Store interface {
 	// Discovery Source Health
 	SaveSourceHealth(ctx context.Context, h models.SourceHealth) error
 	ListSourceHealth(ctx context.Context) ([]models.SourceHealth, error)
+
+	// User Feedback
+	SaveFeedback(ctx context.Context, fb models.FeedbackItem) error
 }
