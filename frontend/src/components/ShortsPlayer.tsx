@@ -75,11 +75,11 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   const soundLabel = video.attribution || `${video.channelName} • Original audio`;
 
   return (
-    <div className="relative flex items-end gap-3 sm:gap-4 justify-center w-full sm:w-auto">
+    <div className="relative w-full max-w-[410px] sm:max-w-none sm:w-auto flex items-end gap-3 sm:gap-4 justify-center mx-auto">
       {/* Vertical 9:16 Player Frame */}
       <div
         style={{ transform: `translateY(${dragOffsetY}px)` }}
-        className="relative w-full max-w-[410px] h-[calc(100dvh-8.2rem)] sm:h-[min(82dvh,740px)] sm:w-[calc(min(82dvh,740px)*9/16)] rounded-2xl overflow-hidden bg-black shadow-2xl border border-white/10 transition-transform duration-150 ease-out"
+        className="relative w-full h-[calc(100dvh-8.5rem)] sm:h-[min(82dvh,740px)] sm:w-[calc(min(82dvh,740px)*9/16)] rounded-2xl overflow-hidden bg-black shadow-2xl border border-white/10 transition-transform duration-150 ease-out"
       >
         <div className="w-full h-full bg-black">
           <VideoPlayer
@@ -100,7 +100,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           onDoubleClick={() => {
             if (!isLiked) onLike();
           }}
-          className="pointer-events-none absolute inset-x-0 bottom-11 bg-gradient-to-t from-black/95 via-black/60 to-transparent p-4 pr-16 sm:pr-6 text-white space-y-2"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-4 pr-16 sm:pr-6 pb-5 text-white space-y-2"
         >
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap">
             <Link
@@ -163,27 +163,27 @@ export const ShortsPlayer = memo(function ShortsPlayer({
             )}
           </div>
         </div>
+      </div>
 
-        {/* Responsive Right Action Rail (overlay on mobile, beside player on desktop) */}
-        <div className="absolute right-2 bottom-16 sm:static sm:pb-2 flex flex-col items-center gap-2.5 sm:gap-3 z-20">
-          <ActionRailButtons
-            isPaused={isPaused}
-            muted={muted}
-            isLiked={isLiked}
-            isDisliked={isDisliked}
-            likesCount={video.likesCount}
-            ytWatchUrl={ytWatchUrl}
-            moreOpen={moreOpen}
-            onToggleMore={() => setMoreOpen((p) => !p)}
-            onTogglePause={onTogglePause}
-            onToggleMute={onToggleMute}
-            onLike={onLike}
-            onDislike={onDislike}
-            onOpenComments={onOpenComments}
-            onSaveToPlaylist={onSaveToPlaylist}
-            onShare={onShare}
-          />
-        </div>
+      {/* Responsive Right Action Rail (overlay on mobile, beside player on desktop) */}
+      <div className="absolute right-2 bottom-4 sm:static sm:pb-2 flex flex-col items-center gap-1.5 sm:gap-2.5 z-20">
+        <ActionRailButtons
+          isPaused={isPaused}
+          muted={muted}
+          isLiked={isLiked}
+          isDisliked={isDisliked}
+          likesCount={video.likesCount}
+          ytWatchUrl={ytWatchUrl}
+          moreOpen={moreOpen}
+          onToggleMore={() => setMoreOpen((p) => !p)}
+          onTogglePause={onTogglePause}
+          onToggleMute={onToggleMute}
+          onLike={onLike}
+          onDislike={onDislike}
+          onOpenComments={onOpenComments}
+          onSaveToPlaylist={onSaveToPlaylist}
+          onShare={onShare}
+        />
       </div>
     </div>
   );

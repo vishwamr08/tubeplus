@@ -9,7 +9,6 @@ import {
   Clock,
   Download,
   Edit3,
-  Flame,
   History,
   ListVideo,
   Loader2,
@@ -24,7 +23,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
-import { ShortsCard } from '../components/ShortsCard';
+import { ShortsShelf } from '../components/ShortsShelf';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -454,7 +453,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
   const creatorDash = creatorDashQ.data;
 
   return (
-    <div className="px-3 sm:px-6 py-4 pb-24 md:pb-12 space-y-8">
+    <div className="px-2.5 sm:px-6 pt-2.5 pb-24 md:pb-12 space-y-6">
       {section === 'library' && (
         <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           {[
@@ -468,11 +467,11 @@ export function LibraryPage({ section }: LibraryPageProps) {
             <Link
               key={tile.to}
               to={tile.to}
-              className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-3 hover:bg-[#f9f9f9] dark:hover:bg-[#222222] transition-colors flex items-center gap-2.5 min-h-[56px]"
+              className="rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-3.5 hover:bg-[#ececec] dark:hover:bg-[#242424] transition-colors flex items-center gap-2.5 min-h-[58px]"
             >
               <tile.icon className="w-4 h-4 text-[#ff0000] shrink-0" />
               <div className="min-w-0">
-                <div className="text-xs font-semibold truncate">{tile.label}</div>
+                <div className="text-xs font-semibold truncate text-[#0f0f0f] dark:text-[#f1f1f1]">{tile.label}</div>
                 <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">{tile.count} items</div>
               </div>
             </Link>
@@ -482,8 +481,8 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
       {section === 'library' && continueWatching.length > 0 && (
         <section>
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <h1 className="text-xl font-bold">Continue watching</h1>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h1 className="text-lg font-bold">Continue watching</h1>
             <Link to="/history" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
               See all
             </Link>
@@ -493,22 +492,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
       )}
 
       {(section === 'library' || section === 'history') && shortsHistory.length > 0 && (
-        <section>
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h2 className="text-lg font-bold flex items-center gap-2">
-              <Flame className="w-4 h-4 text-[#ff0000]" />
-              <span>Recently watched Shorts</span>
-            </h2>
-            <Link to="/shorts" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-              Watch Shorts
-            </Link>
-          </div>
-          <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
-            {shortsHistory.slice(0, 12).map((s) => (
-              <ShortsCard key={`hist-short-${s.id}`} video={s} />
-            ))}
-          </div>
-        </section>
+        <ShortsShelf videos={shortsHistory.slice(0, 12)} title="Recently watched Shorts" />
       )}
 
       {(section === 'library' || section === 'history') && (

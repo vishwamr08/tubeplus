@@ -15,7 +15,7 @@ import {
 import { api } from '../api/client';
 import { VideoPlayer, type PlayerHandle } from '../components/VideoPlayer';
 import { VideoCard } from '../components/VideoCard';
-import { VideoActions } from '../components/VideoActions';
+import { WatchPageHeader } from '../components/WatchPageHeader';
 import { WatchPageSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
 import { WatchTogetherPanel } from '../components/WatchTogetherPanel';
@@ -24,9 +24,7 @@ import { DownloadModal } from '../components/DownloadModal';
 import type { CommentItem, VideoItem, VideoSummaryResponse } from '../types';
 import {
   formatRelativeTime,
-  formatSubscribers,
   formatViews,
-  resolveMediaUrl,
 } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -395,9 +393,9 @@ export function WatchPage() {
   }
 
   return (
-    <div className="max-w-[1640px] mx-auto px-3 sm:px-6 py-0 sm:py-4 pb-24 md:pb-12 grid grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_410px] gap-6">
+    <div className="max-w-[1640px] mx-auto px-2.5 sm:px-6 py-0 sm:py-4 pb-24 md:pb-12 grid grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_410px] gap-5 sm:gap-6">
       <div className="min-w-0">
-        <div className="-mx-3 sm:mx-0">
+        <div className="-mx-2.5 sm:mx-0">
           <VideoPlayer
             ref={playerRef}
             video={video}
@@ -414,162 +412,120 @@ export function WatchPage() {
           />
         </div>
 
-        <h1 className="text-base sm:text-xl font-bold mt-3.5 leading-snug">{video.title}</h1>
+        <WatchPageHeader
+          video={video}
+          descExpanded={descExpanded}
+          onToggleDesc={() => setDescExpanded((p) => !p)}
+          showWatchTogether={showWatchTogether}
+          downloadStatus={dlRecord?.status}
+          downloadProgress={dlRecord?.progress}
+          hasDownloadRecord={Boolean(dlRecord)}
+          onSubscribe={() => {
+            if (!user) {
+              openAuthModal();
+              return;
+            }
+            subscribeMutation.mutate();
+          }}
+          onLike={() => {
+            if (!user) {
+              openAuthModal();
+              return;
+            }
+            likeMutation.mutate();
+          }}
+          onDislike={() => {
+            if (!user) {
+              openAuthModal();
+              return;
+            }
+            dislikeMutation.mutate();
+          }}
+          onShare={() => void handleShare()}
+          onSaveToPlaylist={() => {
+            if (!user) {
+              openAuthModal();
+              return;
+            }
+            setPlaylistVideo(video);
+          }}
+          onToggleWatchLater={() => {
+            if (!user) {
+              openAuthModal();
+              return;
+            }
+            watchLaterMutation.mutate();
+          }}
+          onToggleWatchTogether={() => setShowWatchTogether((p) => !p)}
+          onOpenDownload={() => setDownloadVideo(video)}
+        />
 
-        {/* Channel + Actions Bar */}
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 mt-3">
-          <div className="flex items-center justify-between sm:justify-start gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <Link to={`/channel/${encodeURIComponent(video.channelId)}`} className="shrink-0">
-                {video.channelAvatar ? (
-                  <img
-                    src={resolveMediaUrl(video.channelAvatar)}
-                    alt={video.channelName}
-                    className="w-10 h-10 rounded-full object-cover bg-[#272727]"
-                  />
-                ) : (
-                  <div className="w-10 h-10 rounded-full bg-[#3ea6ff] text-white font-medium flex items-center justify-center">
-                    {video.channelName.charAt(0).toUpperCase()}
-                  </div>
-                )}
-              </Link>
-              <div className="min-w-0 mr-1">
-                <Link to={`/channel/${encodeURIComponent(video.channelId)}`} className="font-medium text-sm sm:text-base block truncate">
-                  {video.channelName}
-                </Link>
-                <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">
-                  {video.hiddenSubscriberCount || (video.subscribersCount !== undefined && video.subscribersCount > 0)
-                    ? formatSubscribers(video.subscribersCount || 0, video.hiddenSubscriberCount)
-                    : video.sourceType === 'own'
-                    ? 'TubePlus Creator'
-                    : 'Creator'}
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (!user) {
-                  openAuthModal();
-                  return;
-                }
-                subscribeMutation.mutate();
-              }}
-              className={`px-4 min-h-[40px] py-2 rounded-full text-sm font-medium transition-colors shrink-0 ${
-                video.subscribedToChannel
-                  ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
-                  : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90'
-              }`}
-            >
-              {video.subscribedToChannel ? 'Subscribed' : 'Subscribe'}
-            </button>
-          </div>
-
-          <VideoActions
-            video={video}
-            showWatchTogether={showWatchTogether}
-            downloadStatus={dlRecord?.status}
-            downloadProgress={dlRecord?.progress}
-            hasDownloadRecord={Boolean(dlRecord)}
-            onLike={() => {
-              if (!user) {
-                openAuthModal();
-                return;
-              }
-              likeMutation.mutate();
-            }}
-            onDislike={() => {
-              if (!user) {
-                openAuthModal();
-                return;
-              }
-              dislikeMutation.mutate();
-            }}
-            onShare={() => void handleShare()}
-            onSaveToPlaylist={() => {
-              if (!user) {
-                openAuthModal();
-                return;
-              }
-              setPlaylistVideo(video);
-            }}
-            onToggleWatchLater={() => {
-              if (!user) {
-                openAuthModal();
-                return;
-              }
-              watchLaterMutation.mutate();
-            }}
-            onToggleWatchTogether={() => setShowWatchTogether((p) => !p)}
-            onOpenDownload={() => setDownloadVideo(video)}
-          />
-        </div>
-
-        {/* Description & Authorized AI Summary Box */}
-        <div className="mt-4 rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3.5 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-            <div className="font-medium flex items-center gap-2 flex-wrap">
-              <span>{formatViews(video.viewsCount)}</span>
-              <span>•</span>
-              <span>
-                {formatRelativeTime(video.publishedAt)}
-                {video.publishedAt ? ` (${new Date(video.publishedAt).toLocaleDateString()})` : ''}
-              </span>
-              {video.license && video.sourceType === 'own' && (
-                <span className="px-2 py-0.5 rounded text-[11px] bg-black/10 dark:bg-white/10">
-                  {video.license}
+        {/* Expandable Description & Authorized AI Summary Box */}
+        {descExpanded && (
+          <div className="mt-3 rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-3.5 text-sm space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-medium text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center gap-2 flex-wrap">
+                <span>{formatViews(video.viewsCount)}</span>
+                <span>•</span>
+                <span>
+                  {formatRelativeTime(video.publishedAt)}
+                  {video.publishedAt ? ` (${new Date(video.publishedAt).toLocaleDateString()})` : ''}
                 </span>
+                {video.license && video.sourceType === 'own' && (
+                  <span className="px-2 py-0.5 rounded text-[11px] bg-black/10 dark:bg-white/10">
+                    {video.license}
+                  </span>
+                )}
+              </div>
+
+              {video.sourceType !== 'youtube' && (
+                <button
+                  type="button"
+                  onClick={() => summarizeMutation.mutate()}
+                  disabled={summarizeMutation.isPending}
+                  className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#065fd4] text-white text-xs font-medium hover:opacity-90 disabled:opacity-60"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{summarizeMutation.isPending ? 'Summarizing...' : 'AI Summary'}</span>
+                </button>
               )}
             </div>
 
-            {video.sourceType !== 'youtube' && (
-              <button
-                type="button"
-                onClick={() => summarizeMutation.mutate()}
-                disabled={summarizeMutation.isPending}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-60"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{summarizeMutation.isPending ? 'Summarizing...' : 'AI Summary'}</span>
-              </button>
-            )}
-          </div>
+            <p className="whitespace-pre-line text-[#0f0f0f] dark:text-[#f1f1f1]">
+              {video.description || 'No description provided.'}
+            </p>
 
-          <p className={`whitespace-pre-line text-[#0f0f0f] dark:text-[#f1f1f1] ${descExpanded ? '' : 'line-clamp-3'}`}>
-            {video.description || 'No description provided.'}
-          </p>
-          {(video.description?.length || 0) > 140 && (
+            {summaryData && (
+              <div className="pt-2.5 border-t border-black/10 dark:border-white/10">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#065fd4] dark:text-[#3ea6ff] mb-1">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>AI Summary (from authorized transcript/metadata)</span>
+                </div>
+                <p className="text-sm mb-2">{summaryData.summary}</p>
+                {summaryData.keyPoints.length > 0 && (
+                  <ul className="list-disc pl-5 text-xs space-y-1 text-[#606060] dark:text-[#cccccc]">
+                    {summaryData.keyPoints.map((pt, i) => (
+                      <li key={i}>{pt}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={() => setDescExpanded((p) => !p)}
-              className="mt-1 font-medium text-xs hover:underline"
+              onClick={() => setDescExpanded(false)}
+              className="font-semibold text-xs text-[#0f0f0f] dark:text-[#f1f1f1] hover:underline"
             >
-              {descExpanded ? 'Show less' : '...more'}
+              Show less
             </button>
-          )}
-
-          {summaryData && (
-            <div className="mt-3 pt-3 border-t border-black/10 dark:border-white/10">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-blue-600 dark:text-blue-400 mb-1">
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>AI Summary (from authorized transcript/metadata)</span>
-              </div>
-              <p className="text-sm mb-2">{summaryData.summary}</p>
-              {summaryData.keyPoints.length > 0 && (
-                <ul className="list-disc pl-5 text-xs space-y-1 text-[#606060] dark:text-[#cccccc]">
-                  {summaryData.keyPoints.map((pt, i) => (
-                    <li key={i}>{pt}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Comments (YouTube Data API v3 for YouTube videos, TubePlus native for uploads) */}
-        <section className="mt-6">
-          <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
-            <h2 className="text-lg font-bold">
+        <section id="comments" className="mt-4 rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-3.5 sm:p-4">
+          <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+            <h2 className="text-base sm:text-lg font-bold">
               {video.sourceType === 'youtube'
                 ? `${allComments.length > 0 ? `${allComments.length}+ ` : ''}Comments`
                 : `${allComments.length} TubePlus Comments`}
@@ -578,7 +534,7 @@ export function WatchPage() {
               value={commentSort}
               onChange={(e) => setCommentSort(e.target.value as 'newest' | 'top')}
               aria-label="Sort comments"
-              className="px-2.5 py-1.5 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium outline-none"
+              className="px-3 py-1.5 rounded-full bg-white dark:bg-[#272727] text-xs font-medium outline-none"
             >
               <option value="top">Top comments</option>
               <option value="newest">Newest first</option>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, LayoutGrid, Link2, Loader2, RefreshCw, Search, Tv, Video as VideoIcon, Youtube } from 'lucide-react';
+import { CheckCircle2, LayoutGrid, Link2, Loader2, RefreshCw, Search, Video as VideoIcon, Youtube } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoGrid } from '../components/VideoGrid';
 import { VideoGridSkeleton } from '../components/LoadingSkeleton';
@@ -177,12 +177,11 @@ export function SubscriptionsPage() {
   const localVideos = subsQuery.data?.videos || [];
 
   return (
-    <div className="px-3 sm:px-6 py-4 pb-24 md:pb-12 space-y-6">
+    <div className="px-2.5 sm:px-6 pt-2.5 pb-24 md:pb-12 space-y-4 sm:space-y-6">
       {/* Header + Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-xl font-bold flex items-center gap-2">
-            <Tv className="w-5 h-5 text-[#ff0000]" />
+          <h1 className="text-[20px] font-bold flex items-center gap-2 tracking-tight">
             <span>Subscriptions</span>
           </h1>
           <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
@@ -203,14 +202,14 @@ export function SubscriptionsPage() {
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search subscriptions..."
               aria-label="Search subscriptions"
-              className="w-full pl-9 pr-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#222222] text-sm outline-none border border-transparent focus:border-[#065fd4]"
+              className="w-full pl-9 pr-3 py-1.5 min-h-[36px] rounded-full bg-[#f2f2f2] dark:bg-[#222222] text-sm outline-none border border-transparent focus:border-[#065fd4]"
             />
           </div>
           <button
             type="button"
             onClick={handleRefresh}
             disabled={ytSubFeedQuery.isFetching}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 min-h-[36px] py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${ytSubFeedQuery.isFetching ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -259,9 +258,9 @@ export function SubscriptionsPage() {
                 key={opt.id}
                 type="button"
                 onClick={() => setSubSort(opt.id)}
-                className={`px-2.5 py-1 rounded-full font-medium transition-colors ${
+                className={`px-3 py-1 rounded-lg font-medium transition-colors ${
                   subSort === opt.id
-                    ? 'bg-[#065fd4] text-white'
+                    ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
                     : 'bg-[#f2f2f2] dark:bg-[#272727] text-[#404040] dark:text-[#cccccc]'
                 }`}
               >
@@ -462,7 +461,7 @@ export function SubscriptionsPage() {
                       : 'hover:bg-[#f8f8f8] dark:hover:bg-[#1a1a1a]'
                   }`}
                 >
-                  <div className="w-12 h-12 rounded-full bg-[#ff0000] text-white text-xs font-bold flex items-center justify-center">
+                  <div className="w-12 h-12 rounded-full bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] text-xs font-bold flex items-center justify-center">
                     All
                   </div>
                   <span className="text-[11px] font-medium truncate w-full text-center">All</span>
@@ -471,12 +470,12 @@ export function SubscriptionsPage() {
                 {filteredChannels.map((ch) => {
                   const active = selectedChannelId === ch.id;
                   return (
-                    <div key={ch.id} className="flex flex-col items-center gap-1 w-20 shrink-0">
+                    <div key={ch.id} className="flex flex-col items-center gap-1 w-[72px] shrink-0">
                       <button
                         type="button"
                         onClick={() => setSelectedChannelId(active ? '' : ch.id)}
                         className={`flex flex-col items-center gap-1.5 w-full p-1 rounded-xl transition-colors ${
-                          active ? 'bg-[#065fd4]/15 ring-2 ring-[#065fd4]' : 'hover:bg-[#f2f2f2] dark:hover:bg-[#222]'
+                          active ? 'bg-[#f2f2f2] dark:bg-[#272727] ring-1 ring-[#0f0f0f] dark:ring-[#f1f1f1]' : 'hover:bg-[#f2f2f2] dark:hover:bg-[#1b1b1b]'
                         }`}
                       >
                         {ch.avatarUrl ? (
@@ -495,9 +494,9 @@ export function SubscriptionsPage() {
                       </button>
                       <Link
                         to={`/channel/${encodeURIComponent(ch.id)}`}
-                        className="text-[10px] text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
+                        className="text-[10px] text-[#606060] dark:text-[#aaaaaa] hover:underline"
                       >
-                        Channel
+                        View
                       </Link>
                     </div>
                   );

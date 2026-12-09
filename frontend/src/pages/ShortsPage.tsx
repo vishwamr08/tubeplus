@@ -284,7 +284,7 @@ export function ShortsPage() {
 
   return (
     <div
-      className="min-h-[calc(100dvh-4rem)] pb-20 md:pb-4 flex flex-col items-center justify-center px-1.5 sm:px-4 py-1 sm:py-3 select-none overscroll-contain touch-none sm:touch-auto"
+      className="min-h-[calc(100dvh-3.5rem)] pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-4 flex flex-col items-center justify-center px-2 sm:px-4 py-1 sm:py-3 select-none overscroll-contain touch-none sm:touch-auto"
       onTouchStart={(e) => {
         if (commentsOpen || playlistVideo) return;
         touchStartYRef.current = e.touches[0]?.clientY ?? null;

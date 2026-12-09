@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Clock, Flame, Loader2, PlayCircle, RefreshCw, Sparkles, ThumbsUp, Tv, Youtube } from 'lucide-react';
+import { Clock, Loader2, PlayCircle, RefreshCw, Sparkles, ThumbsUp, Tv, Youtube } from 'lucide-react';
 import { api } from '../api/client';
 import { CategoryBar, type HomeSortOption } from '../components/CategoryBar';
 import { VideoGrid } from '../components/VideoGrid';
-import { ShortsCard } from '../components/ShortsCard';
+import { ShortsShelf } from '../components/ShortsShelf';
 import { VideoGridSkeleton } from '../components/LoadingSkeleton';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
@@ -294,7 +294,7 @@ export function HomePage() {
 
   return (
     <div
-      className="px-3 sm:px-6 py-2 sm:py-3 pb-24 md:pb-12"
+      className="px-2.5 sm:px-6 pt-1 sm:pt-3 pb-24 md:pb-12"
       onTouchStart={(e) => {
         if (window.scrollY <= 2 && !homeQuery.isFetching) {
           pullStartYRef.current = e.touches[0]?.clientY ?? null;
@@ -338,8 +338,50 @@ export function HomePage() {
         refreshing={homeQuery.isFetching}
       />
 
+      <section className="mt-2.5">
+        {homeQuery.isLoading ? (
+          <>
+            <VideoGridSkeleton count={12} />
+          </>
+        ) : homeQuery.isError ? (
+          <ErrorState
+            title="Unable to load videos"
+            message={friendlyErrorMessage}
+            onRetry={() => void handleRetry()}
+            retrying={homeQuery.isFetching}
+          />
+        ) : videos.length === 0 ? (
+          <>
+            {isMainFeedTab && shortsShelfItems.length > 0 && <ShortsShelf videos={shortsShelfItems} />}
+            <EmptyState
+              title="No videos available right now"
+              description="Try another category, refresh the feed, or search for topics above."
+              action={
+                <button
+                  type="button"
+                  onClick={() => void homeQuery.refetch()}
+                  className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium"
+                >
+                  Refresh feed
+                </button>
+              }
+            />
+          </>
+        ) : isMainFeedTab && shortsShelfItems.length > 0 ? (
+          <>
+            <VideoGrid videos={videos.slice(0, 1)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="lead" />
+            <ShortsShelf videos={shortsShelfItems} />
+            {videos.length > 1 && (
+              <VideoGrid videos={videos.slice(1)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="rest" />
+            )}
+          </>
+        ) : (
+          <VideoGrid videos={videos} onSaveToPlaylist={setPlaylistVideo} />
+        )}
+      </section>
+
       {isPersonalizedFeed ? (
-        <div className="mt-3 px-3.5 py-2.5 rounded-xl bg-blue-600/10 border border-blue-500/25 text-xs text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center justify-between gap-3 flex-wrap">
+        <div className="mt-5 px-3.5 py-2.5 rounded-2xl bg-blue-600/10 border border-blue-500/25 text-xs text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2 flex-wrap">
             <Sparkles className="w-3.5 h-3.5 text-[#ff0000] shrink-0" />
             <span>
@@ -364,7 +406,7 @@ export function HomePage() {
           </div>
         </div>
       ) : user && ytSubFeedQuery.data && !ytSubFeedQuery.data.connected && isMainFeedTab ? (
-        <div className="mt-3 px-3.5 py-2.5 rounded-xl bg-[#f2f2f2] dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#2a2a2a] text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center justify-between gap-3 flex-wrap">
+        <div className="mt-5 px-3.5 py-2.5 rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
             <Youtube className="w-4 h-4 text-[#ff0000] shrink-0" />
             <span>Generic discovery mode — connect your YouTube account to load your subscriptions and personalized feed.</span>
@@ -377,19 +419,10 @@ export function HomePage() {
             Connect YouTube Account
           </button>
         </div>
-      ) : sortBy === 'recommended' ? (
-        <div className="mt-3 px-3.5 py-2 rounded-xl bg-[#f2f2f2] dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#2a2a2a] text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center gap-2">
-          <Sparkles className="w-3.5 h-3.5 text-[#ff0000] shrink-0" />
-          <span>
-            {user
-              ? 'Personalized using your TubePlus watch history and interests.'
-              : 'Sign in and connect your YouTube account to personalize your For You feed.'}
-          </span>
-        </div>
       ) : null}
 
       {user && isMainFeedTab && subPreviewItems.length > 0 && (
-        <section className="mt-5 mb-8">
+        <section className="mt-6 mb-6">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
               <Tv className="w-4 h-4 text-[#ff0000]" />
@@ -404,7 +437,7 @@ export function HomePage() {
       )}
 
       {user && isMainFeedTab && ytLikedPreviewItems.length > 0 && (
-        <section className="mt-5 mb-8">
+        <section className="mt-6 mb-6">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
               <ThumbsUp className="w-4 h-4 text-[#ff0000]" />
@@ -418,27 +451,8 @@ export function HomePage() {
         </section>
       )}
 
-      {isMainFeedTab && shortsShelfItems.length > 0 && (
-        <section className="mt-5 mb-8">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-2">
-              <Flame className="w-4 h-4 text-[#ff0000]" />
-              <h2 className="text-base font-bold">Shorts</h2>
-            </div>
-            <Link to="/shorts" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-              Watch Shorts
-            </Link>
-          </div>
-          <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
-            {shortsShelfItems.map((s) => (
-              <ShortsCard key={s.id} video={s} />
-            ))}
-          </div>
-        </section>
-      )}
-
       {user && isMainFeedTab && continueWatching.length > 0 && (
-        <section className="mt-5 mb-8">
+        <section className="mt-6 mb-6">
           <div className="flex items-center gap-2 mb-3">
             <PlayCircle className="w-4 h-4 text-[#ff0000]" />
             <h2 className="text-base font-bold">Continue watching</h2>
@@ -448,7 +462,7 @@ export function HomePage() {
       )}
 
       {user && isMainFeedTab && historyItems.length > 0 && (
-        <section className="mt-5 mb-8">
+        <section className="mt-6 mb-6">
           <div className="flex items-center gap-2 mb-3">
             <Clock className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
             <h2 className="text-base font-bold">Recently watched</h2>
@@ -458,7 +472,7 @@ export function HomePage() {
       )}
 
       {user && selectedCategory === 'All' && recQuery.data && recQuery.data.items.length > 0 && sortBy === 'recommended' && (
-        <section className="mt-5 mb-8">
+        <section className="mt-6 mb-6">
           <div className="flex items-center gap-2 mb-3 flex-wrap">
             <Sparkles className="w-4 h-4 text-[#ff0000]" />
             <h2 className="text-base font-bold">Recommended for you</h2>
@@ -467,51 +481,6 @@ export function HomePage() {
           <VideoGrid videos={recQuery.data.items.slice(0, 4)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="rec" />
         </section>
       )}
-
-      <section className="mt-5">
-        <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
-          <h2 className="text-base font-bold">
-            {selectedCategory === 'All'
-              ? isPersonalizedFeed || sortBy === 'recommended'
-                ? 'For You'
-                : sortBy === 'recent'
-                ? 'Recent videos'
-                : 'Recommended'
-              : selectedCategory === 'For You'
-              ? 'For You'
-              : selectedCategory === 'Trending'
-              ? 'Trending'
-              : `${selectedCategory}`}
-          </h2>
-        </div>
-
-        {homeQuery.isLoading ? (
-          <VideoGridSkeleton count={12} />
-        ) : homeQuery.isError ? (
-          <ErrorState
-            title="Unable to load videos"
-            message={friendlyErrorMessage}
-            onRetry={() => void handleRetry()}
-            retrying={homeQuery.isFetching}
-          />
-        ) : videos.length === 0 ? (
-          <EmptyState
-            title="No videos available right now"
-            description="Try another category, refresh the feed, or search for topics above."
-            action={
-              <button
-                type="button"
-                onClick={() => void homeQuery.refetch()}
-                className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium"
-              >
-                Refresh feed
-              </button>
-            }
-          />
-        ) : (
-          <VideoGrid videos={videos} onSaveToPlaylist={setPlaylistVideo} />
-        )}
-      </section>
 
       {homeQuery.isFetchingNextPage && (
         <div className="mt-6">

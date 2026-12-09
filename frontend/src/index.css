@@ -2,17 +2,47 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --tp-bg: #ffffff;
+  --tp-surface: #f8f8f8;
+  --tp-surface-elevated: #f2f2f2;
+  --tp-pill: #f2f2f2;
+  --tp-pill-hover: #e5e5e5;
+  --tp-text: #0f0f0f;
+  --tp-text-muted: #606060;
+  --tp-border: rgba(0, 0, 0, 0.08);
+  --tp-cta-soft: #d3e3fd;
+  --tp-accent: #ff0000;
+}
+
+.dark {
+  --tp-bg: #0f0f0f;
+  --tp-surface: #1b1b1b;
+  --tp-surface-elevated: #212121;
+  --tp-pill: #272727;
+  --tp-pill-hover: #3f3f3f;
+  --tp-text: #f1f1f1;
+  --tp-text-muted: #aaaaaa;
+  --tp-border: rgba(255, 255, 255, 0.1);
+  --tp-cta-soft: #d3e3fd;
+  --tp-accent: #ff0000;
+}
+
 @layer base {
   html {
     font-family: 'Roboto', 'Inter', system-ui, -apple-system, sans-serif;
     overflow-x: hidden;
     -webkit-tap-highlight-color: transparent;
+    background-color: var(--tp-bg);
+    color: var(--tp-text);
   }
 
   body {
     margin: 0;
     overflow-y: scroll;
     overflow-x: hidden;
+    background-color: var(--tp-bg);
+    color: var(--tp-text);
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
   }
@@ -46,12 +76,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, 0.45);
+  background: rgba(128, 128, 128, 0.4);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 128, 0.7);
+  background: rgba(128, 128, 128, 0.65);
 }
 
 .no-scrollbar::-webkit-scrollbar {

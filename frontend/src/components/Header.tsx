@@ -26,6 +26,7 @@ interface HeaderProps {
   onOpenUpload: () => void;
   onOpenAI: () => void;
   onOpenWatchTogether: () => void;
+  hideOnMobile?: boolean;
 }
 
 export function Header({
@@ -33,6 +34,7 @@ export function Header({
   onOpenUpload,
   onOpenAI,
   onOpenWatchTogether,
+  hideOnMobile = false,
 }: HeaderProps) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -183,7 +185,11 @@ export function Header({
   const notifications = notifQ.data?.items || [];
 
   return (
-    <header className="sticky top-0 z-40 pt-safe min-h-[56px] px-2 sm:px-4 bg-white dark:bg-[#0f0f0f] flex items-center justify-between gap-1.5 sm:gap-2 border-b border-[#e5e5e5]/60 dark:border-[#272727]/60">
+    <header
+      className={`sticky top-0 z-40 pt-safe min-h-[56px] px-2 sm:px-4 bg-white dark:bg-[#0f0f0f] items-center justify-between gap-1.5 sm:gap-2 border-b border-black/[0.06] dark:border-white/[0.08] ${
+        hideOnMobile ? 'hidden md:flex' : 'flex'
+      }`}
+    >
       {mobileSearchOpen ? (
         <SearchBar
           mobile

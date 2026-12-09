@@ -2,13 +2,22 @@ import { Flame, Loader2 } from 'lucide-react';
 
 export function VideoCardSkeleton() {
   return (
-    <div className="animate-pulse">
-      <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
-      <div className="flex gap-3 mt-3">
-        <div className="w-9 h-9 rounded-full bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
-        <div className="flex-1 space-y-2">
-          <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded w-5/6" />
-          <div className="h-3 bg-[#e5e5e5] dark:bg-[#272727] rounded w-1/2" />
+    <div className="animate-pulse rounded-2xl overflow-hidden bg-[#f5f5f5] dark:bg-[#1b1b1b]">
+      <div className="w-full aspect-video bg-[#e5e5e5] dark:bg-[#272727]" />
+      <div className="px-3 pt-2.5 pb-3 space-y-2.5">
+        <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded w-5/6" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 flex-1">
+            <div className="w-9 h-9 rounded-full bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
+            <div className="space-y-1.5 flex-1">
+              <div className="h-3 bg-[#e5e5e5] dark:bg-[#272727] rounded w-1/2" />
+              <div className="h-2.5 bg-[#e5e5e5] dark:bg-[#272727] rounded w-1/3" />
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <div className="w-6 h-6 rounded-full bg-[#e5e5e5] dark:bg-[#272727]" />
+            <div className="w-6 h-6 rounded-full bg-[#e5e5e5] dark:bg-[#272727]" />
+          </div>
         </div>
       </div>
     </div>
@@ -17,9 +26,19 @@ export function VideoCardSkeleton() {
 
 export function VideoGridSkeleton({ count = 12 }: { count?: number }) {
   return (
-    <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6 sm:gap-y-8">
+    <div className="grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-4 sm:gap-y-7">
       {Array.from({ length: count }).map((_, i) => (
         <VideoCardSkeleton key={i} />
+      ))}
+    </div>
+  );
+}
+
+export function ShortsGridSkeleton({ count = 4 }: { count?: number }) {
+  return (
+    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-6 animate-pulse">
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className="aspect-[9/15] rounded-xl bg-[#e5e5e5] dark:bg-[#1b1b1b]" />
       ))}
     </div>
   );
@@ -30,7 +49,7 @@ export function SearchListSkeleton({ count = 6 }: { count?: number }) {
     <div className="flex flex-col gap-4 mt-5">
       {Array.from({ length: count }).map((_, i) => (
         <div key={i} className="flex flex-col sm:flex-row gap-4 animate-pulse">
-          <div className="w-full sm:w-[360px] aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
+          <div className="w-full sm:w-[340px] aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
           <div className="flex-1 space-y-2.5 py-2">
             <div className="h-5 bg-[#e5e5e5] dark:bg-[#272727] rounded w-3/4" />
             <div className="h-3 bg-[#e5e5e5] dark:bg-[#272727] rounded w-1/3" />
@@ -44,9 +63,11 @@ export function SearchListSkeleton({ count = 6 }: { count?: number }) {
 
 export function WatchPageSkeleton() {
   return (
-    <div className="max-w-[1640px] mx-auto px-3 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_410px] gap-6 animate-pulse">
+    <div className="max-w-[1640px] mx-auto px-3 sm:px-6 py-0 sm:py-4 grid grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_410px] gap-6 animate-pulse">
       <div className="space-y-4">
-        <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
+        <div className="-mx-3 sm:mx-0">
+          <div className="w-full aspect-video sm:rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
+        </div>
         <div className="h-6 bg-[#e5e5e5] dark:bg-[#272727] rounded w-3/4" />
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-[#e5e5e5] dark:bg-[#272727]" />

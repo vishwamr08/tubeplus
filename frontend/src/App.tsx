@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { BrowserRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -57,6 +57,7 @@ function PageFallback() {
 
 function AppShell() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -81,6 +82,8 @@ function AppShell() {
     }
   };
 
+  const hideMobileHeader = location.pathname === '/settings' || location.pathname === '/profile';
+
   return (
     <div className="min-h-screen bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-[#f1f1f1] flex flex-col">
       {!isOnline && !inPip && (
@@ -98,6 +101,7 @@ function AppShell() {
           onOpenUpload={() => setUploadOpen(true)}
           onOpenAI={() => setAiOpen(true)}
           onOpenWatchTogether={() => setWtModalOpen(true)}
+          hideOnMobile={hideMobileHeader}
         />
       )}
 
