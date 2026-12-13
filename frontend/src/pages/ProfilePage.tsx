@@ -104,6 +104,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     const ytErr = searchParams.get('yt_error');
     if (ytState === 'connected') {
       for (const k of [
+        'youtube-account',
         'youtube-account-details',
         'youtube-subscriptions-feed',
         'youtube-liked',
@@ -237,6 +238,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     mutationFn: api.disconnectYouTube,
     onSuccess: () => {
       for (const k of [
+        'youtube-account',
         'youtube-account-details',
         'youtube-subscriptions-feed',
         'youtube-liked',

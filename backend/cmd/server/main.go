@@ -13,15 +13,12 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
 	"github.com/vishwamr08/tubeplus/backend/internal/cache"
 	"github.com/vishwamr08/tubeplus/backend/internal/config"
-	"github.com/vishwamr08/tubeplus/backend/internal/database"
-	"github.com/vishwamr08/tubeplus/backend/internal/discovery"
 	"github.com/vishwamr08/tubeplus/backend/internal/handlers"
-	"github.com/vishwamr08/tubeplus/backend/internal/history"
 	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/media"
-	"github.com/vishwamr08/tubeplus/backend/internal/playlists"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
 	"github.com/vishwamr08/tubeplus/backend/internal/search"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 	"github.com/vishwamr08/tubeplus/backend/internal/storage"
 	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
 	"github.com/vishwamr08/tubeplus/backend/internal/websocket"
@@ -37,48 +34,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	var store database.Store
-	if cfg.DatabaseURL != "" {
-		pgStore, err := database.NewPostgresStore(context.Background(), cfg.DatabaseURL)
-		if err != nil {
-			if cfg.Env == "production" {
-				logger.Error("postgres_connect_failed_in_production", "error", err)
-				os.Exit(1)
-			}
-			logger.Warn("postgres_connect_failed_falling_back_to_memory", "error", err)
-			store = database.NewMemoryStore()
-		} else {
-			logger.Info("database_connected", "driver", "supabase_postgres")
-			migDir := os.Getenv("MIGRATIONS_DIR")
-			if migDir == "" {
-				migDir = "./migrations"
-			}
-			if err := pgStore.EnsureSchema(context.Background(), migDir); err != nil {
-				if cfg.Env == "production" {
-					logger.Error("postgres_migration_failed", "error", err)
-					os.Exit(1)
-				}
-				logger.Warn("postgres_migration_warning", "error", err)
-			} else {
-				logger.Info("database_schema_verified", "migrations_dir", migDir)
-			}
-			store = pgStore
-		}
-	} else {
-		if cfg.Env == "production" {
-			logger.Error("database_url_required_in_production")
-			os.Exit(1)
-		}
-		logger.Info("database_mode", "driver", "in_memory_dev_store")
-		store = database.NewMemoryStore()
-	}
-	defer store.Close()
+	// Stateless, database-free runtime store (in-memory only; user lists live in client storage / YouTube APIs)
+	ephemeral := state.NewEphemeralStore()
+	defer ephemeral.Close()
 
 	appCache := cache.New(cfg.CacheTTL)
 	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
 	googleSvc.SetAndroidClientID(cfg.GoogleAndroidClientID)
 	googleSvc.SetCache(appCache)
 	googleSvc.SetLogger(logger)
+
 	ytClient := youtube.NewClient(cfg.YouTubeAPIKey, appCache)
 	itClient := innertube.NewClient(innertube.Config{
 		Enabled: os.Getenv("INNERTUBE_DISABLED") != "true",
@@ -88,34 +53,29 @@ func main() {
 		Logger:  logger,
 	})
 	defer itClient.Close()
+
 	objStorage := storage.NewFromConfig(cfg)
 	streamSvc := streaming.NewService(cfg)
-	mediaPipeline := media.NewPipeline(cfg, store, logger, objStorage)
+	mediaPipeline := media.NewPipeline(cfg, ephemeral, logger, objStorage)
 	aiSvc := recommendations.NewService(cfg.GroqAPIKey, cfg.GroqModel, appCache)
-	searchSvc := search.NewService(store, ytClient, nil, aiSvc, streamSvc, itClient)
-	ytSearchSvc := search.NewYouTubeSearchService(store, ytClient, aiSvc)
+	searchSvc := search.NewService(ephemeral, ytClient, nil, aiSvc, streamSvc, itClient)
+	ytSearchSvc := search.NewYouTubeSearchService(ephemeral, ytClient, aiSvc)
 	ytSearchSvc.SetInnerTube(itClient)
-	playlistSvc := playlists.NewService(store)
-	historySvc := history.NewService(store)
-	wsHub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
-	scheduler := discovery.NewScheduler(store, ytClient, nil, nil, nil, time.Duration(cfg.DiscoverySyncMinutes)*time.Minute, logger)
+	wsHub := websocket.NewHub(ephemeral, logger, cfg.FrontendOrigins)
 
 	srv := &handlers.Server{
 		Cfg:              cfg,
-		Store:            store,
+		Store:            ephemeral,
 		Logger:           logger,
 		Google:           googleSvc,
 		YT:               ytClient,
 		IT:               itClient,
-		Scheduler:        scheduler,
 		ObjStorage:       objStorage,
 		Media:            mediaPipeline,
 		Streaming:        streamSvc,
 		AI:               aiSvc,
 		SearchSvc:        searchSvc,
 		YouTubeSearchSvc: ytSearchSvc,
-		Playlists:        playlistSvc,
-		History:          historySvc,
 		Hub:              wsHub,
 	}
 
@@ -133,6 +93,7 @@ func main() {
 			"host", cfg.Host,
 			"port", cfg.Port,
 			"addr", httpServer.Addr,
+			"mode", "stateless_no_database",
 			"youtube_enabled", ytClient.Enabled(),
 			"innertube_enabled", itClient.Enabled(),
 			"groq_enabled", aiSvc.Enabled(),

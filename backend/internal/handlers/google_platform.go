@@ -13,6 +13,7 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/search"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
 )
 
@@ -30,6 +31,9 @@ func (s *Server) primaryFrontendOrigin(r *http.Request) string {
 	}
 	if len(s.Cfg.FrontendOrigins) > 0 && s.Cfg.FrontendOrigins[0] != "*" {
 		return strings.TrimRight(s.Cfg.FrontendOrigins[0], "/")
+	}
+	if s.Cfg != nil && s.Cfg.Env == "production" {
+		return "https://tubeplus-frontend.onrender.com"
 	}
 	return "http://localhost:5173"
 }
@@ -60,19 +64,17 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, token string) {
 }
 
 func (s *Server) Logout(w http.ResponseWriter, _ *http.Request) {
-	sameSite := http.SameSiteLaxMode
-	if s.Cfg.Env == "production" {
-		sameSite = http.SameSiteNoneMode
-	}
+	sameSite, secure := s.cookieSameSiteSecure()
 	http.SetCookie(w, &http.Cookie{
 		Name:     "tubeplus_token",
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
-		Secure:   s.Cfg.Env == "production",
+		Secure:   secure,
 		SameSite: sameSite,
 	})
+	s.clearYouTubeConnectionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -143,37 +145,42 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		redirectURI = s.Google.GoogleRedirectURI
 	}
 
+	frontendBase := pending.FrontendBase
+	if frontendBase == "" {
+		frontendBase = fallbackOrigin
+	}
+
 	tokRes, err := s.Google.ExchangeCode(r.Context(), code, pending.CodeVerifier, redirectURI)
 	if err != nil || tokRes.IDToken == "" {
 		if s.Logger != nil {
 			s.Logger.Warn("google_oauth_token_exchange_failed", "error", err, "has_id_token", tokRes != nil && tokRes.IDToken != "")
 		}
-		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape("Google token exchange failed"), http.StatusFound)
+		http.Redirect(w, r, frontendBase+"/auth/callback?error="+url.QueryEscape("Google token exchange failed"), http.StatusFound)
 		return
 	}
 	idClaims, err := s.Google.VerifyGoogleIDToken(r.Context(), tokRes.IDToken)
 	if err != nil {
-		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape(err.Error()), http.StatusFound)
+		http.Redirect(w, r, frontendBase+"/auth/callback?error="+url.QueryEscape(err.Error()), http.StatusFound)
 		return
 	}
 	if pending.Nonce != "" && idClaims.Nonce != pending.Nonce {
-		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape("Google OAuth nonce mismatch"), http.StatusFound)
+		http.Redirect(w, r, frontendBase+"/auth/callback?error="+url.QueryEscape("Google OAuth nonce mismatch"), http.StatusFound)
 		return
 	}
 	user, err := auth.ResolveOrLinkUser(r.Context(), s.Store, idClaims)
 	if err != nil {
-		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape("failed linking Google account"), http.StatusFound)
+		http.Redirect(w, r, frontendBase+"/auth/callback?error="+url.QueryEscape("failed linking Google account"), http.StatusFound)
 		return
 	}
-	jwtTok, err := auth.GenerateJWT(s.Cfg.JWTSecret, user.ID, user.Username, user.Email, user.Role, s.Cfg.JWTTTL)
+	jwtTok, err := s.issueUserJWT(*user)
 	if err != nil {
-		http.Redirect(w, r, pending.FrontendBase+"/auth/callback?error="+url.QueryEscape("session creation failed"), http.StatusFound)
+		http.Redirect(w, r, frontendBase+"/auth/callback?error="+url.QueryEscape("session creation failed"), http.StatusFound)
 		return
 	}
 
 	s.setSessionCookie(w, jwtTok)
 	oneTimeCode := s.Google.CreateOneTimeCode(jwtTok, *user)
-	http.Redirect(w, r, pending.FrontendBase+"/auth/callback?code="+url.QueryEscape(oneTimeCode), http.StatusFound)
+	http.Redirect(w, r, frontendBase+"/auth/callback?code="+url.QueryEscape(oneTimeCode), http.StatusFound)
 }
 
 func (s *Server) ExchangeOAuthCode(w http.ResponseWriter, r *http.Request) {
@@ -219,7 +226,7 @@ func (s *Server) GoogleIDTokenLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "failed linking Google account")
 		return
 	}
-	jwtTok, err := auth.GenerateJWT(s.Cfg.JWTSecret, user.ID, user.Username, user.Email, user.Role, s.Cfg.JWTTTL)
+	jwtTok, err := s.issueUserJWT(*user)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "session creation failed")
 		return
@@ -234,18 +241,23 @@ func (s *Server) RefreshSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
-	user, err := s.Store.GetUserByID(r.Context(), claims.UserID)
-	if err != nil {
+	var resolvedUser models.UserProfile
+	if u, err := s.Store.GetUserByID(r.Context(), claims.UserID); err == nil && u != nil {
+		resolvedUser = *u
+	} else if errors.Is(err, state.ErrDeleted) {
 		writeErr(w, http.StatusUnauthorized, "user session invalid")
 		return
+	} else {
+		resolvedUser = profileFromClaims(*claims)
+		_ = s.Store.CreateUser(r.Context(), resolvedUser)
 	}
-	jwtTok, err := auth.GenerateJWT(s.Cfg.JWTSecret, user.ID, user.Username, user.Email, user.Role, s.Cfg.JWTTTL)
+	jwtTok, err := s.issueUserJWT(resolvedUser)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "session refresh failed")
 		return
 	}
 	s.setSessionCookie(w, jwtTok)
-	writeJSON(w, http.StatusOK, map[string]any{"token": jwtTok, "user": user})
+	writeJSON(w, http.StatusOK, map[string]any{"token": jwtTok, "user": resolvedUser})
 }
 
 func (s *Server) YouTubeConnectURL(w http.ResponseWriter, r *http.Request) {
@@ -301,7 +313,11 @@ func (s *Server) completeYouTubeCallback(w http.ResponseWriter, r *http.Request,
 	}
 	if oauthErr := r.URL.Query().Get("error"); oauthErr != "" {
 		_, _ = s.Google.ConsumeState(state, "youtube_connect")
-		http.Redirect(w, r, fallbackOrigin+"/profile?yt_error="+url.QueryEscape(oauthErr), http.StatusFound)
+		errMsg := oauthErr
+		if desc := strings.TrimSpace(r.URL.Query().Get("error_description")); desc != "" && oauthErr != "access_denied" {
+			errMsg = oauthErr + ": " + desc
+		}
+		http.Redirect(w, r, fallbackOrigin+"/profile?yt_error="+url.QueryEscape(errMsg), http.StatusFound)
 		return
 	}
 	code := r.URL.Query().Get("code")
@@ -314,31 +330,39 @@ func (s *Server) completeYouTubeCallback(w http.ResponseWriter, r *http.Request,
 		http.Redirect(w, r, fallbackOrigin+"/profile?yt_error="+url.QueryEscape(err.Error()), http.StatusFound)
 		return
 	}
+	frontendBase := pending.FrontendBase
+	if frontendBase == "" {
+		frontendBase = fallbackOrigin
+	}
 	if pending.RedirectURI != "" {
 		redirectURI = pending.RedirectURI
 	}
 	tokRes, err := s.Google.ExchangeCode(r.Context(), code, pending.CodeVerifier, redirectURI)
 	if err != nil {
-		http.Redirect(w, r, pending.FrontendBase+"/profile?yt_error="+url.QueryEscape("YouTube OAuth token exchange failed"), http.StatusFound)
+		if s.Logger != nil {
+			s.Logger.Warn("youtube_oauth_token_exchange_failed", "error", err)
+		}
+		http.Redirect(w, r, frontendBase+"/profile?yt_error="+url.QueryEscape("YouTube OAuth token exchange failed"), http.StatusFound)
+		return
+	}
+	if tokRes.Scope != "" && !auth.HasYouTubeReadScope(tokRes.Scope) {
+		http.Redirect(w, r, frontendBase+"/profile?yt_error="+url.QueryEscape("YouTube read permission was not granted. Please allow YouTube access on the Google consent screen."), http.StatusFound)
 		return
 	}
 	conn, err := s.Google.FetchAuthorizedYouTubeChannel(r.Context(), pending.UserID, tokRes)
 	if err != nil {
-		http.Redirect(w, r, pending.FrontendBase+"/profile?yt_error="+url.QueryEscape(err.Error()), http.StatusFound)
+		http.Redirect(w, r, frontendBase+"/profile?yt_error="+url.QueryEscape(err.Error()), http.StatusFound)
 		return
 	}
-	if err := s.Store.SaveYouTubeConnection(r.Context(), *conn); err != nil {
-		http.Redirect(w, r, pending.FrontendBase+"/profile?yt_error="+url.QueryEscape("failed saving YouTube channel"), http.StatusFound)
-		return
-	}
+	s.persistYouTubeConnection(r.Context(), w, *conn)
 	s.Google.InvalidateUserCache(pending.UserID)
-	http.Redirect(w, r, pending.FrontendBase+"/profile?yt=connected", http.StatusFound)
+	http.Redirect(w, r, frontendBase+"/profile?yt=connected", http.StatusFound)
 }
 
 func (s *Server) GetYouTubeAccount(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
-	conn, err := s.Store.GetYouTubeConnection(r.Context(), claims.UserID)
-	if err != nil {
+	conn, err := s.resolveYouTubeConnection(r, claims.UserID)
+	if err != nil || conn == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"connected": false})
 		return
 	}
@@ -353,10 +377,8 @@ func (s *Server) DisconnectYouTube(w http.ResponseWriter, r *http.Request) {
 	if s.Google != nil {
 		s.Google.InvalidateUserCache(claims.UserID)
 	}
-	if err := s.Store.DeleteYouTubeConnection(r.Context(), claims.UserID); err != nil {
-		writeErr(w, http.StatusInternalServerError, "failed disconnecting YouTube channel")
-		return
-	}
+	_ = s.Store.DeleteYouTubeConnection(r.Context(), claims.UserID)
+	s.clearYouTubeConnectionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -414,15 +436,12 @@ func (s *Server) SourcesHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) TriggerDiscoverySync(w http.ResponseWriter, r *http.Request) {
-	if s.Scheduler == nil {
-		writeErr(w, http.StatusServiceUnavailable, "discovery scheduler not configured")
-		return
-	}
-	go s.Scheduler.RunOnce(context.Background())
-	writeJSON(w, http.StatusAccepted, map[string]any{
+func (s *Server) TriggerDiscoverySync(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,
+		"mode":      "stateless",
 		"startedAt": time.Now().UTC(),
+		"message":   "Stateless YouTube API discovery runs on demand without a background database sync scheduler.",
 	})
 }
 

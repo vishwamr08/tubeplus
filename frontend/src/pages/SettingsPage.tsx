@@ -390,15 +390,15 @@ export function SettingsPage() {
         />
 
         <SettingsNavRow
+          to="/privacy"
           icon={<Shield className="w-[22px] h-[22px]" />}
           label="Privacy Policy"
-          onClick={() => setLegalModal('privacy')}
         />
 
         <SettingsNavRow
+          to="/terms"
           icon={<Shield className="w-[22px] h-[22px]" />}
           label="Terms and Conditions"
-          onClick={() => setLegalModal('terms')}
         />
 
         <SettingsNavRow
@@ -440,6 +440,14 @@ export function SettingsPage() {
             </div>
             <p>
               TubePlus stores your watch history, playlists, and preferences under your authenticated profile, uses official Google OAuth read-only permissions when you connect YouTube, and never embeds secrets in the client or APK.{' '}
+              <Link to="/privacy" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+                Read Privacy Policy
+              </Link>
+              {' • '}
+              <Link to="/terms" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+                Read Terms of Service
+              </Link>
+              {' • '}
               <Link to="/profile?tab=settings" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
                 Manage profile privacy
               </Link>

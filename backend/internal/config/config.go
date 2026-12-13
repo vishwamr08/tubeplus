@@ -16,19 +16,14 @@ type Config struct {
 	FrontendOrigins       []string
 	JWTSecret             string
 	MediaSigningSecret    string
+	TokenEncryptionKey    string
 	JWTTTL                time.Duration
-	DatabaseURL           string
-	SupabaseURL           string
-	SupabaseAnonKey       string
 	GoogleClientID        string
 	GoogleClientSecret    string
 	GoogleAndroidClientID string
 	GoogleRedirectURI     string
 	YouTubeRedirectURI    string
 	YouTubeAPIKey         string
-	PeerTubeInstances     []string
-	EnableArchive         bool
-	EnableWikimedia       bool
 	DiscoverySyncMinutes  int
 	MediaStorageDir       string
 	MaxUploadBytes        int64
@@ -59,9 +54,6 @@ func Load() (*Config, error) {
 	mediaSecret := getEnv("MEDIA_SIGNING_SECRET", "dev-only-change-this-media-secret-key-before-prod")
 
 	if env == "production" {
-		if strings.TrimSpace(os.Getenv("DATABASE_URL")) == "" {
-			return nil, fmt.Errorf("DATABASE_URL must be configured in production (MemoryStore fallback is disabled in production)")
-		}
 		if len(jwtSecret) < 32 || strings.Contains(jwtSecret, "dev-only") || strings.Contains(jwtSecret, "replace-with") {
 			return nil, fmt.Errorf("JWT_SECRET must be set to a strong >=32 char secret in production")
 		}
@@ -86,13 +78,24 @@ func Load() (*Config, error) {
 			origins = append(origins, trimmed)
 		}
 	}
-	// Prefer explicit FRONTEND_URL first so deployed primaryFrontendOrigin never falls back to localhost
-	addOrigin(os.Getenv("FRONTEND_URL"))
+	const defaultProductionFrontendURL = "https://tubeplus-frontend.onrender.com"
+	rawFrontendURL := strings.TrimSpace(os.Getenv("FRONTEND_URL"))
+	if env == "production" && (rawFrontendURL == "" || isLocalhostURL(rawFrontendURL)) {
+		rawFrontendURL = defaultProductionFrontendURL
+	}
+	addOrigin(rawFrontendURL)
 	if originsRaw == "" {
-		originsRaw = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+		if env == "production" {
+			originsRaw = defaultProductionFrontendURL
+		} else {
+			originsRaw = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+		}
 	}
 	for _, o := range strings.Split(originsRaw, ",") {
 		addOrigin(o)
+	}
+	if env == "production" {
+		addOrigin(defaultProductionFrontendURL)
 	}
 	// Always allow native Capacitor mobile app WebView origins when connecting to hosted HTTPS backends
 	addOrigin("https://localhost")
@@ -103,15 +106,6 @@ func Load() (*Config, error) {
 		addOrigin(fmt.Sprintf("https://%s-4173.%s", csName, csDomain))
 	}
 
-	ptRaw := getEnv("PEERTUBE_INSTANCES", "https://framatube.org,https://tilvids.com,https://peertube.tv")
-	var ptInstances []string
-	for _, p := range strings.Split(ptRaw, ",") {
-		p = strings.TrimRight(strings.TrimSpace(p), "/")
-		if p != "" {
-			ptInstances = append(ptInstances, p)
-		}
-	}
-
 	jwtHours := getEnvInt("JWT_TTL_HOURS", 168)
 	maxUploadMB := getEnvInt("MAX_UPLOAD_MB", 250)
 	signedTTLSec := getEnvInt("SIGNED_URL_TTL_SECONDS", 3600)
@@ -120,9 +114,12 @@ func Load() (*Config, error) {
 	burst := getEnvInt("RATE_LIMIT_BURST", 40)
 
 	defaultAppBase := firstNonEmpty(os.Getenv("RENDER_EXTERNAL_URL"), "http://localhost:8080")
+	if env == "production" {
+		defaultAppBase = firstNonEmpty(os.Getenv("RENDER_EXTERNAL_URL"), "https://tubeplus-backend.onrender.com")
+	}
 	rawAppBase := strings.TrimSpace(os.Getenv("APP_BASE_URL"))
-	if env == "production" && isLocalhostURL(rawAppBase) && strings.TrimSpace(os.Getenv("RENDER_EXTERNAL_URL")) != "" {
-		rawAppBase = os.Getenv("RENDER_EXTERNAL_URL")
+	if env == "production" && isLocalhostURL(rawAppBase) {
+		rawAppBase = defaultAppBase
 	}
 	appBase := strings.TrimRight(firstNonEmpty(rawAppBase, defaultAppBase), "/")
 	if !strings.Contains(appBase, "://") {
@@ -173,19 +170,14 @@ func Load() (*Config, error) {
 		FrontendOrigins:       origins,
 		JWTSecret:             jwtSecret,
 		MediaSigningSecret:    mediaSecret,
+		TokenEncryptionKey:    firstNonEmpty(os.Getenv("TOKEN_ENCRYPTION_KEY"), jwtSecret),
 		JWTTTL:                time.Duration(jwtHours) * time.Hour,
-		DatabaseURL:           os.Getenv("DATABASE_URL"),
-		SupabaseURL:           os.Getenv("SUPABASE_URL"),
-		SupabaseAnonKey:       os.Getenv("SUPABASE_ANON_KEY"),
 		GoogleClientID:        strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
 		GoogleClientSecret:    strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
 		GoogleAndroidClientID: strings.TrimSpace(os.Getenv("GOOGLE_ANDROID_CLIENT_ID")),
 		GoogleRedirectURI:     googleRedirect,
 		YouTubeRedirectURI:    ytRedirect,
 		YouTubeAPIKey:         os.Getenv("YOUTUBE_API_KEY"),
-		PeerTubeInstances:     ptInstances,
-		EnableArchive:         getEnv("ENABLE_ARCHIVE_SOURCE", "true") != "false",
-		EnableWikimedia:       getEnv("ENABLE_WIKIMEDIA_SOURCE", "true") != "false",
 		DiscoverySyncMinutes:  getEnvInt("DISCOVERY_SYNC_MINUTES", 30),
 		MediaStorageDir:       getEnv("MEDIA_STORAGE_DIR", "./storage"),
 		MaxUploadBytes:        int64(maxUploadMB) * 1024 * 1024,

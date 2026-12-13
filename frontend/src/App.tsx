@@ -11,6 +11,7 @@ import { Sidebar } from './components/Sidebar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { MiniPlayerDock } from './components/MiniPlayerDock';
 import { initNativeShell } from './native/capacitor';
+import { localStore } from './utils/localStore';
 import { WifiOff, X } from 'lucide-react';
 
 const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
@@ -30,6 +31,8 @@ const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ defa
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const DiagnosticsPage = lazy(() => import('./pages/DiagnosticsPage').then((m) => ({ default: m.DiagnosticsPage })));
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })));
+const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicyPage').then((m) => ({ default: m.PrivacyPolicyPage })));
+const TermsPage = lazy(() => import('./pages/TermsPage').then((m) => ({ default: m.TermsPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -58,13 +61,28 @@ function PageFallback() {
 function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    const saved = localStore.getSidebarCollapsed();
+    if (typeof saved === 'boolean') return saved;
+    return typeof window !== 'undefined' ? window.innerWidth < 1312 : false;
+  });
+  const [userToggledSidebar, setUserToggledSidebar] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [wtModalOpen, setWtModalOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [inPip, setInPip] = useState(false);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (!userToggledSidebar) {
+        setSidebarCollapsed(window.innerWidth < 1312);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [userToggledSidebar]);
 
   useEffect(() => {
     return initNativeShell({
@@ -81,7 +99,12 @@ function AppShell() {
     if (window.innerWidth < 768 || isWatchRoute) {
       setMobileMenuOpen((p) => !p);
     } else {
-      setSidebarCollapsed((p) => !p);
+      setUserToggledSidebar(true);
+      setSidebarCollapsed((p) => {
+        const next = !p;
+        localStore.setSidebarCollapsed(next);
+        return next;
+      });
     }
   };
 
@@ -141,13 +164,15 @@ function AppShell() {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/diagnostics" element={<DiagnosticsPage />} />
               <Route path="/auth/callback" element={<AuthCallbackPage />} />
+              <Route path="/privacy" element={<PrivacyPolicyPage />} />
+              <Route path="/terms" element={<TermsPage />} />
               <Route path="*" element={<HomePage />} />
             </Routes>
           </Suspense>
         </main>
       </div>
 
-      {!inPip && <MobileBottomNav />}
+      {!inPip && !isWatchRoute && <MobileBottomNav />}
       <Suspense fallback={null}>
         <AuthModal />
         {uploadOpen && <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} />}

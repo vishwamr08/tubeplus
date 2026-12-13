@@ -25,14 +25,12 @@ TubePlus uses a free-first stack with explicit production guardrails. Do **not**
 
 ---
 
-## 3. Supabase PostgreSQL & Incremental Migrations
+## 3. Database-Free Stateless Configuration
 
-1. Create a project in [Supabase](https://supabase.com).
-2. Under **Project Settings -> Database**, copy the Connection String (`DATABASE_URL`), plus `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
-3. Open **SQL Editor -> New query** and apply migrations **in order** (preserving existing data):
-   - First run [`backend/migrations/001_init.sql`](../backend/migrations/001_init.sql)
-   - Then run [`backend/migrations/002_platform_v2.sql`](../backend/migrations/002_platform_v2.sql) (adds `google_sub`, `youtube_connections`, `source_sync_status`, `archive`/`wikimedia` constraints, licence/attribution columns, and `media_metadata` JSONB).
-4. **Production safeguard**: When `ENV=production`, `DATABASE_URL` is mandatory and `MemoryStore` fallback is disabled.
+TubePlus runs with **zero external database dependencies** (no PostgreSQL, Supabase, or SQL migrations required).
+- Ensure `JWT_SECRET` and `MEDIA_SIGNING_SECRET` (and optionally `TOKEN_ENCRYPTION_KEY`) are set to strong `>=32` character secrets when `ENV=production`.
+- `GET /api/health` returns `{"status":"ok","mode":"stateless","database":"none"}`.
+- Connected YouTube OAuth tokens are stored AES-256-GCM encrypted in an `HttpOnly` session cookie (`tubeplus_yt_conn`) rather than a database, while browser preferences, history, watch later, and local playlists are persisted on-device via `localStore`.
 
 ---
 

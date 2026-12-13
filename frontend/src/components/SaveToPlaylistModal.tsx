@@ -24,7 +24,7 @@ export function SaveToPlaylistModal({ video, onClose }: SaveToPlaylistModalProps
 
   const addMutation = useMutation({
     mutationFn: ({ playlistId, videoId }: { playlistId: string; videoId: string }) =>
-      api.addToPlaylist(playlistId, videoId),
+      api.addToPlaylist(playlistId, videoId, video || undefined),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['user-playlists'] });
       showToast('Added to playlist');
@@ -37,7 +37,7 @@ export function SaveToPlaylistModal({ video, onClose }: SaveToPlaylistModalProps
     mutationFn: (title: string) => api.createPlaylist({ title, isPublic: false }),
     onSuccess: async (pl) => {
       if (video) {
-        await api.addToPlaylist(pl.id, video.id);
+        await api.addToPlaylist(pl.id, video.id, video);
       }
       await qc.invalidateQueries({ queryKey: ['user-playlists'] });
       setNewTitle('');

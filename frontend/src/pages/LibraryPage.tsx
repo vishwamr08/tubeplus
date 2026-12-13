@@ -71,25 +71,25 @@ export function LibraryPage({ section }: LibraryPageProps) {
   const historyQ = useQuery({
     queryKey: ['history', user?.id],
     queryFn: api.getHistory,
-    enabled: Boolean(user) && (section === 'library' || section === 'history'),
+    enabled: section === 'library' || section === 'history',
   });
 
   const watchLaterQ = useQuery({
     queryKey: ['watch-later', user?.id],
     queryFn: api.getWatchLater,
-    enabled: Boolean(user) && (section === 'library' || section === 'watch-later'),
+    enabled: section === 'library' || section === 'watch-later',
   });
 
   const likedQ = useQuery({
     queryKey: ['liked', user?.id],
     queryFn: api.getLikedVideos,
-    enabled: Boolean(user) && (section === 'library' || section === 'liked'),
+    enabled: section === 'library' || section === 'liked',
   });
 
   const playlistsQ = useQuery({
     queryKey: ['user-playlists', user?.id],
     queryFn: api.getPlaylists,
-    enabled: Boolean(user) && (section === 'library' || section === 'playlists'),
+    enabled: section === 'library' || section === 'playlists',
   });
 
   const ytDetailsQ = useQuery({
@@ -131,7 +131,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
   const markWatchedMutation = useMutation({
     mutationFn: (v: VideoItem) =>
-      api.recordHistory({ videoId: v.id, positionSeconds: v.durationSeconds || 1, completed: true }),
+      api.recordHistory({ videoId: v.id, positionSeconds: v.durationSeconds || 1, completed: true, video: v }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['history'] });
       showToast('Marked as watched');
@@ -139,7 +139,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
   });
 
   const toggleWatchLaterMutation = useMutation({
-    mutationFn: (vid: string) => api.toggleWatchLater(vid),
+    mutationFn: (v: VideoItem) => api.toggleWatchLater(v.id, v),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['watch-later'] });
       showToast('Updated Watch later');
@@ -229,7 +229,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
     [allHistory]
   );
 
-  if (!user && section !== 'playlist-detail' && section !== 'downloads') {
+  if (!user && section === 'your-videos') {
     return (
       <div className="py-20 text-center px-4">
         <h1 className="text-xl font-bold mb-2">Enjoy your favorite videos</h1>
@@ -499,10 +499,13 @@ export function LibraryPage({ section }: LibraryPageProps) {
       {(section === 'library' || section === 'history') && (
         <section>
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-xl font-bold">
                 {section === 'library' ? 'Recently watched videos' : 'Watch history'}
               </h1>
+              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
+                Saved locally on this device
+              </span>
               {section === 'library' && (
                 <Link to="/history" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
                   See all
@@ -569,7 +572,12 @@ export function LibraryPage({ section }: LibraryPageProps) {
       {(section === 'library' || section === 'watch-later') && (
         <section>
           <div className="flex items-center justify-between gap-2 mb-4">
-            <h1 className="text-xl font-bold">Saved videos & Watch later</h1>
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className="text-xl font-bold">Saved videos & Watch later</h1>
+              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
+                Saved locally on this device
+              </span>
+            </div>
             {section === 'library' && (
               <Link to="/watch-later" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
                 See all
@@ -597,7 +605,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
                       </button>
                       <button
                         type="button"
-                        onClick={() => toggleWatchLaterMutation.mutate(v.id)}
+                        onClick={() => toggleWatchLaterMutation.mutate(v)}
                         className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-red-500"
                         title="Remove from Watch later"
                       >
@@ -909,8 +917,11 @@ export function LibraryPage({ section }: LibraryPageProps) {
       {(section === 'library' || section === 'playlists') && (
         <section className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-xl font-bold">TubePlus Playlists</h1>
+              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
+                Saved locally on this device
+              </span>
               {section === 'library' && (
                 <Link to="/playlists" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
                   See all
@@ -947,7 +958,10 @@ export function LibraryPage({ section }: LibraryPageProps) {
             <div className="pt-4 border-t border-[#e5e5e5] dark:border-[#303030]">
               <h2 className="text-base font-bold flex items-center gap-2 mb-3">
                 <Youtube className="w-4 h-4 text-[#ff0000]" />
-                <span>Connected YouTube Playlists (Read-Only)</span>
+                <span>Connected YouTube Playlists</span>
+                <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
+                  Synced from connected YouTube account
+                </span>
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {ytDetailsQ.data.playlists.map((pl) => (

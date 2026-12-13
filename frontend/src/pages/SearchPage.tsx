@@ -253,7 +253,7 @@ export function SearchPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-2.5 sm:px-6 pt-2 sm:py-4 pb-24 md:pb-12">
+    <div className="max-w-[1096px] mx-auto px-3 sm:px-6 pt-2 sm:py-4 pb-24 md:pb-12">
       {/* Mobile Inline Search Box + Back Navigation */}
       <form onSubmit={submitSearch} className="md:hidden flex items-center gap-1.5 mb-2.5">
         <button

@@ -54,10 +54,10 @@ export const VideoThumbnail = memo(function VideoThumbnail({
     setFailed(false);
   }, [initialSrc]);
 
-  const ratioCls = aspectRatio === 'shorts' ? 'aspect-[9/15]' : 'aspect-video';
+  const ratioCls = aspectRatio === 'shorts' ? 'aspect-[9/16]' : 'aspect-video';
 
   return (
-    <div className={`relative w-full overflow-hidden bg-[#222] ${ratioCls} ${roundedClassName} ${className}`}>
+    <div className={`relative w-full overflow-hidden bg-[#181818] ${ratioCls} ${roundedClassName} ${className}`}>
       {activeSrc && !failed ? (
         <img
           src={activeSrc}
@@ -73,7 +73,7 @@ export const VideoThumbnail = memo(function VideoThumbnail({
               setFailed(true);
             }
           }}
-          className="w-full h-full object-cover transition-transform duration-200 md:group-hover:scale-[1.01]"
+          className="w-full h-full object-cover transition-transform duration-200 md:group-hover:scale-[1.02]"
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center bg-[#181818] text-[#888]">
@@ -89,8 +89,8 @@ export const VideoThumbnail = memo(function VideoThumbnail({
 
       {showDuration && (isLive || durationSeconds > 0) && (
         <span
-          className={`absolute bottom-2 right-2 px-1.5 py-0.5 rounded-[5px] text-[11px] font-semibold tracking-tight ${
-            isLive ? 'bg-[#cc0000] text-white' : 'bg-black/80 text-white'
+          className={`absolute bottom-2 right-2 px-1.5 py-0.5 rounded-[4px] text-[12px] leading-[16px] font-medium tracking-[0.02em] ${
+            isLive ? 'bg-[#cc0000]/95 text-white' : 'bg-black/80 text-white'
           }`}
         >
           {isLive ? 'LIVE' : formatDuration(durationSeconds)}

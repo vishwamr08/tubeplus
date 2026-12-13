@@ -15,14 +15,8 @@ services:
         generateValue: true
       - key: MEDIA_SIGNING_SECRET
         generateValue: true
-      - key: DATABASE_URL
-        sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_ANON_KEY
-        sync: false
-      - key: SUPABASE_SERVICE_ROLE_KEY
-        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        generateValue: true
       - key: YOUTUBE_API_KEY
         sync: false
       - key: GOOGLE_CLIENT_ID

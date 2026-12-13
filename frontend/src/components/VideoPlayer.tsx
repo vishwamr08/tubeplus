@@ -1035,39 +1035,39 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           }
         >
           {ytErrorMsg ? (
-            <div className="relative w-full h-full flex items-center justify-center p-4 sm:p-6 overflow-hidden">
+            <div className="relative w-full h-full flex items-center justify-center p-3 sm:p-6 overflow-hidden">
               {video.thumbnailUrl && (
                 <img
                   src={resolveMediaUrl(video.thumbnailUrl)}
                   alt=""
                   aria-hidden="true"
-                  className="absolute inset-0 w-full h-full object-cover opacity-30 blur-md scale-105"
+                  className="absolute inset-0 w-full h-full object-cover opacity-55"
                 />
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/75 to-black/65" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/55" />
 
-              <div className="relative z-10 w-full max-w-lg flex flex-col sm:flex-row items-center gap-4 text-white text-center sm:text-left">
+              <div className="relative z-10 w-full max-w-lg flex flex-col sm:flex-row items-center gap-2 sm:gap-4 text-white text-center sm:text-left">
                 {video.thumbnailUrl && (
                   <img
                     src={resolveMediaUrl(video.thumbnailUrl)}
                     alt={video.title}
-                    className="w-40 sm:w-44 aspect-video rounded-lg object-cover shadow-lg border border-white/15 shrink-0"
+                    className="hidden sm:block w-44 aspect-video rounded-lg object-cover shadow-lg border border-white/15 shrink-0"
                   />
                 )}
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-red-400 font-semibold uppercase tracking-wide">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
+                <div className="min-w-0 flex-1 space-y-1 sm:space-y-2">
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 text-[11px] sm:text-xs text-red-400 font-semibold uppercase tracking-wide">
+                    <AlertCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     <span>
                       {compatibilityCategoryLabel(
                         classifyPlaybackStatus(video.availabilityStatus, ytErrorCode, ytErrorMsg)
                       )}
                     </span>
                   </div>
-                  <div className="text-sm sm:text-base font-bold line-clamp-2">{video.title}</div>
-                  <div className="text-xs text-white/75 truncate">{video.channelName}</div>
-                  <p className="text-xs text-white/85 leading-relaxed">{ytErrorMsg}</p>
+                  <div className="text-xs sm:text-base font-bold line-clamp-1 sm:line-clamp-2 px-2 sm:px-0">{video.title}</div>
+                  <div className="hidden sm:block text-xs text-white/75 truncate">{video.channelName}</div>
+                  <p className="text-[11px] sm:text-xs text-white/85 leading-snug sm:leading-relaxed line-clamp-2 px-2 sm:px-0">{ytErrorMsg}</p>
 
-                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-0.5 sm:pt-1">
                     {!ytPermanentError && (
                       <button
                         type="button"
@@ -1076,9 +1076,9 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                           setYtErrorCode(undefined);
                           setYtRetryKey((k) => k + 1);
                         }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-medium"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-medium"
                       >
-                        <RefreshCw className="w-4 h-4" />
+                        <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         <span>Retry</span>
                       </button>
                     )}
@@ -1093,10 +1093,10 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                             void openExternalUrl(watchOnYtUrl);
                           }
                         }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#ff0000] hover:bg-[#cc0000] text-white text-xs sm:text-sm font-medium shadow"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full bg-[#ff0000] hover:bg-[#cc0000] text-white text-xs sm:text-sm font-medium shadow"
                       >
                         <span>Watch on YouTube</span>
-                        <ExternalLink className="w-4 h-4" />
+                        <ExternalLink className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                       </a>
                     )}
                   </div>

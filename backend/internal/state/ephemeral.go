@@ -1,4 +1,4 @@
-package database
+package state
 
 import (
 	"context"
@@ -16,9 +16,10 @@ var (
 	ErrNotFound  = errors.New("not found")
 	ErrConflict  = errors.New("already exists")
 	ErrForbidden = errors.New("forbidden")
+	ErrDeleted   = errors.New("account deleted")
 )
 
-type MemoryStore struct {
+type EphemeralStore struct {
 	mu             sync.RWMutex
 	users          map[string]models.UserProfile
 	usersByEmail   map[string]string
@@ -42,6 +43,7 @@ type MemoryStore struct {
 	notifications  map[string][]models.Notification
 	searchHistory  map[string][]models.SearchHistoryItem
 	passwordResets map[string]passwordResetEntry
+	deletedUsers   map[string]bool
 	feedbacks      []models.FeedbackItem
 }
 
@@ -50,8 +52,8 @@ type passwordResetEntry struct {
 	ExpiresAt int64
 }
 
-func NewMemoryStore() *MemoryStore {
-	s := &MemoryStore{
+func NewEphemeralStore() *EphemeralStore {
+	s := &EphemeralStore{
 		users:          make(map[string]models.UserProfile),
 		usersByEmail:   make(map[string]string),
 		usersBySub:     make(map[string]string),
@@ -73,12 +75,13 @@ func NewMemoryStore() *MemoryStore {
 		notifications:  make(map[string][]models.Notification),
 		searchHistory:  make(map[string][]models.SearchHistoryItem),
 		passwordResets: make(map[string]passwordResetEntry),
+		deletedUsers:   make(map[string]bool),
 	}
 	s.seed()
 	return s
 }
 
-func (s *MemoryStore) seed() {
+func (s *EphemeralStore) seed() {
 	s.categories = []models.Category{
 		{ID: "cat-tech", Name: "Technology", Slug: "technology"},
 		{ID: "cat-edu", Name: "Education", Slug: "education"},
@@ -92,10 +95,10 @@ func (s *MemoryStore) seed() {
 	}
 }
 
-func (s *MemoryStore) Close()                       {}
-func (s *MemoryStore) Ping(_ context.Context) error { return nil }
+func (s *EphemeralStore) Close()                       {}
+func (s *EphemeralStore) Ping(_ context.Context) error { return nil }
 
-func (s *MemoryStore) CreateUser(_ context.Context, user models.UserProfile) error {
+func (s *EphemeralStore) CreateUser(_ context.Context, user models.UserProfile) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	email := strings.ToLower(strings.TrimSpace(user.Email))
@@ -111,6 +114,7 @@ func (s *MemoryStore) CreateUser(_ context.Context, user models.UserProfile) err
 	if user.AuthProvider == "" {
 		user.AuthProvider = "local"
 	}
+	delete(s.deletedUsers, user.ID)
 	s.users[user.ID] = user
 	s.usersByEmail[email] = user.ID
 	if user.GoogleSub != "" {
@@ -119,7 +123,7 @@ func (s *MemoryStore) CreateUser(_ context.Context, user models.UserProfile) err
 	return nil
 }
 
-func (s *MemoryStore) GetUserByGoogleSub(_ context.Context, googleSub string) (*models.UserProfile, error) {
+func (s *EphemeralStore) GetUserByGoogleSub(_ context.Context, googleSub string) (*models.UserProfile, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	id, ok := s.usersBySub[strings.TrimSpace(googleSub)]
@@ -130,7 +134,7 @@ func (s *MemoryStore) GetUserByGoogleSub(_ context.Context, googleSub string) (*
 	return &u, nil
 }
 
-func (s *MemoryStore) LinkGoogleAccount(_ context.Context, userID, googleSub, avatarURL, displayName string) (*models.UserProfile, error) {
+func (s *EphemeralStore) LinkGoogleAccount(_ context.Context, userID, googleSub, avatarURL, displayName string) (*models.UserProfile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u, ok := s.users[userID]
@@ -155,7 +159,7 @@ func (s *MemoryStore) LinkGoogleAccount(_ context.Context, userID, googleSub, av
 	return &u, nil
 }
 
-func (s *MemoryStore) GetUserPreferences(_ context.Context, userID string) (*models.UserPreferences, error) {
+func (s *EphemeralStore) GetUserPreferences(_ context.Context, userID string) (*models.UserPreferences, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if p, ok := s.userPrefs[userID]; ok {
@@ -181,14 +185,14 @@ func (s *MemoryStore) GetUserPreferences(_ context.Context, userID string) (*mod
 	}, nil
 }
 
-func (s *MemoryStore) SaveUserPreferences(_ context.Context, prefs models.UserPreferences) error {
+func (s *EphemeralStore) SaveUserPreferences(_ context.Context, prefs models.UserPreferences) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.userPrefs[prefs.UserID] = prefs
 	return nil
 }
 
-func (s *MemoryStore) SaveYouTubeConnection(_ context.Context, conn models.YouTubeConnection) error {
+func (s *EphemeralStore) SaveYouTubeConnection(_ context.Context, conn models.YouTubeConnection) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if prev, ok := s.ytConnections[conn.UserID]; ok {
@@ -211,7 +215,7 @@ func (s *MemoryStore) SaveYouTubeConnection(_ context.Context, conn models.YouTu
 	return nil
 }
 
-func (s *MemoryStore) GetYouTubeConnection(_ context.Context, userID string) (*models.YouTubeConnection, error) {
+func (s *EphemeralStore) GetYouTubeConnection(_ context.Context, userID string) (*models.YouTubeConnection, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	c, ok := s.ytConnections[userID]
@@ -221,21 +225,21 @@ func (s *MemoryStore) GetYouTubeConnection(_ context.Context, userID string) (*m
 	return &c, nil
 }
 
-func (s *MemoryStore) DeleteYouTubeConnection(_ context.Context, userID string) error {
+func (s *EphemeralStore) DeleteYouTubeConnection(_ context.Context, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.ytConnections, userID)
 	return nil
 }
 
-func (s *MemoryStore) SaveSourceHealth(_ context.Context, h models.SourceHealth) error {
+func (s *EphemeralStore) SaveSourceHealth(_ context.Context, h models.SourceHealth) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sourceHealth[h.Source] = h
 	return nil
 }
 
-func (s *MemoryStore) ListSourceHealth(_ context.Context) ([]models.SourceHealth, error) {
+func (s *EphemeralStore) ListSourceHealth(_ context.Context) ([]models.SourceHealth, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]models.SourceHealth, 0, len(s.sourceHealth))
@@ -246,7 +250,7 @@ func (s *MemoryStore) ListSourceHealth(_ context.Context) ([]models.SourceHealth
 	return out, nil
 }
 
-func (s *MemoryStore) GetUserByEmail(_ context.Context, email string) (*models.UserProfile, error) {
+func (s *EphemeralStore) GetUserByEmail(_ context.Context, email string) (*models.UserProfile, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	id, ok := s.usersByEmail[strings.ToLower(strings.TrimSpace(email))]
@@ -257,9 +261,12 @@ func (s *MemoryStore) GetUserByEmail(_ context.Context, email string) (*models.U
 	return &u, nil
 }
 
-func (s *MemoryStore) GetUserByID(_ context.Context, id string) (*models.UserProfile, error) {
+func (s *EphemeralStore) GetUserByID(_ context.Context, id string) (*models.UserProfile, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.deletedUsers[id] {
+		return nil, ErrDeleted
+	}
 	u, ok := s.users[id]
 	if !ok {
 		return nil, ErrNotFound
@@ -267,7 +274,7 @@ func (s *MemoryStore) GetUserByID(_ context.Context, id string) (*models.UserPro
 	return &u, nil
 }
 
-func (s *MemoryStore) ListCategories(_ context.Context) ([]models.Category, error) {
+func (s *EphemeralStore) ListCategories(_ context.Context) ([]models.Category, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]models.Category, len(s.categories))
@@ -275,7 +282,7 @@ func (s *MemoryStore) ListCategories(_ context.Context) ([]models.Category, erro
 	return out, nil
 }
 
-func (s *MemoryStore) UpsertChannel(_ context.Context, ch models.Channel) error {
+func (s *EphemeralStore) UpsertChannel(_ context.Context, ch models.Channel) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if existing, ok := s.channels[ch.ID]; ok {
@@ -306,7 +313,7 @@ func (s *MemoryStore) UpsertChannel(_ context.Context, ch models.Channel) error 
 	return nil
 }
 
-func (s *MemoryStore) GetChannel(_ context.Context, id string, userID string) (*models.Channel, error) {
+func (s *EphemeralStore) GetChannel(_ context.Context, id string, userID string) (*models.Channel, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	ch, ok := s.channels[id]
@@ -345,7 +352,7 @@ func (s *MemoryStore) GetChannel(_ context.Context, id string, userID string) (*
 	return &out, nil
 }
 
-func (s *MemoryStore) ToggleSubscription(_ context.Context, userID string, ch models.Channel) (bool, int64, error) {
+func (s *EphemeralStore) ToggleSubscription(_ context.Context, userID string, ch models.Channel) (bool, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stored, exists := s.channels[ch.ID]
@@ -371,7 +378,7 @@ func (s *MemoryStore) ToggleSubscription(_ context.Context, userID string, ch mo
 	return subscribed, stored.SubscribersCount, nil
 }
 
-func (s *MemoryStore) ListSubscriptions(_ context.Context, userID string) ([]models.Channel, []models.Video, error) {
+func (s *EphemeralStore) ListSubscriptions(_ context.Context, userID string) ([]models.Channel, []models.Video, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	subMap := s.subscriptions[userID]
@@ -394,7 +401,7 @@ func (s *MemoryStore) ListSubscriptions(_ context.Context, userID string) ([]mod
 	return channels, videos, nil
 }
 
-func (s *MemoryStore) UpsertVideo(_ context.Context, v models.Video) error {
+func (s *EphemeralStore) UpsertVideo(_ context.Context, v models.Video) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if existing, ok := s.videos[v.ID]; ok {
@@ -419,7 +426,7 @@ func (s *MemoryStore) UpsertVideo(_ context.Context, v models.Video) error {
 	return nil
 }
 
-func (s *MemoryStore) GetVideo(_ context.Context, id string, userID string) (*models.Video, error) {
+func (s *EphemeralStore) GetVideo(_ context.Context, id string, userID string) (*models.Video, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	v, ok := s.videos[id]
@@ -433,7 +440,7 @@ func (s *MemoryStore) GetVideo(_ context.Context, id string, userID string) (*mo
 	return &dec, nil
 }
 
-func (s *MemoryStore) ListVideos(_ context.Context, category string, source string, shortsOnly bool, userID string) ([]models.Video, error) {
+func (s *EphemeralStore) ListVideos(_ context.Context, category string, source string, shortsOnly bool, userID string) ([]models.Video, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var out []models.Video
@@ -461,7 +468,7 @@ func (s *MemoryStore) ListVideos(_ context.Context, category string, source stri
 	return out, nil
 }
 
-func (s *MemoryStore) ListUserVideos(_ context.Context, userID string) ([]models.Video, error) {
+func (s *EphemeralStore) ListUserVideos(_ context.Context, userID string) ([]models.Video, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var out []models.Video
@@ -476,7 +483,7 @@ func (s *MemoryStore) ListUserVideos(_ context.Context, userID string) ([]models
 	return out, nil
 }
 
-func (s *MemoryStore) ToggleLike(_ context.Context, userID, videoID string) (bool, int64, error) {
+func (s *EphemeralStore) ToggleLike(_ context.Context, userID, videoID string) (bool, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.videos[videoID]
@@ -510,7 +517,7 @@ func (s *MemoryStore) ToggleLike(_ context.Context, userID, videoID string) (boo
 	return liked, v.LikesCount, nil
 }
 
-func (s *MemoryStore) ListLikedVideos(_ context.Context, userID string) ([]models.Video, error) {
+func (s *EphemeralStore) ListLikedVideos(_ context.Context, userID string) ([]models.Video, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	type itemWithTime struct {
@@ -531,7 +538,7 @@ func (s *MemoryStore) ListLikedVideos(_ context.Context, userID string) ([]model
 	return out, nil
 }
 
-func (s *MemoryStore) ListComments(_ context.Context, videoID, userID string) ([]models.Comment, error) {
+func (s *EphemeralStore) ListComments(_ context.Context, videoID, userID string) ([]models.Comment, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	src := s.comments[videoID]
@@ -548,7 +555,7 @@ func (s *MemoryStore) ListComments(_ context.Context, videoID, userID string) ([
 	return out, nil
 }
 
-func (s *MemoryStore) AddComment(_ context.Context, c models.Comment) error {
+func (s *EphemeralStore) AddComment(_ context.Context, c models.Comment) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.videos[c.VideoID]; !ok {
@@ -558,7 +565,7 @@ func (s *MemoryStore) AddComment(_ context.Context, c models.Comment) error {
 	return nil
 }
 
-func (s *MemoryStore) RecordWatchHistory(_ context.Context, userID, videoID string, positionSec int, completed bool) error {
+func (s *EphemeralStore) RecordWatchHistory(_ context.Context, userID, videoID string, positionSec int, completed bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.history[userID] == nil {
@@ -579,7 +586,7 @@ func (s *MemoryStore) RecordWatchHistory(_ context.Context, userID, videoID stri
 	return nil
 }
 
-func (s *MemoryStore) ListWatchHistory(_ context.Context, userID string) ([]models.Video, error) {
+func (s *EphemeralStore) ListWatchHistory(_ context.Context, userID string) ([]models.Video, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	type itemWithTime struct {
@@ -602,14 +609,14 @@ func (s *MemoryStore) ListWatchHistory(_ context.Context, userID string) ([]mode
 	return out, nil
 }
 
-func (s *MemoryStore) ClearWatchHistory(_ context.Context, userID string) error {
+func (s *EphemeralStore) ClearWatchHistory(_ context.Context, userID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.history, userID)
 	return nil
 }
 
-func (s *MemoryStore) ToggleWatchLater(_ context.Context, userID, videoID string) (bool, error) {
+func (s *EphemeralStore) ToggleWatchLater(_ context.Context, userID, videoID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.watchLater[userID] == nil {
@@ -623,7 +630,7 @@ func (s *MemoryStore) ToggleWatchLater(_ context.Context, userID, videoID string
 	return true, nil
 }
 
-func (s *MemoryStore) ListWatchLater(_ context.Context, userID string) ([]models.Video, error) {
+func (s *EphemeralStore) ListWatchLater(_ context.Context, userID string) ([]models.Video, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	type itemWithTime struct {
@@ -644,7 +651,7 @@ func (s *MemoryStore) ListWatchLater(_ context.Context, userID string) ([]models
 	return out, nil
 }
 
-func (s *MemoryStore) CreatePlaylist(_ context.Context, pl models.Playlist) (*models.Playlist, error) {
+func (s *EphemeralStore) CreatePlaylist(_ context.Context, pl models.Playlist) (*models.Playlist, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if pl.ID == "" {
@@ -657,7 +664,7 @@ func (s *MemoryStore) CreatePlaylist(_ context.Context, pl models.Playlist) (*mo
 	return &pl, nil
 }
 
-func (s *MemoryStore) ListUserPlaylists(_ context.Context, userID string) ([]models.Playlist, error) {
+func (s *EphemeralStore) ListUserPlaylists(_ context.Context, userID string) ([]models.Playlist, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var out []models.Playlist
@@ -671,7 +678,7 @@ func (s *MemoryStore) ListUserPlaylists(_ context.Context, userID string) ([]mod
 	return out, nil
 }
 
-func (s *MemoryStore) GetPlaylist(_ context.Context, playlistID string) (*models.Playlist, error) {
+func (s *EphemeralStore) GetPlaylist(_ context.Context, playlistID string) (*models.Playlist, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	pl, ok := s.playlists[playlistID]
@@ -691,7 +698,7 @@ func (s *MemoryStore) GetPlaylist(_ context.Context, playlistID string) (*models
 
 type VideoAlias = models.Video
 
-func (s *MemoryStore) AddPlaylistItem(_ context.Context, userID, playlistID, videoID string) error {
+func (s *EphemeralStore) AddPlaylistItem(_ context.Context, userID, playlistID, videoID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pl, ok := s.playlists[playlistID]
@@ -712,7 +719,7 @@ func (s *MemoryStore) AddPlaylistItem(_ context.Context, userID, playlistID, vid
 	return nil
 }
 
-func (s *MemoryStore) RemovePlaylistItem(_ context.Context, userID, playlistID, videoID string) error {
+func (s *EphemeralStore) RemovePlaylistItem(_ context.Context, userID, playlistID, videoID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pl, ok := s.playlists[playlistID]
@@ -735,14 +742,14 @@ func (s *MemoryStore) RemovePlaylistItem(_ context.Context, userID, playlistID, 
 	return nil
 }
 
-func (s *MemoryStore) SaveWatchSession(_ context.Context, state models.WatchSyncState) error {
+func (s *EphemeralStore) SaveWatchSession(_ context.Context, state models.WatchSyncState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.watchSessions[state.RoomCode] = state
 	return nil
 }
 
-func (s *MemoryStore) GetWatchSession(_ context.Context, roomCode string) (*models.WatchSyncState, error) {
+func (s *EphemeralStore) GetWatchSession(_ context.Context, roomCode string) (*models.WatchSyncState, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	st, ok := s.watchSessions[roomCode]
@@ -752,7 +759,7 @@ func (s *MemoryStore) GetWatchSession(_ context.Context, roomCode string) (*mode
 	return &st, nil
 }
 
-func (s *MemoryStore) decorateVideoLocked(v models.Video, userID string) models.Video {
+func (s *EphemeralStore) decorateVideoLocked(v models.Video, userID string) models.Video {
 	if ch, ok := s.channels[v.ChannelID]; ok {
 		v.SubscribersCount = ch.SubscribersCount
 	}
@@ -779,7 +786,7 @@ func (s *MemoryStore) decorateVideoLocked(v models.Video, userID string) models.
 	return v
 }
 
-func (s *MemoryStore) SaveFeedback(_ context.Context, fb models.FeedbackItem) error {
+func (s *EphemeralStore) SaveFeedback(_ context.Context, fb models.FeedbackItem) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.feedbacks = append(s.feedbacks, fb)

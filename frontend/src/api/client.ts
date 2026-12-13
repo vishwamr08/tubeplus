@@ -25,6 +25,57 @@ import type {
 } from '../types';
 
 import { getOAuthRedirectOrigin, isNativeApp } from '../native/capacitor';
+import { localStore } from '../utils/localStore';
+
+function getLocalUserScope(): string {
+  try {
+    const tok = getStoredToken();
+    if (!tok) return 'guest';
+    const parts = tok.split('.');
+    if (parts.length !== 3) return 'guest';
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const parsed = JSON.parse(atob(b64)) as { uid?: string; sub?: string };
+    return parsed.uid || parsed.sub || 'guest';
+  } catch {
+    return 'guest';
+  }
+}
+
+function stubVideo(id: string): VideoItem {
+  return {
+    id,
+    sourceType: id.startsWith('own_') ? 'own' : 'youtube',
+    sourceId: id.replace(/^(yt_|own_)/, ''),
+    title: 'Saved video',
+    description: '',
+    channelId: '',
+    channelName: 'YouTube',
+    channelAvatar: '',
+    category: '',
+    thumbnailUrl: id.startsWith('yt_') ? `https://i.ytimg.com/vi/${id.slice(3)}/hqdefault.jpg` : '',
+    durationSeconds: 0,
+    viewsCount: 0,
+    likesCount: 0,
+    publishedAt: new Date().toISOString(),
+    playbackMethod: id.startsWith('own_') ? 'hls' : 'youtube_iframe',
+    isShort: false,
+    downloadable: false,
+    status: 'ready',
+  };
+}
+
+function mergeVideos(primary: VideoItem[], secondary: VideoItem[]): VideoItem[] {
+  const seen = new Set<string>();
+  const out: VideoItem[] = [];
+  for (const list of [primary, secondary]) {
+    for (const v of list) {
+      if (!v?.id || seen.has(v.id)) continue;
+      seen.add(v.id);
+      out.push(v);
+    }
+  }
+  return out;
+}
 
 export const BACKEND_URL_STORAGE_KEY = 'tubeplus_backend_url';
 export const TOKEN_STORAGE_KEY = 'tubeplus_auth_token';
@@ -265,6 +316,9 @@ export const api = {
     if (params.embeddable) qs.set('embeddable', 'true');
     if (params.ai) qs.set('ai', 'true');
     if (params.maxResults) qs.set('maxResults', String(params.maxResults));
+    if (params.q.trim()) {
+      localStore.recordSearchQuery(params.q, 'youtube', getLocalUserScope());
+    }
     return request<SearchResponse>(`/api/search?${qs.toString()}`);
   },
 
@@ -290,6 +344,9 @@ export const api = {
     if (params.embeddable) qs.set('embeddable', 'true');
     if (params.ai) qs.set('ai', 'true');
     if (params.maxResults) qs.set('maxResults', String(params.maxResults));
+    if (params.q.trim()) {
+      localStore.recordSearchQuery(params.q, 'youtube', getLocalUserScope());
+    }
     return request<SearchResponse>(`/api/youtube/search?${qs.toString()}`);
   },
 
@@ -337,10 +394,22 @@ export const api = {
       method: 'POST',
     }),
 
-  toggleLike: (id: string) =>
-    request<{ liked: boolean; likesCount: number }>(`/api/videos/${encodeURIComponent(id)}/like`, {
+  toggleLike: async (id: string, video?: VideoItem) => {
+    const scope = getLocalUserScope();
+    if (!getStoredToken()) {
+      const liked = localStore.toggleLikedVideo(video || stubVideo(id), scope);
+      return { liked, likesCount: liked ? 1 : 0 };
+    }
+    const res = await request<{ liked: boolean; likesCount: number }>(`/api/videos/${encodeURIComponent(id)}/like`, {
       method: 'POST',
-    }),
+    });
+    const current = localStore.listLikedVideos(scope);
+    const hasLocal = current.some((v) => v.id === id);
+    if (res.liked !== hasLocal) {
+      localStore.toggleLikedVideo(video || stubVideo(id), scope);
+    }
+    return res;
+  },
 
   toggleDislike: (id: string) =>
     request<{ disliked: boolean; likesCount: number; dislikesCount: number }>(
@@ -371,6 +440,10 @@ export const api = {
     ),
 
   getPlaylist: (id: string, pageToken?: string) => {
+    if (id.startsWith('localpl_')) {
+      const found = localStore.getPlaylist(id, getLocalUserScope());
+      if (found) return Promise.resolve(found);
+    }
     const qs = new URLSearchParams();
     if (pageToken) qs.set('pageToken', pageToken);
     const q = qs.toString();
@@ -527,55 +600,154 @@ export const api = {
 
   triggerDiscoverySync: () => request<{ ok: boolean; startedAt: string }>('/api/discovery/sync', { method: 'POST' }),
 
-  getHistory: () => request<{ items: VideoItem[] }>('/api/user/history'),
+  getHistory: async () => {
+    const scope = getLocalUserScope();
+    const localItems = localStore.listWatchHistory(scope);
+    if (!getStoredToken()) return { items: localItems };
+    try {
+      const remote = await request<{ items: VideoItem[] }>('/api/user/history');
+      return { items: mergeVideos(localItems, remote.items || []) };
+    } catch {
+      return { items: localItems };
+    }
+  },
 
-  recordHistory: (payload: { videoId: string; positionSeconds: number; completed?: boolean }) =>
-    request<{ ok: boolean }>('/api/user/history', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  recordHistory: async (payload: { videoId: string; positionSeconds: number; completed?: boolean; video?: VideoItem }) => {
+    const scope = getLocalUserScope();
+    localStore.recordWatchHistory(
+      payload.video || stubVideo(payload.videoId),
+      payload.positionSeconds,
+      Boolean(payload.completed),
+      scope
+    );
+    if (!getStoredToken()) return { ok: true };
+    try {
+      return await request<{ ok: boolean }>('/api/user/history', {
+        method: 'POST',
+        body: JSON.stringify({
+          videoId: payload.videoId,
+          positionSeconds: payload.positionSeconds,
+          completed: payload.completed,
+        }),
+      });
+    } catch {
+      return { ok: true };
+    }
+  },
 
-  clearHistory: () =>
-    request<{ ok: boolean }>('/api/user/history', {
-      method: 'DELETE',
-    }),
+  clearHistory: async () => {
+    localStore.clearWatchHistory(getLocalUserScope());
+    if (!getStoredToken()) return { ok: true };
+    try {
+      return await request<{ ok: boolean }>('/api/user/history', {
+        method: 'DELETE',
+      });
+    } catch {
+      return { ok: true };
+    }
+  },
 
-  deleteHistoryItem: (videoId: string) =>
-    request<{ ok: boolean }>(`/api/user/history/${encodeURIComponent(videoId)}`, {
-      method: 'DELETE',
-    }),
+  deleteHistoryItem: async (videoId: string) => {
+    localStore.removeWatchHistoryItem(videoId, getLocalUserScope());
+    if (!getStoredToken()) return { ok: true };
+    try {
+      return await request<{ ok: boolean }>(`/api/user/history/${encodeURIComponent(videoId)}`, {
+        method: 'DELETE',
+      });
+    } catch {
+      return { ok: true };
+    }
+  },
 
-  getSearchHistory: () => request<{ items: SearchHistoryItem[] }>('/api/search/history'),
+  getSearchHistory: async () => {
+    const scope = getLocalUserScope();
+    const localItems: SearchHistoryItem[] = localStore.listSearchHistory(scope).map((s) => ({
+      id: s.id,
+      query: s.query,
+      source: s.source || 'youtube',
+      searchedAt: s.createdAt,
+    }));
+    if (!getStoredToken()) return { items: localItems };
+    try {
+      const remote = await request<{ items: SearchHistoryItem[] }>('/api/search/history');
+      const seen = new Set<string>();
+      const merged: SearchHistoryItem[] = [];
+      for (const item of [...localItems, ...(remote.items || [])]) {
+        const key = item.query.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(item);
+      }
+      return { items: merged };
+    } catch {
+      return { items: localItems };
+    }
+  },
 
-  clearSearchHistory: () => request<{ ok: boolean }>('/api/search/history', { method: 'DELETE' }),
+  clearSearchHistory: async () => {
+    localStore.clearSearchHistory(getLocalUserScope());
+    if (!getStoredToken()) return { ok: true };
+    try {
+      return await request<{ ok: boolean }>('/api/search/history', { method: 'DELETE' });
+    } catch {
+      return { ok: true };
+    }
+  },
 
   getSearchSuggestions: (q: string) =>
     request<{ items: string[] }>(`/api/search/suggestions?q=${encodeURIComponent(q)}`),
 
-  getPlaylists: () => request<{ items: Playlist[] }>('/api/user/playlists'),
+  getPlaylists: async () => {
+    const scope = getLocalUserScope();
+    const localPls = localStore.listPlaylists(scope);
+    if (!getStoredToken()) return { items: localPls };
+    try {
+      const remote = await request<{ items: Playlist[] }>('/api/user/playlists');
+      const seen = new Set(localPls.map((p) => p.id));
+      return {
+        items: [...localPls, ...(remote.items || []).filter((p) => !seen.has(p.id))],
+      };
+    } catch {
+      return { items: localPls };
+    }
+  },
 
-  createPlaylist: (payload: { title: string; description?: string; isPublic?: boolean }) =>
-    request<Playlist>('/api/user/playlists', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  createPlaylist: async (payload: { title: string; description?: string; isPublic?: boolean }) => {
+    const localPl = localStore.createPlaylist(payload.title, payload.description, payload.isPublic, getLocalUserScope());
+    return localPl;
+  },
 
-  updatePlaylist: (id: string, payload: { title: string; description?: string; isPublic: boolean }) =>
-    request<Playlist>(`/api/playlists/${encodeURIComponent(id)}`, {
+  updatePlaylist: async (id: string, payload: { title: string; description?: string; isPublic: boolean }) => {
+    if (id.startsWith('localpl_')) {
+      const updated = localStore.updatePlaylist(id, payload, getLocalUserScope());
+      if (updated) return updated;
+    }
+    return request<Playlist>(`/api/playlists/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
-    }),
+    });
+  },
 
-  deletePlaylist: (id: string) =>
-    request<{ ok: boolean }>(`/api/playlists/${encodeURIComponent(id)}`, {
+  deletePlaylist: async (id: string) => {
+    if (id.startsWith('localpl_')) {
+      localStore.deletePlaylist(id, getLocalUserScope());
+      return { ok: true };
+    }
+    return request<{ ok: boolean }>(`/api/playlists/${encodeURIComponent(id)}`, {
       method: 'DELETE',
-    }),
+    });
+  },
 
-  reorderPlaylist: (id: string, videoIds: string[]) =>
-    request<{ ok: boolean }>(`/api/playlists/${encodeURIComponent(id)}/reorder`, {
+  reorderPlaylist: async (id: string, videoIds: string[]) => {
+    if (id.startsWith('localpl_')) {
+      localStore.reorderPlaylist(id, videoIds, getLocalUserScope());
+      return { ok: true };
+    }
+    return request<{ ok: boolean }>(`/api/playlists/${encodeURIComponent(id)}/reorder`, {
       method: 'PUT',
       body: JSON.stringify({ videoIds }),
-    }),
+    });
+  },
 
   getNotifications: () => request<{ items: NotificationItem[]; unreadCount: number }>('/api/notifications'),
 
@@ -601,27 +773,63 @@ export const api = {
   deleteCreatorVideo: (id: string) =>
     request<{ ok: boolean }>(`/api/creator/videos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  addToPlaylist: (playlistId: string, videoId: string) =>
-    request<{ ok: boolean }>(`/api/user/playlists/${encodeURIComponent(playlistId)}/items`, {
+  addToPlaylist: async (playlistId: string, videoId: string, video?: VideoItem) => {
+    if (playlistId.startsWith('localpl_')) {
+      const ok = localStore.addVideoToPlaylist(playlistId, video || stubVideo(videoId), getLocalUserScope());
+      return { ok };
+    }
+    return request<{ ok: boolean }>(`/api/user/playlists/${encodeURIComponent(playlistId)}/items`, {
       method: 'POST',
       body: JSON.stringify({ videoId }),
-    }),
+    });
+  },
 
-  removeFromPlaylist: (playlistId: string, videoId: string) =>
-    request<{ ok: boolean }>(
+  removeFromPlaylist: async (playlistId: string, videoId: string) => {
+    if (playlistId.startsWith('localpl_')) {
+      localStore.removeVideoFromPlaylist(playlistId, videoId, getLocalUserScope());
+      return { ok: true };
+    }
+    return request<{ ok: boolean }>(
       `/api/user/playlists/${encodeURIComponent(playlistId)}/items/${encodeURIComponent(videoId)}`,
       { method: 'DELETE' }
-    ),
+    );
+  },
 
-  getWatchLater: () => request<{ items: VideoItem[] }>('/api/user/watch-later'),
+  getWatchLater: async () => {
+    const scope = getLocalUserScope();
+    const localItems = localStore.listWatchLater(scope);
+    if (!getStoredToken()) return { items: localItems };
+    try {
+      const remote = await request<{ items: VideoItem[] }>('/api/user/watch-later');
+      return { items: mergeVideos(localItems, remote.items || []) };
+    } catch {
+      return { items: localItems };
+    }
+  },
 
-  toggleWatchLater: (videoId: string) =>
-    request<{ saved: boolean }>('/api/user/watch-later', {
-      method: 'POST',
-      body: JSON.stringify({ videoId }),
-    }),
+  toggleWatchLater: async (videoId: string, video?: VideoItem) => {
+    const scope = getLocalUserScope();
+    const saved = localStore.toggleWatchLater(video || stubVideo(videoId), scope);
+    if (getStoredToken()) {
+      void request<{ saved: boolean }>('/api/user/watch-later', {
+        method: 'POST',
+        body: JSON.stringify({ videoId }),
+      }).catch(() => {});
+    }
+    return { saved };
+  },
 
-  getLikedVideos: () => request<{ items: VideoItem[] }>('/api/user/liked'),
+  getLikedVideos: async () => {
+    const scope = getLocalUserScope();
+    const localItems = localStore.listLikedVideos(scope);
+    if (!getStoredToken()) return { items: localItems };
+    try {
+      const remote = await request<{ items: VideoItem[] }>('/api/user/liked');
+      return { items: mergeVideos(localItems, remote.items || []) };
+    } catch {
+      return { items: localItems };
+    }
+  },
 
   getSubscriptions: () => request<{ channels: ChannelDetail[]; videos: VideoItem[] }>('/api/user/subscriptions'),
 

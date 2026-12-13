@@ -12,6 +12,7 @@ interface VideoActionMenuProps {
   onShare: (e: React.MouseEvent) => void;
   showPlayInShorts?: boolean;
   align?: 'right' | 'left';
+  vertical?: 'above' | 'below';
 }
 
 export const VideoActionMenu = memo(function VideoActionMenu({
@@ -23,6 +24,7 @@ export const VideoActionMenu = memo(function VideoActionMenu({
   onShare,
   showPlayInShorts = false,
   align = 'right',
+  vertical = 'above',
 }: VideoActionMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -33,8 +35,15 @@ export const VideoActionMenu = memo(function VideoActionMenu({
         onClose();
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -42,16 +51,17 @@ export const VideoActionMenu = memo(function VideoActionMenu({
   return (
     <div
       ref={ref}
+      role="menu"
       onClick={(e) => e.stopPropagation()}
-      className={`absolute ${
-        align === 'right' ? 'right-1' : 'left-1'
-      } bottom-11 z-40 w-52 rounded-2xl bg-white dark:bg-[#282828] border border-black/10 dark:border-white/10 shadow-2xl py-1.5 text-[13px] text-[#0f0f0f] dark:text-[#f1f1f1]`}
+      className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} ${
+        vertical === 'below' ? 'top-10' : 'bottom-10'
+      } z-40 w-56 rounded-xl bg-white dark:bg-[#282828] border border-black/10 dark:border-white/10 shadow-[0_4px_24px_rgba(0,0,0,0.3)] py-2 text-[14px] text-[#0f0f0f] dark:text-[#f1f1f1]`}
     >
       {showPlayInShorts && (
         <Link
           to={`/shorts?v=${encodeURIComponent(video.id)}`}
           onClick={onClose}
-          className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+          className="w-full flex items-center gap-3.5 px-4 py-2 hover:bg-black/5 dark:hover:bg-white/10"
         >
           <Flame className="w-4 h-4 text-[#ff0000]" />
           <span>Play in Shorts</span>
@@ -60,7 +70,7 @@ export const VideoActionMenu = memo(function VideoActionMenu({
       <button
         type="button"
         onClick={onWatchLater}
-        className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-black/5 dark:hover:bg-white/10 text-left"
+        className="w-full flex items-center gap-3.5 px-4 py-2 hover:bg-black/5 dark:hover:bg-white/10 text-left"
       >
         <Clock className="w-4 h-4" />
         <span>{video.inWatchLater ? 'Remove Watch later' : 'Save to Watch later'}</span>
@@ -69,7 +79,7 @@ export const VideoActionMenu = memo(function VideoActionMenu({
         <button
           type="button"
           onClick={onSaveToPlaylist}
-          className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-black/5 dark:hover:bg-white/10 text-left"
+          className="w-full flex items-center gap-3.5 px-4 py-2 hover:bg-black/5 dark:hover:bg-white/10 text-left"
         >
           <ListPlus className="w-4 h-4" />
           <span>Save to playlist</span>
@@ -78,7 +88,7 @@ export const VideoActionMenu = memo(function VideoActionMenu({
       <Link
         to={`/channel/${encodeURIComponent(video.channelId)}`}
         onClick={onClose}
-        className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+        className="w-full flex items-center gap-3.5 px-4 py-2 hover:bg-black/5 dark:hover:bg-white/10"
       >
         <Tv className="w-4 h-4" />
         <span>Go to channel</span>
@@ -86,7 +96,7 @@ export const VideoActionMenu = memo(function VideoActionMenu({
       <button
         type="button"
         onClick={onShare}
-        className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-black/5 dark:hover:bg-white/10 text-left"
+        className="w-full flex items-center gap-3.5 px-4 py-2 hover:bg-black/5 dark:hover:bg-white/10 text-left"
       >
         <Share2 className="w-4 h-4" />
         <span>Share</span>

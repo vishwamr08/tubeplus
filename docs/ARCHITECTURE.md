@@ -1,62 +1,16 @@
 # TubePlus System Architecture
 
-TubePlus is a full-stack, open-source, AI-assisted video discovery and streaming platform combining a familiar YouTube-style React interface with a modular Go backend, Supabase PostgreSQL persistence, authorized external video integrations (YouTube & PeerTube), an independent FFmpeg/HLS streaming pipeline, Groq AI discovery, and BitChord-inspired Watch Together synchronization.
+TubePlus is a full-stack, **database-free**, AI-assisted video discovery and streaming platform combining a YouTube-inspired React interface with a stateless modular Go backend, authorized YouTube Data API v3 + InnerTube discovery integrations, an independent FFmpeg/HLS streaming pipeline, Groq AI discovery, Watch Together synchronization, and versioned browser `localStorage` persistence for local-only preferences and queues.
 
 ---
 
 ## 1. High-Level Component Diagram
 
 ```
-+-------------------------------------------------------------------+
-|                     React + Vite + Tailwind UI                    |
-|  - YouTube-style Layout (Header, Guide Sidebar, Grid, Watch,      |
-|    Shorts, Search, Channel, Library, Upload, Watch Together)      |
-|  - YouTube IFrame Player API (Source A)                           |
-|  - HTML5 + hls.js Player (Source B PeerTube & Source C Own)       |
-|  - TanStack Query + Auth Context + NTP-offset WatchTogetherClient |
-+---------------------------------+---------------------------------+
-                                  | HTTPS REST (/api/v1/*) + WSS (/ws/watch-together)
-                                  v
-+-------------------------------------------------------------------+
-|                        Go Modular Backend                         |
-|  cmd/server/main.go                                               |
-|  internal/                                                        |
-|    config/       - env validation & startup checks                |
-|    middleware/   - CORS, slog logging, rate limit, JWT auth       |
-|    youtube/      - YouTube Data API v3 client + quota cache       |
-|    peertube/     - PeerTube REST v1 federated client              |
-|    media/        - upload validation, FFmpeg HLS/thumb pipeline   |
-|    streaming/    - HMAC signed URLs, byte-range MP4 & HLS serving |
-|    recommendations/ - personalized ranking + Groq AI integration  |
-|    search/       - unified multi-source search + AI enhancement   |
-|    playlists/    - playlists, watch later, likes, subscriptions   |
-|    history/      - watch history & playback resume                |
-|    websocket/    - Watch Together room hub & anchor sync          |
-|    cache/        - in-memory TTL cache + optional Redis adapter   |
-|    database/     - Supabase PostgreSQL (pgx) + local dev fallback |
-+--------+-------------------+-------------------+------------------+
-         |                   |                   |
-         v                   v                   v
-+----------------+  +------------------+  +---------------------+
-| Supabase PG    |  | External APIs    |  | Media Storage       |
-| - 15 tables    |  | - YouTube Data   |  | - Local ./storage   |
-| - FKs/Indexes  |  |   API v3         |  | - Optional S3 / R2  |
-| - RLS Policies |  | - PeerTube v1    |  |   signed/HLS assets |
-+----------------+  | - Groq LLM API   |  +---------------------+
-                    +------------------+
-```
-
----
-
-## 2. Hybrid Content Source Model
-
-Every video record separates `source_type` and `source_id` in both API payloads and PostgreSQL (`videos` + `video_sources`):
-
-| Source | `source_type` | Discovery & Metadata | Playback Mechanism | Policy & Constraints |
-|---|---|---|---|---|
-| **Source A** | `youtube` | Official YouTube Data API v3 (`YOUTUBE_API_KEY`) | Official YouTube IFrame Player API | No stream scraping, no ad bypass, no YT downloads |
-| **Source B** | `peertube` | Public PeerTube `/api/v1/videos` & `/search` | Permitted HLS/MP4 URLs from instance | Respects instance federation & licensing |
-| **Source C** | `own` | TubePlus PostgreSQL + local/S3 storage | Signed `/api/v1/media/:id/stream` (HLS `.m3u8` / MP4) | Ad-free, PiP, background audio, offline download |
+| **Frontend + LocalStore** | `frontend/src/utils/localStore.ts` | Versioned `localStorage` (`tubeplus.local.v1`) | Watch history, watch later, local playlists, search history, sidebar state |
+| **Go Stateless Backend** | `backend/internal/state` + `handlers/session_cookies.go` | In-memory `EphemeralStore` + AES-256-GCM HttpOnly cookies (`tubeplus_yt_conn`) | Signed JWT identity claims & encrypted YouTube OAuth cookie across restarts |
+| **YouTube Data API v3 + IFrame** | `youtube` + `innertube` | `YOUTUBE_API_KEY` + Google OAuth | Authorized YouTube search, videos, shorts, channels, subscriptions, liked videos |
+| **Own Creator Library** | `media` + `streaming` + `storage` | Local disk or optional R2/S3 | Signed `/api/media/:id/stream` (HLS `.m3u8` / MP4) |
 
 ---
 
@@ -115,7 +69,9 @@ Adapted from BitChord's NTP-style anchor synchronization:
 
 ---
 
-## 6. Database Schema (Supabase PostgreSQL)
+## 6. Database-Free Persistence & Cookie Model
 
-Migrations in `backend/migrations/001_init.sql` define all 15 tables:
-`profiles`, `user_preferences`, `channels`, `video_categories`, `videos`, `video_sources`, `watch_history`, `playlists`, `playlist_items`, `subscriptions`, `liked_videos`, `watch_later`, `comments`, `watch_sessions`, `watch_session_members`, with foreign keys, performance indexes, and Supabase RLS policies.
+TubePlus intentionally operates **without any external SQL database**:
+- **Server Runtime State**: `backend/internal/state/EphemeralStore` holds ephemeral runtime metadata in RAM alongside `cache.Cache` TTL caches (`YOUTUBE_API_KEY`, InnerTube, OAuth states).
+- **Stateless Auth & YouTube OAuth**: User sessions use HS256 JWT (`tubeplus_token`) embedding profile claims (`DisplayName`, `AvatarURL`, `GoogleSub`, `AuthProvider`), while connected YouTube OAuth tokens are encrypted via AES-256-GCM (`TOKEN_ENCRYPTION_KEY`) inside an HttpOnly cookie (`tubeplus_yt_conn`).
+- **Local-Only Browser Storage**: Watch history, Watch later, local playlists, search history, theme, and sidebar state live in `frontend/src/utils/localStore.ts` (`tubeplus.local.v1`) without storing any OAuth tokens or secrets, clearly distinguished in the UI from YouTube account data fetched live via Google OAuth.

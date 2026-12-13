@@ -178,11 +178,11 @@ export function SubscriptionsPage() {
   const localVideos = subsQuery.data?.videos || [];
 
   return (
-    <div className="px-2.5 sm:px-6 pt-2.5 pb-24 md:pb-12 space-y-4 sm:space-y-6">
+    <div className="max-w-[2000px] mx-auto px-3 sm:px-6 pt-3 pb-24 md:pb-12 space-y-5 sm:space-y-6">
       {/* Header + Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
-          <h1 className="text-[20px] font-bold flex items-center gap-2 tracking-tight">
+          <h1 className="text-[20px] sm:text-[24px] font-bold flex items-center gap-2 tracking-tight">
             <span>Subscriptions</span>
           </h1>
           <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">

@@ -18,8 +18,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/vishwamr08/tubeplus/backend/internal/config"
-	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 	"github.com/vishwamr08/tubeplus/backend/internal/storage"
 )
 
@@ -32,12 +32,12 @@ var allowedExtensions = map[string]bool{
 
 type Pipeline struct {
 	cfg    *config.Config
-	store  database.Store
+	store  state.Store
 	obj    storage.ObjectStore
 	logger *slog.Logger
 }
 
-func NewPipeline(cfg *config.Config, store database.Store, logger *slog.Logger, obj ...storage.ObjectStore) *Pipeline {
+func NewPipeline(cfg *config.Config, store state.Store, logger *slog.Logger, obj ...storage.ObjectStore) *Pipeline {
 	_ = os.MkdirAll(filepath.Join(cfg.MediaStorageDir, "originals"), 0o755)
 	_ = os.MkdirAll(filepath.Join(cfg.MediaStorageDir, "hls"), 0o755)
 	_ = os.MkdirAll(filepath.Join(cfg.MediaStorageDir, "thumbs"), 0o755)

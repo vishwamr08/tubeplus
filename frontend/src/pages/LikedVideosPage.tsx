@@ -89,7 +89,7 @@ export function LikedVideosPage() {
   }
 
   return (
-    <div className="px-4 sm:px-6 py-4 pb-24 md:pb-10 space-y-8">
+    <div className="max-w-[2000px] mx-auto px-3 sm:px-6 py-4 pb-24 md:pb-10 space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-full bg-[#ff0000]/10 text-[#ff0000] flex items-center justify-center shrink-0">
@@ -239,8 +239,8 @@ export function LikedVideosPage() {
           <h2 className="text-base font-bold">Liked in TubePlus</h2>
           <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
             {firstPage?.connected && firstPage.channel?.scope?.includes('youtube.force-ssl')
-              ? 'Videos liked directly inside TubePlus.'
-              : 'Videos you liked inside TubePlus. Connected YouTube accounts use read-only permission unless write access is authorized, so TubePlus likes are saved to your TubePlus profile.'}
+              ? 'Videos liked directly inside TubePlus (synced to YouTube when authorized).'
+              : 'Saved locally on this device (does not sync between devices). Connected YouTube accounts use read-only permission unless write access is authorized.'}
           </p>
         </div>
 

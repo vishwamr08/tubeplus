@@ -4,23 +4,23 @@ import (
 	"context"
 	"strings"
 
-	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
 )
 
 // YouTubeSearchService orchestrates hybrid YouTube discovery across InnerTube (youtubei.js)
 // and YouTube Data API v3, with caching, filter normalization, continuation pagination, and history.
 type YouTubeSearchService struct {
-	store database.Store
+	store state.Store
 	yt    *youtube.Client
 	it    *innertube.Client
 	ai    *recommendations.Service
 }
 
-func NewYouTubeSearchService(store database.Store, yt *youtube.Client, ai *recommendations.Service) *YouTubeSearchService {
+func NewYouTubeSearchService(store state.Store, yt *youtube.Client, ai *recommendations.Service) *YouTubeSearchService {
 	return &YouTubeSearchService{
 		store: store,
 		yt:    yt,

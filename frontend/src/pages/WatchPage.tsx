@@ -65,6 +65,9 @@ export function WatchPage() {
   const [offlineSrc, setOfflineSrc] = useState<string | null>(null);
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
   const [mobileCommentsOpen, setMobileCommentsOpen] = useState(false);
+  const [mobileRelatedExpanded, setMobileRelatedExpanded] = useState(false);
+  const [theaterMode, setTheaterMode] = useState(false);
+  const [relatedFilter, setRelatedFilter] = useState<'all' | 'channel'>('all');
   const [isPipMode, setIsPipMode] = useState(false);
 
   const offlineRecord = useMemo(() => getDownloadRecord(id), [id, downloads]);
@@ -140,6 +143,17 @@ export function WatchPage() {
     return out;
   }, [relatedQuery.data?.pages, video?.id]);
 
+  const filteredRelatedList = useMemo(() => {
+    if (relatedFilter === 'channel' && video?.channelName) {
+      const targetCh = video.channelId || video.channelName;
+      const matches = relatedList.filter(
+        (item) => (item.channelId && item.channelId === targetCh) || item.channelName === video.channelName
+      );
+      if (matches.length > 0) return matches;
+    }
+    return relatedList;
+  }, [relatedList, relatedFilter, video?.channelId, video?.channelName]);
+
   const commentPages = commentsQuery.data?.pages || [];
   const firstCommentPage = commentPages[0];
   const allComments = useMemo(() => {
@@ -164,16 +178,17 @@ export function WatchPage() {
     setDescExpanded(false);
     setReplyTarget(null);
     setEditingCommentId(null);
+    setRelatedFilter('all');
   }, [id]);
 
   useEffect(() => {
-    if (user && video) {
-      void api.recordHistory({ videoId: video.id, positionSeconds: video.watchProgressSeconds || 0 }).catch(() => {});
+    if (video) {
+      void api.recordHistory({ videoId: video.id, positionSeconds: video.watchProgressSeconds || 0, video }).catch(() => {});
     }
   }, [user?.id, video?.id]);
 
   const likeMutation = useMutation({
-    mutationFn: () => api.toggleLike(id),
+    mutationFn: () => api.toggleLike(id, video || undefined),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['video', id] }),
     onError: () => showToast('Sign in to like videos'),
   });
@@ -199,7 +214,7 @@ export function WatchPage() {
   });
 
   const watchLaterMutation = useMutation({
-    mutationFn: () => api.toggleWatchLater(id),
+    mutationFn: () => api.toggleWatchLater(id, video || undefined),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['video', id] });
       void qc.invalidateQueries({ queryKey: ['watch-later'] });
@@ -395,30 +410,55 @@ export function WatchPage() {
   }
 
   return (
-    <div className="max-w-[1640px] mx-auto px-2.5 sm:px-6 py-0 sm:py-4 pb-24 md:pb-12 grid grid-cols-1 lg:grid-cols-[1fr_380px] xl:grid-cols-[1fr_410px] gap-5 sm:gap-6">
-      <div className="min-w-0">
-        <div className="-mx-2.5 sm:mx-0">
-          <VideoPlayer
-            ref={playerRef}
-            video={video}
-            offlineSrc={offlineSrc}
-            initialTimeSeconds={video.watchProgressSeconds || 0}
-            hasNext={Boolean(nextVideo)}
-            hasPrevious={window.history.length > 1}
-            autoplayEnabled={autoplay}
-            onToggleAutoplay={handleToggleAutoplay}
-            onNext={nextTargetUrl ? handleNext : undefined}
-            onPrevious={handlePrevious}
-            onProgress={handleProgress}
-            onMinimize={handleMinimize}
-          />
+    <div className={theaterMode ? 'pb-8 md:pb-12' : 'max-w-[1754px] mx-auto px-2.5 sm:px-6 py-0 sm:py-6 pb-8 md:pb-12 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_1fr] gap-3.5 sm:gap-5 lg:gap-6'}>
+      {theaterMode && (
+        <div className="w-full bg-black mb-4">
+          <div className="max-w-[1440px] mx-auto">
+            <VideoPlayer
+              ref={playerRef}
+              video={video}
+              offlineSrc={offlineSrc}
+              initialTimeSeconds={video.watchProgressSeconds || 0}
+              hasNext={Boolean(nextVideo)}
+              hasPrevious={window.history.length > 1}
+              autoplayEnabled={autoplay}
+              onToggleAutoplay={handleToggleAutoplay}
+              onNext={nextTargetUrl ? handleNext : undefined}
+              onPrevious={handlePrevious}
+              onProgress={handleProgress}
+              onMinimize={handleMinimize}
+            />
+          </div>
         </div>
+      )}
+
+      <div className={theaterMode ? 'max-w-[1754px] mx-auto px-2.5 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_1fr] gap-3.5 sm:gap-5 lg:gap-6' : 'contents'}>
+      <div className="min-w-0 order-1 lg:order-none lg:col-start-1 lg:row-start-1">
+        {!theaterMode && (
+          <div className="-mx-2.5 sm:mx-0">
+            <VideoPlayer
+              ref={playerRef}
+              video={video}
+              offlineSrc={offlineSrc}
+              initialTimeSeconds={video.watchProgressSeconds || 0}
+              hasNext={Boolean(nextVideo)}
+              hasPrevious={window.history.length > 1}
+              autoplayEnabled={autoplay}
+              onToggleAutoplay={handleToggleAutoplay}
+              onNext={nextTargetUrl ? handleNext : undefined}
+              onPrevious={handlePrevious}
+              onProgress={handleProgress}
+              onMinimize={handleMinimize}
+            />
+          </div>
+        )}
 
         <WatchPageHeader
           video={video}
           descExpanded={descExpanded}
           onToggleDesc={() => setDescExpanded((p) => !p)}
           showWatchTogether={showWatchTogether}
+          theaterMode={theaterMode}
           downloadStatus={dlRecord?.status}
           downloadProgress={dlRecord?.progress}
           hasDownloadRecord={Boolean(dlRecord)}
@@ -459,6 +499,7 @@ export function WatchPage() {
             watchLaterMutation.mutate();
           }}
           onToggleWatchTogether={() => setShowWatchTogether((p) => !p)}
+          onToggleTheater={() => setTheaterMode((p) => !p)}
           onOpenDownload={() => setDownloadVideo(video)}
         />
 
@@ -551,13 +592,16 @@ export function WatchPage() {
             </>
           )}
         </div>
+      </div>
 
-        {/* Mobile Comments Teaser Pill (keeps Related / Up next immediately reachable like YouTube mobile) */}
+      {/* Comments Section (Desktop: Col 1 Row 2 below description; Mobile: Below Up next) */}
+      <div className="min-w-0 order-3 lg:order-none lg:col-start-1 lg:row-start-2">
+        {/* Mobile Comments Teaser Pill */}
         <button
           type="button"
           aria-expanded={mobileCommentsOpen}
           onClick={() => setMobileCommentsOpen((p) => !p)}
-          className="lg:hidden mt-3 w-full text-left rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3 flex items-center justify-between gap-2"
+          className="lg:hidden w-full text-left rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3 flex items-center justify-between gap-2"
         >
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
@@ -585,7 +629,7 @@ export function WatchPage() {
         {/* Comments (desktop always visible, mobile expandable via teaser card above) */}
         <section
           id="comments"
-          className={`mt-4 sm:mt-5 ${mobileCommentsOpen ? 'block' : 'hidden lg:block'}`}
+          className={`mt-3 lg:mt-0 ${mobileCommentsOpen ? 'block' : 'hidden lg:block'}`}
         >
           <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
             <h2 className="text-base sm:text-lg font-bold">
@@ -910,8 +954,8 @@ export function WatchPage() {
         </section>
       </div>
 
-      {/* Right Column: Playlist Queue + Watch Together + Related */}
-      <aside className="space-y-4">
+      {/* Right Column on Desktop / Above Comments on Mobile: Playlist Queue + Watch Together + Related */}
+      <aside className="space-y-3 sm:space-y-4 order-2 lg:order-none lg:col-start-2 lg:row-start-1 lg:row-span-2">
         {playlistQuery.data && playlistItems.length > 0 && (
           <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-3">
             <div className="flex items-center justify-between mb-2">
@@ -967,38 +1011,85 @@ export function WatchPage() {
         )}
 
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold">Up next</h3>
-          <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-            <input
-              type="checkbox"
-              checked={autoplay}
-              onChange={(e) => {
-                const next = e.target.checked;
-                setAutoplay(next);
-                saveDeviceSettings({ autoplayEnabled: next });
-              }}
-              className="accent-[#ff0000]"
-            />
+          <h3 className="text-[14px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Up next</h3>
+          <label className="flex items-center gap-2 text-xs font-medium text-[#606060] dark:text-[#aaaaaa] cursor-pointer select-none">
             <span>Autoplay</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoplay}
+              aria-label="Autoplay"
+              onClick={() => handleToggleAutoplay(!autoplay)}
+              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                autoplay ? 'bg-[#065fd4] dark:bg-[#3ea6ff]' : 'bg-black/20 dark:bg-white/25'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                  autoplay ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </button>
           </label>
         </div>
 
-        <div className="flex flex-col gap-3">
-          {relatedList.map((rel) => (
-            <VideoCard key={rel.id} video={rel} layout="compact" onSaveToPlaylist={setPlaylistVideo} />
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setRelatedFilter('all')}
+            className={`px-3 h-8 rounded-lg text-[13px] font-medium whitespace-nowrap transition-colors ${
+              relatedFilter === 'all'
+                ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+            }`}
+          >
+            All
+          </button>
+          {video.channelName && (
+            <button
+              type="button"
+              onClick={() => setRelatedFilter('channel')}
+              className={`px-3 h-8 rounded-lg text-[13px] font-medium whitespace-nowrap truncate max-w-[200px] transition-colors ${
+                relatedFilter === 'channel'
+                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                  : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+              }`}
+            >
+              From {video.channelName}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          {filteredRelatedList.map((rel, idx) => (
+            <div key={rel.id} className={!mobileRelatedExpanded && idx >= 8 ? 'hidden lg:block' : ''}>
+              <VideoCard video={rel} layout="compact" onSaveToPlaylist={setPlaylistVideo} />
+            </div>
           ))}
+          {!mobileRelatedExpanded && filteredRelatedList.length > 8 && (
+            <button
+              type="button"
+              onClick={() => setMobileRelatedExpanded(true)}
+              className="lg:hidden w-full py-2 rounded-full border border-[#e5e5e5] dark:border-[#3f3f3f] text-xs font-semibold text-[#065fd4] dark:text-[#3ea6ff] hover:bg-black/5 dark:hover:bg-white/5"
+            >
+              Show more
+            </button>
+          )}
           {relatedQuery.hasNextPage && (
             <button
               type="button"
               disabled={relatedQuery.isFetchingNextPage}
               onClick={() => void relatedQuery.fetchNextPage()}
-              className="w-full py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium disabled:opacity-60"
+              className={`w-full py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium disabled:opacity-60 ${
+                !mobileRelatedExpanded && filteredRelatedList.length > 8 ? 'hidden lg:block' : ''
+              }`}
             >
               {relatedQuery.isFetchingNextPage ? 'Loading more...' : 'Show more related'}
             </button>
           )}
         </div>
       </aside>
+      </div>
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
       <DownloadModal

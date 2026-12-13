@@ -6,6 +6,7 @@ import {
   ExternalLink,
   ListPlus,
   MoreHorizontal,
+  RectangleHorizontal,
   Share2,
   ThumbsDown,
   ThumbsUp,
@@ -18,6 +19,7 @@ import { isNativeApp, openExternalUrl } from '../native/capacitor';
 interface VideoActionsProps {
   video: VideoItem;
   showWatchTogether: boolean;
+  theaterMode?: boolean;
   downloadStatus?: 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
   downloadProgress?: number;
   hasDownloadRecord?: boolean;
@@ -27,12 +29,14 @@ interface VideoActionsProps {
   onSaveToPlaylist: () => void;
   onToggleWatchLater: () => void;
   onToggleWatchTogether: () => void;
+  onToggleTheater?: () => void;
   onOpenDownload: () => void;
 }
 
 export const VideoActions = memo(function VideoActions({
   video,
   showWatchTogether,
+  theaterMode = false,
   downloadStatus,
   downloadProgress = 0,
   hasDownloadRecord = false,
@@ -42,6 +46,7 @@ export const VideoActions = memo(function VideoActions({
   onSaveToPlaylist,
   onToggleWatchLater,
   onToggleWatchTogether,
+  onToggleTheater,
   onOpenDownload,
 }: VideoActionsProps) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -145,6 +150,19 @@ export const VideoActions = memo(function VideoActions({
         </button>
         {moreOpen && (
           <div className="fixed sm:absolute right-3 sm:right-0 bottom-16 sm:bottom-auto sm:top-11 w-56 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl py-1.5 z-40 text-sm">
+            {onToggleTheater && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onToggleTheater();
+                }}
+                className="hidden lg:flex w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] items-center gap-2.5"
+              >
+                <RectangleHorizontal className="w-4 h-4" />
+                <span>{theaterMode ? 'Default view' : 'Theater mode'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

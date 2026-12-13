@@ -13,11 +13,21 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+var (
+	ErrNotFound  = errors.New("not found")
+	ErrConflict  = errors.New("already exists")
+	ErrForbidden = errors.New("forbidden")
+)
+
 type Claims struct {
-	UserID   string `json:"uid"`
-	Username string `json:"username"`
-	Email    string `json:"email"`
-	Role     string `json:"role"`
+	UserID       string `json:"uid"`
+	Username     string `json:"username"`
+	Email        string `json:"email"`
+	Role         string `json:"role"`
+	DisplayName  string `json:"displayName,omitempty"`
+	AvatarURL    string `json:"avatarUrl,omitempty"`
+	GoogleSub    string `json:"googleSub,omitempty"`
+	AuthProvider string `json:"authProvider,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -37,20 +47,23 @@ func CheckPassword(hash, password string) bool {
 }
 
 func GenerateJWT(secret, userID, username, email, role string, ttl time.Duration) (string, error) {
-	now := time.Now()
-	claims := Claims{
+	return GenerateUserJWT(secret, Claims{
 		UserID:   userID,
 		Username: username,
 		Email:    email,
 		Role:     role,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   userID,
-			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
-			Issuer:    "tubeplus",
-		},
+	}, ttl)
+}
+
+func GenerateUserJWT(secret string, c Claims, ttl time.Duration) (string, error) {
+	now := time.Now()
+	c.RegisteredClaims = jwt.RegisteredClaims{
+		Subject:   c.UserID,
+		IssuedAt:  jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		Issuer:    "tubeplus",
 	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, c)
 	return tok.SignedString([]byte(secret))
 }
 

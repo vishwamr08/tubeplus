@@ -17,8 +17,8 @@ export const VideoGrid = memo(function VideoGrid({
 }: VideoGridProps) {
   const gridCols =
     columns === 3
-      ? 'grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 sm:gap-y-7'
-      : 'grid grid-cols-1 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-4 sm:gap-y-7';
+      ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-8 sm:gap-y-10'
+      : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-x-4 gap-y-8 sm:gap-y-10';
 
   return (
     <div className={gridCols}>
@@ -26,7 +26,7 @@ export const VideoGrid = memo(function VideoGrid({
         <VideoCard
           key={keyPrefix ? `${keyPrefix}-${video.id}` : video.id}
           video={video}
-          eager={idx < 2}
+          eager={idx < 4}
           onSaveToPlaylist={onSaveToPlaylist}
         />
       ))}

@@ -3,34 +3,50 @@
 @tailwind utilities;
 
 :root {
+  --yt-masthead-height: 56px;
+  --yt-guide-width: 240px;
+  --yt-mini-guide-width: 72px;
+
   --tp-bg: #ffffff;
+  --tp-frosted-bg: rgba(255, 255, 255, 0.92);
   --tp-surface: #f8f8f8;
-  --tp-surface-elevated: #f2f2f2;
+  --tp-surface-elevated: #ffffff;
   --tp-pill: #f2f2f2;
   --tp-pill-hover: #e5e5e5;
+  --tp-chip-active-bg: #0f0f0f;
+  --tp-chip-active-text: #ffffff;
   --tp-text: #0f0f0f;
   --tp-text-muted: #606060;
-  --tp-border: rgba(0, 0, 0, 0.08);
-  --tp-cta-soft: #d3e3fd;
+  --tp-border: rgba(0, 0, 0, 0.1);
+  --tp-search-border: #cccccc;
+  --tp-search-btn-bg: #f8f8f8;
+  --tp-cta: #065fd4;
+  --tp-cta-soft: #def1ff;
   --tp-accent: #ff0000;
 }
 
 .dark {
   --tp-bg: #0f0f0f;
+  --tp-frosted-bg: rgba(15, 15, 15, 0.85);
   --tp-surface: #1b1b1b;
   --tp-surface-elevated: #212121;
   --tp-pill: #272727;
   --tp-pill-hover: #3f3f3f;
+  --tp-chip-active-bg: #f1f1f1;
+  --tp-chip-active-text: #0f0f0f;
   --tp-text: #f1f1f1;
   --tp-text-muted: #aaaaaa;
   --tp-border: rgba(255, 255, 255, 0.1);
-  --tp-cta-soft: #d3e3fd;
+  --tp-search-border: #303030;
+  --tp-search-btn-bg: rgba(255, 255, 255, 0.08);
+  --tp-cta: #3ea6ff;
+  --tp-cta-soft: #263850;
   --tp-accent: #ff0000;
 }
 
 @layer base {
   html {
-    font-family: 'Roboto', 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: 'Roboto', 'Arial', system-ui, -apple-system, sans-serif;
     overflow-x: hidden;
     -webkit-tap-highlight-color: transparent;
     background-color: var(--tp-bg);
@@ -65,9 +81,15 @@
   padding-bottom: env(safe-area-inset-bottom);
 }
 
-/* YouTube-like subtle scrollbars */
+.yt-frosted-header {
+  background-color: var(--tp-frosted-bg);
+  backdrop-filter: blur(48px);
+  -webkit-backdrop-filter: blur(48px);
+}
+
+/* YouTube desktop scrollbar matching reference CSS */
 ::-webkit-scrollbar {
-  width: 8px;
+  width: 12px;
   height: 8px;
 }
 
@@ -76,12 +98,16 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, 0.4);
+  background: rgba(128, 128, 128, 0.45);
   border-radius: 9999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 128, 0.65);
+  background: rgba(128, 128, 128, 0.72);
+  border: 3px solid transparent;
+  background-clip: content-box;
 }
 
 .no-scrollbar::-webkit-scrollbar {

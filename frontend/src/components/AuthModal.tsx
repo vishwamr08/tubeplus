@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Loader2, X } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -303,6 +304,18 @@ export function AuthModal() {
             </>
           )}
         </div>
+
+        <p className="mt-3 text-center text-[11px] text-[#606060] dark:text-[#aaaaaa]">
+          By continuing, you agree to TubePlus&apos;s{' '}
+          <Link to="/terms" onClick={closeAuthModal} className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+            Terms of Service
+          </Link>{' '}
+          and{' '}
+          <Link to="/privacy" onClick={closeAuthModal} className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
+            Privacy Policy
+          </Link>
+          .
+        </p>
       </div>
     </div>
   );

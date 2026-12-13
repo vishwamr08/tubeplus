@@ -10,7 +10,6 @@ FROM alpine:3.21
 RUN apk add --no-cache ca-certificates ffmpeg nodejs npm
 WORKDIR /app
 COPY --from=builder /tubeplus-server /app/tubeplus-server
-COPY migrations ./migrations
 COPY innertube/package.json innertube/package-lock.json* innertube/server.mjs ./innertube/
 RUN cd innertube && npm install --omit=dev --no-audit --no-fund && rm -rf /root/.npm
 

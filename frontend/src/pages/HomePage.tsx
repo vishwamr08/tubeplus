@@ -28,6 +28,51 @@ const SOURCE_LIMITS = {
   recommendations: 10,
 };
 
+// Ranking priorities for account-specific feed
+const RANKING_PRIORITIES = {
+  subscribedChannelUploads: 100, // High priority for subscribed channel uploads
+  likedVideos: 80, // High priority for liked videos
+  recentUploads: 60, // Medium-high priority for recent uploads
+  categoryMatches: 40, // Medium priority for category matches
+  trendingLocal: 20, // Lower priority for trending local
+};
+
+// Helper function to get priority score for a video based on account data
+function getVideoPriority(video: VideoItem): number {
+  let priority = 0;
+  
+  // Check personalizedReason from backend - this already tells us the source
+  if (video.personalizedReason) {
+    // Subscribed channel uploads
+    if (video.personalizedReason.includes('From your subscription')) {
+      priority += RANKING_PRIORITIES.subscribedChannelUploads;
+    }
+    // Liked videos
+    if (video.personalizedReason.includes('Liked Videos') || video.personalizedReason.includes('Liked on YouTube')) {
+      priority += RANKING_PRIORITIES.likedVideos;
+    }
+    // Recent uploads
+    if (video.personalizedReason.includes('Recent')) {
+      const daysSincePublish = (Date.now() - new Date(video.publishedAt || 0).valueOf()) / (1000 * 60 * 60 * 24);
+      if (daysSincePublish <= 7) {
+        priority += RANKING_PRIORITIES.recentUploads;
+      } else if (daysSincePublish <= 30) {
+        priority += RANKING_PRIORITIES.recentUploads * 0.5;
+      }
+    }
+    // Category matches
+    if (video.personalizedReason.includes('Matches your interest')) {
+      priority += RANKING_PRIORITIES.categoryMatches;
+    }
+    // Trending local
+    if (video.personalizedReason.includes('Trending in India')) {
+      priority += RANKING_PRIORITIES.trendingLocal;
+    }
+  }
+  
+  return priority;
+}
+
 const DEFAULT_CATEGORIES = [
   'All',
   'For You',
@@ -80,9 +125,9 @@ export function HomePage() {
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [pullDistance, setPullDistance] = useState(0);
   const [leadCount, setLeadCount] = useState<number>(() => {
-    if (typeof window === 'undefined') return 1;
+    if (typeof window === 'undefined') return 2;
     const w = window.innerWidth;
-    return w >= 1280 ? 4 : w >= 1024 ? 3 : w >= 560 ? 2 : 1;
+    return w >= 1536 ? 8 : w >= 1024 ? 6 : w >= 640 ? 4 : 2;
   });
   const pullStartYRef = useRef<number | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -91,7 +136,7 @@ export function HomePage() {
   useEffect(() => {
     const onResize = () => {
       const w = window.innerWidth;
-      setLeadCount(w >= 1280 ? 4 : w >= 1024 ? 3 : w >= 560 ? 2 : 1);
+      setLeadCount(w >= 1536 ? 8 : w >= 1024 ? 6 : w >= 640 ? 4 : 2);
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -126,7 +171,7 @@ export function HomePage() {
     queryFn: api.getCategories,
   });
 
-  const homeLimit = deviceSettings.dataSaverEnabled ? 12 : SOURCE_LIMITS.home;
+  const homeLimit = deviceSettings.dataSaverEnabled ? 20 : SOURCE_LIMITS.home;
 
   const homeQuery = useInfiniteQuery({
     queryKey: ['home', user?.id ?? 'anon', selectedCategory, sortBy, homeLimit],
@@ -204,13 +249,42 @@ export function HomePage() {
   const videos = useMemo(() => {
     const seen = new Set<string>();
     const out: VideoItem[] = [];
+    const channelCount = new Map<string, number>();
     for (const page of homeQuery.data?.pages || []) {
       for (const v of page.items || []) {
         if (v.sourceType !== 'youtube' || seen.has(v.id)) continue;
         seen.add(v.id);
-        out.push(v);
+        // Compute priority for diversity-aware ranking
+        const priority = getVideoPriority(v);
+        // Track channel occurrence to avoid excessive repetition
+        const chKey = v.channelId || v.channelName;
+        const currentCount = channelCount.get(chKey) || 0;
+        // Allow inclusion if: has some priority, or is recent, or channel hasn't been over-represented
+        const hasPriority = priority > 0;
+        const isRecent = v.publishedAt ? (Date.now() - new Date(v.publishedAt).valueOf()) / (1000 * 60 * 60 * 24) <= 7 : false;
+        // Include if: has priority, or is recent, or channel hasn't been over-represented
+        if (hasPriority || isRecent || currentCount < 3) {
+          out.push(v);
+          channelCount.set(chKey, (currentCount || 0) + 1);
+        }
       }
     }
+    // Sort by a blend of priority, recency, and channel diversity
+    out.sort((a, b) => {
+      const priorityA = getVideoPriority(a);
+      const priorityB = getVideoPriority(b);
+      // Prefer higher priority, but break ties by recency and then channel diversity
+      if (priorityA !== priorityB) return priorityB - priorityA;
+      const recA = a.publishedAt ? (Date.now() - new Date(a.publishedAt).valueOf()) / (1000 * 60 * 60 * 24) : 9999;
+      const recB = b.publishedAt ? (Date.now() - new Date(b.publishedAt).valueOf()) / (1000 * 60 * 60 * 24) : 9999;
+      if (recA !== recB) return recB - recA; // newer first
+      // Channel diversity: prefer less-represented channels
+      const chA = a.channelId || a.channelName;
+      const chB = b.channelId || b.channelName;
+      const countA = channelCount.get(chA) || 0;
+      const countB = channelCount.get(chB) || 0;
+      return countB - countA; // less-represented channels first
+    });
     return out;
   }, [homeQuery.data?.pages]);
 
@@ -293,12 +367,21 @@ export function HomePage() {
     }
   };
 
-  const handleRetry = async () => {
-    await Promise.allSettled([
-      homeQuery.refetch(),
-      categoriesQuery.isError ? categoriesQuery.refetch() : Promise.resolve(),
-      user && recQuery.isError ? recQuery.refetch() : Promise.resolve(),
-    ]);
+  const handleRefresh = async () => {
+    try {
+      // Invalidate and refetch the home feed
+      await homeQuery.refetch();
+      // Invalidate related queries
+      if (user) {
+        await Promise.allSettled([
+          categoriesQuery.refetch(),
+          recQuery.isError ? recQuery.refetch() : Promise.resolve(),
+        ]);
+      }
+      showToast('Feed refreshed');
+    } catch (err) {
+      showToast('Failed to refresh feed. Please try again.');
+    }
   };
 
   const rawErr = homeQuery.error instanceof Error ? homeQuery.error.message : '';
@@ -308,7 +391,7 @@ export function HomePage() {
 
   return (
     <div
-      className="px-2.5 sm:px-6 pt-1 sm:pt-3 pb-24 md:pb-12"
+      className="px-3 sm:px-6 pt-0 pb-24 md:pb-12 max-w-[2400px] mx-auto"
       onTouchStart={(e) => {
         if (window.scrollY <= 2 && !homeQuery.isFetching) {
           pullStartYRef.current = e.touches[0]?.clientY ?? null;
@@ -352,7 +435,7 @@ export function HomePage() {
         refreshing={homeQuery.isFetching}
       />
 
-      <section className="mt-2.5">
+      <section className="mt-3">
         {homeQuery.isLoading ? (
           <>
             <VideoGridSkeleton count={12} />
@@ -361,7 +444,7 @@ export function HomePage() {
           <ErrorState
             title="Unable to load videos"
             message={friendlyErrorMessage}
-            onRetry={() => void handleRetry()}
+            onRetry={() => void handleRefresh()}
             retrying={homeQuery.isFetching}
           />
         ) : videos.length === 0 ? (
@@ -523,6 +606,19 @@ export function HomePage() {
       )}
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
+
+      <footer className="mt-10 pt-5 border-t border-[#e5e5e5] dark:border-[#272727] flex flex-wrap items-center justify-between gap-3 text-xs text-[#606060] dark:text-[#aaaaaa]">
+        <div className="flex items-center gap-3 flex-wrap">
+          <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">TubePlus</span>
+          <Link to="/privacy" className="hover:underline text-[#065fd4] dark:text-[#3ea6ff]">
+            Privacy Policy
+          </Link>
+          <Link to="/terms" className="hover:underline text-[#065fd4] dark:text-[#3ea6ff]">
+            Terms of Service
+          </Link>
+        </div>
+        <span>Independent video discovery powered by official YouTube APIs</span>
+      </footer>
     </div>
   );
 }

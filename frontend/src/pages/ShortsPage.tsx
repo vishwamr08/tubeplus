@@ -203,6 +203,17 @@ export function ShortsPage() {
   }, [muted]);
 
   useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && playerRef.current) {
+        playerRef.current.pause();
+        setIsPaused(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (commentsOpen || playlistVideo) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -285,7 +296,7 @@ export function ShortsPage() {
 
   return (
     <div
-      className="min-h-[calc(100dvh-3.5rem)] pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-4 flex flex-col items-center justify-center px-2 sm:px-4 py-1 sm:py-3 select-none overscroll-contain touch-none sm:touch-auto"
+      className="min-h-[calc(100dvh-3.5rem)] pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-4 flex flex-col items-center justify-start sm:justify-center px-0 sm:px-4 pt-1.5 sm:py-3 select-none overscroll-contain touch-none sm:touch-auto"
       onTouchStart={(e) => {
         if (commentsOpen || playlistVideo) return;
         touchStartYRef.current = e.touches[0]?.clientY ?? null;
@@ -319,8 +330,8 @@ export function ShortsPage() {
         }
       }}
     >
-      {/* Progress & Browsing Status Indicator */}
-      <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mb-1.5 flex items-center gap-2">
+      {/* Progress & Browsing Status Indicator (desktop only so mobile fills frame cleanly under header) */}
+      <div className="hidden sm:flex text-xs text-[#606060] dark:text-[#aaaaaa] mb-1.5 items-center gap-2">
         <YouTubeShortsIcon className="w-3.5 h-3.5 text-[#ff0000]" filled />
         <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">Shorts</span>
         <span>•</span>

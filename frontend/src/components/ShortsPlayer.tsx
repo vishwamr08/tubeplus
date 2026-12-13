@@ -75,11 +75,11 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   const soundLabel = video.attribution || `${video.channelName} • Original audio`;
 
   return (
-    <div className="relative w-full max-w-[410px] sm:max-w-none sm:w-auto flex items-end gap-3 sm:gap-4 justify-center mx-auto">
+    <div className="relative w-full max-w-[410px] px-2.5 sm:px-0 sm:max-w-none sm:w-auto flex items-end gap-3 sm:gap-4 justify-center mx-auto">
       {/* Vertical 9:16 Player Frame */}
       <div
         style={{ transform: `translateY(${dragOffsetY}px)` }}
-        className="relative w-full h-[calc(100dvh-8.5rem)] sm:h-[min(82dvh,740px)] sm:w-[calc(min(82dvh,740px)*9/16)] rounded-2xl overflow-hidden bg-black shadow-2xl border border-white/10 transition-transform duration-150 ease-out"
+        className="relative w-full h-[calc(100dvh-7.75rem)] sm:h-[min(86dvh,840px)] sm:w-[calc(min(86dvh,840px)*9/16)] rounded-2xl sm:rounded-xl overflow-hidden bg-black shadow-2xl border border-white/10 transition-transform duration-150 ease-out"
       >
         <div className="w-full h-full bg-black">
           <VideoPlayer
@@ -95,13 +95,13 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           />
         </div>
 
-        {/* Top-right Play/Pause & Audio Quick Controls (clear of channel overlay at top-left) */}
-        <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+        {/* Top-right Play/Pause & Audio Quick Controls (clear of channel overlay) */}
+        <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5">
           <button
             type="button"
             onClick={onTogglePause}
             aria-label={isPaused ? 'Resume Short' : 'Pause Short'}
-            className="w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 text-white backdrop-blur flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-full bg-black/35 hover:bg-black/60 text-white backdrop-blur flex items-center justify-center transition-colors"
           >
             {isPaused ? <Play className="w-4 h-4 ml-0.5" /> : <Pause className="w-4 h-4" />}
           </button>
@@ -109,7 +109,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'Unmute Short' : 'Mute Short'}
-            className="w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 text-white backdrop-blur flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-full bg-black/35 hover:bg-black/60 text-white backdrop-blur flex items-center justify-center transition-colors"
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -120,7 +120,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           onDoubleClick={() => {
             if (!isLiked) onLike();
           }}
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-4 pr-16 sm:pr-6 pb-5 text-white space-y-2"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent p-3.5 pr-16 sm:pr-6 pb-4 text-white space-y-1.5"
         >
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap">
             <Link
@@ -186,7 +186,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
       </div>
 
       {/* Responsive Right Action Rail (overlay on mobile, beside player on desktop) */}
-      <div className="absolute right-2 bottom-4 sm:static sm:pb-2 flex flex-col items-center gap-2 sm:gap-3 z-20">
+      <div className="absolute right-4 bottom-3 sm:static sm:pb-2 flex flex-col items-center gap-2 sm:gap-3 z-20">
         <ActionRailButtons
           isPaused={isPaused}
           muted={muted}
@@ -249,7 +249,7 @@ function ActionRailButtons({
   channelAvatar,
 }: ActionRailButtonsProps & { channelName: string; channelAvatar?: string }) {
   const btnBg =
-    'w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-black/55 hover:bg-black/75 text-white backdrop-blur sm:backdrop-blur-none sm:bg-[#f2f2f2] sm:dark:bg-[#272727] sm:hover:bg-[#e5e5e5] sm:dark:hover:bg-[#3f3f3f] sm:text-[#0f0f0f] sm:dark:text-[#f1f1f1] flex items-center justify-center transition-colors';
+    'w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-black/40 hover:bg-black/65 text-white backdrop-blur-sm sm:backdrop-blur-none sm:bg-[#f2f2f2] sm:dark:bg-[#272727] sm:hover:bg-[#e5e5e5] sm:dark:hover:bg-[#3f3f3f] sm:text-[#0f0f0f] sm:dark:text-[#f1f1f1] flex items-center justify-center transition-colors';
 
   const labelCls =
     'text-[11px] font-medium text-white drop-shadow sm:drop-shadow-none sm:text-[#606060] sm:dark:text-[#aaaaaa]';

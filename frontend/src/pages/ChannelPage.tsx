@@ -80,7 +80,7 @@ export function ChannelPage() {
   const featured = allVideos[0];
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 pb-24 md:pb-12">
+    <div className="max-w-[1284px] mx-auto px-3 sm:px-6 pb-24 md:pb-12">
       <ChannelHeader
         channel={ch}
         onShare={() => {
@@ -98,7 +98,7 @@ export function ChannelPage() {
       />
 
       {/* Tabs */}
-      <div className="flex gap-5 sm:gap-6 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] dark:border-[#303030] mb-6 text-sm font-medium">
+      <div className="flex gap-6 overflow-x-auto no-scrollbar border-b border-black/10 dark:border-white/10 mb-6 text-[16px] font-medium">
         {(['home', 'videos', 'shorts', 'live', 'playlists', 'about'] as const).map((t) => (
           <button
             key={t}
@@ -107,7 +107,7 @@ export function ChannelPage() {
             className={`pb-3 capitalize border-b-2 whitespace-nowrap transition-colors ${
               tab === t
                 ? 'border-[#0f0f0f] dark:border-[#f1f1f1] text-[#0f0f0f] dark:text-[#f1f1f1]'
-                : 'border-transparent text-[#606060] dark:text-[#aaaaaa]'
+                : 'border-transparent text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1]'
             }`}
           >
             {t}

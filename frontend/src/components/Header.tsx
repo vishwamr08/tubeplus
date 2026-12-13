@@ -2,18 +2,25 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeftRight,
   Bell,
   CheckCheck,
+  ChevronRight,
+  LogOut,
   Menu,
   Moon,
   MoreVertical,
+  PlaySquare,
   Plus,
   Search,
+  Settings,
   Sparkles,
   Sun,
   Trash2,
   User,
+  UserCircle,
   Users,
+  Youtube,
 } from 'lucide-react';
 import { SearchBar } from './SearchBar';
 import { api } from '../api/client';
@@ -73,8 +80,20 @@ export function Header({
       if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) setToolsMenuOpen(false);
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) setSearchFocused(false);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNotifOpen(false);
+        setUserMenuOpen(false);
+        setToolsMenuOpen(false);
+        setSearchFocused(false);
+      }
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   const suggestionsQ = useQuery({
@@ -87,6 +106,13 @@ export function Header({
     queryKey: ['search-history', user?.id],
     queryFn: api.getSearchHistory,
     enabled: Boolean(user) && searchFocused && debouncedQ.length === 0,
+  });
+
+  const ytAccountQ = useQuery({
+    queryKey: ['youtube-account-status', user?.id],
+    queryFn: api.getYouTubeAccount,
+    enabled: Boolean(user) && userMenuOpen,
+    staleTime: 5 * 60_000,
   });
 
   const clearSearchHistoryMutation = useMutation({
@@ -187,10 +213,11 @@ export function Header({
 
   const unreadCount = notifQ.data?.unreadCount || 0;
   const notifications = notifQ.data?.items || [];
+  const ytConnected = Boolean(ytAccountQ.data?.connected && ytAccountQ.data?.channel);
 
   return (
     <header
-      className={`sticky top-0 z-40 pt-safe min-h-[56px] px-2 sm:px-4 bg-white dark:bg-[#0f0f0f] items-center justify-between gap-1.5 sm:gap-2 border-b border-black/[0.06] dark:border-white/[0.08] ${
+      className={`sticky top-0 z-40 pt-safe h-14 px-2 sm:px-4 yt-frosted-header items-center justify-between gap-2 ${
         hideOnMobile ? 'hidden md:flex' : 'flex'
       }`}
     >
@@ -218,28 +245,37 @@ export function Header({
         />
       ) : (
         <>
-          <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
+          {/* Left: Hamburger + TubePlus Logo (exact YouTube 56px masthead spacing) */}
+          <div className="flex items-center gap-1 sm:gap-3.5 shrink-0">
             <button
               type="button"
               onClick={onToggleSidebar}
-              className="hidden md:flex min-w-[44px] min-h-[44px] items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
+              className="hidden md:flex w-10 h-10 items-center justify-center rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors"
               aria-label="Toggle navigation menu"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-5 h-5 stroke-[1.8]" />
             </button>
-            <Link to="/" className="flex items-center gap-1.5 select-none min-h-[40px] pl-1 sm:pl-0" aria-label="TubePlus Home">
-              <div className="w-7 h-[20px] sm:w-8 sm:h-[22px] rounded-[6px] bg-[#ff0000] flex items-center justify-center shrink-0">
+            <Link
+              to="/"
+              className="flex items-center gap-1.5 select-none h-10 px-1 sm:px-0.5"
+              aria-label="TubePlus Home"
+            >
+              <div className="w-[29px] h-[20px] rounded-[5px] bg-[#ff0000] flex items-center justify-center shrink-0">
                 <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-white ml-0.5" aria-hidden="true">
                   <path d="M8 5v14l11-7z" />
                 </svg>
               </div>
-              <span className="text-[17px] sm:text-[19px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
+              <span className="text-[19px] font-bold tracking-[-0.04em] text-[#0f0f0f] dark:text-[#f1f1f1] leading-none">
                 TubePlus
               </span>
             </Link>
           </div>
 
-          <div ref={searchBoxRef} className="hidden md:flex items-center flex-1 max-w-[640px] mx-4 gap-2 relative">
+          {/* Center: Desktop YouTube Search Bar + Mic */}
+          <div
+            ref={searchBoxRef}
+            className="hidden md:flex items-center flex-1 max-w-[650px] mx-4"
+          >
             <SearchBar
               query={query}
               debouncedQ={debouncedQ}
@@ -258,11 +294,12 @@ export function Header({
             />
           </div>
 
+          {/* Right: Create + Notifications + User Avatar / Sign in */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setMobileSearchOpen(true)}
-              className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+              className="md:hidden w-10 h-10 flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
               aria-label="Open search"
             >
               <Search className="w-5 h-5" />
@@ -277,11 +314,11 @@ export function Header({
                 }
                 onOpenUpload();
               }}
-              className="hidden sm:flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors text-sm font-medium"
+              className="hidden sm:flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors text-[14px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1]"
               title="Create / Upload video"
               aria-label="Create or upload video"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-[18px] h-[18px] stroke-[2]" />
               <span>Create</span>
             </button>
 
@@ -291,25 +328,25 @@ export function Header({
                 aria-haspopup="menu"
                 aria-expanded={notifOpen}
                 onClick={() => setNotifOpen((p) => !p)}
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors relative"
+                className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors relative"
                 aria-label="Notifications"
               >
-                <Bell className="w-5 h-5" />
+                <Bell className="w-5 h-5 stroke-[1.8]" />
                 {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#ff0000] text-white text-[10px] font-bold flex items-center justify-center">
+                  <span className="absolute top-1.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#cc0000] text-white text-[10px] font-bold flex items-center justify-center leading-none">
                     {unreadCount > 9 ? '9+' : unreadCount}
                   </span>
                 )}
               </button>
               {notifOpen && (
-                <div className="fixed inset-x-3 top-14 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-96 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl p-3 z-50">
-                  <div className="flex items-center justify-between pb-2 border-b border-[#e5e5e5] dark:border-[#3f3f3f]">
-                    <span className="font-medium text-sm">TubePlus Notifications</span>
+                <div className="fixed inset-x-3 top-14 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-[400px] rounded-xl bg-white dark:bg-[#282828] border border-black/10 dark:border-white/10 shadow-[0_4px_32px_rgba(0,0,0,0.28)] overflow-hidden z-50">
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-black/10 dark:border-white/10">
+                    <span className="font-medium text-base">Notifications</span>
                     {user && unreadCount > 0 && (
                       <button
                         type="button"
                         onClick={() => markAllReadMutation.mutate()}
-                        className="inline-flex items-center gap-1 text-xs text-blue-500 hover:underline"
+                        className="inline-flex items-center gap-1 text-xs text-[#065fd4] dark:text-[#3ea6ff] hover:underline font-medium"
                       >
                         <CheckCheck className="w-3.5 h-3.5" />
                         <span>Mark all read</span>
@@ -317,20 +354,20 @@ export function Header({
                     )}
                   </div>
                   {!user ? (
-                    <div className="py-6 text-center text-sm text-[#606060] dark:text-[#aaaaaa]">
+                    <div className="py-8 px-4 text-center text-sm text-[#606060] dark:text-[#aaaaaa]">
                       Sign in to receive TubePlus subscription, comment, and upload updates.
                     </div>
                   ) : notifications.length === 0 ? (
-                    <div className="py-6 text-center text-sm text-[#606060] dark:text-[#aaaaaa]">
-                      No notifications yet. Activity from your TubePlus channels appears here.
+                    <div className="py-8 px-4 text-center text-sm text-[#606060] dark:text-[#aaaaaa]">
+                      Your notifications live here. Subscribe to channels to stay updated.
                     </div>
                   ) : (
-                    <div className="max-h-80 overflow-y-auto divide-y divide-[#e5e5e5] dark:divide-[#3a3a3a]">
+                    <div className="max-h-96 overflow-y-auto divide-y divide-black/5 dark:divide-white/5">
                       {notifications.map((n) => (
                         <div
                           key={n.id}
-                          className={`py-2.5 px-1.5 flex items-start gap-2 ${
-                            !n.isRead ? 'bg-blue-500/5' : ''
+                          className={`py-3 px-4 flex items-start gap-2.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] ${
+                            !n.isRead ? 'bg-[#065fd4]/[0.05] dark:bg-[#3ea6ff]/[0.06]' : ''
                           }`}
                         >
                           <div className="flex-1 min-w-0">
@@ -343,8 +380,8 @@ export function Header({
                               }}
                               className="text-left w-full"
                             >
-                              <div className="text-xs font-semibold flex items-center gap-1.5">
-                                {!n.isRead && <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />}
+                              <div className="text-sm font-medium flex items-center gap-1.5">
+                                {!n.isRead && <span className="w-1.5 h-1.5 rounded-full bg-[#065fd4] dark:bg-[#3ea6ff] shrink-0" />}
                                 <span className="truncate">{n.title}</span>
                               </div>
                               {n.message && (
@@ -352,13 +389,15 @@ export function Header({
                                   {n.message}
                                 </p>
                               )}
-                              <div className="text-[10px] text-[#888] mt-1">{formatRelativeTime(n.createdAt)}</div>
+                              <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] mt-1">
+                                {formatRelativeTime(n.createdAt)}
+                              </div>
                             </button>
                           </div>
                           <button
                             type="button"
                             onClick={() => deleteNotifMutation.mutate(n.id)}
-                            className="p-1 rounded hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-[#888]"
+                            className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-[#606060] dark:text-[#aaaaaa]"
                             aria-label="Delete notification"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -378,7 +417,7 @@ export function Header({
                   aria-haspopup="menu"
                   aria-expanded={userMenuOpen}
                   onClick={() => setUserMenuOpen((p) => !p)}
-                  className="ml-1 w-8 h-8 rounded-full overflow-hidden bg-[#ff0000] text-white font-medium text-sm flex items-center justify-center focus:outline-none ring-1 ring-black/10 dark:ring-white/10"
+                  className="ml-1 w-8 h-8 rounded-full overflow-hidden bg-[#ff0000] text-white font-medium text-sm flex items-center justify-center focus:outline-none ring-1 ring-black/10 dark:ring-white/15"
                   aria-label="Account menu"
                 >
                   {user.avatarUrl ? (
@@ -388,82 +427,157 @@ export function Header({
                   )}
                 </button>
                 {userMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-60 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl py-2 z-50 text-sm">
-                    <div className="px-4 py-2.5 border-b border-[#e5e5e5] dark:border-[#3f3f3f]">
-                      <div className="font-medium truncate">{user.displayName || user.username}</div>
-                      <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">{user.email}</div>
+                  <div className="absolute right-0 mt-2 w-[300px] rounded-xl bg-white dark:bg-[#282828] border border-black/10 dark:border-white/10 shadow-[0_4px_32px_rgba(0,0,0,0.3)] py-2 z-50 text-sm">
+                    <div className="px-4 py-3 flex items-start gap-3 border-b border-black/10 dark:border-white/10">
+                      <div className="w-10 h-10 rounded-full overflow-hidden bg-[#ff0000] text-white font-medium flex items-center justify-center shrink-0">
+                        {user.avatarUrl ? (
+                          <img src={user.avatarUrl} alt={user.displayName} className="w-full h-full object-cover" />
+                        ) : (
+                          (user.displayName || user.username || 'U').charAt(0).toUpperCase()
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium text-[15px] truncate">{user.displayName || user.username}</div>
+                        <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">{user.email}</div>
+                        <Link
+                          to="/profile"
+                          onClick={() => setUserMenuOpen(false)}
+                          className="inline-block mt-1.5 text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
+                        >
+                          View your channel & profile
+                        </Link>
+                      </div>
                     </div>
-                    <Link
-                      to="/profile"
-                      onClick={() => setUserMenuOpen(false)}
-                      className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
-                    >
-                      Your Profile
-                    </Link>
-                    <Link
-                      to="/your-videos"
-                      onClick={() => setUserMenuOpen(false)}
-                      className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
-                    >
-                      Creator Studio
-                    </Link>
-                    <Link
-                      to="/library"
-                      onClick={() => setUserMenuOpen(false)}
-                      className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
-                    >
-                      Library & Playlists
-                    </Link>
-                    <Link
-                      to="/settings"
-                      onClick={() => setUserMenuOpen(false)}
-                      className="block px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
-                    >
-                      Settings & Privacy
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        onOpenAI();
-                      }}
-                      className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2"
-                    >
-                      <Sparkles className="w-4 h-4 text-blue-500" />
-                      <span>AI Discovery</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        onOpenWatchTogether();
-                      }}
-                      className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2"
-                    >
-                      <Users className="w-4 h-4" />
-                      <span>Watch Together</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        toggleTheme();
-                      }}
-                      className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
-                    >
-                      Appearance: {theme === 'dark' ? 'Dark' : 'Light'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        logout();
-                        showToast('Signed out');
-                      }}
-                      className="w-full text-left px-4 py-2 text-red-500 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
-                    >
-                      Sign out
-                    </button>
+
+                    {/* Connected YouTube Account Status */}
+                    <div className="px-4 py-2 border-b border-black/10 dark:border-white/10">
+                      <Link
+                        to="/profile"
+                        onClick={() => setUserMenuOpen(false)}
+                        className="flex items-center justify-between gap-2 py-1 text-xs hover:text-[#065fd4] dark:hover:text-[#3ea6ff]"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Youtube className="w-4 h-4 text-[#ff0000] shrink-0" />
+                          <span className="truncate">
+                            {ytConnected
+                              ? `YouTube: ${ytAccountQ.data?.channel?.channelTitle}`
+                              : 'Connect YouTube account'}
+                          </span>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                            ytConnected
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-black/5 dark:bg-white/10 text-[#606060] dark:text-[#aaaaaa]'
+                          }`}
+                        >
+                          {ytConnected ? 'Connected' : 'Link'}
+                        </span>
+                      </Link>
+                    </div>
+
+                    <div className="py-1 border-b border-black/10 dark:border-white/10">
+                      <Link
+                        to="/profile"
+                        onClick={() => setUserMenuOpen(false)}
+                        className="flex items-center gap-3 px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                      >
+                        <UserCircle className="w-4 h-4 shrink-0" />
+                        <span>Your Profile</span>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          openAuthModal();
+                        }}
+                        className="w-full text-left flex items-center justify-between px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                      >
+                        <span className="flex items-center gap-3">
+                          <ArrowLeftRight className="w-4 h-4 shrink-0" />
+                          <span>Switch account</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-[#888]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          logout();
+                          showToast('Signed out');
+                        }}
+                        className="w-full text-left flex items-center gap-3 px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                      >
+                        <LogOut className="w-4 h-4 shrink-0" />
+                        <span>Sign out</span>
+                      </button>
+                    </div>
+
+                    <div className="py-1 border-b border-black/10 dark:border-white/10">
+                      <Link
+                        to="/your-videos"
+                        onClick={() => setUserMenuOpen(false)}
+                        className="flex items-center gap-3 px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                      >
+                        <PlaySquare className="w-4 h-4 shrink-0" />
+                        <span>Creator Studio</span>
+                      </Link>
+                      <Link
+                        to="/library"
+                        onClick={() => setUserMenuOpen(false)}
+                        className="flex items-center gap-3 px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                      >
+                        <Youtube className="w-4 h-4 shrink-0" />
+                        <span>Library & Playlists</span>
+                      </Link>
+                    </div>
+
+                    <div className="py-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          toggleTheme();
+                        }}
+                        className="w-full text-left flex items-center justify-between px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                      >
+                        <span className="flex items-center gap-3">
+                          {theme === 'dark' ? <Moon className="w-4 h-4 shrink-0" /> : <Sun className="w-4 h-4 shrink-0" />}
+                          <span>Appearance: {theme === 'dark' ? 'Dark' : 'Light'}</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-[#888]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          onOpenAI();
+                        }}
+                        className="w-full text-left flex items-center gap-3 px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                      >
+                        <Sparkles className="w-4 h-4 text-[#065fd4] dark:text-[#3ea6ff] shrink-0" />
+                        <span>AI Discovery</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          onOpenWatchTogether();
+                        }}
+                        className="w-full text-left flex items-center gap-3 px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                      >
+                        <Users className="w-4 h-4 shrink-0" />
+                        <span>Watch Together</span>
+                      </button>
+                      <Link
+                        to="/settings"
+                        onClick={() => setUserMenuOpen(false)}
+                        className="flex items-center gap-3 px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
+                      >
+                        <Settings className="w-4 h-4 shrink-0" />
+                        <span>Settings</span>
+                      </Link>
+                    </div>
                   </div>
                 )}
               </div>
@@ -475,21 +589,21 @@ export function Header({
                     aria-haspopup="menu"
                     aria-expanded={toolsMenuOpen}
                     onClick={() => setToolsMenuOpen((p) => !p)}
-                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] transition-colors"
+                    className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors"
                     aria-label="TubePlus tools and appearance"
                     title="More tools & appearance"
                   >
                     <MoreVertical className="w-5 h-5" />
                   </button>
                   {toolsMenuOpen && (
-                    <div className="absolute right-0 mt-2 w-56 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl py-1.5 z-50 text-sm">
+                    <div className="absolute right-0 mt-2 w-60 rounded-xl bg-white dark:bg-[#282828] border border-black/10 dark:border-white/10 shadow-[0_4px_32px_rgba(0,0,0,0.28)] py-2 z-50 text-sm">
                       <button
                         type="button"
                         onClick={() => {
                           setToolsMenuOpen(false);
                           toggleTheme();
                         }}
-                        className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2.5"
+                        className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-3"
                       >
                         {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
                         <span>Appearance: {theme === 'dark' ? 'Dark' : 'Light'}</span>
@@ -500,9 +614,9 @@ export function Header({
                           setToolsMenuOpen(false);
                           onOpenAI();
                         }}
-                        className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2.5"
+                        className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-3"
                       >
-                        <Sparkles className="w-4 h-4 text-blue-500" />
+                        <Sparkles className="w-4 h-4 text-[#065fd4] dark:text-[#3ea6ff]" />
                         <span>AI Discovery</span>
                       </button>
                       <button
@@ -511,18 +625,26 @@ export function Header({
                           setToolsMenuOpen(false);
                           onOpenWatchTogether();
                         }}
-                        className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2.5"
+                        className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-3"
                       >
                         <Users className="w-4 h-4" />
                         <span>Watch Together</span>
                       </button>
+                      <Link
+                        to="/settings"
+                        onClick={() => setToolsMenuOpen(false)}
+                        className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-3"
+                      >
+                        <Settings className="w-4 h-4" />
+                        <span>Settings</span>
+                      </Link>
                     </div>
                   )}
                 </div>
                 <button
                   type="button"
                   onClick={openAuthModal}
-                  className="ml-0.5 flex items-center gap-1.5 px-3 min-h-[36px] rounded-full border border-black/15 dark:border-white/20 text-xs sm:text-sm font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] transition-colors whitespace-nowrap"
+                  className="ml-0.5 flex items-center gap-1.5 px-3.5 h-9 rounded-full border border-black/15 dark:border-white/20 text-[14px] font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] transition-colors whitespace-nowrap"
                   aria-label="Sign in"
                 >
                   <User className="w-4 h-4 shrink-0" />

@@ -22,8 +22,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/vishwamr08/tubeplus/backend/internal/cache"
-	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 )
 
 type GoogleIDClaims struct {
@@ -472,8 +472,8 @@ func (g *GoogleService) getPublicKey(ctx context.Context, kid string) (*rsa.Publ
 	return key, nil
 }
 
-// ResolveOrLinkUser finds an existing TubePlus account by Google Sub or verified Email (linking without duplicates), or creates a new one.
-func ResolveOrLinkUser(ctx context.Context, store database.Store, claims *GoogleIDClaims) (*models.UserProfile, error) {
+// ResolveOrLinkUser finds an existing TubePlus account by Google Sub or verified Email (linking without duplicates), or creates a new deterministic stateless user.
+func ResolveOrLinkUser(ctx context.Context, store state.Store, claims *GoogleIDClaims) (*models.UserProfile, error) {
 	if u, err := store.GetUserByGoogleSub(ctx, claims.Sub); err == nil {
 		return u, nil
 	}
@@ -491,13 +491,14 @@ func ResolveOrLinkUser(ctx context.Context, store database.Store, claims *Google
 	if baseUser == "" {
 		baseUser = "user"
 	}
-	username := fmt.Sprintf("%s_%s", baseUser, uuid.NewString()[:4])
+	deterministicID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("tubeplus:google:"+claims.Sub)).String()
+	username := fmt.Sprintf("%s_%s", baseUser, deterministicID[:4])
 	display := strings.TrimSpace(claims.Name)
 	if display == "" {
 		display = baseUser
 	}
 	user := models.UserProfile{
-		ID:           uuid.NewString(),
+		ID:           deterministicID,
 		Username:     username,
 		Email:        strings.ToLower(claims.Email),
 		DisplayName:  display,

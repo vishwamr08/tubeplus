@@ -1,9 +1,10 @@
 import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal } from 'lucide-react';
+import { MoreVertical } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { api } from '../api/client';
+import { formatViews } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { VideoActionMenu } from './VideoActionMenu';
@@ -28,7 +29,6 @@ export const ShortsCard = memo(function ShortsCard({
   video,
   onSelect,
   fullWidth = true,
-  seamlessOnMobile = false,
 }: ShortsCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const qc = useQueryClient();
@@ -47,7 +47,7 @@ export const ShortsCard = memo(function ShortsCard({
       return;
     }
     try {
-      const res = await api.toggleWatchLater(video.id);
+      const res = await api.toggleWatchLater(video.id, video);
       void qc.invalidateQueries({ queryKey: ['watch-later'] });
       void qc.invalidateQueries({ queryKey: ['video', video.id] });
       showToast(res.saved ? 'Saved to Watch later' : 'Removed from Watch later');
@@ -69,72 +69,71 @@ export const ShortsCard = memo(function ShortsCard({
     }
   };
 
-  const cardBody = (
-    <div
-      className={`group relative aspect-[9/15] w-full overflow-hidden bg-[#181818] ${
-        seamlessOnMobile ? 'rounded-none sm:rounded-xl' : 'rounded-xl'
-      }`}
-    >
+  const thumbBody = (
+    <div className="group relative aspect-[9/16] w-full overflow-hidden rounded-xl bg-[#181818]">
       <VideoThumbnail
         src={video.thumbnailUrl}
         alt={video.title}
         aspectRatio="shorts"
         showDuration={false}
-        eager={seamlessOnMobile}
+        eager
       />
-
-      {/* White pill "New" badge matching YouTube reference */}
       {isNew && (
-        <div className="absolute top-2 left-2 pr-9">
-          <span className="inline-block px-2 py-0.5 rounded-full bg-white text-[#0f0f0f] text-[11px] font-bold leading-tight shadow">
+        <div className="absolute top-2 left-2">
+          <span className="inline-block px-2 py-0.5 rounded-[4px] bg-black/65 text-white text-[11px] font-medium leading-tight backdrop-blur-sm">
             New
           </span>
         </div>
       )}
-
-      {/* Bottom 2-line white title overlay matching YouTube reference */}
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-2.5 pb-2.5 pt-10 text-white">
-        <div className="text-[13px] font-semibold line-clamp-2 leading-[1.25] drop-shadow-sm">
-          {video.title}
-        </div>
-      </div>
     </div>
   );
 
   return (
-    <div className={`relative ${fullWidth ? 'w-full' : 'w-[152px] sm:w-[178px] shrink-0'}`}>
+    <div className={`relative flex flex-col ${fullWidth ? 'w-full' : 'w-[168px] sm:w-[210px] shrink-0'}`}>
       {onSelect ? (
         <button type="button" onClick={onSelect} className="w-full text-left block">
-          {cardBody}
+          {thumbBody}
         </button>
       ) : (
         <Link to={watchUrl} className="block w-full">
-          {cardBody}
+          {thumbBody}
         </Link>
       )}
 
-      {/* Three-dot menu button at top-right */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setMenuOpen((p) => !p);
-        }}
-        className="absolute top-1 right-1 z-10 min-w-[36px] min-h-[36px] rounded-full text-white hover:bg-black/45 flex items-center justify-center transition-colors drop-shadow"
-        aria-label="Short options"
-      >
-        <MoreHorizontal className="w-4 h-4" />
-      </button>
+      {/* Below-thumbnail title + views + overflow menu matching desktop YouTube Shorts shelf */}
+      <div className="mt-2 flex items-start gap-1 relative">
+        <Link to={watchUrl} className="flex-1 min-w-0 pr-7">
+          <div className="text-[15px] sm:text-[16px] font-medium leading-[22px] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]">
+            {video.title}
+          </div>
+          <div className="text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
+            {formatViews(video.viewsCount)}
+          </div>
+        </Link>
 
-      <VideoActionMenu
-        video={video}
-        open={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        onWatchLater={handleWatchLater}
-        onShare={handleShare}
-        showPlayInShorts
-      />
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setMenuOpen((p) => !p);
+          }}
+          className="absolute right-0 -top-0.5 z-10 w-8 h-8 -mr-1.5 rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center transition-colors"
+          aria-label="Short options"
+        >
+          <MoreVertical className="w-4 h-4" />
+        </button>
+
+        <VideoActionMenu
+          video={video}
+          open={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          onWatchLater={handleWatchLater}
+          onShare={handleShare}
+          showPlayInShorts
+          vertical="above"
+        />
+      </div>
     </div>
   );
 });

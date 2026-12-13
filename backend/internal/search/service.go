@@ -5,45 +5,33 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
-	"github.com/vishwamr08/tubeplus/backend/internal/peertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
-	"github.com/vishwamr08/tubeplus/backend/internal/sources"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
 )
 
 type Service struct {
-	store     database.Store
+	store     state.Store
 	yt        *youtube.Client
 	it        *innertube.Client
-	pt        *peertube.Client
-	archive   *sources.ArchiveClient
-	wikimedia *sources.WikimediaClient
 	ai        *recommendations.Service
 	streaming *streaming.Service
 }
 
 func NewService(
-	store database.Store,
+	store state.Store,
 	yt *youtube.Client,
-	pt *peertube.Client,
+	_ any,
 	ai *recommendations.Service,
 	stream *streaming.Service,
 	openSources ...any,
 ) *Service {
-	var arch *sources.ArchiveClient
-	var wiki *sources.WikimediaClient
 	var it *innertube.Client
 	for _, s := range openSources {
-		switch v := s.(type) {
-		case *sources.ArchiveClient:
-			arch = v
-		case *sources.WikimediaClient:
-			wiki = v
-		case *innertube.Client:
+		if v, ok := s.(*innertube.Client); ok {
 			it = v
 		}
 	}
@@ -51,9 +39,6 @@ func NewService(
 		store:     store,
 		yt:        yt,
 		it:        it,
-		pt:        pt,
-		archive:   arch,
-		wikimedia: wiki,
 		ai:        ai,
 		streaming: stream,
 	}

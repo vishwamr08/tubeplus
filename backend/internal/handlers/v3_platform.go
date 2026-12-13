@@ -15,9 +15,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
-	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 )
 
 func hashTokenHex(raw string) string {
@@ -40,7 +40,7 @@ func (s *Server) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.Store.UpdateUserProfile(r.Context(), claims.UserID, req.DisplayName, req.Username, req.AvatarURL, req.Bio)
 	if err != nil {
-		if errors.Is(err, database.ErrConflict) {
+		if errors.Is(err, state.ErrConflict) {
 			writeErr(w, http.StatusConflict, "username is already taken")
 			return
 		}
@@ -85,6 +85,9 @@ func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
 // DeleteAccount deletes the authenticated user account and clears the session cookie.
 func (s *Server) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
+	if s.Google != nil {
+		s.Google.InvalidateUserCache(claims.UserID)
+	}
 	if err := s.Store.DeleteUserAccount(r.Context(), claims.UserID); err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed deleting account")
 		return
@@ -157,7 +160,7 @@ func (s *Server) ResetPassword(w http.ResponseWriter, r *http.Request) {
 // GetYouTubeAccountDetails fetches live connected YouTube channel details, uploads, playlists, and subscriptions.
 func (s *Server) GetYouTubeAccountDetails(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
-	conn, err := s.Store.GetYouTubeConnection(r.Context(), claims.UserID)
+	conn, err := s.resolveYouTubeConnection(r, claims.UserID)
 	if err != nil || conn == nil {
 		writeJSON(w, http.StatusOK, models.YouTubeAccountDetails{
 			Connected:     false,
@@ -184,6 +187,7 @@ func (s *Server) GetYouTubeAccountDetails(w http.ResponseWriter, r *http.Request
 	}
 	if updatedConn != nil {
 		_ = s.Store.SaveYouTubeConnection(r.Context(), *updatedConn)
+		s.setYouTubeConnectionCookie(w, *updatedConn)
 	}
 	writeJSON(w, http.StatusOK, details)
 }
@@ -223,7 +227,7 @@ func (s *Server) UpdateCommentHandler(w http.ResponseWriter, r *http.Request) {
 	c, err := s.Store.UpdateComment(r.Context(), claims.UserID, cid, req.Content)
 	if err != nil {
 		status := http.StatusForbidden
-		if errors.Is(err, database.ErrNotFound) {
+		if errors.Is(err, state.ErrNotFound) {
 			status = http.StatusNotFound
 		}
 		writeErr(w, status, err.Error())
@@ -237,7 +241,7 @@ func (s *Server) DeleteCommentHandler(w http.ResponseWriter, r *http.Request) {
 	cid := chi.URLParam(r, "commentId")
 	if err := s.Store.DeleteComment(r.Context(), claims.UserID, cid); err != nil {
 		status := http.StatusForbidden
-		if errors.Is(err, database.ErrNotFound) {
+		if errors.Is(err, state.ErrNotFound) {
 			status = http.StatusNotFound
 		}
 		writeErr(w, status, err.Error())
@@ -477,7 +481,7 @@ func (s *Server) UpdateCreatorVideoHandler(w http.ResponseWriter, r *http.Reques
 	v, err := s.Store.UpdateVideoMetadata(r.Context(), claims.UserID, id, req.Title, req.Description, req.Category, req.Tags, req.IsPublic, req.Status)
 	if err != nil {
 		status := http.StatusForbidden
-		if errors.Is(err, database.ErrNotFound) {
+		if errors.Is(err, state.ErrNotFound) {
 			status = http.StatusNotFound
 		}
 		writeErr(w, status, err.Error())
@@ -492,7 +496,7 @@ func (s *Server) DeleteCreatorVideoHandler(w http.ResponseWriter, r *http.Reques
 	id := chi.URLParam(r, "id")
 	if err := s.Store.DeleteUserVideo(r.Context(), claims.UserID, id); err != nil {
 		status := http.StatusForbidden
-		if errors.Is(err, database.ErrNotFound) {
+		if errors.Is(err, state.ErrNotFound) {
 			status = http.StatusNotFound
 		}
 		writeErr(w, status, err.Error())

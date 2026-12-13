@@ -19,18 +19,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
 	"github.com/vishwamr08/tubeplus/backend/internal/config"
-	"github.com/vishwamr08/tubeplus/backend/internal/database"
-	"github.com/vishwamr08/tubeplus/backend/internal/discovery"
-	"github.com/vishwamr08/tubeplus/backend/internal/history"
 	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/media"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
-	"github.com/vishwamr08/tubeplus/backend/internal/peertube"
-	"github.com/vishwamr08/tubeplus/backend/internal/playlists"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
 	"github.com/vishwamr08/tubeplus/backend/internal/search"
-	"github.com/vishwamr08/tubeplus/backend/internal/sources"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 	"github.com/vishwamr08/tubeplus/backend/internal/storage"
 	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
 	"github.com/vishwamr08/tubeplus/backend/internal/websocket"
@@ -39,23 +34,17 @@ import (
 
 type Server struct {
 	Cfg              *config.Config
-	Store            database.Store
+	Store            state.Store
 	Logger           *slog.Logger
 	Google           *auth.GoogleService
 	YT               *youtube.Client
 	IT               *innertube.Client
-	PT               *peertube.Client
-	Archive          *sources.ArchiveClient
-	Wikimedia        *sources.WikimediaClient
-	Scheduler        *discovery.Scheduler
 	ObjStorage       storage.ObjectStore
 	Media            *media.Pipeline
 	Streaming        *streaming.Service
 	AI               *recommendations.Service
 	SearchSvc        *search.Service
 	YouTubeSearchSvc *search.YouTubeSearchService
-	Playlists        *playlists.Service
-	History          *history.Service
 	Hub              *websocket.Hub
 }
 
@@ -182,21 +171,18 @@ func (s *Server) Router() http.Handler {
 	return r
 }
 
-func (s *Server) Health(w http.ResponseWriter, r *http.Request) {
-	dbStatus := "ok"
-	if err := s.Store.Ping(r.Context()); err != nil {
-		dbStatus = "degraded"
-	}
-	storageMode := "local"
-	if s.ObjStorage != nil {
+func (s *Server) Health(w http.ResponseWriter, _ *http.Request) {
+	storageMode := "ephemeral"
+	if s.ObjStorage != nil && s.ObjStorage.Mode() != "local" {
 		storageMode = s.ObjStorage.Mode()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"version": "2.0.0",
-		"db":      dbStatus,
-		"storage": storageMode,
-		"sources": s.sourcesStatus(),
+		"status":   "ok",
+		"version":  "2.0.0",
+		"mode":     "stateless",
+		"database": "none",
+		"storage":  storageMode,
+		"sources":  s.sourcesStatus(),
 	})
 }
 
@@ -251,7 +237,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if pageToken == "" && userID != "" {
-			for _, pv := range s.buildPersonalizedShortCandidates(ctx, userID, category) {
+			for _, pv := range s.buildPersonalizedShortCandidates(ctx, w, r, userID, category) {
 				appendShort(pv)
 			}
 		}
@@ -320,7 +306,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 
 	homeCatLower := strings.ToLower(category)
 	if homeCatLower == "subscriptions" && userID != "" {
-		if subFeed, ok := s.buildSubscriptionsHomeFeed(ctx, userID, page, limit); ok {
+		if subFeed, ok := s.buildSubscriptionsHomeFeed(ctx, w, r, userID, page, limit); ok {
 			writeJSON(w, http.StatusOK, subFeed)
 			return
 		}
@@ -328,7 +314,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 
 	if userID != "" && !strings.HasPrefix(pageToken, "it:") &&
 		(homeCatLower == "for you" || ((category == "" || strings.EqualFold(category, "All")) && sortBy != "recent" && sortBy != "trending" && sortBy != "views")) {
-		if pRes := s.buildPersonalizedHomeFeed(ctx, userID, pageToken, limit); pRes != nil && (len(pRes.Items) > 0 || pRes.EndOfFeed) {
+		if pRes := s.buildPersonalizedHomeFeed(ctx, w, r, userID, pageToken, limit); pRes != nil && (len(pRes.Items) > 0 || pRes.EndOfFeed) {
 			outItems := pRes.Items
 			if len(outItems) > limit {
 				outItems = outItems[:limit]
@@ -734,7 +720,7 @@ func (s *Server) GetVideo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	v, err := s.Store.GetVideo(r.Context(), id, userID)
-	if errors.Is(err, database.ErrForbidden) {
+	if errors.Is(err, state.ErrForbidden) {
 		writeErr(w, http.StatusForbidden, "this video is private")
 		return
 	}
@@ -1167,7 +1153,7 @@ func (s *Server) ToggleLike(w http.ResponseWriter, r *http.Request) {
 
 	youtubeSynced := false
 	if strings.HasPrefix(id, "yt_") && s.Google != nil {
-		if conn, cErr := s.Store.GetYouTubeConnection(r.Context(), claims.UserID); cErr == nil && conn != nil && auth.HasYouTubeWriteScope(conn.Scope) {
+		if conn, cErr := s.resolveYouTubeConnection(r, claims.UserID); cErr == nil && conn != nil && auth.HasYouTubeWriteScope(conn.Scope) {
 			rating := "none"
 			if liked {
 				rating = "like"
@@ -1201,7 +1187,7 @@ func (s *Server) GetPlaylist(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	pl, err := s.Playlists.Get(r.Context(), id)
+	pl, err := s.Store.GetPlaylist(r.Context(), id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "playlist not found")
 		return
@@ -1252,14 +1238,14 @@ func (s *Server) Register(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:    time.Now().UTC(),
 	}
 	if err := s.Store.CreateUser(r.Context(), user); err != nil {
-		if errors.Is(err, database.ErrConflict) {
+		if errors.Is(err, state.ErrConflict) {
 			writeErr(w, http.StatusConflict, "username or email already registered")
 			return
 		}
 		writeErr(w, http.StatusInternalServerError, "could not register user")
 		return
 	}
-	tok, err := auth.GenerateJWT(s.Cfg.JWTSecret, user.ID, user.Username, user.Email, user.Role, s.Cfg.JWTTTL)
+	tok, err := s.issueUserJWT(user)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "token generation failed")
 		return
@@ -1290,7 +1276,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "invalid email or password")
 		return
 	}
-	tok, err := auth.GenerateJWT(s.Cfg.JWTSecret, user.ID, user.Username, user.Email, user.Role, s.Cfg.JWTTTL)
+	tok, err := s.issueUserJWT(*user)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "token generation failed")
 		return
@@ -1302,16 +1288,39 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 func (s *Server) GetProfile(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	u, err := s.Store.GetUserByID(r.Context(), claims.UserID)
-	if err != nil {
+	if err == nil && u != nil {
+		writeJSON(w, http.StatusOK, u)
+		return
+	}
+	if errors.Is(err, state.ErrDeleted) {
 		writeErr(w, http.StatusNotFound, "user not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, u)
+	if claims.UserID != "" && claims.Email != "" {
+		u := models.UserProfile{
+			ID:           claims.UserID,
+			Username:     claims.Username,
+			Email:        claims.Email,
+			DisplayName:  claims.DisplayName,
+			AvatarURL:    claims.AvatarURL,
+			Role:         claims.Role,
+			GoogleSub:    claims.GoogleSub,
+			AuthProvider: claims.AuthProvider,
+			CreatedAt:    time.Now().UTC(),
+		}
+		if u.DisplayName == "" {
+			u.DisplayName = u.Username
+		}
+		_ = s.Store.CreateUser(r.Context(), u)
+		writeJSON(w, http.StatusOK, &u)
+		return
+	}
+	writeErr(w, http.StatusNotFound, "user not found")
 }
 
 func (s *Server) GetHistory(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
-	items, err := s.History.List(r.Context(), claims.UserID)
+	items, err := s.Store.ListWatchHistory(r.Context(), claims.UserID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed loading history")
 		return
@@ -1336,8 +1345,15 @@ func (s *Server) RecordHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid payload")
 		return
 	}
+	if strings.TrimSpace(req.VideoID) == "" {
+		writeErr(w, http.StatusBadRequest, "videoId is required")
+		return
+	}
+	if req.PositionSeconds < 0 {
+		req.PositionSeconds = 0
+	}
 	s.ensureVideoStored(r.Context(), req.VideoID, claims.UserID)
-	if err := s.History.Record(r.Context(), claims.UserID, req.VideoID, req.PositionSeconds, req.Completed); err != nil {
+	if err := s.Store.RecordWatchHistory(r.Context(), claims.UserID, req.VideoID, req.PositionSeconds, req.Completed); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1346,7 +1362,7 @@ func (s *Server) RecordHistory(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) ClearHistory(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
-	if err := s.History.Clear(r.Context(), claims.UserID); err != nil {
+	if err := s.Store.ClearWatchHistory(r.Context(), claims.UserID); err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed clearing history")
 		return
 	}
@@ -1355,7 +1371,7 @@ func (s *Server) ClearHistory(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) GetUserPlaylists(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
-	items, err := s.Playlists.ListMine(r.Context(), claims.UserID)
+	items, err := s.Store.ListUserPlaylists(r.Context(), claims.UserID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed loading playlists")
 		return
@@ -1377,7 +1393,20 @@ func (s *Server) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid payload")
 		return
 	}
-	pl, err := s.Playlists.Create(r.Context(), claims.UserID, req.Title, req.Description, req.IsPublic)
+	req.Title = strings.TrimSpace(req.Title)
+	if req.Title == "" {
+		writeErr(w, http.StatusBadRequest, "playlist title is required")
+		return
+	}
+	pl, err := s.Store.CreatePlaylist(r.Context(), models.Playlist{
+		ID:          uuid.NewString(),
+		UserID:      claims.UserID,
+		Title:       req.Title,
+		Description: strings.TrimSpace(req.Description),
+		IsPublic:    req.IsPublic,
+		CreatedAt:   time.Now().UTC(),
+		UpdatedAt:   time.Now().UTC(),
+	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -1396,7 +1425,7 @@ func (s *Server) AddPlaylistItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ensureVideoStored(r.Context(), req.VideoID, claims.UserID)
-	if err := s.Playlists.AddItem(r.Context(), claims.UserID, plID, req.VideoID); err != nil {
+	if err := s.Store.AddPlaylistItem(r.Context(), claims.UserID, plID, req.VideoID); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1407,7 +1436,7 @@ func (s *Server) RemovePlaylistItem(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	plID := chi.URLParam(r, "id")
 	vidID := chi.URLParam(r, "videoId")
-	if err := s.Playlists.RemoveItem(r.Context(), claims.UserID, plID, vidID); err != nil {
+	if err := s.Store.RemovePlaylistItem(r.Context(), claims.UserID, plID, vidID); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1655,7 +1684,7 @@ func (s *Server) GetDownloadOptions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	v, err := s.Store.GetVideo(r.Context(), id, userID)
-	if errors.Is(err, database.ErrForbidden) {
+	if errors.Is(err, state.ErrForbidden) {
 		writeErr(w, http.StatusForbidden, "this video is private")
 		return
 	}
@@ -1738,7 +1767,7 @@ func (s *Server) StreamMedia(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "expired or invalid signed stream URL")
 		return
 	}
-	if _, err := s.Store.GetVideo(r.Context(), id, currentUserID(r)); errors.Is(err, database.ErrForbidden) {
+	if _, err := s.Store.GetVideo(r.Context(), id, currentUserID(r)); errors.Is(err, state.ErrForbidden) {
 		writeErr(w, http.StatusForbidden, "this video is private")
 		return
 	}
@@ -1773,7 +1802,7 @@ func (s *Server) StreamHLS(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "expired or invalid signed HLS URL")
 		return
 	}
-	if _, err := s.Store.GetVideo(r.Context(), id, currentUserID(r)); errors.Is(err, database.ErrForbidden) {
+	if _, err := s.Store.GetVideo(r.Context(), id, currentUserID(r)); errors.Is(err, state.ErrForbidden) {
 		writeErr(w, http.StatusForbidden, "this video is private")
 		return
 	}
@@ -1819,7 +1848,7 @@ func (s *Server) StreamHLS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) ServeThumb(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	v, err := s.Store.GetVideo(r.Context(), id, currentUserID(r))
-	if errors.Is(err, database.ErrForbidden) {
+	if errors.Is(err, state.ErrForbidden) {
 		writeErr(w, http.StatusForbidden, "this video is private")
 		return
 	}

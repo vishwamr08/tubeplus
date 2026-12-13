@@ -18,15 +18,25 @@ import { SettingsPage } from './pages/SettingsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { ShortsCard } from './components/ShortsCard';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
+import { TermsPage } from './pages/TermsPage';
 import { AuthModal } from './components/AuthModal';
 import { VideoPlayer } from './components/VideoPlayer';
 import { UploadModal } from './components/UploadModal';
 import { VideoCard } from './components/VideoCard';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { Header } from './components/Header';
+import { Sidebar } from './components/Sidebar';
 import { ApiError, BACKEND_URL_STORAGE_KEY, TOKEN_STORAGE_KEY, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
 import { formatRelativeTime, formatShortRelativeTime, formatSubscribers } from './utils/format';
 import { classifyPlaybackStatus, compatibilityCategoryLabel } from './utils/playbackCompatibility';
 import { optimizeThumbnailUrl } from './utils/settings';
+import {
+  LOCAL_STORE_SCHEMA_VERSION,
+  LOCAL_STORE_STORAGE_KEY,
+  loadLocalStore,
+  localStore,
+} from './utils/localStore';
 import type { VideoItem } from './types';
 
 function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
@@ -1070,5 +1080,233 @@ describe('TubePlus Platform UI', () => {
     expect(formatRelativeTime('0001-01-01T00:00:00Z')).toBe('');
     expect(formatShortRelativeTime('0001-01-01T00:00:00Z')).toBe('');
     expect(formatShortRelativeTime('invalid-date')).toBe('');
+  });
+
+  it('renders public /privacy and /terms pages, links them from HomePage and SettingsPage, and completes AuthCallbackPage exchange', async () => {
+    vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getHome').mockResolvedValue({
+      items: [sampleYouTubeVideo],
+      page: 1,
+      limit: 20,
+      total: 1,
+      hasMore: false,
+    });
+
+    const homeRender = renderWithProviders(
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/privacy" element={<PrivacyPolicyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+      </Routes>,
+      '/'
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy');
+      expect(screen.getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');
+    });
+    homeRender.unmount();
+
+    const privRender = renderWithProviders(
+      <Routes>
+        <Route path="/privacy" element={<PrivacyPolicyPage />} />
+      </Routes>,
+      '/privacy'
+    );
+    expect(screen.getByRole('heading', { name: 'TubePlus Privacy Policy' })).toBeInTheDocument();
+    expect(screen.getByText(/Google API Services User Data Policy/i)).toBeInTheDocument();
+    expect(screen.getByText(/youtube\.readonly/i)).toBeInTheDocument();
+    privRender.unmount();
+
+    const termsRender = renderWithProviders(
+      <Routes>
+        <Route path="/terms" element={<TermsPage />} />
+      </Routes>,
+      '/terms'
+    );
+    expect(screen.getByRole('heading', { name: 'TubePlus Terms and Conditions' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /YouTube Terms of Service/i })).toHaveAttribute(
+      'href',
+      'https://www.youtube.com/t/terms'
+    );
+    termsRender.unmount();
+
+    const settingsRender = renderWithProviders(<SettingsPage />, '/settings');
+    expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy');
+    expect(screen.getByRole('link', { name: 'Terms and Conditions' })).toHaveAttribute('href', '/terms');
+    settingsRender.unmount();
+
+    const exchangeSpy = vi.spyOn(api, 'exchangeOAuthCode').mockResolvedValue({
+      token: 'jwt-google-session',
+      user: {
+        id: 'u-google-1',
+        username: 'publicuser',
+        email: 'publicuser@gmail.com',
+        displayName: 'Public Google User',
+        avatarUrl: '',
+        role: 'user',
+        googleSub: 'sub-public-1',
+        authProvider: 'google',
+        createdAt: '2026-12-09T00:00:00Z',
+      },
+    });
+    sessionStorage.setItem('tubeplus_oauth_return', '/profile?tab=youtube');
+    renderWithProviders(
+      <Routes>
+        <Route path="/auth/callback" element={<AuthCallbackPage />} />
+        <Route path="/profile" element={<div>YouTube Connect Ready</div>} />
+      </Routes>,
+      '/auth/callback?code=ot-code-123'
+    );
+    await waitFor(() => {
+      expect(exchangeSpy).toHaveBeenCalledWith('ot-code-123');
+      expect(screen.getByText('YouTube Connect Ready')).toBeInTheDocument();
+      expect(localStorage.getItem(TOKEN_STORAGE_KEY)).toBe('jwt-google-session');
+    });
+  });
+
+  it('renders YouTube desktop Header, Sidebar (expanded + mini + subscribed channels), and WatchPage Up next filter', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-desktop-ui');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'u-desktop-1',
+      username: 'desktopuser',
+      email: 'desktop@gmail.com',
+      displayName: 'Desktop Tester',
+      avatarUrl: '',
+      role: 'user',
+      createdAt: '2026-12-09T00:00:00Z',
+    });
+    vi.spyOn(api, 'getNotifications').mockResolvedValue({ items: [], unreadCount: 0 });
+    vi.spyOn(api, 'getYouTubeAccount').mockResolvedValue({
+      connected: true,
+      channel: {
+        userId: 'u-desktop-1',
+        channelId: 'UC_TEST',
+        channelTitle: 'My Connected YT',
+        channelHandle: '@myyt',
+        description: '',
+        thumbnailUrl: '',
+        subscriberCount: 100,
+        videoCount: 5,
+        scope: 'https://www.googleapis.com/auth/youtube.readonly',
+        connectedAt: '2026-12-09T00:00:00Z',
+      },
+    });
+    vi.spyOn(api, 'getYouTubeSubscriptionsFeed').mockResolvedValue({
+      connected: true,
+      channels: [
+        {
+          id: 'yt_UC_SUB_1',
+          sourceType: 'youtube',
+          sourceId: 'UC_SUB_1',
+          name: 'Subscribed Creator One',
+          handle: '@subone',
+          description: '',
+          avatarUrl: '',
+          bannerUrl: '',
+          subscribersCount: 5000,
+          videosCount: 40,
+          videos: [],
+          playlists: [],
+        },
+      ],
+      items: [],
+      page: 1,
+      limit: 1,
+      total: 1,
+      totalChannels: 1,
+      hasMore: false,
+      source: 'youtube_data_api',
+    });
+    vi.spyOn(api, 'getSubscriptions').mockResolvedValue({ channels: [], videos: [] });
+
+    const headerRender = renderWithProviders(
+      <Header
+        onToggleSidebar={() => {}}
+        onOpenUpload={() => {}}
+        onOpenAI={() => {}}
+        onOpenWatchTogether={() => {}}
+      />
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Account menu' })).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Voice search' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create or upload video' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+    await waitFor(() => {
+      expect(screen.getByText('YouTube: My Connected YT')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Switch account/i })).toBeInTheDocument();
+    });
+    headerRender.unmount();
+
+    const sidebarExpanded = renderWithProviders(
+      <Sidebar
+        collapsed={false}
+        mobileOpen={false}
+        onCloseMobile={() => {}}
+        onOpenAI={() => {}}
+        onOpenWatchTogether={() => {}}
+      />
+    );
+    await waitFor(() => {
+      expect(screen.getByText('Subscribed Creator One')).toBeInTheDocument();
+    });
+    sidebarExpanded.unmount();
+
+    const sidebarCollapsed = renderWithProviders(
+      <Sidebar
+        collapsed
+        mobileOpen={false}
+        onCloseMobile={() => {}}
+        onOpenAI={() => {}}
+        onOpenWatchTogether={() => {}}
+      />
+    );
+    expect(screen.getByRole('navigation', { name: 'Mini sidebar navigation' })).toBeInTheDocument();
+    expect(screen.getByText('You')).toBeInTheDocument();
+    sidebarCollapsed.unmount();
+  });
+
+  it('persists local watch history, watch later, playlists, and search history in versioned localStore with corruption recovery and zero token storage', async () => {
+    // 1. Legacy key migration
+    localStorage.setItem('tubeplus_sidebar_collapsed', 'true');
+    localStorage.setItem('tubeplus_search_history', JSON.stringify(['golang', 'react ui']));
+    const migrated = loadLocalStore();
+    expect(migrated.version).toBe(LOCAL_STORE_SCHEMA_VERSION);
+    expect(migrated.preferences.sidebarCollapsed).toBe(true);
+    expect(migrated.buckets.guest.searchHistory.map((s) => s.query)).toEqual(['golang', 'react ui']);
+
+    // 2. Corrupted JSON recovery
+    localStorage.setItem(LOCAL_STORE_STORAGE_KEY, '{corrupted_json!!');
+    const recovered = loadLocalStore();
+    expect(recovered.version).toBe(LOCAL_STORE_SCHEMA_VERSION);
+    expect(recovered.buckets.guest.watchHistory).toEqual([]);
+
+    // 3. Watch history, Watch later, and local Playlists CRUD + never persisting OAuth tokens
+    const unsafeVideo = {
+      ...sampleYouTubeVideo,
+      accessToken: 'secret-should-be-stripped',
+      refreshToken: 'refresh-should-be-stripped',
+    } as VideoItem & Record<string, unknown>;
+    localStore.recordWatchHistory(unsafeVideo, 42, false, 'user-a');
+    localStore.toggleWatchLater(sampleYouTubeVideo, 'user-a');
+    const createdPl = localStore.createPlaylist('Study Queue', 'CS lectures', false, 'user-a');
+    expect(createdPl.id.startsWith('localpl_')).toBe(true);
+    localStore.addVideoToPlaylist(createdPl.id, sampleYouTubeVideo, 'user-a');
+    expect(localStore.listWatchHistory('user-a')).toHaveLength(1);
+    expect(localStore.listWatchLater('user-a')).toHaveLength(1);
+    expect(localStore.listPlaylists('user-a')[0].items).toHaveLength(1);
+
+    const rawSerialized = localStorage.getItem(LOCAL_STORE_STORAGE_KEY) || '';
+    expect(rawSerialized).not.toContain('secret-should-be-stripped');
+    expect(rawSerialized).not.toContain('refresh-should-be-stripped');
+
+    // 4. LibraryPage clearly distinguishes local-only data even without sign-in
+    localStore.recordWatchHistory(sampleYouTubeVideo, 10, false, 'guest');
+    renderWithProviders(<LibraryPage section="library" />, '/library');
+    await waitFor(() => {
+      expect(screen.getAllByText('Saved locally on this device').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText(sampleYouTubeVideo.title).length).toBeGreaterThanOrEqual(1);
+    });
   });
 });

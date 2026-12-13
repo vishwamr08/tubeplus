@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 )
 
 const roomAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -22,7 +22,7 @@ const roomAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 type Hub struct {
 	mu       sync.RWMutex
 	rooms    map[string]*Room
-	store    database.Store
+	store    state.Store
 	logger   *slog.Logger
 	upgrader websocket.Upgrader
 }
@@ -41,7 +41,7 @@ type Client struct {
 	avatarUrl   string
 }
 
-func NewHub(store database.Store, logger *slog.Logger, allowedOrigins []string) *Hub {
+func NewHub(store state.Store, logger *slog.Logger, allowedOrigins []string) *Hub {
 	originSet := make(map[string]struct{})
 	for _, o := range allowedOrigins {
 		originSet[strings.TrimRight(o, "/")] = struct{}{}

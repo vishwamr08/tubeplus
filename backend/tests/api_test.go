@@ -21,15 +21,12 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
 	"github.com/vishwamr08/tubeplus/backend/internal/cache"
 	"github.com/vishwamr08/tubeplus/backend/internal/config"
-	"github.com/vishwamr08/tubeplus/backend/internal/database"
 	"github.com/vishwamr08/tubeplus/backend/internal/handlers"
-	"github.com/vishwamr08/tubeplus/backend/internal/history"
 	"github.com/vishwamr08/tubeplus/backend/internal/media"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
-	"github.com/vishwamr08/tubeplus/backend/internal/peertube"
-	"github.com/vishwamr08/tubeplus/backend/internal/playlists"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
 	"github.com/vishwamr08/tubeplus/backend/internal/search"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
 	"github.com/vishwamr08/tubeplus/backend/internal/websocket"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
@@ -55,17 +52,14 @@ func newTestServer(t *testing.T) (*httptest.Server, *handlers.Server) {
 		RateLimitBurst:     200,
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	store := database.NewMemoryStore()
+	store := state.NewEphemeralStore()
 	c := cache.New(cfg.CacheTTL)
 	yt := youtube.NewClient("", c)
-	pt := peertube.NewClient(nil, c)
 	streamSvc := streaming.NewService(cfg)
 	pipe := media.NewPipeline(cfg, store, logger)
 	ai := recommendations.NewService("", "", c)
-	searchSvc := search.NewService(store, yt, pt, ai, streamSvc)
+	searchSvc := search.NewService(store, yt, nil, ai, streamSvc)
 	ytSearchSvc := search.NewYouTubeSearchService(store, yt, ai)
-	plSvc := playlists.NewService(store)
-	histSvc := history.NewService(store)
 	hub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
 
 	srv := &handlers.Server{
@@ -73,14 +67,11 @@ func newTestServer(t *testing.T) (*httptest.Server, *handlers.Server) {
 		Store:            store,
 		Logger:           logger,
 		YT:               yt,
-		PT:               pt,
 		Media:            pipe,
 		Streaming:        streamSvc,
 		AI:               ai,
 		SearchSvc:        searchSvc,
 		YouTubeSearchSvc: ytSearchSvc,
-		Playlists:        plSvc,
-		History:          histSvc,
 		Hub:              hub,
 	}
 	ts := httptest.NewServer(srv.Router())
@@ -628,13 +619,28 @@ func TestExpiredTokensSignedURLExpirationAndProdConfigGuard(t *testing.T) {
 		t.Fatal("expected VerifyMediaSignature to reject expired timestamp")
 	}
 
-	// 3. Production config must reject missing DATABASE_URL (no silent MemoryStore fallback)
+	// 3. Database-free production config must succeed without DATABASE_URL or Supabase vars
 	t.Setenv("ENV", "production")
 	t.Setenv("DATABASE_URL", "")
+	t.Setenv("SUPABASE_URL", "")
 	t.Setenv("JWT_SECRET", "strong-production-jwt-secret-at-least-32-chars")
 	t.Setenv("MEDIA_SIGNING_SECRET", "strong-production-media-secret-at-least-32-chars")
-	if _, err := config.Load(); err == nil {
-		t.Fatal("expected config.Load() to fail in production without DATABASE_URL")
+	prodCfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("expected database-free config.Load() to succeed in production: %v", err)
+	}
+	if prodCfg.Env != "production" {
+		t.Fatalf("expected production env, got %s", prodCfg.Env)
+	}
+	hResp, err := http.Get(ts.URL + "/api/health")
+	if err != nil || hResp.StatusCode != http.StatusOK {
+		t.Fatalf("health check failed: %v", err)
+	}
+	var hBody map[string]any
+	_ = json.NewDecoder(hResp.Body).Decode(&hBody)
+	hResp.Body.Close()
+	if hBody["database"] != "none" || hBody["mode"] != "stateless" {
+		t.Fatalf("expected stateless/no-db health payload, got %+v", hBody)
 	}
 }
 

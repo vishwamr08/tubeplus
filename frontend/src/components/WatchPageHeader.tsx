@@ -10,6 +10,7 @@ interface WatchPageHeaderProps {
   descExpanded: boolean;
   onToggleDesc: () => void;
   showWatchTogether: boolean;
+  theaterMode?: boolean;
   downloadStatus?: 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
   downloadProgress?: number;
   hasDownloadRecord?: boolean;
@@ -20,6 +21,7 @@ interface WatchPageHeaderProps {
   onSaveToPlaylist: () => void;
   onToggleWatchLater: () => void;
   onToggleWatchTogether: () => void;
+  onToggleTheater?: () => void;
   onOpenDownload: () => void;
 }
 
@@ -28,6 +30,7 @@ export const WatchPageHeader = memo(function WatchPageHeader({
   descExpanded,
   onToggleDesc,
   showWatchTogether,
+  theaterMode = false,
   downloadStatus,
   downloadProgress,
   hasDownloadRecord,
@@ -38,12 +41,13 @@ export const WatchPageHeader = memo(function WatchPageHeader({
   onSaveToPlaylist,
   onToggleWatchLater,
   onToggleWatchTogether,
+  onToggleTheater,
   onOpenDownload,
 }: WatchPageHeaderProps) {
   return (
-    <div className="space-y-3 mt-3">
+    <div className="space-y-2.5 sm:space-y-3 mt-2.5 sm:mt-3">
       <div>
-        <h1 className="text-[18px] sm:text-xl font-bold leading-snug text-[#0f0f0f] dark:text-[#f1f1f1]">
+        <h1 className="text-[18px] sm:text-[20px] font-bold leading-[26px] sm:leading-[28px] tracking-[-0.01em] text-[#0f0f0f] dark:text-[#f1f1f1]">
           {video.title}
         </h1>
         <button
@@ -88,9 +92,9 @@ export const WatchPageHeader = memo(function WatchPageHeader({
           <button
             type="button"
             onClick={onSubscribe}
-            className={`px-4 h-9 rounded-full text-[13px] font-semibold transition-colors shrink-0 ${
+            className={`px-4 h-9 rounded-full text-[14px] font-medium transition-colors shrink-0 ${
               video.subscribedToChannel
-                ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
+                ? 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-[#0f0f0f] dark:text-[#f1f1f1]'
                 : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90'
             }`}
           >
@@ -101,6 +105,7 @@ export const WatchPageHeader = memo(function WatchPageHeader({
         <VideoActions
           video={video}
           showWatchTogether={showWatchTogether}
+          theaterMode={theaterMode}
           downloadStatus={downloadStatus}
           downloadProgress={downloadProgress}
           hasDownloadRecord={hasDownloadRecord}
@@ -110,6 +115,7 @@ export const WatchPageHeader = memo(function WatchPageHeader({
           onSaveToPlaylist={onSaveToPlaylist}
           onToggleWatchLater={onToggleWatchLater}
           onToggleWatchTogether={onToggleWatchTogether}
+          onToggleTheater={onToggleTheater}
           onOpenDownload={onOpenDownload}
         />
       </div>

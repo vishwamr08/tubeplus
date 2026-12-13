@@ -30,7 +30,7 @@ func (s *Server) GetYouTubeLikedVideos(w http.ResponseWriter, r *http.Request) {
 		limit = 50
 	}
 
-	conn, err := s.Store.GetYouTubeConnection(ctx, claims.UserID)
+	conn, err := s.resolveYouTubeConnection(r, claims.UserID)
 	if err != nil || conn == nil || s.Google == nil {
 		writeJSON(w, http.StatusOK, models.YouTubeLikedVideosResponse{
 			Connected:    false,
@@ -58,7 +58,7 @@ func (s *Server) GetYouTubeLikedVideos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if updatedConn != nil {
-		_ = s.Store.SaveYouTubeConnection(ctx, *updatedConn)
+		s.persistYouTubeConnection(ctx, w, *updatedConn)
 		conn = updatedConn
 	}
 
@@ -82,7 +82,7 @@ func (s *Server) GetYouTubeLikedVideos(w http.ResponseWriter, r *http.Request) {
 	if res.LikesPlaylistID != "" && conn.LikesPlaylistID == "" {
 		connCopy := *conn
 		connCopy.LikesPlaylistID = res.LikesPlaylistID
-		_ = s.Store.SaveYouTubeConnection(ctx, connCopy)
+		s.persistYouTubeConnection(ctx, w, connCopy)
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -112,7 +112,7 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 		limit = 24
 	}
 
-	conn, err := s.Store.GetYouTubeConnection(ctx, claims.UserID)
+	conn, err := s.resolveYouTubeConnection(r, claims.UserID)
 	if err != nil || conn == nil || s.Google == nil {
 		writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
 			Connected:    false,
@@ -164,7 +164,7 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if updatedConn != nil {
-		_ = s.Store.SaveYouTubeConnection(ctx, *updatedConn)
+		s.persistYouTubeConnection(ctx, w, *updatedConn)
 		conn = updatedConn
 	}
 
@@ -370,11 +370,11 @@ type cachedHomePool struct {
 
 // buildPersonalizedHomeFeed combines official activities.list check, subscribed channel uploads,
 // liked videos channel/topic patterns, user preferences, and regional India trending discovery.
-func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, userID, pageToken string, limit int) *personalizedFeedResult {
+func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseWriter, r *http.Request, userID, pageToken string, limit int) *personalizedFeedResult {
 	if userID == "" || s.Google == nil {
 		return nil
 	}
-	conn, err := s.Store.GetYouTubeConnection(ctx, userID)
+	conn, err := s.resolveYouTubeConnection(r, userID)
 	if err != nil || conn == nil {
 		return nil
 	}
@@ -384,7 +384,7 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, userID, pageToke
 		return nil
 	}
 	if updatedConn != nil {
-		_ = s.Store.SaveYouTubeConnection(ctx, *updatedConn)
+		s.persistYouTubeConnection(ctx, w, *updatedConn)
 		conn = updatedConn
 	}
 
@@ -717,17 +717,17 @@ func rankForYouVideos(
 }
 
 // buildSubscriptionsHomeFeed retrieves subscribed channel uploads when Home category=Subscriptions.
-func (s *Server) buildSubscriptionsHomeFeed(ctx context.Context, userID string, page, limit int) (*models.PaginatedVideos, bool) {
+func (s *Server) buildSubscriptionsHomeFeed(ctx context.Context, w http.ResponseWriter, r *http.Request, userID string, page, limit int) (*models.PaginatedVideos, bool) {
 	if userID == "" {
 		return nil, false
 	}
 	var items []models.Video
 	seen := make(map[string]bool)
 
-	if conn, err := s.Store.GetYouTubeConnection(ctx, userID); err == nil && conn != nil && s.Google != nil {
+	if conn, err := s.resolveYouTubeConnection(r, userID); err == nil && conn != nil && s.Google != nil {
 		if accessTok, updatedConn, tokErr := s.Google.EnsureValidAccessToken(ctx, conn); tokErr == nil {
 			if updatedConn != nil {
-				_ = s.Store.SaveYouTubeConnection(ctx, *updatedConn)
+				s.persistYouTubeConnection(ctx, w, *updatedConn)
 			}
 			if subPage, sErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, "", "relevance", false); sErr == nil && subPage != nil && len(subPage.Channels) > 0 {
 				if subVids, vErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subPage.Channels, auth.SubFeedOptions{
@@ -785,7 +785,7 @@ func (s *Server) buildSubscriptionsHomeFeed(ctx context.Context, userID string, 
 }
 
 // buildPersonalizedShortCandidates returns short-form uploads from connected YouTube subscriptions & preferred categories.
-func (s *Server) buildPersonalizedShortCandidates(ctx context.Context, userID, category string) []models.Video {
+func (s *Server) buildPersonalizedShortCandidates(ctx context.Context, w http.ResponseWriter, r *http.Request, userID, category string) []models.Video {
 	if userID == "" || s.Google == nil {
 		return nil
 	}
@@ -802,10 +802,10 @@ func (s *Server) buildPersonalizedShortCandidates(ctx context.Context, userID, c
 		}
 	}
 
-	if conn, err := s.Store.GetYouTubeConnection(ctx, userID); err == nil && conn != nil {
+	if conn, err := s.resolveYouTubeConnection(r, userID); err == nil && conn != nil {
 		if accessTok, updatedConn, tokErr := s.Google.EnsureValidAccessToken(ctx, conn); tokErr == nil {
 			if updatedConn != nil {
-				_ = s.Store.SaveYouTubeConnection(ctx, *updatedConn)
+				s.persistYouTubeConnection(ctx, w, *updatedConn)
 			}
 			if subPage, sErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, "", "relevance", false); sErr == nil && subPage != nil && len(subPage.Channels) > 0 {
 				if subShorts, vErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subPage.Channels, auth.SubFeedOptions{

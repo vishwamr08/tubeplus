@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -25,17 +24,12 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
 	"github.com/vishwamr08/tubeplus/backend/internal/cache"
 	"github.com/vishwamr08/tubeplus/backend/internal/config"
-	"github.com/vishwamr08/tubeplus/backend/internal/database"
-	"github.com/vishwamr08/tubeplus/backend/internal/discovery"
 	"github.com/vishwamr08/tubeplus/backend/internal/handlers"
-	"github.com/vishwamr08/tubeplus/backend/internal/history"
 	"github.com/vishwamr08/tubeplus/backend/internal/media"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
-	"github.com/vishwamr08/tubeplus/backend/internal/peertube"
-	"github.com/vishwamr08/tubeplus/backend/internal/playlists"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
 	"github.com/vishwamr08/tubeplus/backend/internal/search"
-	"github.com/vishwamr08/tubeplus/backend/internal/sources"
+	"github.com/vishwamr08/tubeplus/backend/internal/state"
 	"github.com/vishwamr08/tubeplus/backend/internal/storage"
 	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
 	"github.com/vishwamr08/tubeplus/backend/internal/websocket"
@@ -57,8 +51,6 @@ func newFullTestServer(t *testing.T, ytKey string) (*httptest.Server, *handlers.
 		GoogleRedirectURI:    "http://localhost/api/auth/google/callback",
 		YouTubeRedirectURI:   "http://localhost/api/youtube/connect/callback",
 		YouTubeAPIKey:        ytKey,
-		EnableArchive:        true,
-		EnableWikimedia:      true,
 		DiscoverySyncMinutes: 30,
 		MediaStorageDir:      tmpDir,
 		MaxUploadBytes:       10 * 1024 * 1024,
@@ -70,24 +62,18 @@ func newFullTestServer(t *testing.T, ytKey string) (*httptest.Server, *handlers.
 		RateLimitBurst:       200,
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	store := database.NewMemoryStore()
+	store := state.NewEphemeralStore()
 	c := cache.New(cfg.CacheTTL)
 	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
 	googleSvc.SetCache(c)
 	yt := youtube.NewClient(cfg.YouTubeAPIKey, c)
-	pt := peertube.NewClient(nil, c)
-	arch := sources.NewArchiveClient(true, c)
-	wiki := sources.NewWikimediaClient(true, c)
 	obj := storage.NewFromConfig(cfg)
 	streamSvc := streaming.NewService(cfg)
 	pipe := media.NewPipeline(cfg, store, logger, obj)
 	ai := recommendations.NewService("", "", c)
-	searchSvc := search.NewService(store, yt, pt, ai, streamSvc, arch, wiki)
+	searchSvc := search.NewService(store, yt, nil, ai, streamSvc)
 	ytSearchSvc := search.NewYouTubeSearchService(store, yt, ai)
-	plSvc := playlists.NewService(store)
-	histSvc := history.NewService(store)
 	hub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
-	sched := discovery.NewScheduler(store, yt, pt, arch, wiki, 30*time.Minute, logger)
 
 	srv := &handlers.Server{
 		Cfg:              cfg,
@@ -95,18 +81,12 @@ func newFullTestServer(t *testing.T, ytKey string) (*httptest.Server, *handlers.
 		Logger:           logger,
 		Google:           googleSvc,
 		YT:               yt,
-		PT:               pt,
-		Archive:          arch,
-		Wikimedia:        wiki,
-		Scheduler:        sched,
 		ObjStorage:       obj,
 		Media:            pipe,
 		Streaming:        streamSvc,
 		AI:               ai,
 		SearchSvc:        searchSvc,
 		YouTubeSearchSvc: ytSearchSvc,
-		Playlists:        plSvc,
-		History:          histSvc,
 		Hub:              hub,
 	}
 	ts := httptest.NewServer(srv.Router())
@@ -614,21 +594,23 @@ func TestYouTubeOnlyDiscoverySchedulerAndR2PresignedURL(t *testing.T) {
 		_ = srv.Store.UpsertVideo(context.Background(), legacy)
 	}
 
-	// Run background discovery scheduler synchronously once (YouTube-only)
-	srv.Scheduler.RunOnce(context.Background())
-
-	// Verify YouTube discovery item synced & source health reports youtube enabled
+	// Trigger on-demand YouTube discovery (stateless, no DB scheduler) and verify source health
+	if discRes, dErr := srv.YT.Search(context.Background(), "Open Science", "", "", 6); dErr == nil && discRes != nil {
+		for _, v := range discRes.Videos {
+			_ = srv.Store.UpsertVideo(context.Background(), v)
+		}
+	}
 	healthResp, err := http.Get(ts.URL + "/api/sources/health")
 	if err != nil || healthResp.StatusCode != http.StatusOK {
 		t.Fatalf("sources health failed: %v", err)
 	}
 	var hData struct {
-		Sources []models.SourceHealth `json:"sources"`
+		SourcesActive map[string]any `json:"sourcesActive"`
 	}
 	_ = json.NewDecoder(healthResp.Body).Decode(&hData)
 	healthResp.Body.Close()
-	if len(hData.Sources) == 0 {
-		t.Fatalf("expected source health entries, got %+v", hData.Sources)
+	if hData.SourcesActive["youtube"] != true {
+		t.Fatalf("expected sourcesActive.youtube=true, got %+v", hData.SourcesActive)
 	}
 
 	homeResp, err := http.Get(ts.URL + "/api/home")
@@ -1106,7 +1088,6 @@ func TestOAuthDynamicRedirectAndMultiQueryShortsPagination(t *testing.T) {
 	// 1. Verify production config resolves separate Google Sign-In and YouTube Connect HTTPS URIs
 	//    and never turns localhost into https://localhost or leaks localhost when RENDER_EXTERNAL_URL is set.
 	t.Setenv("ENV", "production")
-	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
 	t.Setenv("JWT_SECRET", "prod-jwt-secret-key-at-least-32-characters")
 	t.Setenv("MEDIA_SIGNING_SECRET", "prod-media-secret-key-at-least-32-characters")
 	t.Setenv("GOOGLE_CLIENT_ID", "470118975542-webclient.apps.googleusercontent.com")
@@ -1488,16 +1469,8 @@ func TestYouTubeLikedVideosFallbackScopeErrorsRateSyncAndHomePagination(t *testi
 	ts, srv := newFullTestServer(t, "test-yt-key")
 	tokA, userA := registerUser(t, ts.URL, "liked_alpha", "liked_alpha@example.com", "secret123")
 
-	migrationBytes, err := os.ReadFile(filepath.Join("..", "migrations", "006_youtube_complete_integration.sql"))
-	if err != nil {
-		t.Fatalf("failed reading migration 006: %v", err)
-	}
-	migSQL := string(migrationBytes)
-	for _, col := range []string{"uploads_playlist_id", "likes_playlist_id", "last_synced_at"} {
-		if !strings.Contains(migSQL, col) {
-			t.Fatalf("expected migration 006 to declare %s", col)
-		}
-	}
+	// Verify YouTubeConnection struct carries stateless playlist metadata without SQL migrations
+	_ = models.YouTubeConnection{UploadsPlaylistID: "UU_A", LikesPlaylistID: "LL_A"}
 
 	var mode string // "normal", "fallback", "empty", "forbidden", "unauthorized", "quota"
 	var rateHits int
@@ -1807,5 +1780,361 @@ func TestYouTubeLikedVideosFallbackScopeErrorsRateSyncAndHomePagination(t *testi
 	rwLikeResp.Body.Close()
 	if rateHits != 1 || rwLike["youtubeSynced"] != true {
 		t.Fatalf("expected videos.rate sync with force-ssl scope, hits=%d body=%+v", rateHits, rwLike)
+	}
+}
+
+func TestPublicOAuthProductionHomepageAndIsolatedUserTokens(t *testing.T) {
+	// 1. Verify token encryption at rest & legacy plaintext compatibility
+	key := auth.DeriveTokenKey("super-secret-production-token-key-32-chars")
+	otherKey := auth.DeriveTokenKey("different-wrong-production-token-key-32")
+	enc, err := auth.EncryptToken(key, "ya29.secret-refresh-token")
+	if err != nil {
+		t.Fatalf("EncryptToken failed: %v", err)
+	}
+	if !strings.HasPrefix(enc, "enc:v1:") || strings.Contains(enc, "ya29.secret-refresh-token") {
+		t.Fatalf("expected ciphertext with enc:v1: prefix, got %q", enc)
+	}
+	dec, err := auth.DecryptToken(key, enc)
+	if err != nil || dec != "ya29.secret-refresh-token" {
+		t.Fatalf("DecryptToken mismatch: dec=%q err=%v", dec, err)
+	}
+	if _, err := auth.DecryptToken(otherKey, enc); err == nil {
+		t.Fatal("expected DecryptToken to fail with wrong key")
+	}
+	if emptyEnc, err := auth.EncryptToken(key, ""); err != nil || emptyEnc != "" {
+		t.Fatalf("expected empty token to stay empty, got %q err=%v", emptyEnc, err)
+	}
+	if legacyDec, err := auth.DecryptToken(key, "legacy-plaintext-token"); err != nil || legacyDec != "legacy-plaintext-token" {
+		t.Fatalf("expected legacy plaintext token passthrough, got %q err=%v", legacyDec, err)
+	}
+
+	// 2. Verify production config defaults homepage to https://tubeplus-frontend.onrender.com (no DATABASE_URL)
+	t.Setenv("ENV", "production")
+	t.Setenv("JWT_SECRET", "prod-jwt-secret-key-at-least-32-characters")
+	t.Setenv("MEDIA_SIGNING_SECRET", "prod-media-secret-key-at-least-32-characters")
+	t.Setenv("GOOGLE_CLIENT_ID", "470118975542-webclient.apps.googleusercontent.com")
+	t.Setenv("FRONTEND_URL", "")
+	t.Setenv("FRONTEND_ORIGINS", "")
+	t.Setenv("RENDER_EXTERNAL_URL", "")
+	t.Setenv("APP_BASE_URL", "")
+	t.Setenv("GOOGLE_REDIRECT_URI", "")
+	t.Setenv("YOUTUBE_REDIRECT_URI", "")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("production config.Load failed: %v", err)
+	}
+	if len(cfg.FrontendOrigins) == 0 || cfg.FrontendOrigins[0] != "https://tubeplus-frontend.onrender.com" {
+		t.Fatalf("expected primary homepage origin https://tubeplus-frontend.onrender.com, got %+v", cfg.FrontendOrigins)
+	}
+	if cfg.GoogleRedirectURI != "https://tubeplus-backend.onrender.com/api/auth/google/callback" {
+		t.Fatalf("expected production Google redirect URI, got %q", cfg.GoogleRedirectURI)
+	}
+	if cfg.YouTubeRedirectURI != "https://tubeplus-backend.onrender.com/api/youtube/connect/callback" {
+		t.Fatalf("expected production YouTube redirect URI, got %q", cfg.YouTubeRedirectURI)
+	}
+
+	// 3. End-to-end Google Sign-In + YouTube Connect for two independent users
+	ts, srv := newFullTestServer(t, "")
+	srv.Cfg.Env = "production"
+	srv.Cfg.FrontendOrigins = cfg.FrontendOrigins
+	srv.Google.GoogleRedirectURI = cfg.GoogleRedirectURI
+	srv.Google.YouTubeRedirectURI = cfg.YouTubeRedirectURI
+
+	privKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa generate failed: %v", err)
+	}
+	const kid = "public-oauth-kid"
+	nB64 := base64.RawURLEncoding.EncodeToString(privKey.PublicKey.N.Bytes())
+	eB64 := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(privKey.PublicKey.E)).Bytes())
+	signID := func(sub, email, name, nonce string) string {
+		claims := auth.GoogleIDClaims{
+			Sub:           sub,
+			Email:         email,
+			EmailVerified: true,
+			Name:          name,
+			Nonce:         nonce,
+			RegisteredClaims: jwt.RegisteredClaims{
+				Issuer:    "https://accounts.google.com",
+				Audience:  jwt.ClaimStrings{srv.Cfg.GoogleClientID},
+				ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+				IssuedAt:  jwt.NewNumericDate(time.Now()),
+			},
+		}
+		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+		tok.Header["kid"] = kid
+		s, _ := tok.SignedString(privKey)
+		return s
+	}
+
+	var curSub, curEmail, curName, curNonce, curAccess, curRefresh, curScope, curChanID, curChanTitle string
+	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/certs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"keys": []map[string]string{{"kid": kid, "kty": "RSA", "alg": "RS256", "n": nB64, "e": eB64}},
+			})
+		case "/token":
+			_ = r.ParseForm()
+			if curScope == "openid email profile" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token": curAccess,
+					"expires_in":   3600,
+					"id_token":     signID(curSub, curEmail, curName, curNonce),
+					"token_type":   "Bearer",
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  curAccess,
+				"refresh_token": curRefresh,
+				"expires_in":    3600,
+				"scope":         curScope,
+				"token_type":    "Bearer",
+			})
+		case "/channels":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{
+					"id": curChanID,
+					"snippet": map[string]any{
+						"title":     curChanTitle,
+						"customUrl": "@" + strings.ToLower(curChanID),
+					},
+					"statistics": map[string]string{"subscriberCount": "100", "videoCount": "5"},
+				}},
+			})
+		}
+	}))
+	defer mockGoogle.Close()
+	srv.Google.JWKSEndpoint = mockGoogle.URL + "/certs"
+	srv.Google.TokenEndpoint = mockGoogle.URL + "/token"
+	srv.Google.YouTubeAPIURL = mockGoogle.URL + "/channels"
+
+	noRedirect := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+
+	runFlow := func(sub, email, name, accessTok, refreshTok, chanID, chanTitle string) (string, models.UserProfile) {
+		// Step A: Google Sign-In
+		uResp, err := http.Get(ts.URL + "/api/auth/google/url?redirectOrigin=" + url.QueryEscape("https://tubeplus-frontend.onrender.com"))
+		if err != nil || uResp.StatusCode != http.StatusOK {
+			t.Fatalf("google auth url failed for %s: %v / %d", email, err, uResp.StatusCode)
+		}
+		var uOut struct {
+			Enabled bool   `json:"enabled"`
+			AuthURL string `json:"authUrl"`
+		}
+		_ = json.NewDecoder(uResp.Body).Decode(&uOut)
+		uResp.Body.Close()
+		parsed, _ := url.Parse(uOut.AuthURL)
+		curSub, curEmail, curName, curNonce = sub, email, name, parsed.Query().Get("nonce")
+		curAccess, curScope = "id-access-"+sub, "openid email profile"
+
+		cbResp, err := noRedirect.Get(ts.URL + "/api/auth/google/callback?state=" + url.QueryEscape(parsed.Query().Get("state")) + "&code=code-" + sub)
+		if err != nil || cbResp.StatusCode != http.StatusFound {
+			t.Fatalf("google callback failed for %s: %v / %d", email, err, cbResp.StatusCode)
+		}
+		loc := cbResp.Header.Get("Location")
+		cbResp.Body.Close()
+		if !strings.HasPrefix(loc, "https://tubeplus-frontend.onrender.com/auth/callback?code=") {
+			t.Fatalf("expected callback redirect to https://tubeplus-frontend.onrender.com/auth/callback, got %q", loc)
+		}
+		locU, _ := url.Parse(loc)
+		exResp := doAuthed(t, ts.URL, http.MethodPost, "/api/auth/oauth/exchange", "", map[string]string{"code": locU.Query().Get("code")})
+		var exOut struct {
+			Token string             `json:"token"`
+			User  models.UserProfile `json:"user"`
+		}
+		_ = json.NewDecoder(exResp.Body).Decode(&exOut)
+		exResp.Body.Close()
+
+		// Step B: YouTube Account Connect
+		ytURLResp := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/connect/url?redirectOrigin="+url.QueryEscape("https://tubeplus-frontend.onrender.com"), exOut.Token, nil)
+		var ytURLOut struct {
+			Enabled bool   `json:"enabled"`
+			AuthURL string `json:"authUrl"`
+		}
+		_ = json.NewDecoder(ytURLResp.Body).Decode(&ytURLOut)
+		ytURLResp.Body.Close()
+		ytParsed, _ := url.Parse(ytURLOut.AuthURL)
+		if gotScope := ytParsed.Query().Get("scope"); gotScope != "https://www.googleapis.com/auth/youtube.readonly" {
+			t.Fatalf("expected minimal readonly scope, got %q", gotScope)
+		}
+
+		curAccess, curRefresh, curScope = accessTok, refreshTok, "https://www.googleapis.com/auth/youtube.readonly"
+		curChanID, curChanTitle = chanID, chanTitle
+
+		ytCB, err := noRedirect.Get(ts.URL + "/api/youtube/connect/callback?state=" + url.QueryEscape(ytParsed.Query().Get("state")) + "&code=yt-" + sub)
+		if err != nil || ytCB.StatusCode != http.StatusFound {
+			t.Fatalf("youtube callback failed for %s: %v / %d", email, err, ytCB.StatusCode)
+		}
+		ytLoc := ytCB.Header.Get("Location")
+		ytCB.Body.Close()
+		if ytLoc != "https://tubeplus-frontend.onrender.com/profile?yt=connected" {
+			t.Fatalf("expected redirect to https://tubeplus-frontend.onrender.com/profile?yt=connected, got %q", ytLoc)
+		}
+		return exOut.Token, exOut.User
+	}
+
+	tokAlice, alice := runFlow("sub-alice", "alice@gmail.com", "Alice", "yt-acc-alice", "yt-ref-alice", "UC_ALICE", "Alice Channel")
+	tokBob, bob := runFlow("sub-bob", "bob@gmail.com", "Bob", "yt-acc-bob", "yt-ref-bob", "UC_BOB", "Bob Channel")
+
+	if alice.ID == bob.ID {
+		t.Fatalf("expected distinct user IDs for Alice and Bob, got %s", alice.ID)
+	}
+	connA, err := srv.Store.GetYouTubeConnection(context.Background(), alice.ID)
+	if err != nil || connA.ChannelID != "UC_ALICE" || connA.AccessToken != "yt-acc-alice" || connA.RefreshToken != "yt-ref-alice" {
+		t.Fatalf("Alice connection mismatch: err=%v conn=%+v", err, connA)
+	}
+	connB, err := srv.Store.GetYouTubeConnection(context.Background(), bob.ID)
+	if err != nil || connB.ChannelID != "UC_BOB" || connB.AccessToken != "yt-acc-bob" || connB.RefreshToken != "yt-ref-bob" {
+		t.Fatalf("Bob connection mismatch: err=%v conn=%+v", err, connB)
+	}
+
+	// Disconnecting Alice must not affect Bob
+	delA := doAuthed(t, ts.URL, http.MethodDelete, "/api/youtube/connect", tokAlice, nil)
+	delA.Body.Close()
+	if _, err := srv.Store.GetYouTubeConnection(context.Background(), alice.ID); err == nil {
+		t.Fatal("expected Alice YouTube connection to be deleted")
+	}
+	accB := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/account", tokBob, nil)
+	rawB, _ := io.ReadAll(accB.Body)
+	accB.Body.Close()
+	if !strings.Contains(string(rawB), "Bob Channel") || strings.Contains(string(rawB), "yt-acc-bob") || strings.Contains(string(rawB), "yt-ref-bob") {
+		t.Fatalf("expected Bob channel intact without leaking tokens, got %s", string(rawB))
+	}
+
+	// Granular consent denial (token missing youtube.readonly scope) redirects cleanly with yt_error
+	ytDeniedURL := doAuthed(t, ts.URL, http.MethodGet, "/api/youtube/connect/url?redirectOrigin="+url.QueryEscape("https://tubeplus-frontend.onrender.com"), tokBob, nil)
+	var deniedOut struct {
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(ytDeniedURL.Body).Decode(&deniedOut)
+	ytDeniedURL.Body.Close()
+	deniedParsed, _ := url.Parse(deniedOut.AuthURL)
+	curScope = "openid email"
+	deniedCB, _ := noRedirect.Get(ts.URL + "/api/youtube/connect/callback?state=" + url.QueryEscape(deniedParsed.Query().Get("state")) + "&code=yt-denied")
+	deniedLoc := deniedCB.Header.Get("Location")
+	deniedCB.Body.Close()
+	if !strings.Contains(deniedLoc, "/profile?yt_error=") {
+		t.Fatalf("expected yt_error redirect when youtube.readonly scope is missing, got %q", deniedLoc)
+	}
+}
+
+func TestStatelessEncryptedCookieAcrossColdRestart(t *testing.T) {
+	// Encrypt a YouTubeConnection cookie cleanly inside Server A (via /api/youtube/connect/callback or direct cookie),
+	// then replay the JWT + tubeplus_yt_conn cookie against Server B (brand-new empty EphemeralStore, zero database).
+	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "yt-stateless-acc",
+				"refresh_token": "yt-stateless-ref",
+				"expires_in":    3600,
+				"scope":         "https://www.googleapis.com/auth/youtube.readonly",
+			})
+		case "/channels":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": "UC_STATELESS_ALICE",
+						"snippet": map[string]any{
+							"title":     "Stateless Alice",
+							"customUrl": "@statelessalice",
+						},
+						"statistics": map[string]any{"subscriberCount": "123", "videoCount": "4"},
+						"contentDetails": map[string]any{
+							"relatedPlaylists": map[string]string{"uploads": "UU_ALICE", "likes": "LL_ALICE"},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockGoogle.Close()
+
+	tsA, srvA := newFullTestServer(t, "test-key")
+	srvA.Cfg.TokenEncryptionKey = "shared-stateless-token-encryption-key-32"
+	srvA.Google.TokenEndpoint = mockGoogle.URL + "/token"
+	srvA.Google.YouTubeAPIURL = mockGoogle.URL + "/channels"
+	srvA.Google.YouTubeAPIBase = mockGoogle.URL
+
+	tokA, userA := registerUser(t, tsA.URL, "stateless_alice", "stateless_alice@example.com", "secret123")
+	urlResp := doAuthed(t, tsA.URL, http.MethodGet, "/api/youtube/connect/url", tokA, nil)
+	var urlBody struct {
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(urlResp.Body).Decode(&urlBody)
+	urlResp.Body.Close()
+	parsed, _ := url.Parse(urlBody.AuthURL)
+	stateParam := parsed.Query().Get("state")
+
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	cbResp, err := noRedirect.Get(tsA.URL + "/api/youtube/connect/callback?state=" + url.QueryEscape(stateParam) + "&code=ok-stateless")
+	if err != nil {
+		t.Fatalf("connect callback failed: %v", err)
+	}
+	var ytCookie *http.Cookie
+	for _, c := range cbResp.Cookies() {
+		if c.Name == "tubeplus_yt_conn" {
+			ytCookie = c
+		}
+	}
+	cbResp.Body.Close()
+	if ytCookie == nil || ytCookie.Value == "" || strings.Contains(ytCookie.Value, "yt-stateless-ref") {
+		t.Fatalf("expected encrypted tubeplus_yt_conn cookie, got %+v", ytCookie)
+	}
+
+	// Simulate cold backend restart: Server B has the exact same JWT_SECRET & TokenEncryptionKey, empty EphemeralStore
+	tsB, srvB := newFullTestServer(t, "test-key")
+	srvB.Cfg.TokenEncryptionKey = srvA.Cfg.TokenEncryptionKey
+
+	// 1. User A's profile & YouTube connection hydrate automatically without RAM/DB entry
+	reqProf, _ := http.NewRequest(http.MethodGet, tsB.URL+"/api/user/profile", nil)
+	reqProf.Header.Set("Authorization", "Bearer "+tokA)
+	profResp, err := http.DefaultClient.Do(reqProf)
+	if err != nil || profResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /api/user/profile to hydrate from JWT after restart, got %d (%v)", profResp.StatusCode, err)
+	}
+	profResp.Body.Close()
+
+	reqYT, _ := http.NewRequest(http.MethodGet, tsB.URL+"/api/youtube/account", nil)
+	reqYT.Header.Set("Authorization", "Bearer "+tokA)
+	reqYT.AddCookie(ytCookie)
+	ytResp, err := http.DefaultClient.Do(reqYT)
+	if err != nil || ytResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /api/youtube/account 200 on cold server B, got %v", err)
+	}
+	var accBody struct {
+		Connected bool `json:"connected"`
+		Channel   struct {
+			UserID       string `json:"userId"`
+			ChannelID    string `json:"channelId"`
+			ChannelTitle string `json:"channelTitle"`
+		} `json:"channel"`
+	}
+	_ = json.NewDecoder(ytResp.Body).Decode(&accBody)
+	ytResp.Body.Close()
+	if !accBody.Connected || accBody.Channel.ChannelID != "UC_STATELESS_ALICE" || accBody.Channel.UserID != userA.ID {
+		t.Fatalf("expected encrypted cookie to restore Alice's channel across restart, got %+v", accBody)
+	}
+
+	// 2. Strict user isolation: User B presenting Alice's cookie must NOT see Alice's channel
+	tokB, _ := registerUser(t, tsB.URL, "other_bob", "other_bob@example.com", "secret123")
+	reqOther, _ := http.NewRequest(http.MethodGet, tsB.URL+"/api/youtube/account", nil)
+	reqOther.Header.Set("Authorization", "Bearer "+tokB)
+	reqOther.AddCookie(ytCookie)
+	otherResp, err := http.DefaultClient.Do(reqOther)
+	if err != nil {
+		t.Fatalf("other user request failed: %v", err)
+	}
+	var otherAcc struct {
+		Connected bool `json:"connected"`
+	}
+	_ = json.NewDecoder(otherResp.Body).Decode(&otherAcc)
+	otherResp.Body.Close()
+	if otherAcc.Connected {
+		t.Fatal("expected strict user isolation: Bob must not decrypt/claim Alice's YouTube cookie")
 	}
 }
