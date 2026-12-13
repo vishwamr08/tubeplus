@@ -422,7 +422,18 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
   const renderGrid = (items: VideoItem[] | undefined, emptyText: string) => {
     if (!items || items.length === 0) {
-      return <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-4">{emptyText}</div>;
+      return <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-3">{emptyText}</div>;
+    }
+    if (section === 'library') {
+      return (
+        <div className="flex gap-3 overflow-x-auto no-scrollbar snap-x pb-1">
+          {items.map((v) => (
+            <div key={v.id} className="w-[210px] sm:w-[248px] shrink-0 snap-start">
+              <VideoCard video={v} onSaveToPlaylist={setPlaylistVideo} />
+            </div>
+          ))}
+        </div>
+      );
     }
     return (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
@@ -498,21 +509,24 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
       {(section === 'library' || section === 'history') && (
         <section>
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="text-xl font-bold">
-                {section === 'library' ? 'Recently watched videos' : 'Watch history'}
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-[18px] sm:text-xl font-bold">
+                {section === 'library' ? 'History' : 'Watch history'}
               </h1>
-              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
                 Saved locally on this device
               </span>
-              {section === 'library' && (
-                <Link to="/history" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-                  See all
-                </Link>
-              )}
             </div>
             <div className="flex items-center gap-2 flex-wrap">
+              {section === 'library' && (
+                <Link
+                  to="/history"
+                  className="px-3.5 py-1.5 rounded-full border border-black/15 dark:border-white/20 text-xs font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+                >
+                  View all
+                </Link>
+              )}
               {section === 'history' && allHistory.length > 0 && (
                 <div className="flex items-center gap-1.5 px-3 min-h-[40px] py-1.5 rounded-full border border-[#ccc] dark:border-[#3f3f3f] text-xs w-full sm:w-auto">
                   <Search className="w-3.5 h-3.5 text-[#888] shrink-0" />
@@ -525,7 +539,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
                   />
                 </div>
               )}
-              {allHistory.length > 0 && (
+              {allHistory.length > 0 && section === 'history' && (
                 <button
                   type="button"
                   onClick={() => clearHistoryMutation.mutate()}
@@ -571,16 +585,19 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
       {(section === 'library' || section === 'watch-later') && (
         <section>
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="text-xl font-bold">Saved videos & Watch later</h1>
-              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-[18px] sm:text-xl font-bold">Watch later</h1>
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
                 Saved locally on this device
               </span>
             </div>
             {section === 'library' && (
-              <Link to="/watch-later" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-                See all
+              <Link
+                to="/watch-later"
+                className="px-3.5 py-1.5 rounded-full border border-black/15 dark:border-white/20 text-xs font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
+              >
+                View all
               </Link>
             )}
           </div>
@@ -624,10 +641,13 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
       {(section === 'library' || section === 'liked') && (
         <section>
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <h1 className="text-xl font-bold">Liked videos (TubePlus)</h1>
-            <Link to="/liked" className="text-xs font-medium text-[#065fd4] hover:underline">
-              View YouTube Liked Videos →
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h1 className="text-[18px] sm:text-xl font-bold">Liked videos</h1>
+            <Link
+              to="/liked"
+              className="px-3.5 py-1.5 rounded-full border border-black/15 dark:border-white/20 text-xs font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
+            >
+              View all
             </Link>
           </div>
           {renderGrid(

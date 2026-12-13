@@ -113,7 +113,7 @@ export function Sidebar({
     }`;
 
   const miniLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex flex-col items-center justify-center gap-1.5 py-4 px-1 rounded-[10px] text-[10px] leading-[14px] text-center transition-colors ${
+    `flex flex-col items-center justify-center gap-1.5 py-4 px-0.5 rounded-[10px] text-[10px] leading-[14px] tracking-[-0.02em] text-center transition-colors ${
       isActive
         ? 'font-medium text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
         : 'text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
@@ -303,13 +303,13 @@ export function Sidebar({
           }`}
         >
           {collapsed ? (
-            <nav className="flex flex-col gap-0.5 px-1 pt-1 select-none" aria-label="Mini sidebar navigation">
+            <nav className="flex flex-col gap-0.5 px-0.5 pt-1 select-none" aria-label="Mini sidebar navigation">
               {primaryItems.map((item) => (
                 <NavLink key={item.to} to={item.to} end={item.end} className={miniLinkClass}>
                   {({ isActive }) => (
                     <>
                       <item.icon filled={isActive} className="w-6 h-6" />
-                      <span className="truncate max-w-full">{item.label}</span>
+                      <span className="whitespace-nowrap max-w-full">{item.label}</span>
                     </>
                   )}
                 </NavLink>

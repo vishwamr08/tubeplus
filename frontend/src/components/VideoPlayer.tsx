@@ -466,7 +466,9 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           autoplay: 1,
           playsinline: 1,
           fs: 1,
-          controls: 1,
+          controls: variant === 'shorts' ? 0 : 1,
+          loop: variant === 'shorts' ? 1 : 0,
+          ...(variant === 'shorts' ? { playlist: ytVideoId } : {}),
           rel: 0,
           enablejsapi: 1,
           start: Math.floor(initialTimeSeconds || 0),
@@ -1105,7 +1107,9 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
             </div>
           ) : ytFallbackIframe && ytVideoId ? (
             <iframe
-              src={`https://www.youtube.com/embed/${encodeURIComponent(ytVideoId)}?autoplay=1&playsinline=1&rel=0&enablejsapi=1`}
+              src={`https://www.youtube.com/embed/${encodeURIComponent(ytVideoId)}?autoplay=1&playsinline=1&rel=0&enablejsapi=1${
+                isShortsVariant ? `&controls=0&loop=1&playlist=${encodeURIComponent(ytVideoId)}` : ''
+              }`}
               title={video.title}
               allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
               referrerPolicy="strict-origin-when-cross-origin"

@@ -11,8 +11,8 @@ interface ChannelHeaderProps {
 export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHeaderProps) {
   return (
     <>
-      <div className="w-full h-32 sm:h-48 rounded-xl sm:rounded-2xl overflow-hidden bg-[#272727] mt-2">
-        {channel.bannerUrl ? (
+      {channel.bannerUrl && (
+        <div className="w-full h-32 sm:h-48 rounded-xl sm:rounded-2xl overflow-hidden bg-[#272727] mt-2">
           <img
             src={resolveMediaUrl(channel.bannerUrl)}
             alt={channel.name}
@@ -20,10 +20,8 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHe
             decoding="async"
             className="w-full h-full object-cover"
           />
-        ) : (
-          <div className="w-full h-full bg-gradient-to-r from-[#1f1f1f] via-[#2a2a2a] to-[#1a1a1a]" />
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-4 sm:py-5">
         <div className="flex items-center gap-3.5 sm:gap-5 min-w-0">

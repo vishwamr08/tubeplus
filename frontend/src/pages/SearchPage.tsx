@@ -254,17 +254,20 @@ export function SearchPage() {
 
   return (
     <div className="max-w-[1096px] mx-auto px-3 sm:px-6 pt-2 sm:py-4 pb-24 md:pb-12">
-      {/* Mobile Inline Search Box + Back Navigation */}
-      <form onSubmit={submitSearch} className="md:hidden flex items-center gap-1.5 mb-2.5">
+      {/* Single 56px Mobile Search Header (replaces top app masthead on /search) */}
+      <form
+        onSubmit={submitSearch}
+        className="md:hidden sticky top-0 z-40 pt-safe h-14 -mx-3 px-2 yt-frosted-header flex items-center gap-1.5 mb-2"
+      >
         <button
           type="button"
           onClick={() => navigate(-1)}
           aria-label="Back"
-          className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+          className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <div className="flex-1 flex items-center h-10 px-3 rounded-full bg-[#f2f2f2] dark:bg-[#272727]">
+        <div className="flex-1 flex items-center h-10 px-3.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] border border-transparent focus-within:border-[#3ea6ff]/50">
           <input
             type="search"
             value={draftQuery}
@@ -284,16 +287,25 @@ export function SearchPage() {
             </button>
           )}
         </div>
+        <button
+          type="submit"
+          aria-label="Search"
+          className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+        >
+          <Search className="w-5 h-5" />
+        </button>
       </form>
 
-      {/* Quick YouTube Search Filter Chips */}
-      <div role="tablist" aria-label="Search result filters" className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2">
+      {/* YouTube Search Filter Chips + Right-aligned Filters Button */}
+      <div role="tablist" aria-label="Search result filters" className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-3">
         {[
-          { id: 'reset', label: 'Explore all', active: !hasActiveFilters },
+          { id: 'reset', label: 'All', active: !hasActiveFilters },
           { id: 'shorts', label: 'Shorts', active: duration === 'short' },
           { id: 'today', label: 'Today', active: uploadDate === 'today' },
           { id: 'week', label: 'This week', active: uploadDate === 'week' },
-          { id: 'date', label: 'Newest', active: sort === 'date' },
+          { id: 'date', label: 'Recently uploaded', active: sort === 'date' },
+          { id: 'videos', label: 'Videos', active: searchType === 'video' },
+          { id: 'channels', label: 'Channels', active: searchType === 'channel' },
         ].map((chip) => (
           <button
             key={chip.id}
@@ -315,13 +327,19 @@ export function SearchPage() {
               } else if (chip.id === 'date') {
                 if (sort === 'date') next.delete('sort');
                 else next.set('sort', 'date');
+              } else if (chip.id === 'videos') {
+                if (searchType === 'video') next.delete('type');
+                else next.set('type', 'video');
+              } else if (chip.id === 'channels') {
+                if (searchType === 'channel') next.delete('type');
+                else next.set('type', 'channel');
               }
               setSearchParams(next);
             }}
-            className={`px-3 min-h-[32px] py-1 rounded-lg text-[13px] font-medium whitespace-nowrap transition-colors ${
+            className={`px-3 h-8 rounded-lg text-[14px] font-medium whitespace-nowrap transition-colors shrink-0 ${
               chip.active
                 ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1]'
+                : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
             }`}
           >
             {chip.label}
@@ -331,26 +349,21 @@ export function SearchPage() {
           type="button"
           aria-expanded={filtersOpen}
           onClick={() => setFiltersOpen((p) => !p)}
-          className="inline-flex items-center gap-1.5 px-3 min-h-[32px] rounded-lg text-[13px] font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
+          className="ml-auto inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-[14px] font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
         >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
           <span>Filters</span>
+          <SlidersHorizontal className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-black/[0.06] dark:border-white/[0.08]">
-        <div className="flex items-center gap-2 flex-wrap min-w-0">
-          <span className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa]">
-            Results for <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">"{q}"</strong>
+      {firstPage?.aiUsed && firstPage.enhancedQuery && (
+        <div className="pb-2">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-blue-500/15 text-blue-600 dark:text-blue-400">
+            <Sparkles className="w-3 h-3" />
+            AI query: "{firstPage.enhancedQuery}"
           </span>
-          {firstPage?.aiUsed && firstPage.enhancedQuery && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-blue-500/15 text-blue-600 dark:text-blue-400">
-              <Sparkles className="w-3 h-3" />
-              AI query: "{firstPage.enhancedQuery}"
-            </span>
-          )}
         </div>
-      </div>
+      )}
 
       {filtersOpen && (
         <div
@@ -506,34 +519,7 @@ export function SearchPage() {
         </div>
       )}
 
-      {/* YouTube Channel Results */}
-      {channels.length > 0 && (
-        <div className="py-3 border-b border-black/[0.06] dark:border-white/[0.08] flex flex-col gap-2">
-          {channels.map((ch) => (
-            <Link
-              key={ch.id}
-              to={`/channel/${encodeURIComponent(ch.id)}`}
-              className="flex items-center gap-3.5 p-2 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
-            >
-              <ChannelAvatar src={ch.avatarUrl} name={ch.name} size="xl" />
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold text-[15px] truncate text-[#0f0f0f] dark:text-[#f1f1f1]">{ch.name}</div>
-                <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">
-                  {ch.handle || 'Channel'} • {formatSubscribers(ch.subscribersCount, ch.hiddenSubscriberCount)}
-                </div>
-                {ch.description && (
-                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa] line-clamp-1 mt-0.5">{ch.description}</div>
-                )}
-              </div>
-              <span className="px-4 py-1.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold shrink-0">
-                View channel
-              </span>
-            </Link>
-          ))}
-        </div>
-      )}
-
-      {/* Search Results */}
+      {/* Search Results (Videos First, matching YouTube Search layout) */}
       {searchQuery.isLoading ? (
         <SearchListSkeleton count={6} />
       ) : searchQuery.isError ? (
@@ -564,18 +550,64 @@ export function SearchPage() {
             ) : undefined
           }
         />
-      ) : videos.length > 0 ? (
-        <div className="space-y-4 mt-4">
-          {shortResults.length >= 2 && <ShortsShelf videos={shortResults} title="Shorts" />}
-          {(shortResults.length === 1 ? [...shortResults, ...longVideoResults] : longVideoResults).length > 0 && (
-            <div className="flex flex-col gap-3.5 sm:gap-5">
-              {(shortResults.length === 1 ? [...shortResults, ...longVideoResults] : longVideoResults).map((video, idx) => (
-                <VideoCard key={video.id} video={video} layout="row" eager={idx < 2} onSaveToPlaylist={setPlaylistVideo} />
-              ))}
-            </div>
-          )}
+      ) : (
+        <div className="space-y-4 mt-1">
+          {(() => {
+            const orderedVideos = shortResults.length === 1 ? [...shortResults, ...longVideoResults] : longVideoResults;
+            const visibleChannels = searchType === 'channel' ? channels : channels.slice(0, 1);
+            const renderChannelCard = (ch: ChannelDetail) => (
+              <Link
+                key={ch.id}
+                to={`/channel/${encodeURIComponent(ch.id)}`}
+                className="flex items-center gap-4 sm:gap-6 py-3 sm:py-4 border-y border-black/[0.06] dark:border-white/[0.08] hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] rounded-xl px-2 transition-colors"
+              >
+                <div className="w-20 sm:w-[360px] md:w-[420px] flex justify-center shrink-0">
+                  <ChannelAvatar src={ch.avatarUrl} name={ch.name} size="xl" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium text-[16px] sm:text-[18px] truncate text-[#0f0f0f] dark:text-[#f1f1f1]">
+                    {ch.name}
+                  </div>
+                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
+                    {ch.handle || 'Channel'} • {formatSubscribers(ch.subscribersCount, ch.hiddenSubscriberCount)}
+                  </div>
+                  {ch.description && (
+                    <div className="text-xs text-[#606060] dark:text-[#aaaaaa] line-clamp-2 mt-1.5">
+                      {ch.description}
+                    </div>
+                  )}
+                </div>
+                <span className="px-4 h-9 inline-flex items-center rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-[13px] font-medium shrink-0">
+                  View channel
+                </span>
+              </Link>
+            );
+
+            return (
+              <>
+                {orderedVideos.slice(0, 1).map((video) => (
+                  <VideoCard key={video.id} video={video} layout="row" eager onSaveToPlaylist={setPlaylistVideo} />
+                ))}
+                {visibleChannels.map(renderChannelCard)}
+                {shortResults.length >= 2 && <ShortsShelf videos={shortResults} title="Shorts" />}
+                {orderedVideos.slice(1).length > 0 && (
+                  <div className="flex flex-col gap-3.5 sm:gap-5">
+                    {orderedVideos.slice(1).map((video, idx) => (
+                      <VideoCard
+                        key={video.id}
+                        video={video}
+                        layout="row"
+                        eager={idx === 0}
+                        onSaveToPlaylist={setPlaylistVideo}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
-      ) : null}
+      )}
 
       {/* Load More & Infinite Scroll */}
       {searchQuery.hasNextPage && (

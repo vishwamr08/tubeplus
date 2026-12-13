@@ -271,10 +271,10 @@ export function Header({
             </Link>
           </div>
 
-          {/* Center: Desktop YouTube Search Bar + Mic */}
+          {/* Center: Desktop YouTube Search Bar + Mic (640px input + 40px mic + 12px gap) */}
           <div
             ref={searchBoxRef}
-            className="hidden md:flex items-center flex-1 max-w-[650px] mx-4"
+            className="hidden md:flex items-center flex-1 max-w-[692px] mx-4"
           >
             <SearchBar
               query={query}

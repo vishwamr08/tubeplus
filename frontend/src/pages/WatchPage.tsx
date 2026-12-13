@@ -544,7 +544,7 @@ export function WatchPage() {
           </div>
 
           <p className={`whitespace-pre-line text-[#0f0f0f] dark:text-[#f1f1f1] ${descExpanded ? '' : 'line-clamp-2'}`}>
-            {video.description || 'No description provided.'}
+            {video.description?.replace(/\n{2,}/g, '\n').trim() || 'No description provided.'}
           </p>
 
           {!descExpanded ? (
@@ -594,30 +594,44 @@ export function WatchPage() {
         </div>
       </div>
 
-      {/* Comments Section (Desktop: Col 1 Row 2 below description; Mobile: Below Up next) */}
-      <div className="min-w-0 order-3 lg:order-none lg:col-start-1 lg:row-start-2">
-        {/* Mobile Comments Teaser Pill */}
+      {/* Comments Section (Desktop: Col 1 Row 2 below description; Mobile: order-2 right below actions & before Up next) */}
+      <div className="min-w-0 order-2 lg:order-none lg:col-start-1 lg:row-start-2">
+        {/* Mobile Comments Teaser Pill (matches YouTube Mobile Watch card) */}
         <button
           type="button"
           aria-expanded={mobileCommentsOpen}
           onClick={() => setMobileCommentsOpen((p) => !p)}
-          className="lg:hidden w-full text-left rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3 flex items-center justify-between gap-2"
+          className="lg:hidden w-full text-left rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3 flex items-center justify-between gap-2.5"
         >
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
-              <span>
-                {video.sourceType === 'youtube'
-                  ? `Comments ${allComments.length > 0 ? `${allComments.length}+` : ''}`
-                  : `TubePlus Comments (${allComments.length})`}
-              </span>
+              <span>Comments</span>
+              {allComments.length > 0 && (
+                <span className="font-normal text-[#606060] dark:text-[#aaaaaa]">{allComments.length}+</span>
+              )}
             </div>
-            <span className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 block truncate">
-              {mobileCommentsOpen
-                ? 'Tap to collapse comments'
-                : allComments.length > 0
-                ? `${allComments.length} loaded — tap to read discussion`
-                : 'Tap to view comments'}
-            </span>
+            {topLevelComments[0] ? (
+              <div className="flex items-center gap-2 min-w-0">
+                {topLevelComments[0].authorAvatar ? (
+                  <img
+                    src={topLevelComments[0].authorAvatar}
+                    alt=""
+                    className="w-6 h-6 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <div className="w-6 h-6 rounded-full bg-[#3ea6ff] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                    {topLevelComments[0].authorName.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <span className="text-xs text-[#0f0f0f] dark:text-[#f1f1f1] line-clamp-2 leading-4">
+                  {`${topLevelComments[0].authorName}: ${topLevelComments[0].content}`}
+                </span>
+              </div>
+            ) : (
+              <span className="text-xs text-[#606060] dark:text-[#aaaaaa] block truncate">
+                {mobileCommentsOpen ? 'Tap to collapse comments' : 'Tap to view comments'}
+              </span>
+            )}
           </div>
           <ChevronDown
             className={`w-4 h-4 shrink-0 text-[#606060] dark:text-[#aaaaaa] transition-transform ${
@@ -954,8 +968,8 @@ export function WatchPage() {
         </section>
       </div>
 
-      {/* Right Column on Desktop / Above Comments on Mobile: Playlist Queue + Watch Together + Related */}
-      <aside className="space-y-3 sm:space-y-4 order-2 lg:order-none lg:col-start-2 lg:row-start-1 lg:row-span-2">
+      {/* Right Column on Desktop / Below Comments on Mobile: Playlist Queue + Watch Together + Related */}
+      <aside className="space-y-3 sm:space-y-4 order-3 lg:order-none lg:col-start-2 lg:row-start-1 lg:row-span-2">
         {playlistQuery.data && playlistItems.length > 0 && (
           <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-3">
             <div className="flex items-center justify-between mb-2">

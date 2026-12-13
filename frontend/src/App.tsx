@@ -108,7 +108,12 @@ function AppShell() {
     }
   };
 
-  const hideMobileHeader = location.pathname === '/settings' || location.pathname === '/profile';
+  const isSearchRoute = location.pathname === '/search';
+  const hideMobileHeader =
+    location.pathname === '/settings' ||
+    location.pathname === '/profile' ||
+    isSearchRoute ||
+    isShortsRoute;
 
   return (
     <div className="min-h-screen bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-[#f1f1f1] flex flex-col">
