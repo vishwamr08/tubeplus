@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -52,6 +52,12 @@ export function LibraryPage({ section }: LibraryPageProps) {
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [newPlTitle, setNewPlTitle] = useState('');
   const [historyFilter, setHistoryFilter] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(24);
+  const librarySentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setVisibleLimit(24);
+  }, [section, historyFilter]);
 
   // Playlist edit state
   const [editingPl, setEditingPl] = useState(false);
@@ -219,7 +225,17 @@ export function LibraryPage({ section }: LibraryPageProps) {
     },
   });
 
-  const allHistory = historyQ.data?.items || [];
+  const allHistory = useMemo(() => {
+    const seen = new Set<string>();
+    const out: VideoItem[] = [];
+    for (const v of historyQ.data?.items || []) {
+      if (v.id && !seen.has(v.id)) {
+        seen.add(v.id);
+        out.push(v);
+      }
+    }
+    return out;
+  }, [historyQ.data?.items]);
   const shortsHistory = useMemo(
     () => allHistory.filter((v) => v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65)),
     [allHistory]
@@ -228,6 +244,21 @@ export function LibraryPage({ section }: LibraryPageProps) {
     () => allHistory.filter((v) => !v.isShort && (v.durationSeconds === 0 || v.durationSeconds > 65)),
     [allHistory]
   );
+
+  useEffect(() => {
+    const node = librarySentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleLimit((prev) => prev + 24);
+        }
+      },
+      { rootMargin: '400px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [section, historyFilter, allHistory.length, watchLaterQ.data?.items?.length, likedQ.data?.items?.length, downloads.length]);
 
   if (!user && section === 'your-videos') {
     return (
@@ -469,22 +500,22 @@ export function LibraryPage({ section }: LibraryPageProps) {
       {section === 'library' && (
         <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           {[
-            { to: '/history', label: 'History', count: allHistory.length, icon: History },
-            { to: '/watch-later', label: 'Watch later', count: watchLaterQ.data?.items.length ?? 0, icon: Clock },
-            { to: '/liked', label: 'Liked videos', count: likedQ.data?.items.length ?? 0, icon: ThumbsUp },
-            { to: '/playlists', label: 'Playlists', count: (playlistsQ.data?.items.length ?? 0) + (ytDetailsQ.data?.playlists.length ?? 0), icon: ListVideo },
-            { to: '/downloads', label: 'Saved offline', count: downloads.length, icon: Download },
-            { to: '/your-videos', label: 'Your videos', count: creatorDash?.totalVideos ?? 0, icon: Bookmark },
+            { to: '/history', label: 'History', subtitle: 'Watch & Shorts history', icon: History },
+            { to: '/watch-later', label: 'Watch later', subtitle: 'Saved for later', icon: Clock },
+            { to: '/liked', label: 'Liked videos', subtitle: 'Videos you liked', icon: ThumbsUp },
+            { to: '/playlists', label: 'Playlists', subtitle: 'Saved collections', icon: ListVideo },
+            { to: '/downloads', label: 'Downloads', subtitle: 'Available offline', icon: Download },
+            { to: '/your-videos', label: 'Your videos', subtitle: 'Creator Studio', icon: Bookmark },
           ].map((tile) => (
             <Link
               key={tile.to}
               to={tile.to}
-              className="rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-3.5 hover:bg-[#ececec] dark:hover:bg-[#242424] transition-colors flex items-center gap-2.5 min-h-[58px]"
+              className="rounded-2xl bg-[#f2f2f2] dark:bg-[#272727]/75 p-3.5 hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors flex items-center gap-2.5 min-h-[58px]"
             >
-              <tile.icon className="w-4 h-4 text-[#ff0000] shrink-0" />
+              <tile.icon className="w-4 h-4 text-[#ff0033] shrink-0" />
               <div className="min-w-0">
-                <div className="text-xs font-semibold truncate text-[#0f0f0f] dark:text-[#f1f1f1]">{tile.label}</div>
-                <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">{tile.count} items</div>
+                <div className="text-[13px] font-semibold truncate text-[#0f0f0f] dark:text-[#f1f1f1]">{tile.label}</div>
+                <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate">{tile.subtitle}</div>
               </div>
             </Link>
           ))}
@@ -514,9 +545,6 @@ export function LibraryPage({ section }: LibraryPageProps) {
               <h1 className="text-[18px] sm:text-xl font-bold">
                 {section === 'library' ? 'History' : 'Watch history'}
               </h1>
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
-                Saved locally on this device
-              </span>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               {section === 'library' && (
@@ -552,11 +580,22 @@ export function LibraryPage({ section }: LibraryPageProps) {
           </div>
 
           {section === 'history' ? (
-            filteredHistory.length === 0 ? (
+            historyQ.isError ? (
+              <div className="py-4 space-y-2">
+                <p className="text-sm text-[#606060] dark:text-[#aaaaaa]">Couldn&apos;t load watch history.</p>
+                <button
+                  type="button"
+                  onClick={() => void historyQ.refetch()}
+                  className="px-4 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : filteredHistory.length === 0 ? (
               <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-4">No matching history items.</div>
             ) : (
               <div className="space-y-4">
-                {filteredHistory.map((v) => (
+                {filteredHistory.slice(0, visibleLimit).map((v) => (
                   <div key={`hist-${v.id}`} className="flex items-start gap-2">
                     <div className="flex-1 min-w-0">
                       <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} />
@@ -572,6 +611,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
                     </button>
                   </div>
                 ))}
+                {filteredHistory.length > visibleLimit && <div ref={librarySentinelRef} className="h-4" />}
               </div>
             )
           ) : (
@@ -588,9 +628,6 @@ export function LibraryPage({ section }: LibraryPageProps) {
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-[18px] sm:text-xl font-bold">Watch later</h1>
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
-                Saved locally on this device
-              </span>
             </div>
             {section === 'library' && (
               <Link
@@ -606,7 +643,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
               <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-4">No videos saved to Watch later.</div>
             ) : (
               <div className="space-y-4">
-                {watchLaterQ.data.items.map((v) => (
+                {watchLaterQ.data.items.slice(0, visibleLimit).map((v) => (
                   <div key={`wl-${v.id}`} className="flex items-start gap-2">
                     <div className="flex-1 min-w-0">
                       <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} />
@@ -631,6 +668,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
                     </div>
                   </div>
                 ))}
+                {watchLaterQ.data.items.length > visibleLimit && <div ref={librarySentinelRef} className="h-4" />}
               </div>
             )
           ) : (
@@ -821,8 +859,8 @@ export function LibraryPage({ section }: LibraryPageProps) {
               </p>
             </div>
             {section === 'library' && downloads.length > 0 && (
-              <Link to="/downloads" className="text-xs text-blue-500 hover:underline">
-                View all ({downloads.length})
+              <Link to="/downloads" className="text-xs text-[#065fd4] dark:text-[#3ea6ff] hover:underline font-medium">
+                View all
               </Link>
             )}
           </div>

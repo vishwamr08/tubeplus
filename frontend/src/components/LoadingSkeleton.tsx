@@ -4,13 +4,13 @@ import { YouTubeShortsIcon } from './YouTubeIcons';
 export function VideoCardSkeleton() {
   return (
     <div className="animate-pulse flex flex-col">
-      <div className="w-full aspect-video rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />
-      <div className="mt-3 flex items-start gap-3">
-        <div className="w-9 h-9 rounded-full bg-[#e5e5e5] dark:bg-[#272727] shrink-0" />
+      <div className="w-full aspect-video rounded-none sm:rounded-xl bg-[#e3e3e3] dark:bg-[#292929]" />
+      <div className="px-3 sm:px-0 mt-3 flex items-start gap-3">
+        <div className="w-9 h-9 rounded-full bg-[#e3e3e3] dark:bg-[#292929] shrink-0" />
         <div className="flex-1 space-y-2 pt-0.5">
-          <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded-[4px] w-[92%]" />
-          <div className="h-4 bg-[#e5e5e5] dark:bg-[#272727] rounded-[4px] w-[62%]" />
-          <div className="h-3 bg-[#e5e5e5] dark:bg-[#272727] rounded-[4px] w-[48%]" />
+          <div className="h-4 bg-[#e3e3e3] dark:bg-[#292929] rounded-[2px] w-[90%]" />
+          <div className="h-4 bg-[#e3e3e3] dark:bg-[#292929] rounded-[2px] w-[60%]" />
+          <div className="h-3 bg-[#e3e3e3] dark:bg-[#292929] rounded-[2px] w-[45%]" />
         </div>
       </div>
     </div>
@@ -19,7 +19,7 @@ export function VideoCardSkeleton() {
 
 export function VideoGridSkeleton({ count = 12 }: { count?: number }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-x-4 gap-y-8 sm:gap-y-10">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 min-[1440px]:grid-cols-4 gap-x-0 sm:gap-x-4 gap-y-6 sm:gap-y-8">
       {Array.from({ length: count }).map((_, i) => (
         <VideoCardSkeleton key={i} />
       ))}
@@ -27,9 +27,9 @@ export function VideoGridSkeleton({ count = 12 }: { count?: number }) {
   );
 }
 
-export function ShortsGridSkeleton({ count = 6 }: { count?: number }) {
+export function ShortsGridSkeleton({ count = 5 }: { count?: number }) {
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 animate-pulse">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5 animate-pulse">
       {Array.from({ length: count }).map((_, i) => (
         <div key={i} className="space-y-2">
           <div className="aspect-[9/16] rounded-xl bg-[#e5e5e5] dark:bg-[#272727]" />

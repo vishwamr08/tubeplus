@@ -485,10 +485,10 @@ export const api = {
     return req;
   },
 
-  loginWithGoogleIdToken: (idToken: string) =>
+  loginWithGoogleIdToken: (idToken: string, serverAuthCode?: string) =>
     request<AuthResponse>('/api/auth/google/token', {
       method: 'POST',
-      body: JSON.stringify({ idToken }),
+      body: JSON.stringify(serverAuthCode ? { idToken, serverAuthCode } : { idToken }),
     }),
 
   refreshSession: () =>
@@ -511,11 +511,6 @@ export const api = {
         isOriginal: boolean;
       }>;
     }>(`/api/media/${encodeURIComponent(videoId)}/download-options`),
-
-  getYouTubeConnectUrl: () =>
-    request<{ enabled: boolean; authUrl?: string; error?: string }>(
-      `/api/youtube/connect/url?redirectOrigin=${encodeURIComponent(getOAuthRedirectOrigin())}`
-    ),
 
   getYouTubeAccount: () => request<{ connected: boolean; channel?: YouTubeConnection }>('/api/youtube/account'),
 
@@ -555,7 +550,11 @@ export const api = {
 
   refreshYouTubeAccount: () => request<YouTubeAccountDetails>('/api/youtube/refresh', { method: 'POST' }),
 
-  disconnectYouTube: () => request<{ ok: boolean }>('/api/youtube/connect', { method: 'DELETE' }),
+  selectYouTubeChannel: (channelId: string) =>
+    request<{ connected: boolean; channel?: YouTubeConnection }>('/api/youtube/channel/select', {
+      method: 'POST',
+      body: JSON.stringify({ channelId }),
+    }),
 
   forgotPassword: (email: string) =>
     request<{ ok: boolean; message: string; devResetToken?: string }>('/api/auth/forgot-password', {

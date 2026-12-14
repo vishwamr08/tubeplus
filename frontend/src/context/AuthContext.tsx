@@ -8,6 +8,9 @@ interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
   authModalOpen: boolean;
+  youtubePermissionNote: string | null;
+  clearYouTubePermissionNote: () => void;
+  setYouTubePermissionNote: (note: string | null) => void;
   openAuthModal: () => void;
   closeAuthModal: () => void;
   login: (email: string, password: string) => Promise<void>;
@@ -24,6 +27,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(Boolean(getStoredToken()));
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [youtubePermissionNote, setYoutubePermissionNote] = useState<string | null>(null);
 
   const syncUserPrefsToDevice = async () => {
     try {
@@ -78,6 +82,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       'shorts-feed',
       'subscriptions',
       'youtube-subscriptions-feed',
+      'sidebar-yt-subs',
+      'youtube-account',
+      'youtube-account-status',
       'youtube-account-details',
       'history',
       'watch-later',
@@ -116,6 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void api.logout().catch(() => {});
     setStoredToken(null);
     setUser(null);
+    setYoutubePermissionNote(null);
     clearUserScopedCache();
   };
 
@@ -125,6 +133,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         loading,
         authModalOpen,
+        youtubePermissionNote,
+        clearYouTubePermissionNote: () => setYoutubePermissionNote(null),
+        setYouTubePermissionNote: setYoutubePermissionNote,
         openAuthModal: () => setAuthModalOpen(true),
         closeAuthModal: () => setAuthModalOpen(false),
         login,

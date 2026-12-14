@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Clock, Loader2, PlayCircle, RefreshCw, Sparkles, ThumbsUp, Tv, Youtube } from 'lucide-react';
+import { AlertCircle, Loader2, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
+import { openOAuthUrl } from '../native/capacitor';
 import { CategoryBar, type HomeSortOption } from '../components/CategoryBar';
 import { VideoGrid } from '../components/VideoGrid';
 import { ShortsShelf } from '../components/ShortsShelf';
@@ -12,7 +13,6 @@ import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { openOAuthUrl } from '../native/capacitor';
 import { useToast } from '../context/ToastContext';
 import { useDeviceSettings } from '../utils/settings';
 
@@ -22,56 +22,8 @@ const HOME_SCROLL_PREFIX = 'tubeplus_home_scroll:';
 
 const SOURCE_LIMITS = {
   home: 30,
-  subscriptions: 30,
-  liked: 30,
   shorts: 20,
-  recommendations: 10,
 };
-
-// Ranking priorities for account-specific feed
-const RANKING_PRIORITIES = {
-  subscribedChannelUploads: 100, // High priority for subscribed channel uploads
-  likedVideos: 80, // High priority for liked videos
-  recentUploads: 60, // Medium-high priority for recent uploads
-  categoryMatches: 40, // Medium priority for category matches
-  trendingLocal: 20, // Lower priority for trending local
-};
-
-// Helper function to get priority score for a video based on account data
-function getVideoPriority(video: VideoItem): number {
-  let priority = 0;
-  
-  // Check personalizedReason from backend - this already tells us the source
-  if (video.personalizedReason) {
-    // Subscribed channel uploads
-    if (video.personalizedReason.includes('From your subscription')) {
-      priority += RANKING_PRIORITIES.subscribedChannelUploads;
-    }
-    // Liked videos
-    if (video.personalizedReason.includes('Liked Videos') || video.personalizedReason.includes('Liked on YouTube')) {
-      priority += RANKING_PRIORITIES.likedVideos;
-    }
-    // Recent uploads
-    if (video.personalizedReason.includes('Recent')) {
-      const daysSincePublish = (Date.now() - new Date(video.publishedAt || 0).valueOf()) / (1000 * 60 * 60 * 24);
-      if (daysSincePublish <= 7) {
-        priority += RANKING_PRIORITIES.recentUploads;
-      } else if (daysSincePublish <= 30) {
-        priority += RANKING_PRIORITIES.recentUploads * 0.5;
-      }
-    }
-    // Category matches
-    if (video.personalizedReason.includes('Matches your interest')) {
-      priority += RANKING_PRIORITIES.categoryMatches;
-    }
-    // Trending local
-    if (video.personalizedReason.includes('Trending in India')) {
-      priority += RANKING_PRIORITIES.trendingLocal;
-    }
-  }
-  
-  return priority;
-}
 
 const DEFAULT_CATEGORIES = [
   'All',
@@ -79,20 +31,21 @@ const DEFAULT_CATEGORIES = [
   'Subscriptions',
   'Trending',
   'Music',
-  'Technology',
+  'Live streams',
+  'Podcasts',
   'Gaming',
+  'Technology',
   'Education',
   'Entertainment',
   'Sports',
   'News',
   'Science',
   'Movies and trailers',
-  'Live streams',
   'Programming',
 ];
 
 export function HomePage() {
-  const { user } = useAuth();
+  const { user, youtubePermissionNote, clearYouTubePermissionNote, openAuthModal } = useAuth();
   const { showToast } = useToast();
   const [deviceSettings] = useDeviceSettings();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -127,16 +80,17 @@ export function HomePage() {
   const [leadCount, setLeadCount] = useState<number>(() => {
     if (typeof window === 'undefined') return 2;
     const w = window.innerWidth;
-    return w >= 1536 ? 8 : w >= 1024 ? 6 : w >= 640 ? 4 : 2;
+    return w >= 1024 ? 3 : w >= 640 ? 4 : 2;
   });
   const pullStartYRef = useRef<number | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const restoredScrollRef = useRef<string>('');
+  const prefetchedKeyRef = useRef<string>('');
 
   useEffect(() => {
     const onResize = () => {
       const w = window.innerWidth;
-      setLeadCount(w >= 1536 ? 8 : w >= 1024 ? 6 : w >= 640 ? 4 : 2);
+      setLeadCount(w >= 1024 ? 3 : w >= 640 ? 4 : 2);
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -194,13 +148,6 @@ export function HomePage() {
 
   const isMainFeedTab = selectedCategory === 'All' || selectedCategory === 'For You';
 
-  const ytSubFeedQuery = useQuery({
-    queryKey: ['youtube-subscriptions-feed', user?.id, 'preview'],
-    queryFn: () => api.getYouTubeSubscriptionsFeed({ page: 1, limit: SOURCE_LIMITS.subscriptions }),
-    enabled: Boolean(user) && isMainFeedTab && homeQuery.isSuccess,
-    staleTime: 5 * 60_000,
-  });
-
   const shortsShelfQuery = useQuery({
     queryKey: ['home-shorts-shelf', user?.id ?? 'anon'],
     queryFn: () => api.getShorts({ limit: SOURCE_LIMITS.shorts }),
@@ -208,17 +155,34 @@ export function HomePage() {
     staleTime: 5 * 60_000,
   });
 
-  const recQuery = useQuery({
-    queryKey: ['recommendations', user?.id],
-    queryFn: () => api.getRecommendations(),
-    enabled: Boolean(user) && selectedCategory === 'All' && sortBy === 'recommended',
-  });
-
-  const historyQuery = useQuery({
-    queryKey: ['history', user?.id],
-    queryFn: api.getHistory,
-    enabled: Boolean(user) && isMainFeedTab,
-  });
+  // Background prefetch second batch smoothly after initial render (unless Data Saver is enabled)
+  useEffect(() => {
+    if (deviceSettings.dataSaverEnabled) return;
+    const key = `${user?.id ?? 'anon'}:${selectedCategory}:${sortBy}`;
+    if (
+      homeQuery.isSuccess &&
+      (homeQuery.data?.pages?.length ?? 0) === 1 &&
+      homeQuery.hasNextPage &&
+      !homeQuery.isFetchingNextPage &&
+      prefetchedKeyRef.current !== key
+    ) {
+      const timer = window.setTimeout(() => {
+        prefetchedKeyRef.current = key;
+        void homeQuery.fetchNextPage();
+      }, 250);
+      return () => window.clearTimeout(timer);
+    }
+  }, [
+    deviceSettings.dataSaverEnabled,
+    user?.id,
+    selectedCategory,
+    sortBy,
+    homeQuery.isSuccess,
+    homeQuery.data?.pages?.length,
+    homeQuery.hasNextPage,
+    homeQuery.isFetchingNextPage,
+    homeQuery.fetchNextPage,
+  ]);
 
   useEffect(() => {
     if (deviceSettings.dataSaverEnabled) return;
@@ -232,7 +196,7 @@ export function HomePage() {
           void homeQuery.fetchNextPage();
         }
       },
-      { rootMargin: '250px' }
+      { rootMargin: '600px' }
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -246,45 +210,17 @@ export function HomePage() {
     return Array.from(set);
   }, [categoriesQuery.data?.items]);
 
+  // Preserve server feed order & deduplicate IDs cleanly so scroll position stays stable across pages
   const videos = useMemo(() => {
     const seen = new Set<string>();
     const out: VideoItem[] = [];
-    const channelCount = new Map<string, number>();
     for (const page of homeQuery.data?.pages || []) {
       for (const v of page.items || []) {
         if (v.sourceType !== 'youtube' || seen.has(v.id)) continue;
         seen.add(v.id);
-        // Compute priority for diversity-aware ranking
-        const priority = getVideoPriority(v);
-        // Track channel occurrence to avoid excessive repetition
-        const chKey = v.channelId || v.channelName;
-        const currentCount = channelCount.get(chKey) || 0;
-        // Allow inclusion if: has some priority, or is recent, or channel hasn't been over-represented
-        const hasPriority = priority > 0;
-        const isRecent = v.publishedAt ? (Date.now() - new Date(v.publishedAt).valueOf()) / (1000 * 60 * 60 * 24) <= 7 : false;
-        // Include if: has priority, or is recent, or channel hasn't been over-represented
-        if (hasPriority || isRecent || currentCount < 3) {
-          out.push(v);
-          channelCount.set(chKey, (currentCount || 0) + 1);
-        }
+        out.push(v);
       }
     }
-    // Sort by a blend of priority, recency, and channel diversity
-    out.sort((a, b) => {
-      const priorityA = getVideoPriority(a);
-      const priorityB = getVideoPriority(b);
-      // Prefer higher priority, but break ties by recency and then channel diversity
-      if (priorityA !== priorityB) return priorityB - priorityA;
-      const recA = a.publishedAt ? (Date.now() - new Date(a.publishedAt).valueOf()) / (1000 * 60 * 60 * 24) : 9999;
-      const recB = b.publishedAt ? (Date.now() - new Date(b.publishedAt).valueOf()) / (1000 * 60 * 60 * 24) : 9999;
-      if (recA !== recB) return recB - recA; // newer first
-      // Channel diversity: prefer less-represented channels
-      const chA = a.channelId || a.channelName;
-      const chB = b.channelId || b.channelName;
-      const countA = channelCount.get(chA) || 0;
-      const countB = channelCount.get(chB) || 0;
-      return countB - countA; // less-represented channels first
-    });
     return out;
   }, [homeQuery.data?.pages]);
 
@@ -322,28 +258,6 @@ export function HomePage() {
     };
   }, [scrollKey]);
 
-  const historyItems = historyQuery.data?.items || [];
-  const continueWatching = useMemo(
-    () =>
-      historyItems
-        .filter((v) => (v.watchProgressSeconds || 0) > 0 && (v.durationSeconds === 0 || (v.watchProgressSeconds || 0) < v.durationSeconds - 5))
-        .slice(0, 4),
-    [historyItems]
-  );
-
-  const firstPage = homeQuery.data?.pages?.[0];
-  const isPersonalizedFeed = Boolean(firstPage?.personalized);
-
-  const ytLikedShelfQuery = useQuery({
-    queryKey: ['youtube-liked', user?.id, 'shelf'],
-    queryFn: () => api.getYouTubeLikedVideos({ limit: SOURCE_LIMITS.liked }),
-    enabled: Boolean(user) && isMainFeedTab && homeQuery.isSuccess,
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
-
-  const subPreviewItems = ytSubFeedQuery.data?.connected ? ytSubFeedQuery.data.items.slice(0, 6) : [];
-  const ytLikedPreviewItems = ytLikedShelfQuery.data?.connected ? (ytLikedShelfQuery.data.items || []).slice(0, 6) : [];
   const shortsShelfItems = useMemo(() => {
     const items = shortsShelfQuery.data?.items || [];
     const seen = new Set<string>();
@@ -354,32 +268,14 @@ export function HomePage() {
     }).slice(0, 12);
   }, [shortsShelfQuery.data?.items]);
 
-  const handleConnectYouTube = async () => {
-    try {
-      const res = await api.getYouTubeConnectUrl();
-      if (!res.enabled || !res.authUrl) {
-        showToast(res.error || 'YouTube account connection is currently unavailable.');
-        return;
-      }
-      await openOAuthUrl(res.authUrl);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to start YouTube connection');
-    }
-  };
-
   const handleRefresh = async () => {
     try {
-      // Invalidate and refetch the home feed
       await homeQuery.refetch();
-      // Invalidate related queries
       if (user) {
-        await Promise.allSettled([
-          categoriesQuery.refetch(),
-          recQuery.isError ? recQuery.refetch() : Promise.resolve(),
-        ]);
+        await Promise.allSettled([categoriesQuery.refetch()]);
       }
       showToast('Feed refreshed');
-    } catch (err) {
+    } catch {
       showToast('Failed to refresh feed. Please try again.');
     }
   };
@@ -391,7 +287,7 @@ export function HomePage() {
 
   return (
     <div
-      className="px-3 sm:px-6 pt-0 pb-24 md:pb-12 max-w-[2400px] mx-auto"
+      className="px-0 sm:px-6 pt-0 pb-24 md:pb-12 max-w-[2400px] mx-auto"
       onTouchStart={(e) => {
         if (window.scrollY <= 2 && !homeQuery.isFetching) {
           pullStartYRef.current = e.touches[0]?.clientY ?? null;
@@ -431,24 +327,66 @@ export function HomePage() {
         onSelectCategory={handleSelectCategory}
         sortBy={sortBy}
         onSelectSort={handleSelectSort}
-        onRefresh={() => void homeQuery.refetch()}
-        refreshing={homeQuery.isFetching}
+        onOpenExplore={() => handleSelectCategory(selectedCategory === 'Trending' ? 'All' : 'Trending')}
       />
 
-      <section className="mt-3">
+      {youtubePermissionNote && (
+        <div
+          role="alert"
+          className="mx-3 sm:mx-0 mt-2 rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span className="truncate sm:whitespace-normal">{youtubePermissionNote}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  sessionStorage.setItem('tubeplus_oauth_return', '/');
+                  const res = await api.getGoogleAuthUrl();
+                  if (res.enabled && res.authUrl) {
+                    await openOAuthUrl(res.authUrl);
+                    return;
+                  }
+                } catch {
+                  // fallback
+                }
+                openAuthModal();
+              }}
+              className="px-3 py-1 rounded-full bg-amber-500 text-black font-semibold text-xs"
+            >
+              Sign in with Google
+            </button>
+            <button
+              type="button"
+              onClick={clearYouTubePermissionNote}
+              aria-label="Dismiss permission notice"
+              className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <section className="mt-1 sm:mt-3">
         {homeQuery.isLoading ? (
-          <>
+          <div className="px-3 sm:px-0">
             <VideoGridSkeleton count={12} />
-          </>
-        ) : homeQuery.isError ? (
-          <ErrorState
-            title="Unable to load videos"
-            message={friendlyErrorMessage}
-            onRetry={() => void handleRefresh()}
-            retrying={homeQuery.isFetching}
-          />
+          </div>
+        ) : homeQuery.isError && videos.length === 0 ? (
+          <div className="px-3 sm:px-0">
+            <ErrorState
+              title="Unable to load videos"
+              message={friendlyErrorMessage}
+              onRetry={() => void handleRefresh()}
+              retrying={homeQuery.isFetching}
+            />
+          </div>
         ) : videos.length === 0 ? (
-          <>
+          <div className="px-3 sm:px-0">
             {isMainFeedTab && shortsShelfItems.length > 0 && <ShortsShelf videos={shortsShelfItems} />}
             <EmptyState
               title="No videos available right now"
@@ -463,12 +401,12 @@ export function HomePage() {
                 </button>
               }
             />
-          </>
+          </div>
         ) : isMainFeedTab && (shortsShelfItems.length > 0 || shortsShelfQuery.isLoading) ? (
           <>
             <VideoGrid videos={videos.slice(0, leadCount)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="lead" />
             {shortsShelfQuery.isLoading && shortsShelfItems.length === 0 ? (
-              <div className="my-4">
+              <div className="my-4 px-3 sm:px-0">
                 <ShortsGridSkeleton count={leadCount >= 4 ? 6 : 4} />
               </div>
             ) : (
@@ -483,116 +421,27 @@ export function HomePage() {
         )}
       </section>
 
-      {isPersonalizedFeed ? (
-        <div className="mt-5 px-3.5 py-2.5 rounded-2xl bg-blue-600/10 border border-blue-500/25 text-xs text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Sparkles className="w-3.5 h-3.5 text-[#ff0000] shrink-0" />
-            <span>
-              Personalized For You
-              {firstPage?.channelTitle ? ` • Connected as ${firstPage.channelTitle}` : ''}
-            </span>
-            {firstPage?.feedBreakdown && (
-              <span className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">
-                ({firstPage.feedBreakdown.subscriptions ?? 0} subscriptions •{' '}
-                {firstPage.feedBreakdown.liked_related ?? 0} liked-inspired •{' '}
-                {firstPage.feedBreakdown.discovery ?? 0} trending)
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-3">
-            <Link to="/subscriptions" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-              Subscriptions
-            </Link>
-            <Link to="/liked" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-              Liked Videos
-            </Link>
-          </div>
-        </div>
-      ) : user && ytSubFeedQuery.data && !ytSubFeedQuery.data.connected && isMainFeedTab ? (
-        <div className="mt-5 px-3.5 py-2.5 rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
-            <Youtube className="w-4 h-4 text-[#ff0000] shrink-0" />
-            <span>Generic discovery mode — connect your YouTube account to load your subscriptions and personalized feed.</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleConnectYouTube()}
-            className="px-3.5 py-1.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium hover:opacity-90 shrink-0"
-          >
-            Connect YouTube Account
-          </button>
-        </div>
-      ) : null}
-
-      {user && isMainFeedTab && subPreviewItems.length > 0 && (
-        <section className="mt-6 mb-6">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-2">
-              <Tv className="w-4 h-4 text-[#ff0000]" />
-              <h2 className="text-base font-bold">From your YouTube subscriptions</h2>
-            </div>
-            <Link to="/subscriptions" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-              See all
-            </Link>
-          </div>
-          <VideoGrid videos={subPreviewItems} onSaveToPlaylist={setPlaylistVideo} keyPrefix="subprev" />
-        </section>
-      )}
-
-      {user && isMainFeedTab && ytLikedPreviewItems.length > 0 && (
-        <section className="mt-6 mb-6">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-2">
-              <ThumbsUp className="w-4 h-4 text-[#ff0000]" />
-              <h2 className="text-base font-bold">Liked on YouTube</h2>
-            </div>
-            <Link to="/liked" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-              See all
-            </Link>
-          </div>
-          <VideoGrid videos={ytLikedPreviewItems} onSaveToPlaylist={setPlaylistVideo} keyPrefix="ytliked" />
-        </section>
-      )}
-
-      {user && isMainFeedTab && continueWatching.length > 0 && (
-        <section className="mt-6 mb-6">
-          <div className="flex items-center gap-2 mb-3">
-            <PlayCircle className="w-4 h-4 text-[#ff0000]" />
-            <h2 className="text-base font-bold">Continue watching</h2>
-          </div>
-          <VideoGrid videos={continueWatching} onSaveToPlaylist={setPlaylistVideo} keyPrefix="cw" />
-        </section>
-      )}
-
-      {user && isMainFeedTab && historyItems.length > 0 && (
-        <section className="mt-6 mb-6">
-          <div className="flex items-center gap-2 mb-3">
-            <Clock className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
-            <h2 className="text-base font-bold">Recently watched</h2>
-          </div>
-          <VideoGrid videos={historyItems.slice(0, 4)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="rw" />
-        </section>
-      )}
-
-      {user && selectedCategory === 'All' && recQuery.data && recQuery.data.items.length > 0 && sortBy === 'recommended' && (
-        <section className="mt-6 mb-6">
-          <div className="flex items-center gap-2 mb-3 flex-wrap">
-            <Sparkles className="w-4 h-4 text-[#ff0000]" />
-            <h2 className="text-base font-bold">Recommended for you</h2>
-            <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">• {recQuery.data.reason}</span>
-          </div>
-          <VideoGrid videos={recQuery.data.items.slice(0, 4)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="rec" />
-        </section>
-      )}
-
       {homeQuery.isFetchingNextPage && (
-        <div className="mt-6">
+        <div className="mt-6 px-3 sm:px-0">
           <VideoGridSkeleton count={4} />
         </div>
       )}
 
+      {homeQuery.isFetchNextPageError && (
+        <div className="mt-6 flex flex-col items-center gap-2 px-3 sm:px-0">
+          <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">Couldn&apos;t load more videos.</p>
+          <button
+            type="button"
+            onClick={() => void homeQuery.fetchNextPage()}
+            className="px-5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {homeQuery.hasNextPage && (
-        <div ref={sentinelRef} className="mt-8 flex justify-center">
+        <div ref={sentinelRef} className="mt-8 flex justify-center px-3 sm:px-0">
           <button
             type="button"
             disabled={homeQuery.isFetchingNextPage}
@@ -606,19 +455,6 @@ export function HomePage() {
       )}
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
-
-      <footer className="mt-10 pt-5 border-t border-[#e5e5e5] dark:border-[#272727] flex flex-wrap items-center justify-between gap-3 text-xs text-[#606060] dark:text-[#aaaaaa]">
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">TubePlus</span>
-          <Link to="/privacy" className="hover:underline text-[#065fd4] dark:text-[#3ea6ff]">
-            Privacy Policy
-          </Link>
-          <Link to="/terms" className="hover:underline text-[#065fd4] dark:text-[#3ea6ff]">
-            Terms of Service
-          </Link>
-        </div>
-        <span>Independent video discovery powered by official YouTube APIs</span>
-      </footer>
     </div>
   );
 }

@@ -129,6 +129,7 @@ interface VideoPlayerProps {
   hasNext?: boolean;
   hasPrevious?: boolean;
   autoplayEnabled?: boolean;
+  autoPlay?: boolean;
   onToggleAutoplay?: (next: boolean) => void;
   syncLockedByGuest?: boolean;
 }
@@ -195,6 +196,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     hasNext = false,
     hasPrevious = false,
     autoplayEnabled = true,
+    autoPlay = true,
   },
   ref
 ) {
@@ -455,7 +457,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       window.clearTimeout(loadTimeout);
       ytContainerRef.current.innerHTML = '';
       const hostEl = document.createElement('div');
-      hostEl.className = 'w-full h-full';
+      hostEl.className = 'w-full h-full relative z-0';
       ytContainerRef.current.appendChild(hostEl);
 
       ytPlayerRef.current = new window.YT.Player(hostEl, {
@@ -463,7 +465,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         height: '100%',
         videoId: ytVideoId,
         playerVars: {
-          autoplay: 1,
+          autoplay: autoPlay ? 1 : 0,
           playsinline: 1,
           fs: 1,
           controls: variant === 'shorts' ? 0 : 1,
@@ -483,7 +485,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
               iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
               iframe.setAttribute('allowfullscreen', 'true');
               iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-              iframe.className = 'w-full h-full border-0';
+              iframe.className = 'w-full h-full border-0 relative z-0';
             }
             const d = e.target.getDuration();
             if (d > 0) setDuration(d);
@@ -708,7 +710,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
               setSelectedQuality(bestIdx);
             }
             applyInitialSeek();
-            void Promise.resolve(el.play()).catch(() => {});
+            if (autoPlay) void Promise.resolve(el.play()).catch(() => {});
           });
           hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
             const tracks = (data.audioTracks || []).map((tr, idx) => ({
@@ -733,19 +735,19 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         } else if (el.canPlayType('application/vnd.apple.mpegurl')) {
           el.src = hlsSrc;
           el.addEventListener('loadedmetadata', applyInitialSeek, { once: true });
-          void Promise.resolve(el.play()).catch(() => {});
+          if (autoPlay) void Promise.resolve(el.play()).catch(() => {});
         } else if (directSrc) {
           el.src = directSrc;
           el.load();
           el.addEventListener('loadedmetadata', applyInitialSeek, { once: true });
-          void Promise.resolve(el.play()).catch(() => {});
+          if (autoPlay) void Promise.resolve(el.play()).catch(() => {});
         }
       });
     } else if (directSrc) {
       el.src = directSrc;
       el.load();
       el.addEventListener('loadedmetadata', applyInitialSeek, { once: true });
-      void Promise.resolve(el.play()).catch(() => {});
+      if (autoPlay) void Promise.resolve(el.play()).catch(() => {});
     }
 
     return () => {
@@ -1032,8 +1034,8 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         <div
           className={
             isShortsVariant
-              ? 'relative w-full h-full overflow-hidden bg-black [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
-              : 'relative w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-[#121212] [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
+              ? 'relative z-0 w-full h-full overflow-hidden bg-black [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
+              : 'relative z-0 w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-black [transform:translateZ(0)] [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
           }
         >
           {ytErrorMsg ? (
@@ -1107,7 +1109,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
             </div>
           ) : ytFallbackIframe && ytVideoId ? (
             <iframe
-              src={`https://www.youtube.com/embed/${encodeURIComponent(ytVideoId)}?autoplay=1&playsinline=1&rel=0&enablejsapi=1${
+              src={`https://www.youtube.com/embed/${encodeURIComponent(ytVideoId)}?autoplay=${autoPlay ? 1 : 0}&playsinline=1&rel=0&enablejsapi=1${
                 isShortsVariant ? `&controls=0&loop=1&playlist=${encodeURIComponent(ytVideoId)}` : ''
               }`}
               title={video.title}
@@ -1133,7 +1135,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                   <span className="relative z-10 text-xs text-white/95 drop-shadow">Loading official YouTube player...</span>
                 </div>
               )}
-              <div ref={ytContainerRef} className="w-full h-full [&>iframe]:w-full [&>iframe]:h-full" />
+              <div ref={ytContainerRef} className="relative z-0 w-full h-full [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:relative [&>iframe]:z-0" />
             </>
           )}
         </div>
@@ -1225,7 +1227,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           setMediaLoading(false);
           setMediaError(msg);
         }}
-        className="w-full h-full object-contain cursor-pointer"
+        className={`w-full h-full ${variant === 'shorts' ? 'object-cover' : 'object-contain'} cursor-pointer`}
       >
         {captionsSrc && (
           <track kind="captions" src={captionsSrc} srcLang="en" label="English" default={captionsOn} />
@@ -1273,23 +1275,31 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         </div>
       )}
 
-      {/* Bottom Controls Overlay */}
+      {/* Bottom Controls Overlay (YouTube Delhi player style) */}
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-3 pb-2.5 pt-8 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-        <input
-          type="range"
-          min={0}
-          max={duration > 0 ? duration : 100}
-          step={0.5}
-          value={currentTime}
-          onChange={(e) => {
-            const val = Number(e.target.value);
-            if (videoRef.current) videoRef.current.currentTime = val;
-            setCurrentTime(val);
-            onSeeked?.(val);
-          }}
-          className="w-full h-1 accent-[#ff0000] cursor-pointer mb-2"
-          aria-label="Seek video"
-        />
+        <div className="relative w-full h-3 flex items-center mb-1.5 group/seek">
+          <div className="w-full h-[3px] group-hover/seek:h-[5px] transition-all bg-white/25 rounded-full overflow-hidden">
+            <div
+              className="h-full yt-progress-gradient"
+              style={{ width: `${duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0}%` }}
+            />
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={duration > 0 ? duration : 100}
+            step={0.5}
+            value={currentTime}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              if (videoRef.current) videoRef.current.currentTime = val;
+              setCurrentTime(val);
+              onSeeked?.(val);
+            }}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            aria-label="Seek video"
+          />
+        </div>
 
         <div className="flex items-center justify-between text-white text-xs gap-2">
           <div className="flex items-center gap-1.5 sm:gap-2.5">

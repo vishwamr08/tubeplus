@@ -28,6 +28,8 @@ import { ChannelAvatar } from './ChannelAvatar';
 import {
   YouTubeHomeIcon,
   YouTubeLibraryIcon,
+  YouTubeLogoMark,
+  YouTubeMenuIcon,
   YouTubeShortsIcon,
   YouTubeSubscriptionsIcon,
 } from './YouTubeIcons';
@@ -341,21 +343,17 @@ export function Sidebar({
         <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Navigation drawer">
           <div className="fixed inset-0 bg-black/50 backdrop-blur-[1px]" onClick={onCloseMobile} />
           <div className="relative w-[240px] max-w-[85vw] h-full bg-white dark:bg-[#0f0f0f] overflow-y-auto z-10 shadow-2xl pt-safe pb-safe">
-            <div className="h-14 px-4 flex items-center gap-4">
+            <div className="h-14 px-4 flex items-center gap-3.5">
               <button
                 type="button"
                 onClick={onCloseMobile}
                 className="w-10 h-10 -ml-2 flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
                 aria-label="Close navigation menu"
               >
-                <span className="text-xl leading-none">×</span>
+                <YouTubeMenuIcon className="w-6 h-6" />
               </button>
               <Link to="/" onClick={onCloseMobile} className="flex items-center gap-1.5">
-                <div className="w-[29px] h-[20px] rounded-[5px] bg-[#ff0000] flex items-center justify-center">
-                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-white ml-0.5">
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
-                </div>
+                <YouTubeLogoMark className="w-[29px] h-[20px] shrink-0" />
                 <span className="font-bold text-[19px] tracking-[-0.04em]">TubePlus</span>
               </Link>
             </div>

@@ -43,7 +43,7 @@ function friendlyOAuthError(raw: string): string {
 export function AuthCallbackPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { setSession, closeAuthModal } = useAuth();
+  const { setSession, closeAuthModal, setYouTubePermissionNote } = useAuth();
   const { showToast } = useToast();
   const initialErr = searchParams.get('error');
   const [error, setError] = useState(initialErr ? friendlyOAuthError(initialErr) : '');
@@ -78,7 +78,17 @@ export function AuthCallbackPage() {
         if (!active) return;
         setSession(res.token, res.user);
         closeAuthModal();
-        showToast(`Signed in as ${res.user.displayName || res.user.email}`);
+        if (res.youtubePermissionNote) {
+          setYouTubePermissionNote(res.youtubePermissionNote);
+          showToast(res.youtubePermissionNote);
+        } else {
+          setYouTubePermissionNote(null);
+          showToast(
+            res.youtubeChannel?.channelTitle
+              ? `Signed in as ${res.youtubeChannel.channelTitle}`
+              : `Signed in as ${res.user.displayName || res.user.email}`
+          );
+        }
         navigate(consumeReturnPath(), { replace: true });
       })
       .catch((err) => {

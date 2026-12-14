@@ -11,17 +11,18 @@ import {
   Clock,
   Download,
   ExternalLink,
+  GraduationCap,
   KeyRound,
-  Link2,
   ListVideo,
   MoreHorizontal,
   RefreshCw,
   Search,
   Settings,
   ShieldAlert,
+  Sparkles,
   ThumbsUp,
-  Unlink,
   User as UserIcon,
+  X,
   Youtube,
 } from 'lucide-react';
 import { api, getApiBaseUrl, setCustomBackendUrl } from '../api/client';
@@ -74,8 +75,18 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [libraryFilter, setLibraryFilter] = useState<'recents' | 'downloaded' | 'playlists' | 'watch-later'>('recents');
+  const [libraryFilter, setLibraryFilter] = useState<'recents' | 'downloaded' | 'playlists' | 'courses' | 'watch-later'>('recents');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [premiumModalOpen, setPremiumModalOpen] = useState(false);
+  const [mobileManageOpen, setMobileManageOpen] = useState(() => Boolean(searchParams.get('tab')));
+  const [recapDismissed, setRecapDismissed] = useState(() => {
+    try {
+      return localStorage.getItem('tubeplus:recap-dismissed:2026') === '1';
+    } catch {
+      return false;
+    }
+  });
   const manageSectionRef = useRef<HTMLDivElement>(null);
   const downloads = useDownloads(user?.id);
 
@@ -85,6 +96,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     const tabParam = searchParams.get('tab');
     if (tabParam === 'youtube' || tabParam === 'settings' || tabParam === 'profile') {
       setActiveTab(tabParam);
+      setMobileManageOpen(true);
     } else {
       setActiveTab(defaultTab);
     }
@@ -164,6 +176,40 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     enabled: Boolean(user),
   });
 
+  const ytLikedSummaryQ = useQuery({
+    queryKey: ['youtube-liked-preview', user?.id],
+    queryFn: () => api.getYouTubeLikedVideos({ limit: 1 }),
+    enabled: Boolean(user),
+    retry: false,
+  });
+
+  const notifSummaryQ = useQuery({
+    queryKey: ['notifications', user?.id],
+    queryFn: api.getNotifications,
+    enabled: Boolean(user),
+  });
+
+  const selectChannelMutation = useMutation({
+    mutationFn: (channelId: string) => api.selectYouTubeChannel(channelId),
+    onSuccess: async () => {
+      for (const k of [
+        'youtube-account',
+        'youtube-account-details',
+        'youtube-subscriptions-feed',
+        'youtube-liked',
+        'youtube-liked-preview',
+        'home',
+        'home-shorts-shelf',
+        'shorts-feed',
+      ]) {
+        qc.removeQueries({ queryKey: [k] });
+      }
+      await qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
+      showToast('Switched active YouTube channel');
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : 'Unable to switch channel'),
+  });
+
   useEffect(() => {
     if (prefsQuery.data) {
       setPrefs(prefsQuery.data);
@@ -234,51 +280,53 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     onError: (err) => showToast(err instanceof Error ? err.message : 'Refresh failed'),
   });
 
-  const disconnectYTMutation = useMutation({
-    mutationFn: api.disconnectYouTube,
-    onSuccess: () => {
-      for (const k of [
-        'youtube-account',
-        'youtube-account-details',
-        'youtube-subscriptions-feed',
-        'youtube-liked',
-        'home',
-        'home-shorts-shelf',
-        'shorts-feed',
-      ]) {
-        qc.removeQueries({ queryKey: [k] });
-      }
-      showToast('YouTube channel disconnected');
-    },
-  });
-
-  const handleConnectYouTube = async () => {
+  const handleGoogleSignInForYouTube = async () => {
     try {
-      const res = await api.getYouTubeConnectUrl();
-      if (!res.enabled || !res.authUrl) {
-        showToast(res.error || 'YouTube account connection is temporarily unavailable.');
+      sessionStorage.setItem('tubeplus_oauth_return', '/profile');
+      const res = await api.getGoogleAuthUrl();
+      if (res.enabled && res.authUrl) {
+        await openOAuthUrl(res.authUrl);
         return;
       }
-      await openOAuthUrl(res.authUrl);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to start YouTube connection');
+      openAuthModal();
+    } catch {
+      openAuthModal();
     }
   };
 
   if (!user) {
     return (
-      <div className="py-16 sm:py-20 text-center px-4 max-w-md mx-auto pb-24 md:pb-12">
-        <h1 className="text-xl font-bold mb-2">Your TubePlus Profile & Settings</h1>
-        <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-5">
-          Sign in with Google or your TubePlus account to manage your profile, connected YouTube channel, and privacy settings.
-        </p>
-        <button
-          type="button"
-          onClick={openAuthModal}
-          className="px-6 min-h-[44px] py-2.5 rounded-full bg-[#065fd4] text-white text-sm font-medium"
-        >
-          Sign in
-        </button>
+      <div className="max-w-md mx-auto px-3.5 sm:px-4 pt-2 pb-24 md:pb-12">
+        <div className="md:hidden flex items-center justify-end gap-0.5 pb-6">
+          <Link
+            to="/search"
+            aria-label="Search"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <Search className="w-[21px] h-[21px]" strokeWidth={1.9} />
+          </Link>
+          <Link
+            to="/settings"
+            aria-label="Settings"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <Settings className="w-[21px] h-[21px]" strokeWidth={1.9} />
+          </Link>
+        </div>
+
+        <div className="py-12 sm:py-20 text-center">
+          <h1 className="text-xl font-bold mb-2">Your TubePlus Profile &amp; Library</h1>
+          <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-5">
+            Sign in with Google or your TubePlus account to access your history, playlists, liked videos, and channel.
+          </p>
+          <button
+            type="button"
+            onClick={openAuthModal}
+            className="px-6 min-h-[44px] py-2.5 rounded-full bg-[#065fd4] text-white text-sm font-medium"
+          >
+            Sign in
+          </button>
+        </div>
 
         {isNativeApp() && (
           <div className="mt-8 p-4 rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] text-left space-y-2">
@@ -311,91 +359,223 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const historyAll = historySummaryQ.data?.items ?? [];
   const shortsHistory = historyAll.filter((v) => v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65));
   const videoHistory = historyAll.filter((v) => !v.isShort && (v.durationSeconds === 0 || v.durationSeconds > 65));
-  const likedItems = likedSummaryQ.data?.items ?? [];
+  const likedItems = (ytLikedSummaryQ.data?.items?.length ? ytLikedSummaryQ.data.items : likedSummaryQ.data?.items) ?? [];
+  const likedTotalCount = ytLikedSummaryQ.data?.connected
+    ? Math.max(ytLikedSummaryQ.data.total || 0, likedItems.length)
+    : likedSummaryQ.data?.items?.length ?? 0;
   const watchLaterItems = watchLaterSummaryQ.data?.items ?? [];
   const playlistsList = playlistsSummaryQ.data?.items ?? [];
+  const ytPlaylistsList = ytDetails?.playlists ?? [];
+  const coursePlaylists = [...playlistsList, ...ytPlaylistsList].filter((p) =>
+    /course|tutorial|bootcamp|lecture|learn|lesson/i.test(p.title),
+  );
+  const unreadNotifications = notifSummaryQ.data?.unreadCount ?? 0;
+  const notificationItems = notifSummaryQ.data?.items ?? [];
+  const profileHandle = ytConn?.channelHandle || `@${user.username}`;
+  const profileName = ytConn?.channelTitle || user.displayName || user.username;
+  const profileAvatar = ytConn?.thumbnailUrl || user.avatarUrl;
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-6 pt-2 sm:py-6 pb-24 md:pb-12 space-y-5">
-      {/* Mobile YouTube "You" Top App Bar (matches Reference Screenshot 2) */}
-      <div className="md:hidden flex items-center justify-between gap-2 pt-1">
+    <div className="max-w-5xl mx-auto px-3.5 sm:px-6 pt-2 sm:py-6 pb-24 md:pb-12 space-y-5">
+      {/* Mobile YouTube "You" Top App Bar (matches Reference Screenshot 1) */}
+      <div className="md:hidden flex items-center justify-between gap-2 pt-0.5">
         <button
           type="button"
-          onClick={() => setAccountMenuOpen((o) => !o)}
-          className="inline-flex items-center gap-1.5 px-3.5 min-h-[36px] py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[13px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1]"
+          onClick={() => {
+            setNotifOpen(false);
+            setAccountMenuOpen((o) => !o);
+          }}
+          className="inline-flex items-center gap-1.5 px-3.5 min-h-[36px] py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#222a35] text-[13px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1]"
         >
           <span>Accounts</span>
           <ChevronDown className="w-4 h-4" />
         </button>
 
         <div className="flex items-center gap-0.5">
-          <Link
-            to="/profile?tab=settings"
+          <button
+            type="button"
+            onClick={() => {
+              setAccountMenuOpen(false);
+              setNotifOpen((o) => !o);
+            }}
             aria-label="Notifications"
             className="relative w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <Bell className="w-5 h-5" />
-          </Link>
+            <Bell className="w-[21px] h-[21px]" strokeWidth={1.9} />
+            {unreadNotifications > 0 && (
+              <span className="absolute top-1.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#ff0000] text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                {unreadNotifications > 9 ? '9+' : unreadNotifications}
+              </span>
+            )}
+          </button>
           <Link
             to="/search"
             aria-label="Search"
             className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <Search className="w-5 h-5" />
+            <Search className="w-[21px] h-[21px]" strokeWidth={1.9} />
           </Link>
           <Link
             to="/settings"
             aria-label="Settings"
             className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <Settings className="w-5 h-5" />
+            <Settings className="w-[21px] h-[21px]" strokeWidth={1.9} />
           </Link>
         </div>
       </div>
 
-      {accountMenuOpen && (
-        <div className="md:hidden rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-3 flex flex-wrap items-center gap-2 text-xs">
-          <Link
-            to="/diagnostics"
-            onClick={() => setAccountMenuOpen(false)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#272727] font-medium"
-          >
-            <Activity className="w-3.5 h-3.5" />
-            <span>Media Diagnostics</span>
-          </Link>
-          <button
-            type="button"
-            onClick={() => {
-              setAccountMenuOpen(false);
-              logout();
-              openAuthModal();
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#272727] font-medium"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5" />
-            <span>Switch account</span>
-          </button>
-          <button
-            type="button"
-            onClick={logout}
-            className="px-3.5 py-2 rounded-full text-red-500 bg-red-500/10 font-medium"
-          >
-            Sign out
-          </button>
+      {notifOpen && (
+        <div className="md:hidden rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] border border-[#e5e5e5] dark:border-[#2c2c2c] p-3.5 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-sm">Notifications</span>
+            <div className="flex items-center gap-2">
+              {unreadNotifications > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.markAllNotificationsRead();
+                    void notifSummaryQ.refetch();
+                  }}
+                  className="text-[#065fd4] dark:text-[#3ea6ff] font-medium"
+                >
+                  Mark all read
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Close notifications"
+                onClick={() => setNotifOpen(false)}
+                className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          {notificationItems.length === 0 ? (
+            <div className="text-[#606060] dark:text-[#aaaaaa] py-2">No notifications yet.</div>
+          ) : (
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {notificationItems.slice(0, 6).map((n) => (
+                <Link
+                  key={n.id}
+                  to={n.link || '/'}
+                  onClick={() => setNotifOpen(false)}
+                  className="block rounded-xl p-2 bg-white dark:bg-[#242424] hover:opacity-90"
+                >
+                  <div className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1] line-clamp-2">{n.title}</div>
+                  {n.message && (
+                    <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 line-clamp-1">
+                      {n.message}
+                    </div>
+                  )}
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      {/* YouTube "You" Profile Identity Header + Dual Pills */}
+      {accountMenuOpen && (
+        <div className="md:hidden rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] border border-[#e5e5e5] dark:border-[#2c2c2c] p-3.5 space-y-3 text-xs">
+          {ytConn?.availableChannels && ytConn.availableChannels.length > 1 && (
+            <div className="space-y-1.5">
+              <div className="font-semibold text-[11px] uppercase tracking-wide text-[#606060] dark:text-[#aaaaaa]">
+                YouTube Channels
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {ytConn.availableChannels.map((ch) => {
+                  const selected = ch.id === ytConn.channelId;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      disabled={selectChannelMutation.isPending}
+                      onClick={() => {
+                        if (!selected) selectChannelMutation.mutate(ch.id);
+                        setAccountMenuOpen(false);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-medium ${
+                        selected
+                          ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                          : 'bg-white dark:bg-[#272727]'
+                      }`}
+                    >
+                      <span>{ch.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAccountMenuOpen(false);
+                setActiveTab('profile');
+                setMobileManageOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#272727] font-medium"
+            >
+              <UserIcon className="w-3.5 h-3.5" />
+              <span>Edit profile</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAccountMenuOpen(false);
+                setActiveTab('youtube');
+                setMobileManageOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#272727] font-medium"
+            >
+              <Youtube className="w-3.5 h-3.5 text-[#ff0000]" />
+              <span>YouTube account</span>
+            </button>
+            <Link
+              to="/diagnostics"
+              onClick={() => setAccountMenuOpen(false)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#272727] font-medium"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>Media Diagnostics</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setAccountMenuOpen(false);
+                logout();
+                openAuthModal();
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#272727] font-medium"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>Switch account</span>
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              className="px-3.5 py-2 rounded-full text-red-500 bg-red-500/10 font-medium"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* YouTube "You" Profile Identity Header + Dual Pills (Screenshot 1) */}
       <section className="space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-            <ChannelAvatar src={user.avatarUrl} name={user.displayName || user.username} size="xl" />
+            <ChannelAvatar src={profileAvatar} name={profileName} size="xl" />
             <div className="min-w-0 flex-1">
               <h1 className="text-[22px] sm:text-2xl font-bold truncate leading-tight">
-                {user.displayName || user.username}
+                {profileName}
               </h1>
               <div className="mt-0.5 text-[13px] text-[#606060] dark:text-[#aaaaaa] truncate">
-                @{user.username}
+                {profileHandle}
               </div>
               <div className="mt-1 hidden sm:flex flex-wrap items-center gap-2 text-xs text-[#606060] dark:text-[#aaaaaa]">
                 <span className="truncate">{user.email}</span>
@@ -436,32 +616,69 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           </div>
         </div>
 
-        {/* Dual Action Pills matching Reference Screenshot 2 */}
+        {/* Dual Action Pills matching Reference Screenshot 1 */}
         <div className="grid grid-cols-2 gap-2.5 sm:max-w-md">
           <button
             type="button"
             onClick={() => {
-              setActiveTab('youtube');
-              manageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              if (ytConn?.channelId) {
+                navigate(`/channel/yt_${encodeURIComponent(ytConn.channelId)}`);
+              } else {
+                setActiveTab('youtube');
+                setMobileManageOpen(true);
+                manageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
             }}
             className="min-h-[40px] py-2 px-4 rounded-full bg-[#d3e3fd] text-[#0f0f0f] text-[13px] font-semibold hover:opacity-90 transition-opacity"
           >
-            {ytConn ? 'View channel' : 'Connect YouTube'}
+            View channel
           </button>
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('profile');
-              manageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }}
+            onClick={() => setPremiumModalOpen(true)}
             className="min-h-[40px] py-2 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[13px] font-semibold hover:opacity-90 transition-opacity"
           >
-            Edit profile
+            Get Premium
           </button>
         </div>
+
+        {/* Yearly Recap Banner (dismissible, matching Reference Screenshot 1) */}
+        {!recapDismissed && (
+          <div className="rounded-xl bg-[#f2f2f2] dark:bg-[#212121] px-3.5 py-3 flex items-center gap-3 sm:max-w-md">
+            <Link
+              to="/history"
+              className="w-11 h-11 rounded-lg bg-gradient-to-br from-[#ff0033] via-[#ff3366] to-[#3ea6ff] text-white flex items-center justify-center shrink-0 font-bold text-xs shadow-sm"
+            >
+              <Sparkles className="w-5 h-5" />
+            </Link>
+            <Link to="/history" className="min-w-0 flex-1">
+              <div className="text-[14px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] leading-snug">
+                Your 2026 Recap is here!
+              </div>
+              <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] leading-snug mt-0.5">
+                Celebrate your year on YouTube. Get yours now.
+              </div>
+            </Link>
+            <button
+              type="button"
+              aria-label="Dismiss 2026 Recap"
+              onClick={() => {
+                setRecapDismissed(true);
+                try {
+                  localStorage.setItem('tubeplus:recap-dismissed:2026', '1');
+                } catch {
+                  // Ignore storage errors
+                }
+              }}
+              className="p-1.5 rounded-full text-[#606060] dark:text-[#aaaaaa] hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </section>
 
-      {/* History Horizontal Strip (matches Reference Screenshot 2) */}
+      {/* History Horizontal Strip (matches Reference Screenshot 1) */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <Link to="/history" className="inline-flex items-center gap-1 group">
@@ -470,13 +687,61 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           </Link>
           <Link
             to="/history"
-            className="px-3.5 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+            className="hidden sm:inline-flex px-3.5 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
           >
             View all
           </Link>
         </div>
 
         <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar items-start">
+          {(videoHistory.length > 0 ? videoHistory : historyAll).slice(0, 8).map((v) => (
+            <Link
+              key={`you-hist-${v.id}`}
+              to={`/watch/${encodeURIComponent(v.id)}`}
+              className="w-[152px] shrink-0 group"
+            >
+              <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] mb-1.5">
+                <VideoThumbnail
+                  src={v.thumbnailUrl}
+                  alt={v.title}
+                  durationSeconds={v.durationSeconds}
+                  showDuration={false}
+                />
+                {v.isShort && (
+                  <span className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 flex items-center justify-center">
+                    <YouTubeShortsIcon className="w-3.5 h-3.5 text-white" filled />
+                  </span>
+                )}
+                <div className="absolute bottom-0 inset-x-0 h-[3px] bg-white/30">
+                  <div className="h-full w-2/3 yt-progress-gradient" />
+                </div>
+              </div>
+              <div className="flex items-start justify-between gap-1">
+                <div className="text-[13px] font-medium line-clamp-2 leading-snug text-[#0f0f0f] dark:text-[#f1f1f1] flex-1">
+                  {v.title}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Remove from history"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void api.deleteHistoryItem(v.id).then(() => {
+                      void qc.invalidateQueries({ queryKey: ['history'] });
+                      showToast('Removed from watch history');
+                    });
+                  }}
+                  className="p-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-[#606060] dark:text-[#aaaaaa] shrink-0"
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
+                {v.channelName}
+              </div>
+            </Link>
+          ))}
+
           {shortsHistory.length > 0 && (
             <Link to="/shorts" className="w-[152px] shrink-0 group">
               <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] mb-1.5">
@@ -485,8 +750,8 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                   alt="Shorts history"
                   showDuration={false}
                 />
-                <span className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-md bg-black/75 flex items-center justify-center">
-                  <YouTubeShortsIcon className="w-4 h-4 text-[#ff0000]" filled />
+                <span className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-full bg-black/75 flex items-center justify-center">
+                  <YouTubeShortsIcon className="w-3.5 h-3.5 text-white" filled />
                 </span>
               </div>
               <div className="flex items-center justify-between gap-1">
@@ -499,31 +764,6 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
             </Link>
           )}
 
-          {(videoHistory.length > 0 ? videoHistory : historyAll).slice(0, 8).map((v) => (
-            <Link
-              key={`you-hist-${v.id}`}
-              to={`/watch/${encodeURIComponent(v.id)}`}
-              className="w-[152px] shrink-0 group"
-            >
-              <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] mb-1.5">
-                <VideoThumbnail
-                  src={v.thumbnailUrl}
-                  alt={v.title}
-                  durationSeconds={v.durationSeconds}
-                />
-              </div>
-              <div className="flex items-start justify-between gap-1">
-                <div className="text-[13px] font-medium line-clamp-2 leading-snug text-[#0f0f0f] dark:text-[#f1f1f1] flex-1">
-                  {v.title}
-                </div>
-                <MoreHorizontal className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0 mt-0.5" />
-              </div>
-              <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
-                {v.channelName}
-              </div>
-            </Link>
-          ))}
-
           {historyAll.length === 0 && (
             <Link
               to="/"
@@ -535,20 +775,20 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         </div>
       </section>
 
-      {/* Library Section with Chips + 16:9 Thumbnail Rows (matches Reference Screenshot 2) */}
+      {/* Library Section with Chips + Stacked-Lip Thumbnail Cards (matches Reference Screenshot 1) */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <Link to="/library" className="inline-flex items-center gap-1 group">
             <h2 className="text-[19px] font-bold tracking-tight">Library</h2>
-            <ChevronRight className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa]" />
           </Link>
         </div>
 
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
           {[
-            { id: 'recents', label: 'Recents' },
+            { id: 'recents', label: 'Recents', chevron: true },
             { id: 'downloaded', label: 'Downloaded' },
             { id: 'playlists', label: 'Playlists' },
+            { id: 'courses', label: 'Courses' },
             { id: 'watch-later', label: 'Watch later' },
           ].map((chip) => {
             const active = libraryFilter === chip.id;
@@ -557,59 +797,40 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                 key={chip.id}
                 type="button"
                 onClick={() => setLibraryFilter(chip.id as typeof libraryFilter)}
-                className={`px-3.5 min-h-[34px] py-1 rounded-lg text-[13px] font-medium whitespace-nowrap transition-colors ${
+                className={`inline-flex items-center gap-1 px-3.5 min-h-[34px] py-1 rounded-lg text-[13px] font-medium whitespace-nowrap transition-colors ${
                   active
                     ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
                     : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1]'
                 }`}
               >
-                {chip.label}
+                <span>{chip.label}</span>
+                {chip.chevron && <ChevronDown className="w-3.5 h-3.5" />}
               </button>
             );
           })}
         </div>
 
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {(libraryFilter === 'recents' || libraryFilter === 'playlists') && (
             <Link
               to="/liked"
-              className="flex items-center gap-3.5 p-1.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
+              className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
             >
-              <div className="relative w-32 sm:w-36 aspect-video rounded-xl overflow-hidden bg-[#272727] shrink-0 flex items-center justify-center">
-                {likedItems[0]?.thumbnailUrl ? (
-                  <VideoThumbnail src={likedItems[0].thumbnailUrl} alt="Liked videos" showDuration={false} />
-                ) : null}
-                <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center">
-                  <ThumbsUp className="w-3.5 h-3.5" />
-                </span>
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[14px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Liked videos</div>
-                <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                  Private • {likedItems.length} {likedItems.length === 1 ? 'video' : 'videos'}
+              <div className="w-[152px] shrink-0">
+                <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
+                  {likedItems[0]?.thumbnailUrl ? (
+                    <VideoThumbnail src={likedItems[0].thumbnailUrl} alt="Liked videos" showDuration={false} />
+                  ) : null}
+                  <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/75 text-white flex items-center justify-center">
+                    <ThumbsUp className="w-3.5 h-3.5" />
+                  </span>
                 </div>
               </div>
-              <MoreHorizontal className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-            </Link>
-          )}
-
-          {(libraryFilter === 'recents' || libraryFilter === 'watch-later') && (
-            <Link
-              to="/watch-later"
-              className="flex items-center gap-3.5 p-1.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
-            >
-              <div className="relative w-32 sm:w-36 aspect-video rounded-xl overflow-hidden bg-[#272727] shrink-0 flex items-center justify-center">
-                {watchLaterItems[0]?.thumbnailUrl ? (
-                  <VideoThumbnail src={watchLaterItems[0].thumbnailUrl} alt="Watch later" showDuration={false} />
-                ) : null}
-                <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center">
-                  <Clock className="w-3.5 h-3.5" />
-                </span>
-              </div>
               <div className="min-w-0 flex-1">
-                <div className="text-[14px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Watch later</div>
+                <div className="text-[15px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Liked videos</div>
                 <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                  Private • {watchLaterItems.length} {watchLaterItems.length === 1 ? 'video' : 'videos'}
+                  Private{likedTotalCount > 0 ? ` • ${likedTotalCount.toLocaleString()}` : ''}
                 </div>
               </div>
               <MoreHorizontal className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
@@ -619,23 +840,55 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           {(libraryFilter === 'recents' || libraryFilter === 'downloaded') && (
             <Link
               to="/downloads"
-              className="flex items-center gap-3.5 p-1.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
+              className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
             >
-              <div className="relative w-32 sm:w-36 aspect-video rounded-xl overflow-hidden bg-[#272727] shrink-0 flex items-center justify-center">
-                {downloads[0]?.thumbnailUrl ? (
-                  <img
-                    src={resolveMediaUrl(downloads[0].thumbnailUrl)}
-                    alt="Downloads"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <Download className="w-6 h-6 text-[#aaaaaa]" />
-                )}
+              <div className="w-[152px] shrink-0">
+                <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
+                  {downloads[0]?.thumbnailUrl ? (
+                    <img
+                      src={resolveMediaUrl(downloads[0].thumbnailUrl)}
+                      alt="Downloads"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Download className="w-6 h-6 text-[#aaaaaa]" />
+                  )}
+                  <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/75 text-white flex items-center justify-center">
+                    <Download className="w-3.5 h-3.5" />
+                  </span>
+                </div>
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-[14px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Offline downloads</div>
+                <div className="text-[15px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Downloads</div>
                 <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                  Device storage • {downloads.length} saved
+                  {downloads.length > 0 ? `${downloads.length} saved` : 'On this device'}
+                </div>
+              </div>
+              <MoreHorizontal className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+            </Link>
+          )}
+
+          {(libraryFilter === 'recents' || libraryFilter === 'watch-later') && (
+            <Link
+              to="/watch-later"
+              className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
+            >
+              <div className="w-[152px] shrink-0">
+                <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
+                  {watchLaterItems[0]?.thumbnailUrl ? (
+                    <VideoThumbnail src={watchLaterItems[0].thumbnailUrl} alt="Watch later" showDuration={false} />
+                  ) : null}
+                  <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/75 text-white flex items-center justify-center">
+                    <Clock className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[15px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Watch later</div>
+                <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                  Private • {watchLaterItems.length} {watchLaterItems.length === 1 ? 'video' : 'videos'}
                 </div>
               </div>
               <MoreHorizontal className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
@@ -645,25 +898,118 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           {(libraryFilter === 'recents' || libraryFilter === 'playlists') && (
             <Link
               to="/playlists"
-              className="flex items-center gap-3.5 p-1.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
+              className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
             >
-              <div className="relative w-32 sm:w-36 aspect-video rounded-xl overflow-hidden bg-[#272727] shrink-0 flex items-center justify-center">
-                <ListVideo className="w-6 h-6 text-[#aaaaaa]" />
+              <div className="w-[152px] shrink-0">
+                <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
+                  {ytPlaylistsList[0]?.thumbnailUrl ? (
+                    <VideoThumbnail src={ytPlaylistsList[0].thumbnailUrl} alt="Playlists" showDuration={false} />
+                  ) : (
+                    <ListVideo className="w-6 h-6 text-[#aaaaaa]" />
+                  )}
+                  <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/75 text-white flex items-center justify-center">
+                    <ListVideo className="w-3.5 h-3.5" />
+                  </span>
+                </div>
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-[14px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Playlists</div>
+                <div className="text-[15px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Playlists</div>
                 <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                  {playlistsList.length + (ytDetails?.playlists.length ?? 0)}{' '}
-                  {playlistsList.length + (ytDetails?.playlists.length ?? 0) === 1 ? 'playlist' : 'playlists'}
+                  {playlistsList.length + ytPlaylistsList.length}{' '}
+                  {playlistsList.length + ytPlaylistsList.length === 1 ? 'playlist' : 'playlists'}
                 </div>
               </div>
               <MoreHorizontal className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
             </Link>
           )}
+
+          {libraryFilter === 'courses' && (
+            coursePlaylists.length === 0 ? (
+              <div className="rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-4 text-xs text-[#606060] dark:text-[#aaaaaa]">
+                No course playlists found yet. Playlists from educational channels you save appear here.
+              </div>
+            ) : (
+              coursePlaylists.map((pl) => (
+                <Link
+                  key={pl.id}
+                  to={`/playlists/${encodeURIComponent(pl.id)}`}
+                  className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
+                >
+                  <div className="w-[152px] shrink-0">
+                    <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                    <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
+                      {pl.thumbnailUrl ? (
+                        <VideoThumbnail src={pl.thumbnailUrl} alt={pl.title} showDuration={false} />
+                      ) : (
+                        <GraduationCap className="w-6 h-6 text-[#aaaaaa]" />
+                      )}
+                      <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/75 text-white flex items-center justify-center">
+                        <GraduationCap className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] truncate">{pl.title}</div>
+                    <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                      Course • {pl.itemCount} videos
+                    </div>
+                  </div>
+                  <MoreHorizontal className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+                </Link>
+              ))
+            )
+          )}
         </div>
       </section>
 
-      {/* Account Management Tabs (Profile & Security / Connected YouTube / Settings & Privacy) */}
+      {premiumModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={() => setPremiumModalOpen(false)}
+        >
+          <div
+            className="bg-white dark:bg-[#212121] rounded-2xl max-w-sm w-full p-5 space-y-3 border border-[#e5e5e5] dark:border-[#303030]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">YouTube Premium</h3>
+              <button
+                type="button"
+                aria-label="Close Premium modal"
+                onClick={() => setPremiumModalOpen(false)}
+                className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
+              Manage YouTube Premium directly with Google to get ad-free YouTube playback across your signed-in YouTube account.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPremiumModalOpen(false)}
+                className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#303030] text-xs font-medium"
+              >
+                Close
+              </button>
+              <a
+                href="https://www.youtube.com/premium"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#065fd4] text-white text-xs font-semibold"
+              >
+                <span>Open YouTube Premium</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Account Management Tabs (desktop always visible; mobile only when explicitly opened) */}
+      <div className={mobileManageOpen ? 'space-y-4' : 'hidden md:block space-y-4'}>
       <div ref={manageSectionRef} className="flex gap-4 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] dark:border-[#303030] text-sm font-medium pt-2">
         {[
           { id: 'profile', label: 'Profile & Security', icon: UserIcon },
@@ -877,10 +1223,10 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
             <div>
               <h2 className="text-base font-bold flex items-center gap-2">
                 <Youtube className="w-5 h-5 text-[#ff0000]" />
-                <span>Connected YouTube Channel</span>
+                <span>YouTube Channel</span>
               </h2>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 max-w-xl">
-                Connect your YouTube channel with read-only access to view your channel profile, uploads, and playlists.
+                Automatically synced from your Google sign-in with read-only YouTube permissions.
               </p>
             </div>
 
@@ -898,30 +1244,20 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                   </button>
                   <button
                     type="button"
-                    onClick={handleConnectYouTube}
+                    onClick={handleGoogleSignInForYouTube}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-blue-600/15 text-blue-500"
                   >
-                    <Link2 className="w-3.5 h-3.5" />
-                    <span>Reconnect</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => disconnectYTMutation.mutate()}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-red-500/10 text-red-500 hover:bg-red-500/20"
-                  >
-                    <Unlink className="w-3.5 h-3.5" />
-                    <span>Disconnect</span>
+                    <span>Refresh Google Sign-In</span>
                   </button>
                 </>
               )}
               {!ytConn && (
                 <button
                   type="button"
-                  onClick={handleConnectYouTube}
+                  onClick={handleGoogleSignInForYouTube}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90"
                 >
-                  <Link2 className="w-3.5 h-3.5" />
-                  <span>Connect YouTube Account</span>
+                  <span>Sign in with Google</span>
                 </button>
               )}
             </div>
@@ -933,10 +1269,10 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               {ytDetails.reconnectNeeded && (
                 <button
                   type="button"
-                  onClick={handleConnectYouTube}
+                  onClick={handleGoogleSignInForYouTube}
                   className="px-3 py-1 rounded-full bg-amber-500 text-black font-semibold text-xs"
                 >
-                  Reconnect YouTube Account
+                  Sign in with Google
                 </button>
               )}
             </div>
@@ -966,10 +1302,30 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                     </div>
                   )}
                   {ytConn.availableChannels && ytConn.availableChannels.length > 1 && (
-                    <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] mt-1">
-                      Google account channels detected ({ytConn.availableChannels.length}):{' '}
-                      {ytConn.availableChannels.map((c) => c.channelTitle).join(', ')}. To switch channel, tap Reconnect
-                      and choose the desired Brand Account in Google.
+                    <div className="mt-2 space-y-1.5">
+                      <div className="text-[11px] font-medium text-[#606060] dark:text-[#aaaaaa]">
+                        Switch Brand Account / Channel ({ytConn.availableChannels.length}):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ytConn.availableChannels.map((c) => {
+                          const isCurrent = c.id === ytConn.channelId;
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              disabled={isCurrent || selectChannelMutation.isPending}
+                              onClick={() => selectChannelMutation.mutate(c.id)}
+                              className={`px-3 py-1 rounded-full text-xs font-medium ${
+                                isCurrent
+                                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                                  : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                              }`}
+                            >
+                              {c.name}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                   {ytConn.description && (
@@ -1218,6 +1574,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           </div>
         </section>
       )}
+      </div>
     </div>
   );
 }

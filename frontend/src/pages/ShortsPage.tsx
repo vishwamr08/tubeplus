@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp, Loader2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { PlayerHandle } from '../components/VideoPlayer';
 import { ShortsPlayer } from '../components/ShortsPlayer';
@@ -104,7 +104,7 @@ export function ShortsPage() {
     }
   }, [user?.id, currentVideo?.id]);
 
-  // Preload only the next 2 upcoming Shorts thumbnails (skipped when Data Saver is active)
+  // Preload the next 2 upcoming Shorts thumbnails & next Short video metadata/buffer (skipped when Data Saver is active)
   useEffect(() => {
     if (deviceSettings.dataSaverEnabled) return;
     const upcoming = [shorts[safeIndex + 1], shorts[safeIndex + 2]].filter(Boolean) as VideoItem[];
@@ -123,7 +123,7 @@ export function ShortsPage() {
   // Pre-fetch next batch automatically before user reaches the end of the current batch (respecting Data Saver)
   useEffect(() => {
     if (deviceSettings.dataSaverEnabled) return;
-    if (shorts.length > 0 && safeIndex >= shorts.length - 4 && shortsQuery.hasNextPage && !shortsQuery.isFetchingNextPage) {
+    if (shorts.length > 0 && safeIndex >= shorts.length - 5 && shortsQuery.hasNextPage && !shortsQuery.isFetchingNextPage) {
       void shortsQuery.fetchNextPage();
     }
   }, [safeIndex, shorts.length, shortsQuery.hasNextPage, shortsQuery.isFetchingNextPage, shortsQuery.fetchNextPage, deviceSettings.dataSaverEnabled]);
@@ -292,7 +292,7 @@ export function ShortsPage() {
     }
   };
 
-  const atEndOfLoaded = safeIndex + 1 >= shorts.length;
+  const nextShort = !deviceSettings.dataSaverEnabled ? shorts[safeIndex + 1] : undefined;
 
   return (
     <div
@@ -330,30 +330,18 @@ export function ShortsPage() {
         }
       }}
     >
-      {/* Progress & Browsing Status Indicator (desktop only so mobile fills frame cleanly under header) */}
-      <div className="hidden sm:flex text-xs text-[#606060] dark:text-[#aaaaaa] mb-1.5 items-center gap-2">
-        <YouTubeShortsIcon className="w-3.5 h-3.5 text-[#ff0000]" filled />
-        <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">Shorts</span>
-        <span>•</span>
-        <span>
-          {safeIndex + 1} of {shorts.length} videos
-        </span>
-        {shortsQuery.isFetchingNextPage && (
-          <>
-            <span>•</span>
-            <span className="inline-flex items-center gap-1">
-              <Loader2 className="w-3 h-3 animate-spin" />
-              Loading videos...
-            </span>
-          </>
-        )}
-        {!shortsQuery.isFetchingNextPage && !shortsQuery.hasNextPage && atEndOfLoaded && (
-          <>
-            <span>•</span>
-            <span>You're all caught up.</span>
-          </>
-        )}
-      </div>
+      {/* Hidden preloader for upcoming uploaded/HLS Short media */}
+      {nextShort && !nextShort.id.startsWith('yt_') && (nextShort.streamUrl || nextShort.mp4Url || nextShort.hlsUrl) && (
+        <div className="sr-only pointer-events-none" aria-hidden="true">
+          <video
+            key={`preload-${nextShort.id}`}
+            src={resolveMediaUrl(nextShort.mp4Url || nextShort.streamUrl || nextShort.hlsUrl || '')}
+            preload="auto"
+            muted
+            playsInline
+          />
+        </div>
+      )}
 
       <div className="relative flex items-center gap-3 sm:gap-4 w-full justify-center">
         <ShortsPlayer
@@ -405,7 +393,7 @@ export function ShortsPage() {
         />
 
         {/* Desktop Up / Down Navigation Controls */}
-        <div className="hidden sm:flex flex-col gap-2">
+        <div className="hidden md:flex flex-col gap-2">
           <button
             type="button"
             disabled={safeIndex <= 0}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Clock, Mic, Search, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Clock, Mic, Search, X } from 'lucide-react';
 import type { SearchHistoryItem } from '../types';
 
 interface SearchBarProps {
@@ -12,7 +12,6 @@ interface SearchBarProps {
   suggestionItems: string[];
   onQueryChange: (next: string) => void;
   onFocus: () => void;
-  onToggleAI: () => void;
   onSubmit: (e: React.FormEvent) => void;
   onRunSearch: (term: string) => void;
   onClearHistory: () => void;
@@ -31,7 +30,6 @@ export function SearchBar({
   suggestionItems,
   onQueryChange,
   onFocus,
-  onToggleAI,
   onSubmit,
   onRunSearch,
   onClearHistory,
@@ -144,16 +142,6 @@ export function SearchBar({
             </button>
           )}
           <button
-            type="button"
-            onClick={onToggleAI}
-            className={`px-2.5 h-full flex items-center gap-1 text-xs font-medium border-l border-[#e5e5e5] dark:border-[#303030] shrink-0 ${
-              aiSearch ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400' : 'text-[#606060] dark:text-[#aaaaaa]'
-            }`}
-            aria-label="Toggle AI Search"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-          </button>
-          <button
             type="submit"
             className="px-4 h-full flex items-center justify-center bg-[#f8f8f8] dark:bg-[#222222] border-l border-[#cccccc] dark:border-[#303030] shrink-0"
             aria-label="Search"
@@ -209,26 +197,12 @@ export function SearchBar({
             <button
               type="button"
               onClick={() => onQueryChange('')}
-              className="w-8 h-8 mr-0.5 flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
+              className="w-8 h-8 mr-1 flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
               aria-label="Clear search"
             >
               <X className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
             </button>
           )}
-          <button
-            type="button"
-            onClick={onToggleAI}
-            aria-pressed={aiSearch}
-            title={aiSearch ? 'AI Query Enhancement enabled' : 'Enable AI Natural-Language Search'}
-            aria-label="Toggle AI search mode"
-            className={`w-8 h-8 mr-1 flex items-center justify-center rounded-full transition-colors shrink-0 ${
-              aiSearch
-                ? 'text-[#065fd4] dark:text-[#3ea6ff] bg-[#065fd4]/10 dark:bg-[#3ea6ff]/15'
-                : 'text-[#606060] dark:text-[#aaaaaa] hover:bg-[#f2f2f2] dark:hover:bg-[#272727]'
-            }`}
-          >
-            <Sparkles className="w-4 h-4" />
-          </button>
         </div>
         <button
           type="submit"

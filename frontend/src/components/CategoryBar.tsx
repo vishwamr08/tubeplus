@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Compass, RefreshCw } from 'lucide-react';
 
 export type HomeSortOption = 'popular' | 'recent' | 'recommended';
 
@@ -11,6 +11,7 @@ interface CategoryBarProps {
   onSelectSort: (sort: HomeSortOption) => void;
   onRefresh?: () => void;
   refreshing?: boolean;
+  onOpenExplore?: () => void;
 }
 
 export const CategoryBar = memo(function CategoryBar({
@@ -21,6 +22,7 @@ export const CategoryBar = memo(function CategoryBar({
   onSelectSort,
   onRefresh,
   refreshing = false,
+  onOpenExplore,
 }: CategoryBarProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -44,7 +46,7 @@ export const CategoryBar = memo(function CategoryBar({
   };
 
   return (
-    <div className="sticky top-14 z-20 h-14 flex items-center justify-between gap-2 yt-frosted-header -mx-3 px-3 sm:-mx-6 sm:px-6">
+    <div className="sticky top-14 z-20 h-12 sm:h-14 flex items-center justify-between gap-2 yt-frosted-header px-3 sm:px-0">
       <div className="relative flex-1 min-w-0 flex items-center">
         {canScrollLeft && (
           <div className="hidden sm:flex items-center absolute left-0 inset-y-0 z-10 pr-6 bg-gradient-to-r from-white via-white/95 to-transparent dark:from-[#0f0f0f] dark:via-[#0f0f0f]/95">
@@ -63,8 +65,18 @@ export const CategoryBar = memo(function CategoryBar({
           ref={scrollRef}
           onScroll={updateScrollButtons}
           aria-label="Categories"
-          className="flex items-center gap-3 overflow-x-auto no-scrollbar flex-1 py-1"
+          className="flex items-center gap-2 sm:gap-3 overflow-x-auto no-scrollbar flex-1 py-1"
         >
+          {onOpenExplore && (
+            <button
+              type="button"
+              onClick={onOpenExplore}
+              aria-label="Explore"
+              className="md:hidden w-9 h-8 rounded-[8px] bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] flex items-center justify-center shrink-0"
+            >
+              <Compass className="w-4 h-4" />
+            </button>
+          )}
           {categories.map((cat) => {
             const active = selectedCategory === cat;
             return (
@@ -73,7 +85,7 @@ export const CategoryBar = memo(function CategoryBar({
                 type="button"
                 aria-pressed={active}
                 onClick={() => onSelectCategory(cat)}
-                className={`px-3 h-8 rounded-lg text-[14px] font-medium whitespace-nowrap transition-colors shrink-0 ${
+                className={`px-3 h-8 rounded-[8px] text-[14px] leading-[20px] font-medium whitespace-nowrap transition-colors shrink-0 ${
                   active
                     ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
                     : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'

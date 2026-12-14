@@ -47,9 +47,11 @@ type oauthPendingState struct {
 }
 
 type oneTimeSession struct {
-	Token     string
-	User      models.UserProfile
-	ExpiresAt time.Time
+	Token                 string
+	User                  models.UserProfile
+	YouTubeConn           *models.YouTubeConnection
+	YouTubePermissionNote string
+	ExpiresAt             time.Time
 }
 
 type inflightTokenRefresh struct {
@@ -176,12 +178,14 @@ func (g *GoogleService) CreateGoogleSignInURLWithRedirect(frontendBase, override
 	q.Set("client_id", g.ClientID)
 	q.Set("redirect_uri", redirectURI)
 	q.Set("response_type", "code")
-	q.Set("scope", "openid email profile")
+	q.Set("scope", "openid email profile https://www.googleapis.com/auth/youtube.readonly")
+	q.Set("access_type", "offline")
+	q.Set("include_granted_scopes", "true")
 	q.Set("state", state)
 	q.Set("nonce", nonce)
 	q.Set("code_challenge", pkceS256Challenge(verifier))
 	q.Set("code_challenge_method", "S256")
-	q.Set("prompt", "select_account")
+	q.Set("prompt", "select_account consent")
 	return g.AuthEndpoint + "?" + q.Encode(), state, nil
 }
 
@@ -281,6 +285,10 @@ func (g *GoogleService) ConsumeState(state, expectedPurpose string) (oauthPendin
 }
 
 func (g *GoogleService) CreateOneTimeCode(token string, user models.UserProfile) string {
+	return g.CreateOneTimeCodeWithYouTube(token, user, nil, "")
+}
+
+func (g *GoogleService) CreateOneTimeCodeWithYouTube(token string, user models.UserProfile, ytConn *models.YouTubeConnection, ytNote string) string {
 	code := randomURLToken(24)
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -290,26 +298,38 @@ func (g *GoogleService) CreateOneTimeCode(token string, user models.UserProfile)
 			delete(g.otCodes, k)
 		}
 	}
+	var connCopy *models.YouTubeConnection
+	if ytConn != nil {
+		c := *ytConn
+		connCopy = &c
+	}
 	g.otCodes[code] = oneTimeSession{
-		Token:     token,
-		User:      user,
-		ExpiresAt: now.Add(2 * time.Minute),
+		Token:                 token,
+		User:                  user,
+		YouTubeConn:           connCopy,
+		YouTubePermissionNote: ytNote,
+		ExpiresAt:             now.Add(2 * time.Minute),
 	}
 	return code
 }
 
 func (g *GoogleService) ConsumeOneTimeCode(code string) (string, models.UserProfile, error) {
+	tok, user, _, _, err := g.ConsumeOneTimeCodeFull(code)
+	return tok, user, err
+}
+
+func (g *GoogleService) ConsumeOneTimeCodeFull(code string) (string, models.UserProfile, *models.YouTubeConnection, string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	sess, ok := g.otCodes[code]
 	if !ok {
-		return "", models.UserProfile{}, errors.New("invalid or expired session exchange code")
+		return "", models.UserProfile{}, nil, "", errors.New("invalid or expired session exchange code")
 	}
 	delete(g.otCodes, code)
 	if time.Now().After(sess.ExpiresAt) {
-		return "", models.UserProfile{}, errors.New("session exchange code expired")
+		return "", models.UserProfile{}, nil, "", errors.New("session exchange code expired")
 	}
-	return sess.Token, sess.User, nil
+	return sess.Token, sess.User, sess.YouTubeConn, sess.YouTubePermissionNote, nil
 }
 
 type TokenExchangeResult struct {
@@ -326,9 +346,13 @@ func (g *GoogleService) ExchangeCode(ctx context.Context, code, codeVerifier, re
 	form.Set("code", code)
 	form.Set("client_id", g.ClientID)
 	form.Set("client_secret", g.ClientSecret)
-	form.Set("redirect_uri", redirectURI)
+	if redirectURI != "" {
+		form.Set("redirect_uri", redirectURI)
+	}
 	form.Set("grant_type", "authorization_code")
-	form.Set("code_verifier", codeVerifier)
+	if codeVerifier != "" {
+		form.Set("code_verifier", codeVerifier)
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -622,6 +646,90 @@ func (g *GoogleService) FetchAuthorizedYouTubeChannel(ctx context.Context, userI
 	}, nil
 }
 
+// SelectYouTubeChannel switches the active channel among the channels exposed by the authorized Google OAuth token.
+func (g *GoogleService) SelectYouTubeChannel(ctx context.Context, conn *models.YouTubeConnection, targetChannelID string) (*models.YouTubeConnection, error) {
+	if conn == nil {
+		return nil, ErrYouTubeUnauthorized
+	}
+	rawID := strings.TrimPrefix(strings.TrimSpace(targetChannelID), "yt_")
+	if rawID == "" {
+		return nil, errors.New("channelId is required")
+	}
+	accessTok, updatedConn, err := g.EnsureValidAccessToken(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	if updatedConn != nil {
+		conn = updatedConn
+	}
+	base := strings.TrimRight(g.YouTubeAPIBase, "/")
+	if base == "" {
+		base = "https://www.googleapis.com/youtube/v3"
+	}
+	var chResp struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Snippet struct {
+				Title       string `json:"title"`
+				Description string `json:"description"`
+				CustomURL   string `json:"customUrl"`
+				Thumbnails  struct {
+					High    struct{ URL string } `json:"high"`
+					Default struct{ URL string } `json:"default"`
+				} `json:"thumbnails"`
+			} `json:"snippet"`
+			Statistics struct {
+				SubscriberCount       string `json:"subscriberCount"`
+				HiddenSubscriberCount bool   `json:"hiddenSubscriberCount"`
+				ViewCount             string `json:"viewCount"`
+				VideoCount            string `json:"videoCount"`
+			} `json:"statistics"`
+			ContentDetails struct {
+				RelatedPlaylists struct {
+					Uploads string `json:"uploads"`
+					Likes   string `json:"likes"`
+				} `json:"relatedPlaylists"`
+			} `json:"contentDetails"`
+		} `json:"items"`
+	}
+	if _, err := g.ytGetJSON(ctx, accessTok, base+"/channels?part=snippet,contentDetails,statistics&mine=true", &chResp); err != nil {
+		return nil, err
+	}
+	for _, ch := range chResp.Items {
+		if ch.ID != rawID {
+			continue
+		}
+		var subs int64
+		if !ch.Statistics.HiddenSubscriberCount {
+			subs, _ = strconv.ParseInt(ch.Statistics.SubscriberCount, 10, 64)
+		}
+		views, _ := strconv.ParseInt(ch.Statistics.ViewCount, 10, 64)
+		vids, _ := strconv.ParseInt(ch.Statistics.VideoCount, 10, 64)
+		thumb := ch.Snippet.Thumbnails.High.URL
+		if thumb == "" {
+			thumb = ch.Snippet.Thumbnails.Default.URL
+		}
+		now := time.Now().UTC()
+		cpy := *conn
+		cpy.ChannelID = ch.ID
+		cpy.ChannelTitle = ch.Snippet.Title
+		cpy.ChannelHandle = ch.Snippet.CustomURL
+		cpy.Description = ch.Snippet.Description
+		if thumb != "" {
+			cpy.ThumbnailURL = thumb
+		}
+		cpy.SubscriberCount = subs
+		cpy.HiddenSubscriberCount = ch.Statistics.HiddenSubscriberCount
+		cpy.ViewCount = views
+		cpy.VideoCount = vids
+		cpy.UploadsPlaylistID = ch.ContentDetails.RelatedPlaylists.Uploads
+		cpy.LikesPlaylistID = ch.ContentDetails.RelatedPlaylists.Likes
+		cpy.LastSyncedAt = &now
+		return &cpy, nil
+	}
+	return nil, errors.New("requested YouTube channel is not authorized on this Google account")
+}
+
 // RefreshYouTubeToken refreshes an expired access token using the stored Google OAuth refresh_token.
 func (g *GoogleService) RefreshYouTubeToken(ctx context.Context, refreshToken string) (*TokenExchangeResult, error) {
 	if !g.Enabled() {
@@ -746,6 +854,12 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn 
 	var uploadsPlaylistID string
 	if err == nil && len(chResp.Items) > 0 {
 		ch := chResp.Items[0]
+		for _, candidate := range chResp.Items {
+			if conn.ChannelID != "" && candidate.ID == conn.ChannelID {
+				ch = candidate
+				break
+			}
+		}
 		var subs int64
 		if !ch.Statistics.HiddenSubscriberCount {
 			subs, _ = strconv.ParseInt(ch.Statistics.SubscriberCount, 10, 64)
@@ -883,7 +997,7 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetails(ctx context.Context, conn 
 			} `json:"contentDetails"`
 		} `json:"items"`
 	}
-	if st, pErr := g.ytGetJSON(ctx, accessTok, base+"/playlists?part=snippet,contentDetails&mine=true&maxResults=15", &plResp); pErr == nil {
+	if st, pErr := g.ytGetJSON(ctx, accessTok, base+"/playlists?part=snippet,contentDetails&mine=true&maxResults=50", &plResp); pErr == nil {
 		for _, it := range plResp.Items {
 			thumb := it.Snippet.Thumbnails.High.URL
 			if thumb == "" {

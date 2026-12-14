@@ -70,7 +70,7 @@ export const ShortsCard = memo(function ShortsCard({
   };
 
   const thumbBody = (
-    <div className="group relative aspect-[9/16] w-full overflow-hidden rounded-xl bg-[#181818]">
+    <div className="group relative aspect-[9/16] w-full overflow-hidden rounded-lg sm:rounded-xl bg-[#181818]">
       <VideoThumbnail
         src={video.thumbnailUrl}
         alt={video.title}
@@ -80,7 +80,7 @@ export const ShortsCard = memo(function ShortsCard({
       />
       {isNew && (
         <div className="absolute top-2 left-2">
-          <span className="inline-block px-2 py-0.5 rounded-[4px] bg-black/65 text-white text-[11px] font-medium leading-tight backdrop-blur-sm">
+          <span className="inline-block px-2 py-0.5 rounded-[4px] bg-white/95 text-[#0f0f0f] sm:bg-black/65 sm:text-white text-[11px] font-semibold leading-tight">
             New
           </span>
         </div>
@@ -95,45 +95,46 @@ export const ShortsCard = memo(function ShortsCard({
           {thumbBody}
         </button>
       ) : (
-        <Link to={watchUrl} className="block w-full">
+        <Link to={`/shorts?v=${encodeURIComponent(video.id)}`} className="block w-full">
           {thumbBody}
         </Link>
       )}
 
-      {/* Below-thumbnail title + views + overflow menu matching desktop YouTube Shorts shelf */}
-      <div className="mt-2 flex items-start gap-1 relative">
-        <Link to={watchUrl} className="flex-1 min-w-0 pr-7">
-          <div className="text-[15px] sm:text-[16px] font-medium leading-[22px] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]">
-            {video.title}
-          </div>
-          <div className="text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
-            {formatViews(video.viewsCount)}
-          </div>
-        </Link>
+      {/* Responsive Title: overlaid at bottom on mobile (Screenshot 3 & 4), below thumbnail on desktop */}
+      <Link
+        to={`/shorts?v=${encodeURIComponent(video.id)}`}
+        className="absolute inset-x-0 bottom-0 sm:static bg-gradient-to-t from-black/85 via-black/35 to-transparent sm:bg-none p-2.5 pt-8 sm:p-0 sm:mt-2 sm:pr-7 block rounded-b-lg sm:rounded-none"
+      >
+        <div className="text-[13px] sm:text-[16px] font-medium leading-[17px] sm:leading-[22px] line-clamp-2 text-white sm:text-[#0f0f0f] sm:dark:text-[#f1f1f1] drop-shadow sm:drop-shadow-none">
+          {video.title}
+        </div>
+        <div className="hidden sm:block text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
+          {formatViews(video.viewsCount)}
+        </div>
+      </Link>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setMenuOpen((p) => !p);
-          }}
-          className="absolute right-0 -top-0.5 z-10 w-8 h-8 -mr-1.5 rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center transition-colors"
-          aria-label="Short options"
-        >
-          <MoreVertical className="w-4 h-4" />
-        </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setMenuOpen((p) => !p);
+        }}
+        className="absolute right-1 top-1 sm:top-auto sm:bottom-4 sm:-right-1.5 z-10 w-8 h-8 rounded-full text-white sm:text-[#0f0f0f] sm:dark:text-[#f1f1f1] sm:hover:bg-black/5 sm:dark:hover:bg-white/10 flex items-center justify-center drop-shadow sm:drop-shadow-none transition-colors"
+        aria-label="Short options"
+      >
+        <MoreVertical className="w-4 h-4" />
+      </button>
 
-        <VideoActionMenu
-          video={video}
-          open={menuOpen}
-          onClose={() => setMenuOpen(false)}
-          onWatchLater={handleWatchLater}
-          onShare={handleShare}
-          showPlayInShorts
-          vertical="above"
-        />
-      </div>
+      <VideoActionMenu
+        video={video}
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        onWatchLater={handleWatchLater}
+        onShare={handleShare}
+        showPlayInShorts
+        vertical="above"
+      />
     </div>
   );
 });

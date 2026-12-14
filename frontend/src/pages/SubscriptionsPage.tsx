@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, LayoutGrid, Link2, Loader2, RefreshCw, Search, Video as VideoIcon, Youtube } from 'lucide-react';
+import { CheckCircle2, LayoutGrid, Loader2, RefreshCw, Search, Video as VideoIcon, Youtube } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoGrid } from '../components/VideoGrid';
 import { VideoGridSkeleton } from '../components/LoadingSkeleton';
@@ -32,6 +32,8 @@ export function SubscriptionsPage() {
   const [extraChannels, setExtraChannels] = useState<ChannelDetail[]>([]);
   const [extraSubToken, setExtraSubToken] = useState<string>('');
   const [loadingMoreChannels, setLoadingMoreChannels] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const channelsSentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQuery(searchInput.trim()), 280);
@@ -85,6 +87,41 @@ export function SubscriptionsPage() {
   const nextSubPageToken = extraChannels.length > 0 ? extraSubToken : firstPage?.nextSubPageToken || '';
   const hasMoreChannels = Boolean(nextSubPageToken);
   const reconnectNeeded = Boolean(firstPage?.reconnectNeeded);
+  const hasNextFeedPage = ytSubFeedQuery.hasNextPage;
+  const isFetchingNextFeedPage = ytSubFeedQuery.isFetchingNextPage;
+  const fetchNextFeedPage = ytSubFeedQuery.fetchNextPage;
+
+  useEffect(() => {
+    if (activeTab !== 'videos') return;
+    const node = sentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasNextFeedPage && !isFetchingNextFeedPage) {
+          void fetchNextFeedPage();
+        }
+      },
+      { rootMargin: '600px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [activeTab, hasNextFeedPage, isFetchingNextFeedPage, fetchNextFeedPage]);
+
+  useEffect(() => {
+    if (activeTab !== 'channels' || !hasMoreChannels || loadingMoreChannels) return;
+    const node = channelsSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasMoreChannels && !loadingMoreChannels) {
+          void handleLoadMoreChannels();
+        }
+      },
+      { rootMargin: '400px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [activeTab, hasMoreChannels, loadingMoreChannels, nextSubPageToken]);
 
   const ytVideos = useMemo(() => {
     const seen = new Set<string>();
@@ -137,16 +174,17 @@ export function SubscriptionsPage() {
     }
   };
 
-  const handleConnectYouTube = async () => {
+  const handleGoogleSignInForYouTube = async () => {
     try {
-      const res = await api.getYouTubeConnectUrl();
-      if (!res.enabled || !res.authUrl) {
-        showToast(res.error || 'YouTube account connection is currently unavailable.');
+      sessionStorage.setItem('tubeplus_oauth_return', '/subscriptions');
+      const res = await api.getGoogleAuthUrl();
+      if (res.enabled && res.authUrl) {
+        await openOAuthUrl(res.authUrl);
         return;
       }
-      await openOAuthUrl(res.authUrl);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to start YouTube connection');
+      openAuthModal();
+    } catch {
+      openAuthModal();
     }
   };
 
@@ -272,7 +310,7 @@ export function SubscriptionsPage() {
         </div>
       )}
 
-      {/* Disconnected YouTube Callout */}
+      {/* YouTube authorization prompt when signed in locally without YouTube permissions */}
       {!ytSubFeedQuery.isLoading && !ytConnected && (
         <div className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -280,38 +318,37 @@ export function SubscriptionsPage() {
               <Youtube className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-semibold text-sm">Connect your YouTube account</h2>
+              <h2 className="font-semibold text-sm">Sign in with Google for YouTube subscriptions</h2>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5 max-w-xl">
-                Link your YouTube account (read-only) to load all your subscribed YouTube channels and their latest videos here.
+                Sign in with your Google account and allow YouTube read-only access to load all of your subscribed channels and uploads automatically.
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => void handleConnectYouTube()}
+            onClick={() => void handleGoogleSignInForYouTube()}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold hover:opacity-90 shrink-0"
           >
-            <Link2 className="w-3.5 h-3.5" />
-            <span>Connect YouTube Account</span>
+            <span>Sign in with Google</span>
           </button>
         </div>
       )}
 
-      {/* Explicit Error / Reconnect / Quota / Permission Notices */}
+      {/* Explicit Error / Re-auth / Quota / Permission Notices */}
       {reconnectNeeded && (
         <div
           role="alert"
           className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-700 dark:text-amber-300 flex flex-wrap items-center justify-between gap-3"
         >
           <span>
-            {firstPage?.errorMessage || 'Your YouTube connection expired. Reconnect to load your latest subscription videos.'}
+            {firstPage?.errorMessage || 'Your Google YouTube authorization expired. Sign in with Google to refresh access.'}
           </span>
           <button
             type="button"
-            onClick={() => void handleConnectYouTube()}
+            onClick={() => void handleGoogleSignInForYouTube()}
             className="px-4 py-1.5 rounded-full bg-amber-500 text-black font-semibold text-xs"
           >
-            Reconnect YouTube Account
+            Sign in with Google
           </button>
         </div>
       )}
@@ -392,7 +429,7 @@ export function SubscriptionsPage() {
           )}
 
           {hasMoreChannels && (
-            <div className="flex justify-center pt-2">
+            <div ref={channelsSentinelRef} className="flex justify-center pt-2">
               <button
                 type="button"
                 disabled={loadingMoreChannels}
@@ -491,8 +528,21 @@ export function SubscriptionsPage() {
               ) : (
                 <>
                   <VideoGrid videos={ytVideos} onSaveToPlaylist={setPlaylistVideo} keyPrefix="ytsub" />
+                  <div ref={sentinelRef} className="h-4" />
+                  {ytSubFeedQuery.isFetchNextPageError && (
+                    <div className="flex flex-col items-center gap-2 pt-2">
+                      <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">Couldn&apos;t load more subscription videos.</p>
+                      <button
+                        type="button"
+                        onClick={() => void ytSubFeedQuery.fetchNextPage()}
+                        className="px-5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
                   {ytSubFeedQuery.hasNextPage && (
-                    <div className="pt-4 flex justify-center">
+                    <div className="pt-2 flex justify-center">
                       <button
                         type="button"
                         disabled={ytSubFeedQuery.isFetchingNextPage}
@@ -500,7 +550,7 @@ export function SubscriptionsPage() {
                         className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium disabled:opacity-60"
                       >
                         {ytSubFeedQuery.isFetchingNextPage && <Loader2 className="w-4 h-4 animate-spin" />}
-                        <span>{ytSubFeedQuery.isFetchingNextPage ? 'Loading more videos...' : 'Load More'}</span>
+                        <span>{ytSubFeedQuery.isFetchingNextPage ? 'Loading...' : 'Load more'}</span>
                       </button>
                     </div>
                   )}

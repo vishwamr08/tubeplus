@@ -1,9 +1,10 @@
 import { memo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { MoreVertical } from 'lucide-react';
+import { Bookmark, MessageSquare, MoreHorizontal, MoreVertical, Play, ThumbsUp } from 'lucide-react';
 import type { VideoItem } from '../types';
 import {
+  formatCompactCount,
   formatRelativeTime,
   formatViews,
 } from '../utils/format';
@@ -29,6 +30,8 @@ export const VideoCard = memo(function VideoCard({
 }: VideoCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [savedLater, setSavedLater] = useState(Boolean(video.inWatchLater));
+  const [liked, setLiked] = useState(Boolean(video.likedByMe));
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
@@ -37,6 +40,24 @@ export const VideoCard = memo(function VideoCard({
   const channelUrl = `/channel/${encodeURIComponent(video.channelId)}`;
   const isLive = video.durationSeconds === 0 && video.sourceType === 'youtube' && video.category.toLowerCase().includes('live');
   const metaAge = formatRelativeTime(video.publishedAt);
+
+  const handleToggleLike = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!user) {
+      openAuthModal();
+      return;
+    }
+    try {
+      const res = await api.toggleLike(video.id, video);
+      setLiked(res.liked);
+      void qc.invalidateQueries({ queryKey: ['liked'] });
+      void qc.invalidateQueries({ queryKey: ['video', video.id] });
+      showToast(res.liked ? 'Added to Liked videos' : 'Removed from Liked videos');
+    } catch {
+      showToast('Could not update like');
+    }
+  };
 
   const progressPct =
     video.watchProgressSeconds && video.durationSeconds > 0
@@ -234,7 +255,11 @@ export const VideoCard = memo(function VideoCard({
     );
   }
 
-  // Primary YouTube Desktop Rich Grid Card (matches reference screenshot www.youtube.com_.png)
+  // Mobile YouTube Feed Card (Screenshot 3) + Desktop YouTube Rich Grid Card
+  const mobileHandle = video.channelHandle
+    ? (video.channelHandle.startsWith('@') ? video.channelHandle : `@${video.channelHandle}`)
+    : video.channelName;
+
   return (
     <article className="group flex flex-col relative">
       <Link to={watchUrl} className="block w-full">
@@ -245,58 +270,107 @@ export const VideoCard = memo(function VideoCard({
           isLive={isLive}
           progressPct={progressPct}
           sourceType={video.sourceType}
-          roundedClassName="rounded-xl"
+          roundedClassName="rounded-none sm:rounded-xl"
           eager={eager}
         />
       </Link>
 
-      <div className="mt-3 flex items-start gap-3 relative">
-        <Link to={channelUrl} className="shrink-0 mt-0.5" aria-label={video.channelName}>
+      {/* Responsive Feed Card Body: Mobile (Screenshot 3) + Desktop Rich Grid */}
+      <div className="px-3 sm:px-0 pt-2.5 sm:pt-3 pb-3 sm:pb-0 grid grid-cols-[36px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-2 sm:gap-x-3 sm:gap-y-0.5 items-center sm:items-start relative">
+        <Link
+          to={channelUrl}
+          aria-label={video.channelName}
+          className="col-start-1 row-start-2 sm:row-start-1 sm:row-span-2 sm:mt-0.5 shrink-0"
+        >
           <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="sm" isLive={isLive} />
         </Link>
 
-        <div className="flex-1 min-w-0 pr-7">
-          <Link
-            to={watchUrl}
-            className="block text-[16px] font-medium leading-[22px] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
-          >
-            {video.title}
-          </Link>
+        <Link
+          to={watchUrl}
+          className="col-span-3 sm:col-span-1 sm:col-start-2 sm:row-start-1 block text-[15px] sm:text-[16px] font-medium leading-[20px] sm:leading-[22px] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1] sm:pr-7"
+        >
+          {video.title}
+        </Link>
+
+        <div className="col-start-2 row-start-2 sm:col-start-2 sm:row-start-2 min-w-0 sm:pr-7">
           <Link
             to={channelUrl}
-            className="block text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] truncate mt-1"
+            className="block text-[12px] sm:text-[14px] leading-[16px] sm:leading-[20px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] truncate"
           >
-            {video.channelName}
+            {mobileHandle}
           </Link>
-          <div className="text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1 truncate">
-            <span>{formatViews(video.viewsCount)}</span>
+          <div className="text-[12px] sm:text-[14px] leading-[16px] sm:leading-[20px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1.5 sm:gap-1 truncate mt-0.5 sm:mt-0">
+            <span className="sm:hidden inline-flex items-center gap-0.5 shrink-0">
+              <Play className="w-2.5 h-2.5 stroke-[2]" />
+              <span>{formatCompactCount(video.viewsCount)}</span>
+            </span>
+            <span className="hidden sm:inline shrink-0">{formatViews(video.viewsCount)}</span>
             {metaAge && (
               <>
-                <span>•</span>
-                <span>{metaAge}</span>
+                <span className="hidden sm:inline">•</span>
+                <span className="truncate">{metaAge}</span>
               </>
             )}
           </div>
-          {video.personalizedReason && (
-            <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
-              {video.personalizedReason}
-            </div>
-          )}
         </div>
 
-        <button
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((p) => !p)}
-          aria-label="Video options"
-          className="absolute right-0 -top-0.5 w-9 h-9 -mr-1.5 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-        >
-          <MoreVertical className="w-[18px] h-[18px]" />
-        </button>
-
-        {actionMenu('below')}
+        <div className="col-start-3 row-start-2 sm:col-start-3 sm:row-start-1 flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleLike}
+            aria-label="Like video"
+            className={`sm:hidden w-9 h-9 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${
+              liked ? 'text-[#065fd4] dark:text-[#3ea6ff]' : 'text-[#0f0f0f] dark:text-[#f1f1f1]'
+            }`}
+          >
+            <ThumbsUp className="w-[18px] h-[18px] stroke-[1.75]" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              navigate(`${watchUrl}#comments`);
+            }}
+            aria-label="Comments"
+            className="sm:hidden w-9 h-9 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <MessageSquare className="w-[18px] h-[18px] stroke-[1.75]" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!user) {
+                openAuthModal();
+                return;
+              }
+              if (onSaveToPlaylist) onSaveToPlaylist(video);
+              else void handleWatchLater(e);
+            }}
+            aria-label="Save video"
+            className={`sm:hidden w-9 h-9 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${
+              savedLater ? 'text-[#065fd4] dark:text-[#3ea6ff]' : 'text-[#0f0f0f] dark:text-[#f1f1f1]'
+            }`}
+          >
+            <Bookmark className="w-[18px] h-[18px] stroke-[1.75]" />
+          </button>
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((p) => !p)}
+            aria-label="Video options"
+            className="w-9 h-9 -mr-1.5 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+          >
+            <MoreHorizontal className="sm:hidden w-[18px] h-[18px]" />
+            <MoreVertical className="hidden sm:block w-[18px] h-[18px]" />
+          </button>
+        </div>
       </div>
+
+      {actionMenu('below')}
     </article>
   );
 });

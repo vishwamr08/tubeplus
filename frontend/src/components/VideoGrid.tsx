@@ -16,9 +16,9 @@ export const VideoGrid = memo(function VideoGrid({
   keyPrefix = '',
 }: VideoGridProps) {
   const gridCols =
-    columns === 3
-      ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-8 sm:gap-y-10'
-      : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-x-4 gap-y-8 sm:gap-y-10';
+    columns === 4
+      ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 min-[1440px]:grid-cols-4 gap-x-0 sm:gap-x-4 gap-y-2 sm:gap-y-8'
+      : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-0 sm:gap-x-4 gap-y-2 sm:gap-y-8';
 
   return (
     <div className={gridCols}>

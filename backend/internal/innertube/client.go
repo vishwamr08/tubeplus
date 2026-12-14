@@ -468,3 +468,73 @@ func (c *Client) Suggestions(ctx context.Context, query string) ([]string, error
 	}
 	return out.Items, nil
 }
+
+func (c *Client) GetHomeFeed(ctx context.Context, category, pageToken string) (*RelatedResponse, error) {
+	ttl := 3 * time.Minute
+	if pageToken != "" {
+		ttl = 0
+	}
+	req := map[string]string{
+		"category":          category,
+		"continuationToken": pageToken,
+	}
+	raw, err := c.postJSON(ctx, "/home", req, ttl)
+	if err != nil {
+		return nil, err
+	}
+	var out RelatedResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	for i := range out.Videos {
+		out.Videos[i].SourceType = models.SourceYouTube
+		out.Videos[i].IsPublic = true
+	}
+	return &out, nil
+}
+
+func (c *Client) GetShorts(ctx context.Context, hashtag, pageToken string) (*RelatedResponse, error) {
+	ttl := 3 * time.Minute
+	if pageToken != "" {
+		ttl = 0
+	}
+	req := map[string]string{
+		"hashtag":           hashtag,
+		"continuationToken": pageToken,
+	}
+	raw, err := c.postJSON(ctx, "/shorts", req, ttl)
+	if err != nil {
+		return nil, err
+	}
+	var out RelatedResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	for i := range out.Videos {
+		out.Videos[i].SourceType = models.SourceYouTube
+		out.Videos[i].IsPublic = true
+		out.Videos[i].IsShort = true
+	}
+	return &out, nil
+}
+
+func (c *Client) GetComments(ctx context.Context, videoID, sortBy, pageToken string) (*models.CommentsResponse, error) {
+	ttl := 3 * time.Minute
+	if pageToken != "" {
+		ttl = 0
+	}
+	req := map[string]string{
+		"videoId":           strings.TrimPrefix(videoID, "yt_"),
+		"sort":              sortBy,
+		"continuationToken": pageToken,
+	}
+	raw, err := c.postJSON(ctx, "/comments", req, ttl)
+	if err != nil {
+		return nil, err
+	}
+	var out models.CommentsResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

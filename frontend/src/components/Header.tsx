@@ -4,10 +4,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeftRight,
   Bell,
+  Check,
   CheckCheck,
   ChevronRight,
   LogOut,
-  Menu,
   Moon,
   MoreVertical,
   PlaySquare,
@@ -22,6 +22,7 @@ import {
   Users,
   Youtube,
 } from 'lucide-react';
+import { YouTubeLogoMark, YouTubeMenuIcon } from './YouTubeIcons';
 import { SearchBar } from './SearchBar';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -50,7 +51,7 @@ export function Header({
   const [query, setQuery] = useState(searchParams.get('q') || '');
   const [debouncedQ, setDebouncedQ] = useState(searchParams.get('q') || '');
   const [searchFocused, setSearchFocused] = useState(false);
-  const [aiSearch, setAiSearch] = useState(searchParams.get('ai') === 'true');
+  const aiSearch = searchParams.get('ai') === 'true';
   const [listening, setListening] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -113,6 +114,25 @@ export function Header({
     queryFn: api.getYouTubeAccount,
     enabled: Boolean(user) && userMenuOpen,
     staleTime: 5 * 60_000,
+  });
+
+  const selectChannelMutation = useMutation({
+    mutationFn: (channelId: string) => api.selectYouTubeChannel(channelId),
+    onSuccess: () => {
+      for (const k of [
+        'youtube-account',
+        'youtube-account-status',
+        'youtube-account-details',
+        'youtube-subscriptions-feed',
+        'youtube-liked',
+        'sidebar-yt-subs',
+        'home',
+      ]) {
+        void qc.invalidateQueries({ queryKey: [k] });
+      }
+      showToast('Switched YouTube channel');
+    },
+    onError: () => showToast('Could not switch channel'),
   });
 
   const clearSearchHistoryMutation = useMutation({
@@ -233,7 +253,6 @@ export function Header({
           suggestionItems={suggestionItems}
           onQueryChange={setQuery}
           onFocus={() => setSearchFocused(true)}
-          onToggleAI={() => setAiSearch((prev) => !prev)}
           onSubmit={handleSubmit}
           onRunSearch={runSearch}
           onClearHistory={() => clearSearchHistoryMutation.mutate()}
@@ -250,22 +269,18 @@ export function Header({
             <button
               type="button"
               onClick={onToggleSidebar}
-              className="hidden md:flex w-10 h-10 items-center justify-center rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors"
+              className="hidden md:flex w-10 h-10 items-center justify-center rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors text-[#0f0f0f] dark:text-[#f1f1f1]"
               aria-label="Toggle navigation menu"
             >
-              <Menu className="w-5 h-5 stroke-[1.8]" />
+              <YouTubeMenuIcon className="w-6 h-6" />
             </button>
             <Link
               to="/"
               className="flex items-center gap-1.5 select-none h-10 px-1 sm:px-0.5"
               aria-label="TubePlus Home"
             >
-              <div className="w-[29px] h-[20px] rounded-[5px] bg-[#ff0000] flex items-center justify-center shrink-0">
-                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-white ml-0.5" aria-hidden="true">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-              </div>
-              <span className="text-[19px] font-bold tracking-[-0.04em] text-[#0f0f0f] dark:text-[#f1f1f1] leading-none">
+              <YouTubeLogoMark className="w-[29px] h-[20px] shrink-0" />
+              <span className="text-[20px] sm:text-[19px] font-bold tracking-[-0.04em] text-[#0f0f0f] dark:text-[#f1f1f1] leading-none">
                 TubePlus
               </span>
             </Link>
@@ -286,7 +301,6 @@ export function Header({
               suggestionItems={suggestionItems}
               onQueryChange={setQuery}
               onFocus={() => setSearchFocused(true)}
-              onToggleAI={() => setAiSearch((prev) => !prev)}
               onSubmit={handleSubmit}
               onRunSearch={runSearch}
               onClearHistory={() => clearSearchHistoryMutation.mutate()}
@@ -299,7 +313,7 @@ export function Header({
             <button
               type="button"
               onClick={() => setMobileSearchOpen(true)}
-              className="md:hidden w-10 h-10 flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+              className="md:hidden order-3 w-10 h-10 flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
               aria-label="Open search"
             >
               <Search className="w-5 h-5" />
@@ -322,7 +336,7 @@ export function Header({
               <span>Create</span>
             </button>
 
-            <div className="relative" ref={notifRef}>
+            <div className="relative order-1 md:order-2" ref={notifRef}>
               <button
                 type="button"
                 aria-haspopup="menu"
@@ -333,7 +347,7 @@ export function Header({
               >
                 <Bell className="w-5 h-5 stroke-[1.8]" />
                 {unreadCount > 0 && (
-                  <span className="absolute top-1.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#cc0000] text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                  <span className="absolute top-1.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#e1002d] text-white text-[10px] font-bold flex items-center justify-center leading-none">
                     {unreadCount > 9 ? '9+' : unreadCount}
                   </span>
                 )}
@@ -411,7 +425,7 @@ export function Header({
             </div>
 
             {user ? (
-              <div className="relative" ref={userRef}>
+              <div className="relative hidden md:block md:order-3" ref={userRef}>
                 <button
                   type="button"
                   aria-haspopup="menu"
@@ -440,40 +454,63 @@ export function Header({
                         <div className="font-medium text-[15px] truncate">{user.displayName || user.username}</div>
                         <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">{user.email}</div>
                         <Link
-                          to="/profile"
+                          to={ytConnected && ytAccountQ.data?.channel?.channelId ? `/channel/yt_${encodeURIComponent(ytAccountQ.data.channel.channelId)}` : '/profile'}
                           onClick={() => setUserMenuOpen(false)}
                           className="inline-block mt-1.5 text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
                         >
-                          View your channel & profile
+                          View your channel
                         </Link>
                       </div>
                     </div>
 
-                    {/* Connected YouTube Account Status */}
-                    <div className="px-4 py-2 border-b border-black/10 dark:border-white/10">
-                      <Link
-                        to="/profile"
-                        onClick={() => setUserMenuOpen(false)}
-                        className="flex items-center justify-between gap-2 py-1 text-xs hover:text-[#065fd4] dark:hover:text-[#3ea6ff]"
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <Youtube className="w-4 h-4 text-[#ff0000] shrink-0" />
-                          <span className="truncate">
-                            {ytConnected
-                              ? `YouTube: ${ytAccountQ.data?.channel?.channelTitle}`
-                              : 'Connect YouTube account'}
-                          </span>
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
-                            ytConnected
-                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                              : 'bg-black/5 dark:bg-white/10 text-[#606060] dark:text-[#aaaaaa]'
-                          }`}
+                    {/* Authorized YouTube Channel & Brand Account Switcher */}
+                    <div className="px-4 py-2 border-b border-black/10 dark:border-white/10 space-y-1.5">
+                      {ytConnected ? (
+                        <>
+                          <div className="flex items-center justify-between gap-2 py-1 text-xs">
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Youtube className="w-4 h-4 text-[#ff0000] shrink-0" />
+                              <span className="truncate">YouTube: {ytAccountQ.data?.channel?.channelTitle}</span>
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                              Active
+                            </span>
+                          </div>
+                          {ytAccountQ.data?.channel?.availableChannels && ytAccountQ.data.channel.availableChannels.length > 1 && (
+                            <div className="space-y-1 pt-1">
+                              <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">Switch channel:</div>
+                              {ytAccountQ.data.channel.availableChannels.map((ch) => {
+                                const isCur = ch.sourceId === ytAccountQ.data?.channel?.channelId;
+                                return (
+                                  <button
+                                    key={ch.id}
+                                    type="button"
+                                    onClick={() => selectChannelMutation.mutate(ch.sourceId || ch.id)}
+                                    className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-xs text-left"
+                                  >
+                                    <span className="truncate">{ch.name}</span>
+                                    {isCur && <Check className="w-3.5 h-3.5 text-[#065fd4] dark:text-[#3ea6ff] shrink-0" />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserMenuOpen(false);
+                            openAuthModal();
+                          }}
+                          className="w-full flex items-center justify-between gap-2 py-1 text-xs hover:text-[#065fd4] dark:hover:text-[#3ea6ff] text-left"
                         >
-                          {ytConnected ? 'Connected' : 'Link'}
-                        </span>
-                      </Link>
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Youtube className="w-4 h-4 text-[#ff0000] shrink-0" />
+                            <span className="truncate">Sign in with Google for YouTube</span>
+                          </span>
+                        </button>
+                      )}
                     </div>
 
                     <div className="py-1 border-b border-black/10 dark:border-white/10">
@@ -582,7 +619,7 @@ export function Header({
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-1" ref={toolsRef}>
+              <div className="flex items-center gap-1 order-2 md:order-3" ref={toolsRef}>
                 <div className="relative hidden sm:block">
                   <button
                     type="button"

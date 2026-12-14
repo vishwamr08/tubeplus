@@ -3,6 +3,37 @@ interface IconProps {
   filled?: boolean;
 }
 
+/** Exact hamburger SVG path extracted from YouTube masthead (#menu-icon) */
+export function YouTubeMenuIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
+      <path d="M21,6H3V5h18V6z M21,11H3v1h18V11z M21,17H3v1h18V17z" />
+    </svg>
+  );
+}
+
+/** Exact YouTube play squircle geometry (#FF0033) extracted from yt-ringo2-svg */
+export function YouTubeLogoMark({ className = 'w-[29px] h-[20px]' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 29 20" className={className} aria-hidden="true">
+      <path
+        d="M14.4848 20C14.4848 20 23.5695 20 25.8229 19.4C27.0917 19.06 28.0459 18.08 28.3808 16.87C29 14.65 29 9.98 29 9.98C29 9.98 29 5.34 28.3808 3.14C28.0459 1.9 27.0917 0.94 25.8229 0.61C23.5695 0 14.4848 0 14.4848 0C14.4848 0 5.42037 0 3.17711 0.61C1.9286 0.94 0.954148 1.9 0.59888 3.14C0 5.34 0 9.98 0 9.98C0 9.98 0 14.65 0.59888 16.87C0.954148 18.08 1.9286 19.06 3.17711 19.4C5.42037 20 14.4848 20 14.4848 20Z"
+        fill="#FF0033"
+      />
+      <path d="M19 10L11.5 5.75V14.25L19 10Z" fill="white" />
+    </svg>
+  );
+}
+
+export function YouTubeCreateCircleIcon({ className = 'w-7 h-7' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.65" aria-hidden="true">
+      <circle cx="12" cy="12" r="9.25" />
+      <path d="M12 8v8M8 12h8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function YouTubeHomeIcon({ className = 'w-6 h-6', filled = false }: IconProps) {
   return filled ? (
     <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">

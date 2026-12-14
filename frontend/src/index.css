@@ -3,9 +3,29 @@
 @tailwind utilities;
 
 :root {
+  /* Extracted YouTube Web & Player Layout Measurements */
   --yt-masthead-height: 56px;
   --yt-guide-width: 240px;
   --yt-mini-guide-width: 72px;
+  --ytd-rich-grid-item-margin: 16px;
+  --ytd-rich-grid-row-margin: 32px;
+  --ytd-rich-grid-item-min-width: 310px;
+  --ytd-rich-grid-item-max-width: 500px;
+  --ytd-watch-flexy-sidebar-width: 402px;
+  --ytd-watch-compact-thumbnail-width: 168px;
+  --yt-delhi-bottom-controls-height: 72px;
+
+  /* YouTube Light Theme Design System Tokens */
+  --yt-spec-base-background: #ffffff;
+  --yt-spec-raised-background: #ffffff;
+  --yt-spec-menu-background: #ffffff;
+  --yt-spec-text-primary: #0f0f0f;
+  --yt-spec-text-secondary: #606060;
+  --yt-spec-10-percent-layer: rgba(0, 0, 0, 0.05);
+  --yt-spec-outline: rgba(0, 0, 0, 0.1);
+  --yt-spec-call-to-action: #065fd4;
+  --yt-spec-brand-red: #ff0033;
+  --yt-skeleton-bg: #e3e3e3;
 
   --tp-bg: #ffffff;
   --tp-frosted-bg: rgba(255, 255, 255, 0.92);
@@ -22,10 +42,22 @@
   --tp-search-btn-bg: #f8f8f8;
   --tp-cta: #065fd4;
   --tp-cta-soft: #def1ff;
-  --tp-accent: #ff0000;
+  --tp-accent: #ff0033;
 }
 
 .dark {
+  /* YouTube Dark Theme Design System Tokens */
+  --yt-spec-base-background: #0f0f0f;
+  --yt-spec-raised-background: #212121;
+  --yt-spec-menu-background: #282828;
+  --yt-spec-text-primary: #f1f1f1;
+  --yt-spec-text-secondary: #aaaaaa;
+  --yt-spec-10-percent-layer: rgba(255, 255, 255, 0.1);
+  --yt-spec-outline: rgba(255, 255, 255, 0.2);
+  --yt-spec-call-to-action: #3ea6ff;
+  --yt-spec-brand-red: #ff0033;
+  --yt-skeleton-bg: #292929;
+
   --tp-bg: #0f0f0f;
   --tp-frosted-bg: rgba(15, 15, 15, 0.85);
   --tp-surface: #1b1b1b;
@@ -36,12 +68,12 @@
   --tp-chip-active-text: #0f0f0f;
   --tp-text: #f1f1f1;
   --tp-text-muted: #aaaaaa;
-  --tp-border: rgba(255, 255, 255, 0.1);
+  --tp-border: rgba(255, 255, 255, 0.2);
   --tp-search-border: #303030;
   --tp-search-btn-bg: rgba(255, 255, 255, 0.08);
   --tp-cta: #3ea6ff;
   --tp-cta-soft: #263850;
-  --tp-accent: #ff0000;
+  --tp-accent: #ff0033;
 }
 
 @layer base {
@@ -87,9 +119,13 @@
   -webkit-backdrop-filter: blur(48px);
 }
 
-/* YouTube desktop scrollbar matching reference CSS */
+.yt-progress-gradient {
+  background: linear-gradient(90deg, #ff0033 80%, #ff2791);
+}
+
+/* YouTube desktop scrollbar matching reference CSS (www-main-desktop-home-page-skeleton-2x.css) */
 ::-webkit-scrollbar {
-  width: 12px;
+  width: 16px;
   height: 8px;
 }
 
@@ -98,15 +134,16 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, 0.45);
-  border-radius: 9999px;
-  border: 3px solid transparent;
+  height: 56px;
+  border-radius: 8px;
+  border: 4px solid transparent;
   background-clip: content-box;
+  background-color: hsl(0, 0%, 67%);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 128, 0.72);
-  border: 3px solid transparent;
+  background-color: hsl(0, 0%, 52%);
+  border: 4px solid transparent;
   background-clip: content-box;
 }
 

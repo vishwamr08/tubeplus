@@ -1,16 +1,19 @@
-import { memo, useState, type RefObject } from 'react';
+import { memo, useMemo, useState, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Bookmark,
   ExternalLink,
+  Heart,
   ListPlus,
-  MessageSquare,
+  MessageSquareText,
+  MoreHorizontal,
   MoreVertical,
-  Music2,
   Pause,
   Play,
+  Repeat2,
+  Search,
   Share2,
   ThumbsDown,
-  ThumbsUp,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -73,15 +76,30 @@ export const ShortsPlayer = memo(function ShortsPlayer({
     video.sourceUrl ||
     `https://www.youtube.com/watch?v=${encodeURIComponent(video.sourceId || video.id.replace(/^yt_/, ''))}`;
   const soundLabel = video.attribution || `${video.channelName} • Original audio`;
+  const searchChips = useMemo(() => {
+    const cleanTitle = video.title
+      .replace(/#\S+/g, '')
+      .replace(/[^\w\s'-]/g, ' ')
+      .trim();
+    const words = cleanTitle.split(/\s+/).filter((w) => w.length > 2);
+    const chips: string[] = [];
+    if (words.length >= 2) {
+      chips.push(words.slice(0, 3).join(' '));
+    }
+    if (video.category && video.category.toLowerCase() !== 'shorts') {
+      chips.push(`${video.category} ${words[0] || ''}`.trim());
+    }
+    return Array.from(new Set(chips)).slice(0, 2);
+  }, [video.title, video.category]);
 
   return (
-    <div className="relative w-full max-w-none sm:w-auto flex items-end gap-3 sm:gap-4 justify-center mx-auto">
-      {/* Vertical 9:16 Player Frame (full-bleed edge-to-edge on mobile, 9:16 rounded frame on desktop) */}
+    <div className="relative w-full max-w-none md:w-auto flex items-end gap-3 md:gap-4 justify-center mx-auto">
+      {/* Vertical 9:16 Player Frame (full-bleed edge-to-edge on mobile black canvas, 9:16 rounded frame on desktop) */}
       <div
-        style={{ transform: `translateY(${dragOffsetY}px)` }}
-        className="relative w-full h-[calc(100dvh-56px-env(safe-area-inset-bottom))] sm:h-[min(86dvh,840px)] sm:w-[calc(min(86dvh,840px)*9/16)] rounded-none sm:rounded-xl overflow-hidden bg-black sm:shadow-2xl sm:border sm:border-white/10 transition-transform duration-150 ease-out"
+        style={dragOffsetY !== 0 ? { transform: `translateY(${dragOffsetY}px)` } : undefined}
+        className="relative isolate w-full h-[calc(100dvh-56px-env(safe-area-inset-bottom))] md:h-[min(86dvh,840px)] md:w-[calc(min(86dvh,840px)*9/16)] rounded-none md:rounded-xl overflow-hidden bg-black md:shadow-2xl md:border md:border-white/10 transition-transform duration-150 ease-out"
       >
-        <div className="w-full h-full bg-black">
+        <div className="relative z-0 w-full h-full bg-black">
           <VideoPlayer
             ref={playerRef}
             key={video.id}
@@ -95,32 +113,47 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           />
         </div>
 
-        {/* Quick Play/Pause & Mute Overlay (top-right, clear of YouTube top-left embed title) */}
-        <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onTogglePause}
-            aria-label={isPaused ? 'Resume Short' : 'Pause Short'}
-            className="w-9 h-9 sm:w-8 sm:h-8 rounded-full bg-black/45 hover:bg-black/70 text-white backdrop-blur flex items-center justify-center transition-colors"
+        {/* Center tap-to-pause overlay (ensures tap & swipe responsiveness above iframes) */}
+        <button
+          type="button"
+          onClick={onTogglePause}
+          aria-label={isPaused ? 'Resume Short' : 'Pause Short'}
+          className="absolute inset-x-0 top-14 bottom-36 right-16 md:right-0 z-10 [transform:translateZ(0)] bg-transparent flex items-center justify-center focus:outline-none"
+        >
+          {isPaused && (
+            <span className="w-16 h-16 rounded-full bg-black/60 text-white flex items-center justify-center backdrop-blur-sm">
+              <Play className="w-8 h-8 ml-1" fill="currentColor" />
+            </span>
+          )}
+        </button>
+
+        {/* Top-Right Search & Overflow Menu (matches Screenshot 2) */}
+        <div className="absolute top-3 right-3 z-30 [transform:translateZ(0)] flex items-center gap-2">
+          <Link
+            to="/search"
+            aria-label="Search Shorts"
+            className="w-10 h-10 md:w-9 md:h-9 rounded-full bg-black/35 hover:bg-black/60 text-white backdrop-blur-sm flex items-center justify-center transition-colors"
           >
-            {isPaused ? <Play className="w-4 h-4 ml-0.5" /> : <Pause className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={onToggleMute}
-            aria-label={muted ? 'Unmute Short' : 'Mute Short'}
-            className="w-9 h-9 sm:w-8 sm:h-8 rounded-full bg-black/45 hover:bg-black/70 text-white backdrop-blur flex items-center justify-center transition-colors"
-          >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
+            <Search className="w-5 h-5" strokeWidth={2} />
+          </Link>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMoreOpen((p) => !p)}
+              aria-label="Short menu"
+              className="w-10 h-10 md:w-9 md:h-9 rounded-full bg-black/35 hover:bg-black/60 text-white backdrop-blur-sm flex items-center justify-center transition-colors"
+            >
+              <MoreHorizontal className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        {/* Bottom Creator, Title & Audio Overlay */}
+        {/* Bottom Creator, Title & Search Chips Overlay (matches Screenshot 2) */}
         <div
           onDoubleClick={() => {
             if (!isLiked) onLike();
           }}
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-3.5 pr-16 sm:pr-6 pb-4 pt-12 text-white space-y-1.5"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 [transform:translateZ(0)] bg-gradient-to-t from-black via-black/70 to-transparent px-3.5 pr-16 md:pr-6 pb-3.5 pt-16 text-white space-y-2"
         >
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap">
             <Link
@@ -155,7 +188,13 @@ export const ShortsPlayer = memo(function ShortsPlayer({
             </button>
           </div>
 
-          <p className="text-[14px] font-normal line-clamp-2 leading-snug drop-shadow">{video.title}</p>
+          <button
+            type="button"
+            onClick={() => setDescOpen((d) => !d)}
+            className="pointer-events-auto text-left text-[14px] font-normal line-clamp-2 leading-snug drop-shadow block w-full"
+          >
+            {video.title}
+          </button>
 
           {video.description && descOpen && (
             <div className="pointer-events-auto">
@@ -168,26 +207,36 @@ export const ShortsPlayer = memo(function ShortsPlayer({
             </div>
           )}
 
-          <div className="flex items-center gap-2 text-[11px] text-white/80 pr-4 sm:pr-40">
-            <span className="inline-flex items-center gap-1 truncate max-w-[160px]">
-              <Music2 className="w-3 h-3 shrink-0" />
-              <span className="truncate">{soundLabel}</span>
-            </span>
-          </div>
+          {searchChips.length > 0 && (
+            <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto no-scrollbar pt-0.5">
+              {searchChips.map((chip) => (
+                <Link
+                  key={chip}
+                  to={`/search?q=${encodeURIComponent(chip)}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-[11px] font-medium text-white whitespace-nowrap shrink-0"
+                >
+                  <Search className="w-3 h-3 shrink-0" />
+                  <span className="truncate max-w-[150px]">Search &quot;{chip}&quot;</span>
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Responsive Right Action Rail (clean icons over mobile frame, side rail on desktop) */}
-      <div className="absolute right-2.5 bottom-3.5 sm:static sm:pb-2 flex flex-col items-center gap-2.5 sm:gap-3 z-20">
+      {/* Responsive Right Action Rail (Screenshot 2: Like, Comments, Save, Share, Remix, Sound Square) */}
+      <div className="absolute right-2.5 bottom-3 md:static md:pb-2 flex flex-col items-center gap-2.5 md:gap-3 z-30 [transform:translateZ(0)]">
         <ActionRailButtons
           isPaused={isPaused}
           muted={muted}
           isLiked={isLiked}
           isDisliked={isDisliked}
           likesCount={video.likesCount}
+          commentsCount={video.commentsCount ?? 0}
           ytWatchUrl={ytWatchUrl}
           channelName={video.channelName}
           channelAvatar={video.channelAvatar}
+          soundLabel={soundLabel}
           moreOpen={moreOpen}
           onToggleMore={() => setMoreOpen((p) => !p)}
           onTogglePause={onTogglePause}
@@ -209,7 +258,9 @@ interface ActionRailButtonsProps {
   isLiked: boolean;
   isDisliked: boolean;
   likesCount: number;
+  commentsCount: number;
   ytWatchUrl: string;
+  soundLabel: string;
   moreOpen: boolean;
   onToggleMore: () => void;
   onTogglePause: () => void;
@@ -227,7 +278,9 @@ function ActionRailButtons({
   isLiked,
   isDisliked,
   likesCount,
+  commentsCount,
   ytWatchUrl,
+  soundLabel,
   moreOpen,
   onToggleMore,
   onTogglePause,
@@ -241,31 +294,31 @@ function ActionRailButtons({
   channelAvatar,
 }: ActionRailButtonsProps & { channelName: string; channelAvatar?: string }) {
   const btnBg =
-    'w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-transparent text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] sm:drop-shadow-none sm:bg-[#f2f2f2] sm:dark:bg-[#272727] sm:hover:bg-[#e5e5e5] sm:dark:hover:bg-[#3f3f3f] sm:text-[#0f0f0f] sm:dark:text-[#f1f1f1] flex items-center justify-center transition-colors';
+    'w-10 h-10 md:w-12 md:h-12 rounded-full bg-transparent text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] md:drop-shadow-none md:bg-[#f2f2f2] md:dark:bg-[#272727] md:hover:bg-[#e5e5e5] md:dark:hover:bg-[#3f3f3f] md:text-[#0f0f0f] md:dark:text-[#f1f1f1] flex items-center justify-center transition-colors';
 
   const labelCls =
-    'text-[11px] font-medium text-white drop-shadow sm:drop-shadow-none sm:text-[#606060] sm:dark:text-[#aaaaaa]';
+    'text-[11px] font-medium text-white drop-shadow md:drop-shadow-none md:text-[#606060] md:dark:text-[#aaaaaa]';
 
   return (
     <>
-      <button type="button" onClick={onLike} aria-label="Like Short" className="flex flex-col items-center gap-0.5 sm:gap-1">
+      <button type="button" onClick={onLike} aria-label="Like Short" className="flex flex-col items-center gap-0.5 md:gap-1">
         <div
           className={
             isLiked
-              ? 'w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-[#ff0000] text-white flex items-center justify-center'
+              ? 'w-10 h-10 md:w-12 md:h-12 rounded-full bg-[#ff0000]/90 md:bg-[#ff0000] text-white flex items-center justify-center'
               : btnBg
           }
         >
-          <ThumbsUp className="w-5 h-5" />
+          <Heart className="w-[22px] h-[22px]" fill={isLiked ? 'currentColor' : 'none'} />
         </div>
         <span className={labelCls}>{likesCount > 0 ? formatCompactCount(likesCount) : 'Like'}</span>
       </button>
 
-      <button type="button" onClick={onDislike} aria-label="Dislike Short" className="flex flex-col items-center gap-0.5 sm:gap-1">
+      <button type="button" onClick={onDislike} aria-label="Dislike Short" className="hidden md:flex flex-col items-center gap-1">
         <div
           className={
             isDisliked
-              ? 'w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-[#0f0f0f] dark:bg-white text-white dark:text-black flex items-center justify-center'
+              ? 'w-12 h-12 rounded-full bg-[#0f0f0f] dark:bg-white text-white dark:text-black flex items-center justify-center'
               : btnBg
           }
         >
@@ -274,82 +327,104 @@ function ActionRailButtons({
         <span className={labelCls}>Dislike</span>
       </button>
 
-      <button type="button" onClick={onOpenComments} aria-label="Comments" className="flex flex-col items-center gap-0.5 sm:gap-1">
+      <button type="button" onClick={onOpenComments} aria-label="Comments" className="flex flex-col items-center gap-0.5 md:gap-1">
         <div className={btnBg}>
-          <MessageSquare className="w-5 h-5" />
+          <MessageSquareText className="w-[22px] h-[22px]" />
         </div>
-        <span className={labelCls}>Comments</span>
+        <span className={labelCls}>{commentsCount > 0 ? formatCompactCount(commentsCount) : 'Comments'}</span>
       </button>
 
-      <button type="button" onClick={onShare} aria-label="Share Short" className="flex flex-col items-center gap-0.5 sm:gap-1">
+      <button type="button" onClick={onSaveToPlaylist} aria-label="Save Short" className="flex flex-col items-center gap-0.5 md:gap-1">
         <div className={btnBg}>
-          <Share2 className="w-5 h-5" />
-        </div>
-        <span className={labelCls}>Share</span>
-      </button>
-
-      <button type="button" onClick={onSaveToPlaylist} aria-label="Save Short" className="hidden sm:flex flex-col items-center gap-1">
-        <div className={btnBg}>
-          <ListPlus className="w-5 h-5" />
+          <Bookmark className="w-[22px] h-[22px]" />
         </div>
         <span className={labelCls}>Save</span>
       </button>
 
-      <div className="relative">
+      <button type="button" onClick={onShare} aria-label="Share Short" className="flex flex-col items-center gap-0.5 md:gap-1">
+        <div className={btnBg}>
+          <Share2 className="w-[22px] h-[22px]" />
+        </div>
+        <span className={labelCls}>Share</span>
+      </button>
+
+      <Link
+        to={`/search?q=${encodeURIComponent(soundLabel)}`}
+        aria-label="Remix Short"
+        className="flex flex-col items-center gap-0.5 md:gap-1"
+      >
+        <div className={btnBg}>
+          <Repeat2 className="w-[22px] h-[22px]" />
+        </div>
+        <span className={labelCls}>Remix</span>
+      </Link>
+
+      <div className="hidden md:block relative">
         <button
           type="button"
           aria-haspopup="menu"
           aria-expanded={moreOpen}
           onClick={onToggleMore}
           aria-label="More options"
-          className="flex flex-col items-center gap-0.5 sm:gap-1"
+          className="flex flex-col items-center gap-0.5 md:gap-1"
         >
           <div className={btnBg}>
             <MoreVertical className="w-5 h-5" />
           </div>
-          <span className="hidden sm:inline text-[11px] font-medium text-[#606060] dark:text-[#aaaaaa]">More</span>
+          <span className="text-[11px] font-medium text-[#606060] dark:text-[#aaaaaa]">More</span>
         </button>
-
-        {moreOpen && (
-          <div className="absolute right-14 bottom-0 w-48 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl py-1.5 text-sm text-[#0f0f0f] dark:text-[#f1f1f1] z-30">
-            <button
-              type="button"
-              onClick={() => {
-                onToggleMore();
-                onSaveToPlaylist();
-              }}
-              className="sm:hidden w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-left"
-            >
-              <ListPlus className="w-4 h-4" />
-              <span>Save to playlist</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onToggleMore();
-                onTogglePause();
-              }}
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-left"
-            >
-              {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-              <span>{isPaused ? 'Resume' : 'Pause'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onToggleMore();
-                onToggleMute();
-              }}
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-left"
-            >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              <span>{muted ? 'Unmute audio' : 'Mute audio'}</span>
-            </button>
-          </div>
-        )}
       </div>
 
-      {/* Bottom Channel Square / Open on YouTube link (matching YouTube Shorts bottom rail) */}
+      {moreOpen && (
+        <div className="fixed md:absolute right-14 top-14 md:top-auto md:bottom-12 w-48 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-xl py-1.5 text-sm text-[#0f0f0f] dark:text-[#f1f1f1] z-40">
+          <button
+            type="button"
+            onClick={() => {
+              onToggleMore();
+              onDislike();
+            }}
+            className="md:hidden w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-left"
+          >
+            <ThumbsDown className="w-4 h-4" />
+            <span>{isDisliked ? 'Remove dislike' : 'Dislike'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onToggleMore();
+              onTogglePause();
+            }}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-left"
+          >
+            {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+            <span>{isPaused ? 'Resume' : 'Pause'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onToggleMore();
+              onToggleMute();
+            }}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-left"
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            <span>{muted ? 'Unmute audio' : 'Mute audio'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onToggleMore();
+              onSaveToPlaylist();
+            }}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-left"
+          >
+            <ListPlus className="w-4 h-4" />
+            <span>Save to playlist</span>
+          </button>
+        </div>
+      )}
+
+      {/* Bottom Channel Sound Square / Watch on YouTube link (Screenshot 2) */}
       <a
         href={ytWatchUrl}
         target="_blank"
@@ -364,7 +439,7 @@ function ActionRailButtons({
         title="Watch on YouTube"
         className="flex flex-col items-center gap-0.5 sm:gap-1 mt-0.5"
       >
-        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg overflow-hidden bg-[#272727] border border-white/25 relative">
+        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg overflow-hidden bg-[#272727] border-2 border-white/75 relative">
           {channelAvatar ? (
             <img src={resolveMediaUrl(channelAvatar)} alt={channelName} className="w-full h-full object-cover" />
           ) : (
@@ -372,7 +447,8 @@ function ActionRailButtons({
               {channelName.charAt(0).toUpperCase()}
             </div>
           )}
-          <span className="absolute bottom-0 right-0 w-3.5 h-3.5 bg-[#ff0000] rounded-tl flex items-center justify-center">
+          <span className="sr-only">Open on YouTube</span>
+          <span className="hidden sm:flex absolute bottom-0 right-0 w-3.5 h-3.5 bg-[#ff0000] rounded-tl items-center justify-center">
             <ExternalLink className="w-2.5 h-2.5 text-white" />
           </span>
         </div>

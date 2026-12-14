@@ -179,7 +179,27 @@ func (s *Server) GoogleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.setSessionCookie(w, jwtTok)
-	oneTimeCode := s.Google.CreateOneTimeCode(jwtTok, *user)
+
+	var ytConn *models.YouTubeConnection
+	var ytNote string
+	if tokRes.AccessToken != "" {
+		if tokRes.Scope == "" || auth.HasYouTubeReadScope(tokRes.Scope) {
+			if fetchedConn, ytErr := s.Google.FetchAuthorizedYouTubeChannel(r.Context(), user.ID, tokRes); ytErr == nil && fetchedConn != nil {
+				ytConn = fetchedConn
+				s.persistYouTubeConnection(r.Context(), w, *fetchedConn)
+				s.Google.InvalidateUserCache(user.ID)
+			} else if ytErr != nil {
+				if s.Logger != nil {
+					s.Logger.Info("google_login_youtube_channel_unavailable", "user_id", user.ID, "error", ytErr)
+				}
+				ytNote = ytErr.Error()
+			}
+		} else {
+			ytNote = "YouTube read-only permission was not granted during Google sign-in. Sign in with Google again and allow YouTube access to load your subscriptions and liked videos."
+		}
+	}
+
+	oneTimeCode := s.Google.CreateOneTimeCodeWithYouTube(jwtTok, *user, ytConn, ytNote)
 	http.Redirect(w, r, frontendBase+"/auth/callback?code="+url.QueryEscape(oneTimeCode), http.StatusFound)
 }
 
@@ -195,13 +215,32 @@ func (s *Server) ExchangeOAuthCode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "code is required")
 		return
 	}
-	tok, user, err := s.Google.ConsumeOneTimeCode(req.Code)
+	tok, user, ytConn, ytNote, err := s.Google.ConsumeOneTimeCodeFull(req.Code)
 	if err != nil {
 		writeErr(w, http.StatusUnauthorized, err.Error())
 		return
 	}
+	if ytConn == nil && s.Store != nil {
+		if existing, cErr := s.Store.GetYouTubeConnection(r.Context(), user.ID); cErr == nil && existing != nil {
+			ytConn = existing
+		}
+	}
 	s.setSessionCookie(w, tok)
-	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "user": user})
+	if ytConn != nil {
+		s.setYouTubeConnectionCookie(w, *ytConn)
+	}
+	resp := map[string]any{
+		"token":            tok,
+		"user":             user,
+		"youtubeConnected": ytConn != nil,
+	}
+	if ytConn != nil {
+		resp["youtubeChannel"] = ytConn
+	}
+	if ytNote != "" {
+		resp["youtubePermissionNote"] = ytNote
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) GoogleIDTokenLogin(w http.ResponseWriter, r *http.Request) {
@@ -210,7 +249,10 @@ func (s *Server) GoogleIDTokenLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		IDToken string `json:"idToken"`
+		IDToken            string `json:"idToken"`
+		ServerAuthCode     string `json:"serverAuthCode"`
+		YouTubeAccessToken string `json:"youtubeAccessToken"`
+		Scope              string `json:"scope"`
 	}
 	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.IDToken) == "" {
 		writeErr(w, http.StatusBadRequest, "idToken is required")
@@ -232,7 +274,58 @@ func (s *Server) GoogleIDTokenLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, jwtTok)
-	writeJSON(w, http.StatusOK, map[string]any{"token": jwtTok, "user": user})
+
+	var ytConn *models.YouTubeConnection
+	var ytNote string
+	if code := strings.TrimSpace(req.ServerAuthCode); code != "" && s.Google.Enabled() {
+		if tokRes, exErr := s.Google.ExchangeCode(r.Context(), code, "", ""); exErr == nil && tokRes != nil && tokRes.AccessToken != "" {
+			if tokRes.Scope == "" || auth.HasYouTubeReadScope(tokRes.Scope) {
+				if fetchedConn, ytErr := s.Google.FetchAuthorizedYouTubeChannel(r.Context(), user.ID, tokRes); ytErr == nil && fetchedConn != nil {
+					ytConn = fetchedConn
+					s.persistYouTubeConnection(r.Context(), w, *fetchedConn)
+					s.Google.InvalidateUserCache(user.ID)
+				} else if ytErr != nil {
+					ytNote = ytErr.Error()
+				}
+			} else {
+				ytNote = "YouTube read-only permission was not granted during Google sign-in. Sign in with Google again and allow YouTube access."
+			}
+		} else if exErr != nil {
+			ytNote = "Additional Google consent is required to sync your YouTube account."
+		}
+	} else if accessTok := strings.TrimSpace(req.YouTubeAccessToken); accessTok != "" {
+		if req.Scope == "" || auth.HasYouTubeReadScope(req.Scope) {
+			tokRes := &auth.TokenExchangeResult{AccessToken: accessTok, Scope: req.Scope, ExpiresIn: 3600}
+			if fetchedConn, ytErr := s.Google.FetchAuthorizedYouTubeChannel(r.Context(), user.ID, tokRes); ytErr == nil && fetchedConn != nil {
+				ytConn = fetchedConn
+				s.persistYouTubeConnection(r.Context(), w, *fetchedConn)
+				s.Google.InvalidateUserCache(user.ID)
+			} else if ytErr != nil {
+				ytNote = ytErr.Error()
+			}
+		} else {
+			ytNote = "YouTube read-only permission was not granted during Google sign-in."
+		}
+	}
+	if ytConn == nil && s.Store != nil {
+		if existing, cErr := s.Store.GetYouTubeConnection(r.Context(), user.ID); cErr == nil && existing != nil {
+			ytConn = existing
+			s.setYouTubeConnectionCookie(w, *existing)
+		}
+	}
+
+	resp := map[string]any{
+		"token":            jwtTok,
+		"user":             user,
+		"youtubeConnected": ytConn != nil,
+	}
+	if ytConn != nil {
+		resp["youtubeChannel"] = ytConn
+	}
+	if ytNote != "" {
+		resp["youtubePermissionNote"] = ytNote
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) RefreshSession(w http.ResponseWriter, r *http.Request) {
@@ -380,6 +473,33 @@ func (s *Server) DisconnectYouTube(w http.ResponseWriter, r *http.Request) {
 	_ = s.Store.DeleteYouTubeConnection(r.Context(), claims.UserID)
 	s.clearYouTubeConnectionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) SelectYouTubeChannel(w http.ResponseWriter, r *http.Request) {
+	claims, _ := middleware.ClaimsFromContext(r.Context())
+	var req struct {
+		ChannelID string `json:"channelId"`
+	}
+	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.ChannelID) == "" {
+		writeErr(w, http.StatusBadRequest, "channelId is required")
+		return
+	}
+	conn, err := s.resolveYouTubeConnection(r, claims.UserID)
+	if err != nil || conn == nil || s.Google == nil {
+		writeErr(w, http.StatusNotFound, "no authorized YouTube account found")
+		return
+	}
+	updated, err := s.Google.SelectYouTubeChannel(r.Context(), conn, req.ChannelID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.persistYouTubeConnection(r.Context(), w, *updated)
+	s.Google.InvalidateUserCache(claims.UserID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"connected": true,
+		"channel":   updated,
+	})
 }
 
 func (s *Server) GetPreferences(w http.ResponseWriter, r *http.Request) {

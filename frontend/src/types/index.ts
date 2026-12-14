@@ -23,6 +23,7 @@ export interface VideoItem {
   viewsCount: number;
   likesCount: number;
   dislikesCount?: number;
+  commentsCount?: number;
   publishedAt: string;
   channelId: string;
   channelName: string;
@@ -235,7 +236,7 @@ export interface YouTubeConnection {
   videoCount: number;
   uploadsPlaylistId?: string;
   likesPlaylistId?: string;
-  availableChannels?: YouTubeConnection[];
+  availableChannels?: ChannelDetail[];
   scope: string;
   connectedAt: string;
   lastSyncedAt?: string;
@@ -263,6 +264,9 @@ export interface UserPreferences {
 export interface AuthResponse {
   token: string;
   user: UserProfile;
+  youtubeConnected?: boolean;
+  youtubeChannel?: YouTubeConnection;
+  youtubePermissionNote?: string;
 }
 
 export interface SourcesStatus {

@@ -113,6 +113,7 @@ func (s *Server) Router() http.Handler {
 			authR.Get("/youtube/account/details", s.GetYouTubeAccountDetails)
 			authR.Get("/youtube/liked", s.GetYouTubeLikedVideos)
 			authR.Get("/youtube/subscriptions/feed", s.GetYouTubeSubscriptionsFeed)
+			authR.Post("/youtube/channel/select", s.SelectYouTubeChannel)
 			authR.Post("/youtube/refresh", s.RefreshYouTubeAccount)
 			authR.Delete("/youtube/connect", s.DisconnectYouTube)
 			authR.Post("/discovery/sync", s.TriggerDiscoverySync)
@@ -230,6 +231,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		shortsHashtags := []string{"shorts", "youtubeshorts", "trending", "comedy", "music", "tech", "gaming", "sports", "science", "cooking"}
 		var nextTok, prevTok string
 		shortsQuery := "#shorts vertical trending"
 		if category != "" && !strings.EqualFold(category, "All") && !strings.EqualFold(category, "Trending") {
@@ -242,39 +244,105 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		if strings.HasPrefix(pageToken, "it:") && s.IT != nil && s.IT.Enabled() {
+		switch {
+		case strings.HasPrefix(pageToken, "itsh:") && s.IT != nil && s.IT.Enabled():
+			rawItTok := strings.TrimPrefix(pageToken, "itsh:")
+			if itRes, err := s.IT.GetShorts(ctx, "", rawItTok); err == nil && itRes != nil {
+				for _, v := range itRes.Videos {
+					appendShort(v)
+				}
+				if itRes.NextPageToken != "" {
+					nextTok = "itsh:" + itRes.NextPageToken
+				} else {
+					nextTok = "itseed:1"
+				}
+			}
+		case strings.HasPrefix(pageToken, "it:") && s.IT != nil && s.IT.Enabled():
 			if itRes, err := s.IT.Search(ctx, innertube.SearchRequest{ContinuationToken: pageToken}); err == nil && itRes != nil {
 				for _, v := range itRes.Videos {
 					appendShort(v)
 				}
 				nextTok = itRes.NextPageToken
 			}
-		} else if s.YT != nil && s.YT.Enabled() && !strings.HasPrefix(pageToken, "itseed:") {
-			if ytRes, err := s.YT.FetchShortFormCandidates(ctx, pageToken, limit); err == nil && ytRes != nil {
-				for _, v := range ytRes.Videos {
-					appendShort(v)
-				}
-				nextTok = ytRes.NextPageToken
-				prevTok = ytRes.PrevPageToken
+		case strings.HasPrefix(pageToken, "itseed:") && s.IT != nil && s.IT.Enabled():
+			seedIdx, _ := strconv.Atoi(strings.TrimPrefix(pageToken, "itseed:"))
+			if seedIdx < 0 {
+				seedIdx = 1
 			}
-		}
-
-		if (len(shortItems) < 5 || strings.HasPrefix(pageToken, "itseed:")) && s.IT != nil && s.IT.Enabled() && !strings.HasPrefix(pageToken, "it:") {
-			if itRes, err := s.IT.Search(ctx, innertube.SearchRequest{
-				Query:    shortsQuery,
-				Type:     "video",
-				Duration: "short",
-			}); err == nil && itRes != nil {
+			tag := shortsHashtags[seedIdx%len(shortsHashtags)]
+			if itRes, err := s.IT.GetShorts(ctx, tag, ""); err == nil && itRes != nil && len(itRes.Videos) > 0 {
 				for _, v := range itRes.Videos {
 					appendShort(v)
 				}
 				if itRes.NextPageToken != "" {
-					nextTok = itRes.NextPageToken
+					nextTok = "itsh:" + itRes.NextPageToken
+				} else if seedIdx+1 < len(shortsHashtags) {
+					nextTok = "itseed:" + strconv.Itoa(seedIdx+1)
+				}
+			}
+			if len(shortItems) < 5 {
+				q := tag + " #shorts"
+				if category != "" && !strings.EqualFold(category, "All") && !strings.EqualFold(category, "Trending") {
+					q = category + " " + tag + " #shorts"
+				}
+				if itRes, err := s.IT.Search(ctx, innertube.SearchRequest{
+					Query:    q,
+					Type:     "video",
+					Duration: "short",
+				}); err == nil && itRes != nil {
+					for _, v := range itRes.Videos {
+						appendShort(v)
+					}
+					if itRes.NextPageToken != "" {
+						nextTok = itRes.NextPageToken
+					} else if seedIdx+1 < len(shortsHashtags) {
+						nextTok = "itseed:" + strconv.Itoa(seedIdx+1)
+					}
+				}
+			}
+		default:
+			if pageToken == "" && s.IT != nil && s.IT.Enabled() {
+				tag := "shorts"
+				if category != "" && !strings.EqualFold(category, "All") && !strings.EqualFold(category, "Trending") {
+					tag = strings.ToLower(strings.ReplaceAll(category, " ", ""))
+				}
+				if itRes, err := s.IT.GetShorts(ctx, tag, ""); err == nil && itRes != nil {
+					for _, v := range itRes.Videos {
+						appendShort(v)
+					}
+					if itRes.NextPageToken != "" {
+						nextTok = "itsh:" + itRes.NextPageToken
+					}
+				}
+			}
+			if (len(shortItems) < limit || pageToken != "") && s.YT != nil && s.YT.Enabled() {
+				if ytRes, err := s.YT.FetchShortFormCandidates(ctx, pageToken, limit); err == nil && ytRes != nil {
+					for _, v := range ytRes.Videos {
+						appendShort(v)
+					}
+					if ytRes.NextPageToken != "" {
+						nextTok = ytRes.NextPageToken
+					}
+					prevTok = ytRes.PrevPageToken
+				}
+			}
+			if len(shortItems) < 5 && s.IT != nil && s.IT.Enabled() {
+				if itRes, err := s.IT.Search(ctx, innertube.SearchRequest{
+					Query:    shortsQuery,
+					Type:     "video",
+					Duration: "short",
+				}); err == nil && itRes != nil {
+					for _, v := range itRes.Videos {
+						appendShort(v)
+					}
+					if itRes.NextPageToken != "" && nextTok == "" {
+						nextTok = itRes.NextPageToken
+					}
 				}
 			}
 		}
 
-		if nextTok == "" && s.IT != nil && s.IT.Enabled() && !strings.HasPrefix(pageToken, "it:") && !strings.HasPrefix(pageToken, "itseed:") {
+		if nextTok == "" && s.IT != nil && s.IT.Enabled() && !strings.HasPrefix(pageToken, "itseed:") {
 			nextTok = "itseed:1"
 		}
 
@@ -312,7 +380,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if userID != "" && !strings.HasPrefix(pageToken, "it:") &&
+	if userID != "" && !strings.HasPrefix(pageToken, "it:") && !strings.HasPrefix(pageToken, "ithome:") && !strings.HasPrefix(pageToken, "srch:") &&
 		(homeCatLower == "for you" || ((category == "" || strings.EqualFold(category, "All")) && sortBy != "recent" && sortBy != "trending" && sortBy != "views")) {
 		if pRes := s.buildPersonalizedHomeFeed(ctx, w, r, userID, pageToken, limit); pRes != nil && (len(pRes.Items) > 0 || pRes.EndOfFeed) {
 			outItems := pRes.Items
@@ -344,7 +412,23 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	var ytErr error
 
 	// Hybrid YouTube discovery: YouTube Data API v3 + InnerTube (youtubei.js) continuations + fallback
-	if strings.HasPrefix(pageToken, "it:") && s.IT != nil && s.IT.Enabled() {
+	if strings.HasPrefix(pageToken, "ithome:") && s.IT != nil && s.IT.Enabled() {
+		rawTok := strings.TrimPrefix(pageToken, "ithome:")
+		if itRes, err := s.IT.GetHomeFeed(ctx, category, rawTok); err == nil && itRes != nil {
+			if itRes.NextPageToken != "" {
+				nextPageToken = "ithome:" + itRes.NextPageToken
+			}
+			seenIT := make(map[string]bool, len(itRes.Videos))
+			for _, v := range itRes.Videos {
+				if !seenIT[v.ID] {
+					seenIT[v.ID] = true
+					liveItems = append(liveItems, v)
+				}
+			}
+		} else {
+			ytErr = err
+		}
+	} else if strings.HasPrefix(pageToken, "it:") && s.IT != nil && s.IT.Enabled() {
 		if itRes, err := s.IT.Search(ctx, innertube.SearchRequest{ContinuationToken: pageToken}); err == nil && itRes != nil {
 			nextPageToken = itRes.NextPageToken
 			seenIT := make(map[string]bool, len(itRes.Videos))
@@ -375,8 +459,12 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 				MaxResults: limit,
 				Embeddable: true,
 			})
-			if ytErr == nil && ytRes != nil && ytRes.NextPageToken != "" {
-				ytRes.NextPageToken = "srch:" + ytRes.NextPageToken
+			if ytErr == nil && ytRes != nil {
+				if ytRes.NextPageToken != "" {
+					ytRes.NextPageToken = "srch:" + ytRes.NextPageToken
+				} else if s.IT != nil && s.IT.Enabled() {
+					ytRes.NextPageToken = "ithome:"
+				}
 			}
 		} else {
 			switch {
@@ -390,6 +478,18 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 					MaxResults: limit,
 					Embeddable: true,
 				})
+			case catLower == "podcasts":
+				ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+					Query:      "podcast full episode interview",
+					SearchType: "video",
+					Order:      homeOrderForSort(sortBy),
+					PageToken:  pageToken,
+					MaxResults: limit,
+					Embeddable: true,
+				})
+				for i := range ytResVideos(ytRes) {
+					ytRes.Videos[i].Category = "Podcasts"
+				}
 			case catLower == "movies and trailers" || catLower == "movies":
 				ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
 					Query:      "official movie trailer film",
@@ -488,7 +588,22 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if len(liveItems) == 0 && s.IT != nil && s.IT.Enabled() && !strings.HasPrefix(pageToken, "it:") {
+	if len(liveItems) == 0 && s.IT != nil && s.IT.Enabled() && !strings.HasPrefix(pageToken, "it:") && !strings.HasPrefix(pageToken, "ithome:") {
+		if itRes, err := s.IT.GetHomeFeed(ctx, category, ""); err == nil && itRes != nil && len(itRes.Videos) > 0 {
+			if itRes.NextPageToken != "" {
+				nextPageToken = "ithome:" + itRes.NextPageToken
+			}
+			seenIT := make(map[string]bool, len(itRes.Videos))
+			for _, v := range itRes.Videos {
+				if !seenIT[v.ID] {
+					seenIT[v.ID] = true
+					liveItems = append(liveItems, v)
+				}
+			}
+			ytErr = nil
+		}
+	}
+	if len(liveItems) == 0 && s.IT != nil && s.IT.Enabled() && !strings.HasPrefix(pageToken, "it:") && !strings.HasPrefix(pageToken, "ithome:") {
 		qTerm := category
 		if qTerm == "" || strings.EqualFold(qTerm, "All") {
 			qTerm = "trending videos music technology gaming"
@@ -842,16 +957,24 @@ func (s *Server) GetComments(w http.ResponseWriter, r *http.Request) {
 	pageToken := strings.TrimSpace(r.URL.Query().Get("pageToken"))
 
 	if ytRawID := extractRawYouTubeID(id); ytRawID != "" {
-		if s.YT == nil || !s.YT.Enabled() {
-			writeJSON(w, http.StatusOK, models.CommentsResponse{
-				Items:  []models.Comment{},
-				Source: "youtube",
-				Reason: "Comments are currently unavailable for this video.",
-			})
-			return
+		if strings.HasPrefix(pageToken, "it:") && s.IT != nil && s.IT.Enabled() {
+			if itRes, err := s.IT.GetComments(r.Context(), ytRawID, sortBy, pageToken); err == nil && itRes != nil {
+				writeJSON(w, http.StatusOK, itRes)
+				return
+			}
 		}
-		res, err := s.YT.FetchComments(r.Context(), ytRawID, sortBy, pageToken, 20)
-		if err != nil {
+		if s.YT != nil && s.YT.Enabled() && !strings.HasPrefix(pageToken, "it:") {
+			res, err := s.YT.FetchComments(r.Context(), ytRawID, sortBy, pageToken, 20)
+			if err == nil {
+				writeJSON(w, http.StatusOK, res)
+				return
+			}
+			if !errors.Is(err, youtube.ErrCommentsDisabled) && s.IT != nil && s.IT.Enabled() {
+				if itRes, itErr := s.IT.GetComments(r.Context(), ytRawID, sortBy, ""); itErr == nil && itRes != nil {
+					writeJSON(w, http.StatusOK, itRes)
+					return
+				}
+			}
 			reason := "Comments are currently unavailable."
 			switch {
 			case errors.Is(err, youtube.ErrQuotaExceeded):
@@ -868,7 +991,17 @@ func (s *Server) GetComments(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		writeJSON(w, http.StatusOK, res)
+		if s.IT != nil && s.IT.Enabled() {
+			if itRes, itErr := s.IT.GetComments(r.Context(), ytRawID, sortBy, pageToken); itErr == nil && itRes != nil {
+				writeJSON(w, http.StatusOK, itRes)
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, models.CommentsResponse{
+			Items:  []models.Comment{},
+			Source: "youtube",
+			Reason: "Comments are currently unavailable for this video.",
+		})
 		return
 	}
 

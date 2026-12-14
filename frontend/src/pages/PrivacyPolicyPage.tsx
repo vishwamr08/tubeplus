@@ -66,11 +66,11 @@ export function PrivacyPolicyPage() {
           </li>
           <li>
             <strong>
-              YouTube Account Connection (<code>https://www.googleapis.com/auth/youtube.readonly</code>):
+              YouTube Account Access (<code>https://www.googleapis.com/auth/youtube.readonly</code>):
             </strong>{' '}
-            Optional read-only permission used solely when you click <em>Connect YouTube Account</em> to display your
-            own YouTube channel metadata, uploaded videos, playlists, liked videos, and subscribed channels inside
-            TubePlus. TubePlus does not request write, delete, or upload permissions on your YouTube account.
+            Read-only permission requested during Google Sign-In to display your own YouTube channel metadata, uploaded
+            videos, playlists, liked videos, and subscribed channels inside TubePlus. TubePlus does not request write,
+            delete, or upload permissions on your YouTube account.
           </li>
         </ul>
       </section>

@@ -116,7 +116,7 @@ function AppShell() {
     isShortsRoute;
 
   return (
-    <div className="min-h-screen bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-[#f1f1f1] flex flex-col">
+    <div className="min-h-screen overflow-x-clip bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-[#f1f1f1] flex flex-col">
       {!isOnline && !inPip && (
         <div
           role="status"
@@ -139,7 +139,7 @@ function AppShell() {
       <div className="flex flex-1 min-w-0">
         {!inPip && (
           <Sidebar
-            collapsed={sidebarCollapsed || isShortsRoute}
+            collapsed={sidebarCollapsed}
             hidePermanent={isWatchRoute}
             mobileOpen={mobileMenuOpen}
             onCloseMobile={() => setMobileMenuOpen(false)}
@@ -177,7 +177,7 @@ function AppShell() {
         </main>
       </div>
 
-      {!inPip && !isWatchRoute && <MobileBottomNav />}
+      {!inPip && !isWatchRoute && <MobileBottomNav onOpenCreate={() => setUploadOpen(true)} />}
       <Suspense fallback={null}>
         <AuthModal />
         {uploadOpen && <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} />}

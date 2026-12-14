@@ -99,7 +99,7 @@ export const VideoThumbnail = memo(function VideoThumbnail({
 
       {progressPct > 0 && (
         <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/30">
-          <div className="h-full bg-[#ff0000]" style={{ width: `${progressPct}%` }} />
+          <div className="h-full yt-progress-gradient" style={{ width: `${progressPct}%` }} />
         </div>
       )}
     </div>

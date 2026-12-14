@@ -308,22 +308,25 @@ function normalizePlaylistNode(node) {
 function extractVideosFromList(list, fallbackChannel = null) {
   const out = [];
   const seen = new Set();
-  for (const item of list || []) {
-    if (item?.type === 'Shelf' || item?.type === 'RichShelf') {
-      const nested = extractVideosFromList(item.content?.items || item.items || [], fallbackChannel);
-      for (const nv of nested) {
-        if (!seen.has(nv.id)) {
-          seen.add(nv.id);
-          out.push(nv);
-        }
-      }
-      continue;
+  const visit = (item) => {
+    if (!item || typeof item !== 'object') return;
+    if (item.type === 'RichItem' && item.content) {
+      visit(item.content);
+      return;
+    }
+    if (item.type === 'Shelf' || item.type === 'RichShelf' || item.type === 'Grid' || item.type === 'ReelShelf') {
+      const nestedList = item.content?.items || item.items || item.contents || [];
+      for (const child of nestedList) visit(child);
+      return;
     }
     const v = normalizeVideoNode(item, fallbackChannel);
     if (v && !seen.has(v.id)) {
       seen.add(v.id);
       out.push(v);
     }
+  };
+  for (const item of list || []) {
+    visit(item);
   }
   return out;
 }
@@ -501,6 +504,101 @@ async function handleSuggestions(body) {
   return { items: Array.isArray(items) ? items : [] };
 }
 
+async function handleHome(body) {
+  const yt = await getYT();
+  let feed;
+  if (body.continuationToken && continuations.has(body.continuationToken)) {
+    const entry = continuations.get(body.continuationToken);
+    continuations.delete(body.continuationToken);
+    feed = await entry.feedObj.getContinuation();
+  } else {
+    feed = await yt.getHomeFeed();
+    const cat = String(body.category || '').trim();
+    if (cat && cat.toLowerCase() !== 'all' && cat.toLowerCase() !== 'for you' && typeof feed.applyFilter === 'function') {
+      try {
+        feed = await feed.applyFilter(cat);
+      } catch {
+        // filter unavailable on anonymous home feed; keep unfiltered home feed
+      }
+    }
+  }
+  const rawList = [
+    ...(feed.videos || []),
+    ...(feed.contents?.contents || []),
+    ...(feed.contents?.items || []),
+  ];
+  const videos = extractVideosFromList(rawList);
+  return {
+    videos,
+    nextPageToken: saveContinuation(feed),
+  };
+}
+
+async function handleShorts(body) {
+  const yt = await getYT();
+  let feed;
+  if (body.continuationToken && continuations.has(body.continuationToken)) {
+    const entry = continuations.get(body.continuationToken);
+    continuations.delete(body.continuationToken);
+    feed = await entry.feedObj.getContinuation();
+  } else {
+    const tag = String(body.hashtag || 'shorts').replace(/^#/, '').trim() || 'shorts';
+    feed = await yt.getHashtag(tag);
+  }
+  const rawList = [
+    ...(feed.videos || []),
+    ...(feed.contents?.contents || []),
+    ...(feed.contents?.items || []),
+  ];
+  const videos = extractVideosFromList(rawList).map((v) => ({
+    ...v,
+    isShort: true,
+    category: 'Shorts',
+    sourceUrl: `https://www.youtube.com/shorts/${v.sourceId}`,
+  }));
+  return {
+    videos,
+    nextPageToken: saveContinuation(feed),
+  };
+}
+
+async function handleComments(body) {
+  const yt = await getYT();
+  const rawId = String(body.videoId || '').trim().replace(/^yt_/, '');
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(rawId)) throw new Error('valid videoId required');
+  let thread;
+  if (body.continuationToken && continuations.has(body.continuationToken)) {
+    const entry = continuations.get(body.continuationToken);
+    continuations.delete(body.continuationToken);
+    thread = await entry.feedObj.getContinuation();
+  } else {
+    const sortBy = body.sort === 'newest' ? 'NEWEST_FIRST' : 'TOP_COMMENTS';
+    thread = await yt.getComments(rawId, sortBy);
+  }
+  const items = [];
+  for (const cThread of thread.contents || []) {
+    const c = cThread?.comment || cThread;
+    if (!c) continue;
+    const content = textOf(c.content);
+    if (!content) continue;
+    items.push({
+      id: String(c.comment_id || crypto.randomUUID()),
+      videoId: `yt_${rawId}`,
+      userId: '',
+      authorName: textOf(c.author?.name) || 'YouTube User',
+      authorAvatar: pickBestThumb(c.author?.thumbnails),
+      content,
+      likesCount: parseCompactViews(textOf(c.like_count) || String(c.vote_count || '')),
+      createdAt: new Date().toISOString(),
+    });
+  }
+  return {
+    items,
+    nextPageToken: saveContinuation(thread),
+    source: 'youtube',
+  };
+}
+
 async function readBody(req) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
@@ -540,6 +638,15 @@ const server = http.createServer(async (req, res) => {
         break;
       case '/suggestions':
         result = await handleSuggestions(body);
+        break;
+      case '/home':
+        result = await handleHome(body);
+        break;
+      case '/shorts':
+        result = await handleShorts(body);
+        break;
+      case '/comments':
+        result = await handleComments(body);
         break;
       default:
         res.writeHead(404);

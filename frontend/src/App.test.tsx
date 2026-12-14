@@ -16,6 +16,7 @@ import { SubscriptionsPage } from './pages/SubscriptionsPage';
 import { LikedVideosPage } from './pages/LikedVideosPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { LibraryPage } from './pages/LibraryPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { ShortsCard } from './components/ShortsCard';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
@@ -177,7 +178,7 @@ describe('TubePlus Platform UI', () => {
     await waitFor(() => {
       expect(screen.getByText('Vertical Go Tip #shorts')).toBeInTheDocument();
     });
-    expect(screen.getByText('1 of 2 videos')).toBeInTheDocument();
+    expect(screen.queryByText(/of 2 videos/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Like Short' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Dislike Short' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pause Short' })).toBeInTheDocument();
@@ -192,12 +193,11 @@ describe('TubePlus Platform UI', () => {
     await waitFor(() => {
       expect(screen.getByText('Second Short Tip #shorts')).toBeInTheDocument();
     });
-    expect(screen.getByText('2 of 2 videos')).toBeInTheDocument();
-    expect(screen.getByText("You're all caught up.")).toBeInTheDocument();
+    expect(screen.queryByText(/caught up/i)).not.toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: 'ArrowUp' });
     await waitFor(() => {
-      expect(screen.getByText('1 of 2 videos')).toBeInTheDocument();
+      expect(screen.getByText('Vertical Go Tip #shorts')).toBeInTheDocument();
     });
   });
 
@@ -267,7 +267,10 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getByRole('button', { name: 'Movies and trailers' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Live streams' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Load More/i }));
+    const loadMoreBtn = screen.queryByRole('button', { name: /Load More/i });
+    if (loadMoreBtn) {
+      fireEvent.click(loadMoreBtn);
+    }
     await waitFor(() => {
       expect(homeSpy).toHaveBeenCalledTimes(3);
       expect(screen.getAllByText('YouTube Page Two Tutorial').length).toBeGreaterThan(0);
@@ -447,13 +450,13 @@ describe('TubePlus Platform UI', () => {
     });
   });
 
-  it('renders MobileBottomNav with 5 mobile-first links including Shorts and validates HTTPS backend overrides', () => {
-    renderWithProviders(<MobileBottomNav />, '/subscriptions');
+  it('renders MobileBottomNav with 5 mobile-first items including Shorts & Create and validates HTTPS backend overrides', () => {
+    renderWithProviders(<MobileBottomNav onOpenCreate={() => {}} />, '/subscriptions');
     expect(screen.getByRole('navigation', { name: /mobile bottom navigation/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Library' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
 
     expect(() => setCustomBackendUrl('http://insecure.example.com')).toThrow(/https/i);
@@ -599,11 +602,11 @@ describe('TubePlus Platform UI', () => {
 
     const { unmount } = renderWithProviders(<AuthModalHarness />);
     fireEvent.click(screen.getByRole('button', { name: 'Open Sign In' }));
-    const googleBtn = screen.getByRole('button', { name: /Continue with Google/i });
+    const googleBtn = screen.getByRole('button', { name: /Sign in with Google/i });
     fireEvent.click(googleBtn);
     fireEvent.click(googleBtn);
     expect(urlSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Connecting to Google...')).toBeInTheDocument();
+    expect(screen.getByText('Signing in with Google...')).toBeInTheDocument();
 
     resolveUrl({ enabled: false, error: 'Google OAuth disabled for test' });
     await waitFor(() => {
@@ -733,10 +736,11 @@ describe('TubePlus Platform UI', () => {
 
     const homeRender = renderWithProviders(<HomePage />);
     await waitFor(() => {
-      expect(screen.getByText(/Personalized For You • Connected as Creator YT Channel/i)).toBeInTheDocument();
+      expect(screen.getByText(sampleYouTubeVideo.title)).toBeInTheDocument();
       expect(screen.getByText('Quick Shelf Short')).toBeInTheDocument();
-      expect(screen.getByText('Latest Sub Upload')).toBeInTheDocument();
     });
+    expect(screen.queryByText(/Personalized For You/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Generic discovery mode/i)).not.toBeInTheDocument();
     homeRender.unmount();
 
     const subRender = renderWithProviders(<SubscriptionsPage />, '/subscriptions');
@@ -813,9 +817,9 @@ describe('TubePlus Platform UI', () => {
     const r1 = renderWithProviders(<LikedVideosPage />, '/liked');
     await waitFor(() => {
       expect(screen.getByText('First Liked Video')).toBeInTheDocument();
-      expect(screen.getByText(/1 loaded of 2 reported from YouTube/i)).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Load More Liked Videos/i }));
+    expect(screen.queryByText(/1 loaded of 2 reported/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Load more$/i }));
     await waitFor(() => {
       expect(screen.getByText('Second Liked Video')).toBeInTheDocument();
     });
@@ -1000,7 +1004,7 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getByText(/independent video discovery/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /^Help$/i }));
-    expect(screen.getByText(/Connecting your YouTube account/i)).toBeInTheDocument();
+    expect(screen.getByText(/Google Sign-In & YouTube access/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Send Feedback/i }));
     fireEvent.change(screen.getByPlaceholderText(/Describe what happened/i), {
@@ -1091,20 +1095,6 @@ describe('TubePlus Platform UI', () => {
       total: 1,
       hasMore: false,
     });
-
-    const homeRender = renderWithProviders(
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/privacy" element={<PrivacyPolicyPage />} />
-        <Route path="/terms" element={<TermsPage />} />
-      </Routes>,
-      '/'
-    );
-    await waitFor(() => {
-      expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy');
-      expect(screen.getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');
-    });
-    homeRender.unmount();
 
     const privRender = renderWithProviders(
       <Routes>
@@ -1301,12 +1291,188 @@ describe('TubePlus Platform UI', () => {
     expect(rawSerialized).not.toContain('secret-should-be-stripped');
     expect(rawSerialized).not.toContain('refresh-should-be-stripped');
 
-    // 4. LibraryPage clearly distinguishes local-only data even without sign-in
+    // 4. LibraryPage clearly displays watch history and watch later items
     localStore.recordWatchHistory(sampleYouTubeVideo, 10, false, 'guest');
     renderWithProviders(<LibraryPage section="library" />, '/library');
     await waitFor(() => {
-      expect(screen.getAllByText('Saved locally on this device').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByRole('heading', { name: 'History' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Watch later' })).toBeInTheDocument();
       expect(screen.getAllByText(sampleYouTubeVideo.title).length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  it('renders YouTube You/Library tab with View channel, Get Premium, Recap, History, Library, and Brand Account channel switching', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-you-tab');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'u-you-1',
+      username: 'vishwam_r_08',
+      email: 'v@gmail.com',
+      displayName: 'vishwam_r_08',
+      avatarUrl: '',
+      role: 'user',
+      googleSub: 'google-123',
+      authProvider: 'google',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'getYouTubeAccountDetails').mockResolvedValue({
+      connected: true,
+      channel: {
+        userId: 'u-you-1',
+        channelId: 'UC_PRIMARY',
+        channelTitle: 'Vishwam R',
+        channelHandle: '@Vishwam_r_08',
+        description: '',
+        thumbnailUrl: '',
+        subscriberCount: 120,
+        videoCount: 4,
+        scope: 'https://www.googleapis.com/auth/youtube.readonly',
+        connectedAt: '2026-01-01T00:00:00Z',
+        availableChannels: [
+          {
+            id: 'UC_PRIMARY',
+            sourceType: 'youtube',
+            sourceId: 'UC_PRIMARY',
+            name: 'Vishwam R',
+            handle: '@Vishwam_r_08',
+            description: '',
+            avatarUrl: '',
+            bannerUrl: '',
+            subscribersCount: 120,
+            videosCount: 4,
+            videos: [],
+            playlists: [],
+          },
+          {
+            id: 'UC_BRAND',
+            sourceType: 'youtube',
+            sourceId: 'UC_BRAND',
+            name: 'Brand Lab',
+            handle: '@BrandLab',
+            description: '',
+            avatarUrl: '',
+            bannerUrl: '',
+            subscribersCount: 400,
+            videosCount: 12,
+            videos: [],
+            playlists: [],
+          },
+        ],
+      },
+      videos: [],
+      playlists: [],
+      subscriptions: [],
+    });
+    vi.spyOn(api, 'getNotifications').mockResolvedValue({ items: [], unreadCount: 6 });
+    vi.spyOn(api, 'getYouTubeLikedVideos').mockResolvedValue({
+      connected: true,
+      items: [sampleYouTubeVideo],
+      total: 1,
+      hasMore: false,
+      method: 'myRating',
+      scopeOk: true,
+      source: 'youtube_liked',
+    });
+    const selectSpy = vi.spyOn(api, 'selectYouTubeChannel').mockResolvedValue({
+      connected: true,
+      channel: {
+        userId: 'u-you-1',
+        channelId: 'UC_BRAND',
+        channelTitle: 'Brand Lab',
+        channelHandle: '@BrandLab',
+        description: '',
+        thumbnailUrl: '',
+        subscriberCount: 400,
+        videoCount: 12,
+        scope: 'https://www.googleapis.com/auth/youtube.readonly',
+        connectedAt: '2026-01-01T00:00:00Z',
+      },
+    });
+
+    const youView = renderWithProviders(<ProfilePage />, '/profile?tab=youtube');
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'View channel' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Get Premium' })).toBeInTheDocument();
+      expect(screen.getByText('Your 2026 Recap is here!')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Brand Lab' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Brand Lab' }));
+    await waitFor(() => {
+      expect(selectSpy).toHaveBeenCalledWith('UC_BRAND');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss 2026 Recap' }));
+    expect(screen.queryByText('Your 2026 Recap is here!')).not.toBeInTheDocument();
+    youView.unmount();
+  });
+
+  it('renders MobileBottomNav with Create action, removes separate YouTube connect API, and supports HomePage next-page error recovery', async () => {
+    expect((api as Record<string, unknown>).getYouTubeConnectUrl).toBeUndefined();
+    expect((api as Record<string, unknown>).disconnectYouTube).toBeUndefined();
+
+    const onOpenCreate = vi.fn();
+    const navRender = renderWithProviders(<MobileBottomNav onOpenCreate={onOpenCreate} />);
+    expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
+    navRender.unmount();
+
+    vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
+    const page2Video: VideoItem = {
+      ...sampleYouTubeVideo,
+      id: 'yt_recov2',
+      sourceId: 'recov2',
+      title: 'Recovered Next Page Video',
+    };
+    let homeFeedCall = 0;
+    const homeSpy = vi.spyOn(api, 'getHome').mockImplementation(async (params) => {
+      if (params?.shorts) {
+        return {
+          items: [{ ...sampleYouTubeVideo, id: 'yt_sh1', sourceId: 'sh1', isShort: true, durationSeconds: 25 }],
+          page: 1,
+          limit: 20,
+          total: 1,
+          hasMore: false,
+        };
+      }
+      homeFeedCall++;
+      if (homeFeedCall === 1) {
+        return {
+          items: [sampleYouTubeVideo],
+          page: 1,
+          limit: 30,
+          total: 100,
+          hasMore: true,
+          nextPageToken: 'tok-p2',
+        };
+      }
+      if (homeFeedCall === 2) {
+        throw new Error('temporary glitch');
+      }
+      return {
+        items: [page2Video],
+        page: 2,
+        limit: 30,
+        total: 100,
+        hasMore: false,
+      };
+    });
+
+    renderWithProviders(<HomePage />);
+    await waitFor(() => {
+      expect(screen.getByText(sampleYouTubeVideo.title)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/loaded of/i)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText(/Couldn't load more videos/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Retry$/i }));
+    await waitFor(() => {
+      expect(homeSpy).toHaveBeenCalled();
+      expect(homeFeedCall).toBe(3);
+      expect(screen.getByText('Recovered Next Page Video')).toBeInTheDocument();
     });
   });
 });

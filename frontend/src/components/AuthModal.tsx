@@ -72,13 +72,12 @@ export function AuthModal() {
     setInfo('');
     setGoogleLoading(true);
     try {
-      const returnPath = window.location.pathname + window.location.search;
-      if (returnPath && !returnPath.startsWith('/auth/')) {
-        try {
-          sessionStorage.setItem('tubeplus_oauth_return', returnPath);
-        } catch {
-          // ignore storage errors
-        }
+      const curPath = window.location.pathname + window.location.search;
+      const returnPath = curPath.startsWith('/watch/') ? curPath : '/';
+      try {
+        sessionStorage.setItem('tubeplus_oauth_return', returnPath);
+      } catch {
+        // ignore storage errors
       }
       const res = await api.getGoogleAuthUrl();
       if (!res.enabled || !res.authUrl) {
@@ -144,8 +143,11 @@ export function AuthModal() {
                   />
                 </svg>
               )}
-              <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
+              <span>{googleLoading ? 'Signing in with Google...' : 'Sign in with Google'}</span>
             </button>
+            <p className="text-[11px] text-center text-[#606060] dark:text-[#aaaaaa] -mt-2 mb-3">
+              Automatically connects your Google account and YouTube subscriptions &amp; liked videos.
+            </p>
 
             <div className="relative flex py-1.5 items-center mb-4">
               <div className="flex-grow border-t border-[#e5e5e5] dark:border-[#3f3f3f]" />

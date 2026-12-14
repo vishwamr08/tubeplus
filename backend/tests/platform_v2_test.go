@@ -182,6 +182,9 @@ func TestGoogleOAuthPKCEAndAccountLinkingNoDuplicate(t *testing.T) {
 	if !urlOut.Enabled || !strings.Contains(urlOut.AuthURL, "code_challenge_method=S256") {
 		t.Fatalf("expected PKCE Google auth URL, got %+v", urlOut)
 	}
+	if !strings.Contains(urlOut.AuthURL, "youtube.readonly") {
+		t.Fatalf("expected unified Google Sign-In URL to request youtube.readonly scope, got %s", urlOut.AuthURL)
+	}
 	parsedAuthURL, _ := url.Parse(urlOut.AuthURL)
 	state := parsedAuthURL.Query().Get("state")
 	nextNonce = parsedAuthURL.Query().Get("nonce")
@@ -290,6 +293,139 @@ func TestGoogleOAuthPKCEAndAccountLinkingNoDuplicate(t *testing.T) {
 	passLoginResp.Body.Close()
 	if passLoginResp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 when Google-only account tries password login, got %d", passLoginResp.StatusCode)
+	}
+}
+
+func TestUnifiedGoogleLoginAutoConnectsYouTubeAndSelectsBrandAccount(t *testing.T) {
+	ts, srv := newFullTestServer(t, "")
+	privKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa generate failed: %v", err)
+	}
+	const kid = "test-unified-kid-1"
+	nB64 := base64.RawURLEncoding.EncodeToString(privKey.PublicKey.N.Bytes())
+	eB64 := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(privKey.PublicKey.E)).Bytes())
+
+	var nextNonce string
+	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/certs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"keys": []map[string]string{
+					{"kid": kid, "kty": "RSA", "alg": "RS256", "n": nB64, "e": eB64},
+				},
+			})
+		case "/token":
+			claims := auth.GoogleIDClaims{
+				Sub:           "unified-sub-777",
+				Email:         "unified@example.com",
+				EmailVerified: true,
+				Name:          "Unified User",
+				Picture:       "https://lh3.googleusercontent.com/u.png",
+				Nonce:         nextNonce,
+				RegisteredClaims: jwt.RegisteredClaims{
+					Issuer:    "https://accounts.google.com",
+					Audience:  jwt.ClaimStrings{srv.Cfg.GoogleClientID},
+					ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+					IssuedAt:  jwt.NewNumericDate(time.Now()),
+				},
+			}
+			tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+			tok.Header["kid"] = kid
+			signed, _ := tok.SignedString(privKey)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "secret-unified-yt-access",
+				"refresh_token": "secret-unified-yt-refresh",
+				"expires_in":    3600,
+				"scope":         "openid email profile https://www.googleapis.com/auth/youtube.readonly",
+				"id_token":      signed,
+				"token_type":    "Bearer",
+			})
+		case "/channels":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": "UC_MAIN_1",
+						"snippet": map[string]any{
+							"title":     "Personal Channel",
+							"customUrl": "@personal",
+						},
+						"statistics": map[string]string{"subscriberCount": "10", "videoCount": "2"},
+					},
+					{
+						"id": "UC_BRAND_2",
+						"snippet": map[string]any{
+							"title":     "Brand Channel",
+							"customUrl": "@brand",
+						},
+						"statistics": map[string]string{"subscriberCount": "5000", "videoCount": "80"},
+					},
+				},
+			})
+		}
+	}))
+	defer mockGoogle.Close()
+	srv.Google.JWKSEndpoint = mockGoogle.URL + "/certs"
+	srv.Google.TokenEndpoint = mockGoogle.URL + "/token"
+	srv.Google.YouTubeAPIURL = mockGoogle.URL + "/channels"
+	srv.Google.YouTubeAPIBase = mockGoogle.URL
+
+	uResp, _ := http.Get(ts.URL + "/api/auth/google/url?redirectOrigin=http://localhost:5173")
+	var uOut struct {
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.NewDecoder(uResp.Body).Decode(&uOut)
+	uResp.Body.Close()
+	parsed, _ := url.Parse(uOut.AuthURL)
+	nextNonce = parsed.Query().Get("nonce")
+
+	noRedirect := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	cbResp, err := noRedirect.Get(ts.URL + "/api/auth/google/callback?state=" + url.QueryEscape(parsed.Query().Get("state")) + "&code=unified-code")
+	if err != nil {
+		t.Fatalf("callback failed: %v", err)
+	}
+	loc := cbResp.Header.Get("Location")
+	cbResp.Body.Close()
+	locURL, _ := url.Parse(loc)
+
+	exResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/auth/oauth/exchange", "", map[string]string{"code": locURL.Query().Get("code")}))
+	if err != nil || exResp.StatusCode != http.StatusOK {
+		t.Fatalf("exchange failed: %v / %d", err, exResp.StatusCode)
+	}
+	exBytes, _ := io.ReadAll(exResp.Body)
+	exResp.Body.Close()
+	if strings.Contains(string(exBytes), "secret-unified-yt-access") || strings.Contains(string(exBytes), "secret-unified-yt-refresh") {
+		t.Fatal("OAuth tokens leaked in exchange response")
+	}
+	var exOut struct {
+		Token            string                    `json:"token"`
+		User             models.UserProfile        `json:"user"`
+		YouTubeConnected bool                      `json:"youtubeConnected"`
+		YouTubeChannel   *models.YouTubeConnection `json:"youtubeChannel"`
+	}
+	_ = json.Unmarshal(exBytes, &exOut)
+	if !exOut.YouTubeConnected || exOut.YouTubeChannel == nil || exOut.YouTubeChannel.ChannelID != "UC_MAIN_1" {
+		t.Fatalf("expected auto-connected YouTube channel on Google sign-in, got %+v", exOut)
+	}
+	if len(exOut.YouTubeChannel.AvailableChannels) != 2 {
+		t.Fatalf("expected 2 Brand Account channels exposed, got %d", len(exOut.YouTubeChannel.AvailableChannels))
+	}
+
+	// Switch to Brand Account channel without second OAuth flow
+	selResp, err := http.DefaultClient.Do(authedReq(http.MethodPost, ts.URL+"/api/youtube/channel/select", exOut.Token, map[string]string{"channelId": "UC_BRAND_2"}))
+	if err != nil || selResp.StatusCode != http.StatusOK {
+		t.Fatalf("channel select failed: %v / %d", err, selResp.StatusCode)
+	}
+	selResp.Body.Close()
+	accResp, _ := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+"/api/youtube/account", exOut.Token, nil))
+	var accOut struct {
+		Connected bool                     `json:"connected"`
+		Channel   models.YouTubeConnection `json:"channel"`
+	}
+	_ = json.NewDecoder(accResp.Body).Decode(&accOut)
+	accResp.Body.Close()
+	if !accOut.Connected || accOut.Channel.ChannelID != "UC_BRAND_2" || accOut.Channel.ChannelTitle != "Brand Channel" {
+		t.Fatalf("expected switched Brand Channel, got %+v", accOut)
 	}
 }
 

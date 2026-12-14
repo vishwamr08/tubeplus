@@ -522,7 +522,7 @@ export function SearchPage() {
       {/* Search Results (Videos First, matching YouTube Search layout) */}
       {searchQuery.isLoading ? (
         <SearchListSkeleton count={6} />
-      ) : searchQuery.isError ? (
+      ) : searchQuery.isError && videos.length === 0 && channels.length === 0 && playlists.length === 0 ? (
         <ErrorState
           title="Couldn't load search results"
           message={
@@ -610,6 +610,18 @@ export function SearchPage() {
       )}
 
       {/* Load More & Infinite Scroll */}
+      {searchQuery.isFetchNextPageError && (
+        <div className="flex flex-col items-center gap-2 mt-6">
+          <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">Couldn&apos;t load more search results.</p>
+          <button
+            type="button"
+            onClick={() => void searchQuery.fetchNextPage()}
+            className="px-5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {searchQuery.hasNextPage && (
         <div ref={sentinelRef} className="flex justify-center mt-8">
           <button

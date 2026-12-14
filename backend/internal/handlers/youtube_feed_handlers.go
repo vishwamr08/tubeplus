@@ -251,22 +251,58 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 		targetSubs = matched
 	}
 
-	// Fetch uploads in batches of up to 36 channels per batch so users with >36 subscriptions can paginate uploads cleanly
+	// Fetch uploads progressively in cached batches of 36 channels until the requested page slice is filled
 	const channelsPerBatch = 36
-	batchStart := 0
-	if page > 1 && len(targetSubs) > channelsPerBatch {
-		batchIdx := (page - 1) / 2
-		batchStart = batchIdx * channelsPerBatch
-		if batchStart >= len(targetSubs) {
-			batchStart = 0
+	needCount := page * limit
+	var allVideos []models.Video
+	seenVid := make(map[string]bool)
+	var vidErr error
+	nextOffset := 0
+	matchesFilter := func(v models.Video) bool {
+		if channelFilter != "" && v.ChannelID != channelFilter && strings.TrimPrefix(v.ChannelID, "yt_") != strings.TrimPrefix(channelFilter, "yt_") {
+			return false
+		}
+		if q != "" {
+			hay := strings.ToLower(v.Title + " " + v.ChannelName + " " + v.Category)
+			if !strings.Contains(hay, q) {
+				return false
+			}
+		}
+		return true
+	}
+	matchedSoFar := 0
+	for nextOffset < len(targetSubs) {
+		batchVids, bErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, claims.UserID, targetSubs, auth.SubFeedOptions{
+			ChannelOffset:    nextOffset,
+			MaxChannels:      channelsPerBatch,
+			VideosPerChannel: 5,
+			ForceRefresh:     forceRefresh,
+		})
+		nextOffset += channelsPerBatch
+		if bErr != nil {
+			vidErr = bErr
+			if len(allVideos) == 0 {
+				break
+			}
+			// Continue with already-loaded items; partial error is surfaced below
+			break
+		}
+		for _, v := range batchVids {
+			if seenVid[v.ID] {
+				continue
+			}
+			seenVid[v.ID] = true
+			allVideos = append(allVideos, v)
+			if matchesFilter(v) {
+				matchedSoFar++
+			}
+		}
+		if matchedSoFar > needCount {
+			break
 		}
 	}
-
-	allVideos, vidErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, claims.UserID, targetSubs, auth.SubFeedOptions{
-		ChannelOffset:    batchStart,
-		MaxChannels:      channelsPerBatch,
-		VideosPerChannel: 5,
-		ForceRefresh:     forceRefresh,
+	sort.SliceStable(allVideos, func(i, j int) bool {
+		return allVideos[i].PublishedAt.After(allVideos[j].PublishedAt)
 	})
 	var notes []string
 	var errCode, errMsg string
@@ -293,23 +329,14 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 
 	filteredVideos := make([]models.Video, 0, len(allVideos))
 	for _, v := range allVideos {
-		if channelFilter != "" && v.ChannelID != channelFilter && strings.TrimPrefix(v.ChannelID, "yt_") != strings.TrimPrefix(channelFilter, "yt_") {
+		if !matchesFilter(v) {
 			continue
-		}
-		if q != "" {
-			hay := strings.ToLower(v.Title + " " + v.ChannelName + " " + v.Category)
-			if !strings.Contains(hay, q) {
-				continue
-			}
 		}
 		filteredVideos = append(filteredVideos, v)
 	}
 
 	total := len(filteredVideos)
-	start := ((page - 1) % 2) * limit
-	if batchStart == 0 {
-		start = (page - 1) * limit
-	}
+	start := (page - 1) * limit
 	if start > total {
 		start = total
 	}
@@ -324,7 +351,7 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 	if subs == nil {
 		subs = []models.Channel{}
 	}
-	hasMoreVideos := end < total || (batchStart+channelsPerBatch < len(targetSubs) && errCode == "")
+	hasMoreVideos := end < total || (nextOffset < len(targetSubs) && errCode == "")
 
 	writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
 		Connected:        true,
@@ -420,6 +447,10 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 						nextTok = "fy:" + strconv.Itoa(end) + ":" + pool.DiscoveryCursor
 					} else if pool.DiscoveryCursor != "" {
 						nextTok = "fy:" + strconv.Itoa(end) + ":" + pool.DiscoveryCursor
+					} else if s.IT != nil && s.IT.Enabled() {
+						nextTok = "ithome:"
+					} else if s.YT.Enabled() {
+						nextTok = "srch:"
 					}
 					return &personalizedFeedResult{
 						Items:         pool.Items[offset:end],
@@ -443,6 +474,10 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 					nextTok := ""
 					if ytRes.NextPageToken != "" {
 						nextTok = "fy:" + strconv.Itoa(offset+len(ytRes.Videos)) + ":" + ytRes.NextPageToken
+					} else if s.IT != nil && s.IT.Enabled() {
+						nextTok = "ithome:"
+					} else {
+						nextTok = "srch:"
 					}
 					return &personalizedFeedResult{
 						Items:         ytRes.Videos,
@@ -451,6 +486,21 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 						Total:         offset + len(ytRes.Videos),
 						EndOfFeed:     nextTok == "",
 					}
+				}
+			}
+		}
+		if s.IT != nil && s.IT.Enabled() {
+			if itRes, itErr := s.IT.GetHomeFeed(ctx, "", ""); itErr == nil && itRes != nil && len(itRes.Videos) > 0 {
+				nextTok := ""
+				if itRes.NextPageToken != "" {
+					nextTok = "ithome:" + itRes.NextPageToken
+				}
+				return &personalizedFeedResult{
+					Items:         itRes.Videos,
+					ChannelTitle:  conn.ChannelTitle,
+					NextPageToken: nextTok,
+					Total:         offset + len(itRes.Videos),
+					EndOfFeed:     nextTok == "",
 				}
 			}
 		}
@@ -604,6 +654,10 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 	nextTok := ""
 	if end < len(ranked) || discCursor != "" {
 		nextTok = "fy:" + strconv.Itoa(end) + ":" + discCursor
+	} else if s.IT != nil && s.IT.Enabled() {
+		nextTok = "ithome:"
+	} else if s.YT != nil && s.YT.Enabled() {
+		nextTok = "srch:"
 	}
 
 	return &personalizedFeedResult{
@@ -730,10 +784,17 @@ func (s *Server) buildSubscriptionsHomeFeed(ctx context.Context, w http.Response
 				s.persistYouTubeConnection(ctx, w, *updatedConn)
 			}
 			if subPage, sErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, "", "relevance", false); sErr == nil && subPage != nil && len(subPage.Channels) > 0 {
-				if subVids, vErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subPage.Channels, auth.SubFeedOptions{
-					MaxChannels:      36,
-					VideosPerChannel: 4,
-				}); vErr == nil {
+				const channelsPerBatch = 36
+				needCount := page * limit
+				for chOff := 0; chOff < len(subPage.Channels) && len(items) <= needCount; chOff += channelsPerBatch {
+					subVids, vErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subPage.Channels, auth.SubFeedOptions{
+						ChannelOffset:    chOff,
+						MaxChannels:      channelsPerBatch,
+						VideosPerChannel: 4,
+					})
+					if vErr != nil {
+						break
+					}
 					for _, v := range subVids {
 						if !seen[v.ID] {
 							seen[v.ID] = true

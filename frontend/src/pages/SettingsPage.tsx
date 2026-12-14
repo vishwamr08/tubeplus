@@ -190,15 +190,15 @@ export function SettingsPage() {
             <SettingsNavRow
               to="/profile?tab=youtube"
               icon={<Youtube className="w-[22px] h-[22px]" />}
-              label="Connected YouTube Account"
+              label="YouTube account"
               subtitle={
                 ytConn
                   ? `${ytConn.channelTitle} • ${formatSubscribers(ytConn.subscriberCount, ytConn.hiddenSubscriberCount)}`
-                  : 'Not connected (optional read-only sync)'
+                  : 'Signed in with Google for read-only YouTube sync'
               }
               trailing={
                 <span className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] shrink-0">
-                  {ytConn ? 'Manage' : 'Connect'}
+                  Manage
                 </span>
               }
             />
@@ -503,8 +503,8 @@ export function SettingsPage() {
             ) : legalModal === 'help' ? (
               <div className="text-xs text-[#606060] dark:text-[#cccccc] space-y-3 leading-relaxed">
                 <div>
-                  <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Connecting your YouTube account</div>
-                  <p>Open Profile → Connected YouTube Channel to authorize read-only access for your subscriptions, playlists, and liked videos.</p>
+                  <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Google Sign-In &amp; YouTube access</div>
+                  <p>Sign in with Google once to authorize read-only access for your subscriptions, playlists, and liked videos.</p>
                 </div>
                 <div>
                   <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Unavailable or restricted videos</div>
