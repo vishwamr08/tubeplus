@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp, Send, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Send, SlidersHorizontal, ThumbsUp, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { PlayerHandle } from '../components/VideoPlayer';
 import { ShortsPlayer } from '../components/ShortsPlayer';
@@ -13,7 +13,7 @@ import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { formatRelativeTime, resolveMediaUrl } from '../utils/format';
+import { formatCompactCount, formatShortRelativeTime, resolveMediaUrl } from '../utils/format';
 import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
 import type { VideoItem } from '../types';
 
@@ -47,6 +47,7 @@ export function ShortsPage() {
   const initialState = useMemo(() => readShortsState(), []);
   const [activeIndex, setActiveIndex] = useState(initialState.index);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentSort, setCommentSort] = useState<'top' | 'newest'>('top');
   const [commentText, setCommentText] = useState('');
   const [muted, setMuted] = useState(initialState.muted);
   const [isPaused, setIsPaused] = useState(initialState.paused);
@@ -149,8 +150,8 @@ export function ShortsPage() {
   }, [safeIndex, shorts.length, shortsQuery.hasNextPage, shortsQuery.isFetchingNextPage, shortsQuery.fetchNextPage, deviceSettings.dataSaverEnabled]);
 
   const commentsQuery = useQuery({
-    queryKey: ['short-comments', currentVideo?.id],
-    queryFn: () => api.getComments(currentVideo!.id, 'top'),
+    queryKey: ['short-comments', currentVideo?.id, commentSort],
+    queryFn: () => api.getComments(currentVideo!.id, commentSort),
     enabled: commentsOpen && Boolean(currentVideo?.id),
   });
 
@@ -415,8 +416,14 @@ export function ShortsPage() {
       )}
 
       <div className="relative flex items-center gap-3 sm:gap-4 w-full justify-center">
-        {/* Clipped 3-slot preloaded vertical Shorts carousel for zero-delay smooth transitions */}
-        <div className="relative w-full h-[calc(100dvh-56px-env(safe-area-inset-bottom))] md:h-[min(86dvh,840px)] md:w-[calc(min(86dvh,840px)*9/16+72px)] overflow-hidden">
+        {/* Clipped 3-slot preloaded vertical Shorts carousel (shrinks smoothly to top ~34% when comments open on mobile matching 00:18-00:22) */}
+        <div
+          className={`relative w-full md:h-[min(86dvh,840px)] md:w-[calc(min(86dvh,840px)*9/16+72px)] overflow-hidden transition-[height] duration-200 ${
+            commentsOpen
+              ? 'h-[34dvh] md:h-[min(86dvh,840px)]'
+              : 'h-[calc(100dvh-56px-env(safe-area-inset-bottom))]'
+          }`}
+        >
           {(deviceSettings.dataSaverEnabled
             ? [safeIndex]
             : [safeIndex - 1, safeIndex, safeIndex + 1].filter((i) => i >= 0 && i < shorts.length)
@@ -521,28 +528,49 @@ export function ShortsPage() {
         </div>
       </div>
 
-      {/* Comments Drawer */}
+      {/* Comments Bottom Sheet (leaves top ~34dvh video visible on mobile matching Recording 00:18-00:22) */}
       {commentsOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4"
+          className="fixed inset-x-0 bottom-0 top-[34dvh] md:inset-0 z-50 flex items-end md:items-center justify-center md:bg-black/60 md:p-4"
           onClick={() => setCommentsOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] p-4 max-h-[75dvh] flex flex-col pb-safe"
+            className="w-full h-full md:h-auto md:max-h-[75dvh] md:max-w-md rounded-t-2xl md:rounded-2xl bg-white dark:bg-[#212121] border-t md:border border-[#e5e5e5] dark:border-[#3f3f3f] p-4 flex flex-col pb-safe shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-[#e5e5e5] dark:border-[#303030]">
-              <h2 className="font-bold text-sm">Comments</h2>
-              <button
-                type="button"
-                onClick={() => setCommentsOpen(false)}
-                className="p-1.5 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#333]"
-                aria-label="Close comments"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <h2 className="font-bold text-base">Comments</h2>
+                {(currentVideo.commentsCount || commentsQuery.data?.items.length) ? (
+                  <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                    {formatCompactCount(
+                      Math.max(currentVideo.commentsCount || 0, commentsQuery.data?.items.length || 0)
+                    )}
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCommentSort((s) => (s === 'top' ? 'newest' : 'top'))}
+                  aria-label={`Sort comments (${commentSort === 'top' ? 'Top' : 'Newest'})`}
+                  title={`Sort: ${commentSort === 'top' ? 'Top' : 'Newest'}`}
+                  className="px-2 py-1.5 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#333] flex items-center gap-1 text-[11px] font-medium text-[#606060] dark:text-[#cccccc]"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  <span className="hidden sm:inline">{commentSort === 'top' ? 'Top' : 'Newest'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCommentsOpen(false)}
+                  className="p-1.5 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#333]"
+                  aria-label="Close comments"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <div className="flex-1 overflow-y-auto py-3 space-y-3">
+            <div className="flex-1 overflow-y-auto py-3 space-y-3.5">
               {commentsQuery.isLoading ? (
                 <div className="text-xs text-[#888]">Loading comments...</div>
               ) : commentsQuery.data?.disabled || commentsQuery.data?.reason ? (
@@ -562,17 +590,26 @@ export function ShortsPage() {
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium truncate">
-                        {c.authorName}{' '}
-                        <span className="font-normal text-[#888]">{formatRelativeTime(c.createdAt)}</span>
+                      <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate">
+                        <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">{c.authorName}</span>
+                        {' • '}
+                        <span>{formatShortRelativeTime(c.createdAt)}</span>
                       </div>
-                      <p className="mt-0.5 break-words">{c.content}</p>
+                      <p className="mt-1 text-[13px] leading-snug break-words text-[#0f0f0f] dark:text-[#f1f1f1]">
+                        {c.content}
+                      </p>
+                      <div className="mt-1.5 flex items-center gap-3 text-[11px] text-[#606060] dark:text-[#aaaaaa]">
+                        <span className="inline-flex items-center gap-1">
+                          <ThumbsUp className="w-3.5 h-3.5" />
+                          {c.likesCount > 0 ? formatCompactCount(c.likesCount) : ''}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 ))
               )}
             </div>
-            {currentVideo.sourceType === 'own' && (
+            {currentVideo.sourceType === 'own' ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -584,14 +621,14 @@ export function ShortsPage() {
                   if (!text || postCommentMutation.isPending) return;
                   postCommentMutation.mutate(text);
                 }}
-                className="pt-3 border-t border-[#e5e5e5] dark:border-[#303030] flex items-center gap-2"
+                className="pt-2.5 border-t border-[#e5e5e5] dark:border-[#303030] flex items-center gap-2"
               >
                 <input
                   type="text"
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
-                  placeholder={user ? 'Add a comment...' : 'Sign in to comment...'}
-                  className="flex-1 px-3 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs outline-none"
+                  placeholder={user ? 'Comment...' : 'Sign in to comment...'}
+                  className="flex-1 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#2b2b2b] text-xs outline-none"
                 />
                 <button
                   type="submit"
@@ -602,6 +639,12 @@ export function ShortsPage() {
                   <Send className="w-3.5 h-3.5" />
                 </button>
               </form>
+            ) : (
+              <div className="pt-2.5 border-t border-[#e5e5e5] dark:border-[#303030]">
+                <div className="w-full px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#2b2b2b] text-[11px] text-[#606060] dark:text-[#aaaaaa]">
+                  Public comments for external Shorts are displayed read-only in TubePlus.
+                </div>
+              </div>
             )}
           </div>
         </div>

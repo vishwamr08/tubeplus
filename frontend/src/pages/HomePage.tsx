@@ -421,7 +421,18 @@ export function HomePage() {
             )}
             {videos.length > leadCount && (
               <VideoGrid
-                videos={videos.slice(leadCount)}
+                videos={videos.slice(leadCount, leadCount + 6)}
+                onSaveToPlaylist={setPlaylistVideo}
+                onDownload={setDownloadVideo}
+                keyPrefix="mid"
+              />
+            )}
+            {shortsShelfItems.length > 4 && videos.length > leadCount + 6 && (
+              <ShortsShelf videos={shortsShelfItems.slice(4, 8)} onDownload={setDownloadVideo} />
+            )}
+            {videos.length > leadCount + 6 && (
+              <VideoGrid
+                videos={videos.slice(leadCount + 6)}
                 onSaveToPlaylist={setPlaylistVideo}
                 onDownload={setDownloadVideo}
                 keyPrefix="rest"

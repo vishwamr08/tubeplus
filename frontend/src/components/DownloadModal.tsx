@@ -250,8 +250,11 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
             ) : (
               <>
                 <div>
-                  <div className="text-xs font-medium text-[#606060] dark:text-[#aaaaaa] mb-2">
-                    Available authorized resolution{qualities.length > 1 ? 's' : ''}
+                  <div className="text-sm font-bold text-[#0f0f0f] dark:text-[#f1f1f1] mb-2">
+                    Download quality
+                  </div>
+                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mb-2">
+                    Authorized offline media resolution{qualities.length > 1 ? 's' : ''}
                   </div>
                   {loadingQualities ? (
                     <div className="text-xs text-[#888]">Inspecting available source resolutions...</div>
@@ -260,42 +263,51 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                       {qualities.map((q) => (
                         <label
                           key={q.label}
-                          className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border cursor-pointer text-sm ${
+                          className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border cursor-pointer text-sm transition-colors ${
                             selectedQuality === q.label
-                              ? 'border-[#ff0000] bg-[#ff0000]/10'
+                              ? 'border-[#065fd4] dark:border-[#3ea6ff] bg-[#065fd4]/10 dark:bg-[#3ea6ff]/10'
                               : 'border-[#e5e5e5] dark:border-[#303030]'
                           }`}
                         >
-                          <div>
+                          <div className="flex items-center gap-3">
+                            <input
+                              type="radio"
+                              name="dl-quality"
+                              checked={selectedQuality === q.label}
+                              onChange={() => setSelectedQuality(q.label)}
+                              className="accent-[#065fd4] dark:accent-[#3ea6ff]"
+                            />
                             <span>{q.label}</span>
-                            {q.fileSizeBytes ? (
-                              <span className="ml-2 text-xs text-[#606060] dark:text-[#aaaaaa]">
-                                ({formatBytes(q.fileSizeBytes)})
-                              </span>
-                            ) : null}
                           </div>
-                          <input
-                            type="radio"
-                            name="dl-quality"
-                            checked={selectedQuality === q.label}
-                            onChange={() => setSelectedQuality(q.label)}
-                            className="accent-[#ff0000]"
-                          />
+                          {q.fileSizeBytes ? (
+                            <span className="text-xs text-[#606060] dark:text-[#aaaaaa] tabular-nums">
+                              {formatBytes(q.fileSizeBytes)}
+                            </span>
+                          ) : null}
                         </label>
                       ))}
                     </div>
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  disabled={loadingQualities || qualities.length === 0}
-                  onClick={() => void handleStart()}
-                  className="w-full py-2.5 px-4 rounded-full bg-[#ff0000] hover:bg-[#cc0000] disabled:opacity-50 text-white text-sm font-medium flex items-center justify-center gap-2"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Start Offline Download</span>
-                </button>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="flex-1 py-2.5 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingQualities || qualities.length === 0}
+                    onClick={() => void handleStart()}
+                    className="flex-1 py-2.5 px-4 rounded-full bg-[#065fd4] dark:bg-[#3ea6ff] text-white dark:text-[#0f0f0f] disabled:opacity-50 text-sm font-semibold flex items-center justify-center gap-2"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download</span>
+                  </button>
+                </div>
               </>
             )}
           </div>

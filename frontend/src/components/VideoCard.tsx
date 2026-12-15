@@ -6,6 +6,7 @@ import type { VideoItem } from '../types';
 import {
   formatCompactCount,
   formatRelativeTime,
+  formatShortRelativeTime,
   formatViews,
 } from '../utils/format';
 import { api } from '../api/client';
@@ -17,7 +18,7 @@ import { VideoThumbnail } from './VideoThumbnail';
 
 interface VideoCardProps {
   video: VideoItem;
-  layout?: 'grid' | 'row' | 'compact';
+  layout?: 'grid' | 'row' | 'compact' | 'channel-row';
   eager?: boolean;
   onSaveToPlaylist?: (video: VideoItem) => void;
   onDownload?: (video: VideoItem) => void;
@@ -42,6 +43,7 @@ export const VideoCard = memo(function VideoCard({
   const channelUrl = `/channel/${encodeURIComponent(video.channelId)}`;
   const isLive = video.durationSeconds === 0 && video.sourceType === 'youtube' && video.category.toLowerCase().includes('live');
   const metaAge = formatRelativeTime(video.publishedAt);
+  const metaAgeShort = formatShortRelativeTime(video.publishedAt);
 
   const handleToggleLike = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -132,6 +134,52 @@ export const VideoCard = memo(function VideoCard({
       vertical={vertical}
     />
   );
+
+  if (layout === 'channel-row') {
+    return (
+      <div className="group flex flex-row sm:flex-col items-start gap-3 sm:gap-2.5 relative py-0.5 sm:py-0">
+        <Link to={watchUrl} className="w-[158px] sm:w-full shrink-0 block">
+          <VideoThumbnail
+            src={video.thumbnailUrl}
+            alt={video.title}
+            durationSeconds={video.durationSeconds}
+            isLive={isLive}
+            progressPct={progressPct}
+            roundedClassName="rounded-lg sm:rounded-xl"
+            eager={eager}
+          />
+        </Link>
+        <div className="flex-1 w-full min-w-0 pr-7 relative">
+          <Link
+            to={watchUrl}
+            className="text-[14px] sm:text-[15px] font-medium leading-[19px] sm:leading-[21px] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
+          >
+            {video.title}
+          </Link>
+          <div className="text-[12px] sm:text-[13px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-1 flex items-center gap-1 truncate">
+            <span className="shrink-0">{formatViews(video.viewsCount)}</span>
+            {metaAgeShort && (
+              <>
+                <span>•</span>
+                <span className="truncate">{metaAgeShort}</span>
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((p) => !p)}
+            className="absolute -right-1 top-0 w-8 h-8 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+            aria-label="Video options"
+          >
+            <MoreVertical className="w-4 h-4" />
+          </button>
+          {actionMenu('below')}
+        </div>
+      </div>
+    );
+  }
 
   if (layout === 'compact') {
     return (
@@ -317,10 +365,11 @@ export const VideoCard = memo(function VideoCard({
               <span>{formatCompactCount(video.viewsCount)}</span>
             </span>
             <span className="hidden sm:inline shrink-0">{formatViews(video.viewsCount)}</span>
-            {metaAge && (
+            {(metaAge || metaAgeShort) && (
               <>
                 <span className="hidden sm:inline">•</span>
-                <span className="truncate">{metaAge}</span>
+                <span className="sm:hidden truncate">{metaAgeShort || metaAge}</span>
+                <span className="hidden sm:inline truncate">{metaAge}</span>
               </>
             )}
           </div>

@@ -65,7 +65,7 @@ export function WatchPage() {
   const [mobileCommentsOpen, setMobileCommentsOpen] = useState(false);
   const [mobileRelatedExpanded, setMobileRelatedExpanded] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
-  const [relatedFilter, setRelatedFilter] = useState<'all' | 'channel'>('all');
+  const [relatedFilter, setRelatedFilter] = useState<'all' | 'channel' | 'category' | 'related'>('all');
   const [isPipMode, setIsPipMode] = useState(false);
 
   const offlineRecord = useMemo(() => getDownloadRecord(id), [id, downloads]);
@@ -148,9 +148,13 @@ export function WatchPage() {
         (item) => (item.channelId && item.channelId === targetCh) || item.channelName === video.channelName
       );
       if (matches.length > 0) return matches;
+    } else if (relatedFilter === 'category' && video?.category) {
+      const targetCat = video.category.toLowerCase();
+      const matches = relatedList.filter((item) => item.category?.toLowerCase() === targetCat);
+      if (matches.length > 0) return matches;
     }
     return relatedList;
-  }, [relatedList, relatedFilter, video?.channelId, video?.channelName]);
+  }, [relatedList, relatedFilter, video?.channelId, video?.channelName, video?.category]);
 
   const commentPages = commentsQuery.data?.pages || [];
   const firstCommentPage = commentPages[0];
@@ -433,7 +437,7 @@ export function WatchPage() {
       <div className={theaterMode ? 'max-w-[1754px] mx-auto px-2.5 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_1fr] gap-3.5 sm:gap-5 lg:gap-6' : 'contents'}>
       <div className="min-w-0 order-1 lg:order-none lg:col-start-1 lg:row-start-1">
         {!theaterMode && (
-          <div className="-mx-2.5 sm:mx-0">
+          <div className="sticky top-0 z-30 bg-black lg:static -mx-2.5 sm:mx-0">
             <VideoPlayer
               ref={playerRef}
               video={video}
@@ -1051,6 +1055,30 @@ export function WatchPage() {
               From {video.channelName}
             </button>
           )}
+          {video.category && (
+            <button
+              type="button"
+              onClick={() => setRelatedFilter('category')}
+              className={`px-3 h-8 rounded-lg text-[13px] font-medium whitespace-nowrap transition-colors ${
+                relatedFilter === 'category'
+                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                  : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+              }`}
+            >
+              {video.category}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setRelatedFilter('related')}
+            className={`px-3 h-8 rounded-lg text-[13px] font-medium whitespace-nowrap transition-colors ${
+              relatedFilter === 'related'
+                ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+            }`}
+          >
+            Related
+          </button>
         </div>
 
         <div className="flex flex-col gap-2.5">

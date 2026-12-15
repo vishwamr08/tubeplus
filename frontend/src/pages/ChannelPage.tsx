@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Loader2 } from 'lucide-react';
+import { ArrowLeft, Loader2, Search, Share2 } from 'lucide-react';
 import { api } from '../api/client';
 import { ChannelHeader } from '../components/ChannelHeader';
 import { VideoCard } from '../components/VideoCard';
@@ -19,10 +19,12 @@ import { useToast } from '../context/ToastContext';
 
 export function ChannelPage() {
   const { id = '' } = useParams();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
-  const [tab, setTab] = useState<'home' | 'videos' | 'shorts' | 'live' | 'playlists' | 'about'>('home');
+  const [tab, setTab] = useState<'home' | 'videos' | 'shorts' | 'live' | 'podcasts' | 'playlists' | 'about'>('home');
+  const [videoSort, setVideoSort] = useState<'latest' | 'popular' | 'oldest'>('latest');
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -32,7 +34,7 @@ export function ChannelPage() {
       ? 'shorts'
       : tab === 'live'
       ? 'live'
-      : tab === 'playlists'
+      : tab === 'playlists' || tab === 'podcasts'
       ? 'playlists'
       : 'videos';
 
@@ -58,7 +60,7 @@ export function ChannelPage() {
   const fetchNextPage = channelQuery.fetchNextPage;
 
   useEffect(() => {
-    if (tab !== 'videos' && tab !== 'shorts' && tab !== 'live' && tab !== 'playlists') return;
+    if (tab !== 'videos' && tab !== 'shorts' && tab !== 'live' && tab !== 'podcasts' && tab !== 'playlists') return;
     const node = sentinelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
@@ -116,6 +118,22 @@ export function ChannelPage() {
     return out;
   }, [channelQuery.data?.pages]);
 
+  const sortedTabVideos = useMemo(() => {
+    if (tab !== 'videos' || videoSort === 'latest') return allVideos;
+    const copy = [...allVideos];
+    if (videoSort === 'popular') {
+      copy.sort((a, b) => (b.viewsCount || 0) - (a.viewsCount || 0));
+    } else if (videoSort === 'oldest') {
+      copy.sort((a, b) => new Date(a.publishedAt).getTime() - new Date(b.publishedAt).getTime());
+    }
+    return copy;
+  }, [allVideos, tab, videoSort]);
+
+  const podcastPlaylists = useMemo(
+    () => allPlaylists.filter((pl) => /podcast|episode|talk|show|interview|audio/i.test(pl.title)),
+    [allPlaylists]
+  );
+
   if (channelQuery.isLoading) {
     return (
       <div className="max-w-[1284px] mx-auto px-3 sm:px-6 py-4 space-y-6 animate-pulse">
@@ -154,6 +172,42 @@ export function ChannelPage() {
 
   return (
     <div className="max-w-[1284px] mx-auto px-3 sm:px-6 pb-24 md:pb-12">
+      {/* Mobile YouTube Channel Top Navigation Bar (matches Recording 00:29 / 00:55) */}
+      <div className="md:hidden sticky top-0 z-30 -mx-3 px-2 h-12 flex items-center justify-between gap-2 bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-md">
+        <div className="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            aria-label="Go back"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <span className="text-[17px] font-semibold truncate">{ch.name}</span>
+        </div>
+        <div className="flex items-center gap-0.5 shrink-0">
+          <Link
+            to={`/search?q=${encodeURIComponent(ch.name)}`}
+            aria-label="Search channel"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <Search className="w-5 h-5" />
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(window.location.href).then(() => {
+                showToast('Channel link copied');
+              });
+            }}
+            aria-label="Share channel"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <Share2 className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+
       <ChannelHeader
         channel={ch}
         onShare={() => {
@@ -171,8 +225,8 @@ export function ChannelPage() {
       />
 
       {/* Tabs */}
-      <div className="flex gap-6 overflow-x-auto no-scrollbar border-b border-black/10 dark:border-white/10 mb-6 text-[16px] font-medium">
-        {(['home', 'videos', 'shorts', 'live', 'playlists', 'about'] as const).map((t) => (
+      <div className="flex gap-6 overflow-x-auto no-scrollbar border-b border-black/10 dark:border-white/10 mb-4 text-[15px] sm:text-[16px] font-medium">
+        {(['home', 'videos', 'shorts', 'live', 'podcasts', 'playlists', 'about'] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -252,27 +306,52 @@ export function ChannelPage() {
       )}
 
       {(tab === 'videos' || tab === 'shorts' || tab === 'live') && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
-            {allVideos.length === 0 ? (
-              <div className="text-sm text-[#606060] dark:text-[#aaaaaa] col-span-full">
-                {tab === 'shorts'
-                  ? 'No public Shorts found for this channel.'
-                  : tab === 'live'
-                  ? 'No recent live streams found for this channel.'
-                  : 'No videos found on this channel.'}
-              </div>
-            ) : (
-              allVideos.map((v) => (
+        <div className="space-y-4">
+          {tab === 'videos' && (
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              {([
+                { id: 'latest', label: 'Latest' },
+                { id: 'popular', label: 'Popular' },
+                { id: 'oldest', label: 'Oldest' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setVideoSort(opt.id)}
+                  className={`px-3.5 h-8 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors ${
+                    videoSort === opt.id
+                      ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                      : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {sortedTabVideos.length === 0 ? (
+            <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">
+              {tab === 'shorts'
+                ? 'No public Shorts found for this channel.'
+                : tab === 'live'
+                ? 'No recent live streams found for this channel.'
+                : 'No videos found on this channel.'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-3 sm:gap-y-8">
+              {sortedTabVideos.map((v, idx) => (
                 <VideoCard
                   key={v.id}
                   video={v}
+                  layout="channel-row"
+                  eager={idx < 4}
                   onSaveToPlaylist={setPlaylistVideo}
                   onDownload={setDownloadVideo}
                 />
-              ))
-            )}
-          </div>
+              ))}
+            </div>
+          )}
           {channelQuery.isFetchingNextPage && <VideoGridSkeleton count={4} />}
           {channelQuery.isFetchNextPageError && (
             <div className="flex flex-col items-center gap-2 pt-2">
@@ -297,6 +376,20 @@ export function ChannelPage() {
                 {channelQuery.isFetchingNextPage && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>{channelQuery.isFetchingNextPage ? 'Loading more...' : 'Load More'}</span>
               </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'podcasts' && (
+        <div className="space-y-6">
+          {(podcastPlaylists.length > 0 ? podcastPlaylists : allPlaylists).length === 0 ? (
+            <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">No podcast playlists on this channel yet.</div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {(podcastPlaylists.length > 0 ? podcastPlaylists : allPlaylists).map((pl) => (
+                <PlaylistCard key={`pod-${pl.id}`} playlist={pl} />
+              ))}
             </div>
           )}
         </div>

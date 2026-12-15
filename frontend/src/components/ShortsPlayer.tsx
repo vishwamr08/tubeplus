@@ -360,7 +360,7 @@ function ActionRailButtons({
       <Link
         to={`/search?q=${encodeURIComponent(soundLabel)}`}
         aria-label="Remix Short"
-        className="flex flex-col items-center gap-0.5 md:gap-1"
+        className="hidden md:flex flex-col items-center gap-1"
       >
         <div className={btnBg}>
           <Repeat2 className="w-[22px] h-[22px]" />
