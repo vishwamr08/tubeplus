@@ -211,6 +211,8 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   const audioEngineRef = useRef<TubePlusAudioEngine | null>(null);
   const suppressSyncEmitRef = useRef(false);
   const latestTimeRef = useRef(initialTimeSeconds || 0);
+  const autoPlayRef = useRef(autoPlay);
+  autoPlayRef.current = autoPlay;
   const lockedSourcesRef = useRef<{ key: string; hls: string; direct: string }>({ key: '', hls: '', direct: '' });
 
   const { dsp, setDsp, resetDsp, setSnapshot } = useMediaDiagnostics();
@@ -507,6 +509,13 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
             if (typeof e.target.getVolume === 'function') {
               setVolume((e.target.getVolume() || 100) / 100);
             }
+            if (variant === 'shorts' && autoPlayRef.current) {
+              try {
+                e.target.playVideo?.();
+              } catch {
+                // ignore
+              }
+            }
             let tick = 0;
             progressTimer = window.setInterval(() => {
               if (destroyed || !ytPlayerRef.current) return;
@@ -633,6 +642,28 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       ytPlayerRef.current = null;
     };
   }, [isYouTube, ytVideoId, ytRetryKey, video.availabilityStatus]);
+
+  // Keep preloaded Shorts aligned when autoPlay prop flips active/inactive
+  useEffect(() => {
+    if (variant !== 'shorts') return;
+    if (isYouTube) {
+      if (!ytPlayerRef.current) return;
+      try {
+        if (autoPlay) ytPlayerRef.current.playVideo();
+        else ytPlayerRef.current.pauseVideo();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    const el = videoRef.current;
+    if (!el) return;
+    if (autoPlay) {
+      void Promise.resolve(el.play()).catch(() => {});
+    } else if (!el.paused) {
+      el.pause();
+    }
+  }, [autoPlay, variant, isYouTube]);
 
   // TubePlus-Native HTML5 + HLS.js Player (strictly for sourceType === 'own')
   useEffect(() => {
@@ -1034,10 +1065,18 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         <div
           className={
             isShortsVariant
-              ? 'relative z-0 w-full h-full overflow-hidden bg-black [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
+              ? 'relative z-0 w-full h-full overflow-hidden bg-[#111] [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
               : 'relative z-0 w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-black [transform:translateZ(0)] [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
           }
         >
+          {isShortsVariant && video.thumbnailUrl && !ytErrorMsg && (
+            <img
+              src={resolveMediaUrl(video.thumbnailUrl)}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-45 pointer-events-none"
+            />
+          )}
           {ytErrorMsg ? (
             <div className="relative w-full h-full flex items-center justify-center p-3 sm:p-6 overflow-hidden">
               {video.thumbnailUrl && (
@@ -1121,18 +1160,20 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           ) : (
             <>
               {ytLoading && (
-                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/45 text-white gap-2 pointer-events-none">
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/35 text-white gap-2 pointer-events-none">
                   {video.thumbnailUrl && (
                     <img
                       src={resolveMediaUrl(video.thumbnailUrl)}
                       alt=""
                       className={`absolute inset-0 w-full h-full object-cover ${
-                        isShortsVariant ? 'opacity-75' : 'opacity-40'
+                        isShortsVariant ? 'opacity-95' : 'opacity-40'
                       }`}
                     />
                   )}
                   <Loader2 className="relative z-10 w-7 h-7 animate-spin drop-shadow" />
-                  <span className="relative z-10 text-xs text-white/95 drop-shadow">Loading official YouTube player...</span>
+                  {!isShortsVariant && (
+                    <span className="relative z-10 text-xs text-white/95 drop-shadow">Loading video...</span>
+                  )}
                 </div>
               )}
               <div ref={ytContainerRef} className="relative z-0 w-full h-full [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:relative [&>iframe]:z-0" />

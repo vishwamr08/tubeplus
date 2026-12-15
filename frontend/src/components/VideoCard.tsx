@@ -20,6 +20,7 @@ interface VideoCardProps {
   layout?: 'grid' | 'row' | 'compact';
   eager?: boolean;
   onSaveToPlaylist?: (video: VideoItem) => void;
+  onDownload?: (video: VideoItem) => void;
 }
 
 export const VideoCard = memo(function VideoCard({
@@ -27,6 +28,7 @@ export const VideoCard = memo(function VideoCard({
   layout = 'grid',
   eager = false,
   onSaveToPlaylist,
+  onDownload,
 }: VideoCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [savedLater, setSavedLater] = useState(Boolean(video.inWatchLater));
@@ -113,6 +115,16 @@ export const VideoCard = memo(function VideoCard({
                 return;
               }
               onSaveToPlaylist(video);
+            }
+          : undefined
+      }
+      onDownload={
+        onDownload
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMenuOpen(false);
+              onDownload(video);
             }
           : undefined
       }

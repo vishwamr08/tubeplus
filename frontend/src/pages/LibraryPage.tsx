@@ -19,13 +19,13 @@ import {
   Share2,
   ThumbsUp,
   Trash2,
-  Youtube,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { ShortsShelf } from '../components/ShortsShelf';
 import { PlaylistCard } from '../components/PlaylistCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
+import { DownloadModal } from '../components/DownloadModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -50,6 +50,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
   const downloads = useDownloads(user?.id);
 
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
+  const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const [newPlTitle, setNewPlTitle] = useState('');
   const [historyFilter, setHistoryFilter] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(24);
@@ -100,7 +101,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
   const ytDetailsQ = useQuery({
     queryKey: ['youtube-account-details', user?.id],
-    queryFn: api.getYouTubeAccountDetails,
+    queryFn: () => api.getYouTubeAccountDetails(),
     enabled: Boolean(user) && (section === 'playlists' || section === 'library'),
   });
 
@@ -460,7 +461,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
         <div className="flex gap-3 overflow-x-auto no-scrollbar snap-x pb-1">
           {items.map((v) => (
             <div key={v.id} className="w-[210px] sm:w-[248px] shrink-0 snap-start">
-              <VideoCard video={v} onSaveToPlaylist={setPlaylistVideo} />
+              <VideoCard video={v} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
             </div>
           ))}
         </div>
@@ -469,7 +470,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
     return (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
         {items.map((v) => (
-          <VideoCard key={v.id} video={v} onSaveToPlaylist={setPlaylistVideo} />
+          <VideoCard key={v.id} video={v} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
         ))}
       </div>
     );
@@ -598,7 +599,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
                 {filteredHistory.slice(0, visibleLimit).map((v) => (
                   <div key={`hist-${v.id}`} className="flex items-start gap-2">
                     <div className="flex-1 min-w-0">
-                      <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} />
+                      <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
                     </div>
                     <button
                       type="button"
@@ -646,7 +647,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
                 {watchLaterQ.data.items.slice(0, visibleLimit).map((v) => (
                   <div key={`wl-${v.id}`} className="flex items-start gap-2">
                     <div className="flex-1 min-w-0">
-                      <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} />
+                      <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
                     </div>
                     <div className="flex flex-col gap-1">
                       <button
@@ -1015,10 +1016,10 @@ export function LibraryPage({ section }: LibraryPageProps) {
           {section === 'playlists' && ytDetailsQ.data?.connected && ytDetailsQ.data.playlists.length > 0 && (
             <div className="pt-4 border-t border-[#e5e5e5] dark:border-[#303030]">
               <h2 className="text-base font-bold flex items-center gap-2 mb-3">
-                <Youtube className="w-4 h-4 text-[#ff0000]" />
-                <span>Connected YouTube Playlists</span>
+                <ListVideo className="w-4 h-4 text-[#065fd4] dark:text-[#3ea6ff]" />
+                <span>Synced Channel Playlists</span>
                 <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
-                  Synced from connected YouTube account
+                  Synced from connected account
                 </span>
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1032,6 +1033,13 @@ export function LibraryPage({ section }: LibraryPageProps) {
       )}
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
+      <DownloadModal
+        video={downloadVideo}
+        onClose={() => setDownloadVideo(null)}
+        onSaveToPlaylist={() => {
+          if (downloadVideo) setPlaylistVideo(downloadVideo);
+        }}
+      />
     </div>
   );
 }

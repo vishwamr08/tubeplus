@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -34,8 +35,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Stateless, database-free runtime store (in-memory only; user lists live in client storage / YouTube APIs)
+	// Stateless, database-free runtime store with optional local snapshot persistence across restarts
 	ephemeral := state.NewEphemeralStore()
+	if snapErr := ephemeral.EnableSnapshot(filepath.Join(cfg.MediaStorageDir, "runtime_state.json")); snapErr != nil {
+		logger.Warn("runtime_snapshot_enable_failed", "error", snapErr)
+	}
 	defer ephemeral.Close()
 
 	appCache := cache.New(cfg.CacheTTL)

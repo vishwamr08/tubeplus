@@ -45,6 +45,8 @@ type EphemeralStore struct {
 	passwordResets map[string]passwordResetEntry
 	deletedUsers   map[string]bool
 	feedbacks      []models.FeedbackItem
+	snapshotPath   string
+	stopSnapshot   chan struct{}
 }
 
 type passwordResetEntry struct {
@@ -95,7 +97,16 @@ func (s *EphemeralStore) seed() {
 	}
 }
 
-func (s *EphemeralStore) Close()                       {}
+func (s *EphemeralStore) Close() {
+	s.mu.Lock()
+	ch := s.stopSnapshot
+	s.stopSnapshot = nil
+	s.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+	_ = s.SaveSnapshot()
+}
 func (s *EphemeralStore) Ping(_ context.Context) error { return nil }
 
 func (s *EphemeralStore) CreateUser(_ context.Context, user models.UserProfile) error {

@@ -49,7 +49,7 @@ function stubVideo(id: string): VideoItem {
     title: 'Saved video',
     description: '',
     channelId: '',
-    channelName: 'YouTube',
+    channelName: 'TubePlus',
     channelAvatar: '',
     category: '',
     thumbnailUrl: id.startsWith('yt_') ? `https://i.ytimg.com/vi/${id.slice(3)}/hqdefault.jpg` : '',
@@ -64,17 +64,26 @@ function stubVideo(id: string): VideoItem {
   };
 }
 
+function isStubVideo(v?: VideoItem): boolean {
+  return !v || !v.title || v.title === 'Saved video' || v.channelName === 'YouTube';
+}
+
 function mergeVideos(primary: VideoItem[], secondary: VideoItem[]): VideoItem[] {
-  const seen = new Set<string>();
-  const out: VideoItem[] = [];
+  const byId = new Map<string, VideoItem>();
+  const order: string[] = [];
   for (const list of [primary, secondary]) {
     for (const v of list) {
-      if (!v?.id || seen.has(v.id)) continue;
-      seen.add(v.id);
-      out.push(v);
+      if (!v?.id) continue;
+      const existing = byId.get(v.id);
+      if (!existing) {
+        byId.set(v.id, v);
+        order.push(v.id);
+      } else if (isStubVideo(existing) && !isStubVideo(v)) {
+        byId.set(v.id, { ...existing, ...v });
+      }
     }
   }
-  return out;
+  return order.map((id) => byId.get(id)!);
 }
 
 export const BACKEND_URL_STORAGE_KEY = 'tubeplus_backend_url';
@@ -272,7 +281,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   health: () => request<{ status: string; version: string; storage?: string; sources?: SourcesStatus }>('/api/health'),
 
-  getHome: (params: { category?: string; sort?: string; shorts?: boolean; page?: number; pageToken?: string; limit?: number } = {}) => {
+  getHome: (
+    params: { category?: string; sort?: string; shorts?: boolean; page?: number; pageToken?: string; limit?: number; refresh?: boolean } = {}
+  ) => {
     const qs = new URLSearchParams();
     if (params.category && params.category !== 'All') qs.set('category', params.category);
     if (params.sort) qs.set('sort', params.sort);
@@ -280,6 +291,7 @@ export const api = {
     if (params.page) qs.set('page', String(params.page));
     if (params.pageToken) qs.set('pageToken', params.pageToken);
     if (params.limit) qs.set('limit', String(params.limit));
+    if (params.refresh) qs.set('refresh', 'true');
     const q = qs.toString();
     return request<PaginatedVideosResponse>(`/api/home${q ? `?${q}` : ''}`);
   },
@@ -402,6 +414,7 @@ export const api = {
     }
     const res = await request<{ liked: boolean; likesCount: number }>(`/api/videos/${encodeURIComponent(id)}/like`, {
       method: 'POST',
+      body: video ? JSON.stringify({ video }) : undefined,
     });
     const current = localStore.listLikedVideos(scope);
     const hasLocal = current.some((v) => v.id === id);
@@ -512,9 +525,13 @@ export const api = {
       }>;
     }>(`/api/media/${encodeURIComponent(videoId)}/download-options`),
 
-  getYouTubeAccount: () => request<{ connected: boolean; channel?: YouTubeConnection }>('/api/youtube/account'),
+  getYouTubeAccount: () =>
+    request<{ connected: boolean; googleLinked?: boolean; hasReadScope?: boolean; channel?: YouTubeConnection }>(
+      '/api/youtube/account'
+    ),
 
-  getYouTubeAccountDetails: () => request<YouTubeAccountDetails>('/api/youtube/account/details'),
+  getYouTubeAccountDetails: (params: { refresh?: boolean } = {}) =>
+    request<YouTubeAccountDetails>(`/api/youtube/account/details${params.refresh ? '?refresh=true' : ''}`),
 
   getYouTubeSubscriptionsFeed: (
     params: {
@@ -525,6 +542,7 @@ export const api = {
       subSort?: 'relevance' | 'alphabetical' | 'recent';
       subPageToken?: string;
       refresh?: boolean;
+      channelsOnly?: boolean;
     } = {}
   ) => {
     const qs = new URLSearchParams();
@@ -535,6 +553,7 @@ export const api = {
     if (params.subSort) qs.set('subSort', params.subSort);
     if (params.subPageToken) qs.set('subPageToken', params.subPageToken);
     if (params.refresh) qs.set('refresh', 'true');
+    if (params.channelsOnly) qs.set('channelsOnly', 'true');
     const q = qs.toString();
     return request<YouTubeSubscriptionsFeedResponse>(`/api/youtube/subscriptions/feed${q ? `?${q}` : ''}`);
   },
@@ -603,12 +622,11 @@ export const api = {
     const scope = getLocalUserScope();
     const localItems = localStore.listWatchHistory(scope);
     if (!getStoredToken()) return { items: localItems };
-    try {
-      const remote = await request<{ items: VideoItem[] }>('/api/user/history');
-      return { items: mergeVideos(localItems, remote.items || []) };
-    } catch {
-      return { items: localItems };
+    const remote = await request<{ items: VideoItem[] }>('/api/user/history');
+    if (remote.items?.length) {
+      localStore.mergeRemoteWatchHistory(remote.items, scope);
     }
+    return { items: mergeVideos(localStore.listWatchHistory(scope), remote.items || []) };
   },
 
   recordHistory: async (payload: { videoId: string; positionSeconds: number; completed?: boolean; video?: VideoItem }) => {
@@ -627,6 +645,7 @@ export const api = {
           videoId: payload.videoId,
           positionSeconds: payload.positionSeconds,
           completed: payload.completed,
+          video: payload.video,
         }),
       });
     } catch {
@@ -700,52 +719,81 @@ export const api = {
     const scope = getLocalUserScope();
     const localPls = localStore.listPlaylists(scope);
     if (!getStoredToken()) return { items: localPls };
-    try {
-      const remote = await request<{ items: Playlist[] }>('/api/user/playlists');
-      const seen = new Set(localPls.map((p) => p.id));
-      return {
-        items: [...localPls, ...(remote.items || []).filter((p) => !seen.has(p.id))],
-      };
-    } catch {
-      return { items: localPls };
+    const remote = await request<{ items: Playlist[] }>('/api/user/playlists');
+    const remoteItems = remote.items || [];
+    for (const pl of remoteItems) {
+      localStore.upsertRemotePlaylist(pl, scope);
     }
+    const mergedById = new Map<string, Playlist>();
+    for (const pl of [...remoteItems, ...localPls]) {
+      const existing = mergedById.get(pl.id);
+      if (!existing || ((pl.items?.length || pl.itemCount || 0) > (existing.items?.length || existing.itemCount || 0))) {
+        mergedById.set(pl.id, pl);
+      }
+    }
+    return { items: Array.from(mergedById.values()) };
   },
 
   createPlaylist: async (payload: { title: string; description?: string; isPublic?: boolean }) => {
-    const localPl = localStore.createPlaylist(payload.title, payload.description, payload.isPublic, getLocalUserScope());
-    return localPl;
+    const scope = getLocalUserScope();
+    if (getStoredToken()) {
+      try {
+        const created = await request<Playlist>('/api/user/playlists', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: payload.title,
+            description: payload.description || '',
+            isPublic: payload.isPublic ?? true,
+          }),
+        });
+        localStore.upsertRemotePlaylist(created, scope);
+        return created;
+      } catch {
+        // Fallback to local playlist if backend temporarily unavailable
+      }
+    }
+    return localStore.createPlaylist(payload.title, payload.description, payload.isPublic, scope);
   },
 
   updatePlaylist: async (id: string, payload: { title: string; description?: string; isPublic: boolean }) => {
+    const scope = getLocalUserScope();
     if (id.startsWith('localpl_')) {
-      const updated = localStore.updatePlaylist(id, payload, getLocalUserScope());
+      const updated = localStore.updatePlaylist(id, payload, scope);
       if (updated) return updated;
     }
-    return request<Playlist>(`/api/playlists/${encodeURIComponent(id)}`, {
+    const updated = await request<Playlist>(`/api/playlists/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
+    localStore.upsertRemotePlaylist(updated, scope);
+    return updated;
   },
 
   deletePlaylist: async (id: string) => {
+    const scope = getLocalUserScope();
     if (id.startsWith('localpl_')) {
-      localStore.deletePlaylist(id, getLocalUserScope());
+      localStore.deletePlaylist(id, scope);
       return { ok: true };
     }
-    return request<{ ok: boolean }>(`/api/playlists/${encodeURIComponent(id)}`, {
+    const res = await request<{ ok: boolean }>(`/api/playlists/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
+    localStore.deletePlaylist(id, scope);
+    return res;
   },
 
   reorderPlaylist: async (id: string, videoIds: string[]) => {
+    const scope = getLocalUserScope();
     if (id.startsWith('localpl_')) {
-      localStore.reorderPlaylist(id, videoIds, getLocalUserScope());
+      localStore.reorderPlaylist(id, videoIds, scope);
       return { ok: true };
     }
-    return request<{ ok: boolean }>(`/api/playlists/${encodeURIComponent(id)}/reorder`, {
+    const res = await request<{ ok: boolean }>(`/api/playlists/${encodeURIComponent(id)}/reorder`, {
       method: 'PUT',
       body: JSON.stringify({ videoIds }),
     });
+    localStore.reorderPlaylist(id, videoIds, scope);
+    return res;
   },
 
   getNotifications: () => request<{ items: NotificationItem[]; unreadCount: number }>('/api/notifications'),
@@ -773,47 +821,57 @@ export const api = {
     request<{ ok: boolean }>(`/api/creator/videos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   addToPlaylist: async (playlistId: string, videoId: string, video?: VideoItem) => {
-    if (playlistId.startsWith('localpl_')) {
-      const ok = localStore.addVideoToPlaylist(playlistId, video || stubVideo(videoId), getLocalUserScope());
+    const scope = getLocalUserScope();
+    if (playlistId.startsWith('localpl_') || !getStoredToken()) {
+      const ok = localStore.addVideoToPlaylist(playlistId, video || stubVideo(videoId), scope);
       return { ok };
     }
-    return request<{ ok: boolean }>(`/api/user/playlists/${encodeURIComponent(playlistId)}/items`, {
+    const res = await request<{ ok: boolean }>(`/api/user/playlists/${encodeURIComponent(playlistId)}/items`, {
       method: 'POST',
-      body: JSON.stringify({ videoId }),
+      body: JSON.stringify({ videoId, video }),
     });
+    localStore.addVideoToPlaylist(playlistId, video || stubVideo(videoId), scope);
+    return res;
   },
 
   removeFromPlaylist: async (playlistId: string, videoId: string) => {
-    if (playlistId.startsWith('localpl_')) {
-      localStore.removeVideoFromPlaylist(playlistId, videoId, getLocalUserScope());
+    const scope = getLocalUserScope();
+    if (playlistId.startsWith('localpl_') || !getStoredToken()) {
+      localStore.removeVideoFromPlaylist(playlistId, videoId, scope);
       return { ok: true };
     }
-    return request<{ ok: boolean }>(
+    const res = await request<{ ok: boolean }>(
       `/api/user/playlists/${encodeURIComponent(playlistId)}/items/${encodeURIComponent(videoId)}`,
       { method: 'DELETE' }
     );
+    localStore.removeVideoFromPlaylist(playlistId, videoId, scope);
+    return res;
   },
 
   getWatchLater: async () => {
     const scope = getLocalUserScope();
     const localItems = localStore.listWatchLater(scope);
     if (!getStoredToken()) return { items: localItems };
-    try {
-      const remote = await request<{ items: VideoItem[] }>('/api/user/watch-later');
-      return { items: mergeVideos(localItems, remote.items || []) };
-    } catch {
-      return { items: localItems };
+    const remote = await request<{ items: VideoItem[] }>('/api/user/watch-later');
+    if (remote.items?.length) {
+      localStore.mergeRemoteWatchLater(remote.items, scope);
     }
+    return { items: mergeVideos(localStore.listWatchLater(scope), remote.items || []) };
   },
 
   toggleWatchLater: async (videoId: string, video?: VideoItem) => {
     const scope = getLocalUserScope();
     const saved = localStore.toggleWatchLater(video || stubVideo(videoId), scope);
     if (getStoredToken()) {
-      void request<{ saved: boolean }>('/api/user/watch-later', {
-        method: 'POST',
-        body: JSON.stringify({ videoId }),
-      }).catch(() => {});
+      try {
+        const res = await request<{ saved: boolean }>('/api/user/watch-later', {
+          method: 'POST',
+          body: JSON.stringify({ videoId, video }),
+        });
+        return { saved: res.saved };
+      } catch {
+        return { saved };
+      }
     }
     return { saved };
   },
@@ -822,15 +880,14 @@ export const api = {
     const scope = getLocalUserScope();
     const localItems = localStore.listLikedVideos(scope);
     if (!getStoredToken()) return { items: localItems };
-    try {
-      const remote = await request<{ items: VideoItem[] }>('/api/user/liked');
-      return { items: mergeVideos(localItems, remote.items || []) };
-    } catch {
-      return { items: localItems };
-    }
+    const remote = await request<{ items: VideoItem[] }>('/api/user/liked');
+    return { items: mergeVideos(remote.items || [], localItems) };
   },
 
-  getSubscriptions: () => request<{ channels: ChannelDetail[]; videos: VideoItem[] }>('/api/user/subscriptions'),
+  getSubscriptions: (params: { channelsOnly?: boolean } = {}) =>
+    request<{ channels: ChannelDetail[]; videos: VideoItem[] }>(
+      `/api/user/subscriptions${params.channelsOnly ? '?channelsOnly=true' : ''}`
+    ),
 
   getMyVideos: () => request<{ items: VideoItem[] }>('/api/user/videos'),
 

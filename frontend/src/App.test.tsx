@@ -184,9 +184,9 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getByRole('button', { name: 'Pause Short' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save Short' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Comments' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Watch on YouTube' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Open .* channel/i })).toHaveAttribute(
       'href',
-      'https://www.youtube.com/watch?v=short111111'
+      `/channel/${encodeURIComponent(sampleYouTubeVideo.channelId)}`
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Next Short' }));
@@ -507,7 +507,7 @@ describe('TubePlus Platform UI', () => {
       expect(screen.getByText('Jane Dev')).toBeInTheDocument();
     });
 
-    expect(screen.queryByRole('button', { name: /Download/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Download$/i })).toBeInTheDocument();
     unmount();
 
     vi.spyOn(api, 'getVideo').mockResolvedValue(sampleOwnVideo);
@@ -842,7 +842,7 @@ describe('TubePlus Platform UI', () => {
     const r2 = renderWithProviders(<LikedVideosPage />, '/liked');
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/YouTube permission is required/i);
-      expect(screen.queryByText(/No liked videos on YouTube/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/No synced liked videos yet/i)).not.toBeInTheDocument();
     });
     r2.unmount();
 
@@ -858,7 +858,7 @@ describe('TubePlus Platform UI', () => {
     });
     const r3 = renderWithProviders(<LikedVideosPage />, '/liked');
     await waitFor(() => {
-      expect(screen.getByText(/No liked videos on YouTube/i)).toBeInTheDocument();
+      expect(screen.getByText(/No synced liked videos yet/i)).toBeInTheDocument();
     });
     r3.unmount();
   });
@@ -1224,7 +1224,7 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getByRole('button', { name: 'Create or upload video' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
     await waitFor(() => {
-      expect(screen.getByText('YouTube: My Connected YT')).toBeInTheDocument();
+      expect(screen.getByText('Channel: My Connected YT')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Switch account/i })).toBeInTheDocument();
     });
     headerRender.unmount();
@@ -1465,6 +1465,7 @@ describe('TubePlus Platform UI', () => {
       expect(screen.getByText(sampleYouTubeVideo.title)).toBeInTheDocument();
     });
     expect(screen.queryByText(/loaded of/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Load More/i }));
     await waitFor(() => {
       expect(screen.getByText(/Couldn't load more videos/i)).toBeInTheDocument();
     });
@@ -1474,5 +1475,105 @@ describe('TubePlus Platform UI', () => {
       expect(homeFeedCall).toBe(3);
       expect(screen.getByText('Recovered Next Page Video')).toBeInTheDocument();
     });
+  });
+
+  it('shows Download action without external YouTube redirect for unsupported videos and avoids duplicate Google connect UI when connected', async () => {
+    const { DownloadModal } = await import('./components/DownloadModal');
+    const dlRender = renderWithProviders(<DownloadModal video={sampleYouTubeVideo} onClose={() => {}} />);
+    expect(screen.getByText(/Offline download unavailable for this video/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Open on YouTube/i)).not.toBeInTheDocument();
+    dlRender.unmount();
+
+    const { VideoActions } = await import('./components/VideoActions');
+    const onOpenDownload = vi.fn();
+    const actionsRender = renderWithProviders(
+      <VideoActions
+        video={sampleYouTubeVideo}
+        showWatchTogether={false}
+        onLike={() => {}}
+        onDislike={() => {}}
+        onShare={() => {}}
+        onSaveToPlaylist={() => {}}
+        onToggleWatchLater={() => {}}
+        onToggleWatchTogether={() => {}}
+        onOpenDownload={onOpenDownload}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^Download$/i }));
+    expect(onOpenDownload).toHaveBeenCalled();
+    actionsRender.unmount();
+
+    localStorage.setItem('tubeplus_auth_token', 'tok-sync-check');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'u-sync-1',
+      username: 'sync_user',
+      displayName: 'Sync User',
+      email: 'sync@tubeplus.local',
+      avatarUrl: '',
+      role: 'user',
+      authProvider: 'google',
+      googleSub: 'sub-sync-1',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'getYouTubeAccountDetails').mockResolvedValue({
+      connected: true,
+      channel: {
+        userId: 'u-sync-1',
+        channelId: 'UC_SYNC',
+        channelTitle: 'Synced Channel',
+        channelHandle: '@SyncedChannel',
+        description: '',
+        thumbnailUrl: '',
+        subscriberCount: 100,
+        videoCount: 5,
+        scope: 'https://www.googleapis.com/auth/youtube.readonly',
+        connectedAt: '2026-01-01T00:00:00Z',
+      },
+      videos: [],
+      playlists: [
+        {
+          id: 'ytpl_1',
+          userId: 'u-sync-1',
+          title: 'My Synced Playlist',
+          description: '',
+          isPublic: false,
+          itemCount: 4,
+          items: [],
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+      subscriptions: [],
+      syncStatus: {
+        playlists: { status: 'synced', count: 1 },
+        subscriptions: { status: 'synced', count: 2 },
+        likedVideos: { status: 'synced', count: 3 },
+        watchHistory: { status: 'local_only', count: 0, message: 'Stored in TubePlus watch history' },
+        savedVideos: { status: 'local_only', count: 0, message: 'Stored in TubePlus Watch Later' },
+      },
+    });
+    vi.spyOn(api, 'getPlaylists').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getLikedVideos').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getWatchLater').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getNotifications').mockResolvedValue({ items: [], unreadCount: 0 });
+    vi.spyOn(api, 'getYouTubeLikedVideos').mockResolvedValue({
+      connected: true,
+      items: [],
+      total: 0,
+      hasMore: false,
+      method: 'myRating',
+      scopeOk: true,
+      source: 'youtube_liked',
+    });
+
+    const profileRender = renderWithProviders(<ProfilePage />, '/profile?tab=youtube');
+    await waitFor(() => {
+      expect(screen.getByText(/Granted \(already connected\)/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Sync Account Data/i })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /Refresh Google Sign-In/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText('My Synced Playlist').length).toBeGreaterThan(0);
+    profileRender.unmount();
   });
 });

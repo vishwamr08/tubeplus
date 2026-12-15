@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { Clock, Flame, ListPlus, Share2, Tv } from 'lucide-react';
+import { Clock, Download, Flame, ListPlus, Share2, Tv } from 'lucide-react';
 import type { VideoItem } from '../types';
 
 interface VideoActionMenuProps {
@@ -9,6 +9,7 @@ interface VideoActionMenuProps {
   onClose: () => void;
   onWatchLater: (e: React.MouseEvent) => void;
   onSaveToPlaylist?: (e: React.MouseEvent) => void;
+  onDownload?: (e: React.MouseEvent) => void;
   onShare: (e: React.MouseEvent) => void;
   showPlayInShorts?: boolean;
   align?: 'right' | 'left';
@@ -21,6 +22,7 @@ export const VideoActionMenu = memo(function VideoActionMenu({
   onClose,
   onWatchLater,
   onSaveToPlaylist,
+  onDownload,
   onShare,
   showPlayInShorts = false,
   align = 'right',
@@ -83,6 +85,16 @@ export const VideoActionMenu = memo(function VideoActionMenu({
         >
           <ListPlus className="w-4 h-4" />
           <span>Save to playlist</span>
+        </button>
+      )}
+      {onDownload && (
+        <button
+          type="button"
+          onClick={onDownload}
+          className="w-full flex items-center gap-3.5 px-4 py-2 hover:bg-black/5 dark:hover:bg-white/10 text-left"
+        >
+          <Download className="w-4 h-4" />
+          <span>Download</span>
         </button>
       )}
       <Link

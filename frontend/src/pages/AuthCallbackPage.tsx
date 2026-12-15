@@ -76,7 +76,10 @@ export function AuthCallbackPage() {
       .exchangeOAuthCode(code)
       .then((res) => {
         if (!active) return;
-        setSession(res.token, res.user);
+        setSession(res.token, res.user, {
+          youtubeConnected: res.youtubeConnected,
+          youtubeChannel: res.youtubeChannel,
+        });
         closeAuthModal();
         if (res.youtubePermissionNote) {
           setYouTubePermissionNote(res.youtubePermissionNote);

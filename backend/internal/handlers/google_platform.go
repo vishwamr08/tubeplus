@@ -454,14 +454,21 @@ func (s *Server) completeYouTubeCallback(w http.ResponseWriter, r *http.Request,
 
 func (s *Server) GetYouTubeAccount(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
+	googleLinked := claims != nil && claims.GoogleSub != ""
 	conn, err := s.resolveYouTubeConnection(r, claims.UserID)
 	if err != nil || conn == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"connected": false})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"connected":    false,
+			"googleLinked": googleLinked,
+			"hasReadScope": false,
+		})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"connected": true,
-		"channel":   conn,
+		"connected":    true,
+		"googleLinked": googleLinked,
+		"hasReadScope": auth.HasYouTubeReadScope(conn.Scope),
+		"channel":      conn,
 	})
 }
 
@@ -536,6 +543,7 @@ func (s *Server) SavePreferences(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "failed saving preferences")
 		return
 	}
+	s.invalidateUserHomeCache(claims.UserID)
 	writeJSON(w, http.StatusOK, req)
 }
 

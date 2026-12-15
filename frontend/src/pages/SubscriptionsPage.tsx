@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, LayoutGrid, Loader2, RefreshCw, Search, Video as VideoIcon, Youtube } from 'lucide-react';
+import { CheckCircle2, LayoutGrid, Loader2, RefreshCw, Search, ShieldCheck, Video as VideoIcon } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoGrid } from '../components/VideoGrid';
 import { VideoGridSkeleton } from '../components/LoadingSkeleton';
@@ -9,6 +9,7 @@ import { ChannelAvatar } from '../components/ChannelAvatar';
 import { SubscriptionChannel } from '../components/SubscriptionChannel';
 import { EmptyState } from '../components/EmptyState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
+import { DownloadModal } from '../components/DownloadModal';
 import type { ChannelDetail, VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -23,6 +24,7 @@ export function SubscriptionsPage() {
   const qc = useQueryClient();
 
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
+  const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const [selectedChannelId, setSelectedChannelId] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -65,7 +67,7 @@ export function SubscriptionsPage() {
 
   const subsQuery = useQuery({
     queryKey: ['subscriptions', user?.id],
-    queryFn: api.getSubscriptions,
+    queryFn: () => api.getSubscriptions(),
     enabled: Boolean(user),
   });
 
@@ -310,17 +312,19 @@ export function SubscriptionsPage() {
         </div>
       )}
 
-      {/* YouTube authorization prompt when signed in locally without YouTube permissions */}
+      {/* Channel read permission prompt when not yet granted */}
       {!ytSubFeedQuery.isLoading && !ytConnected && (
         <div className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-full bg-[#ff0000]/10 text-[#ff0000] flex items-center justify-center shrink-0">
-              <Youtube className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-full bg-[#065fd4]/10 text-[#065fd4] dark:text-[#3ea6ff] flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-semibold text-sm">Sign in with Google for YouTube subscriptions</h2>
+              <h2 className="font-semibold text-sm">Sync your channel subscriptions</h2>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5 max-w-xl">
-                Sign in with your Google account and allow YouTube read-only access to load all of your subscribed channels and uploads automatically.
+                {user?.googleSub
+                  ? 'Your Google login did not include read-only channel access. Grant read permission to sync subscribed channels automatically.'
+                  : 'Sign in with Google and grant read-only access to load all of your subscribed channels and uploads automatically.'}
               </p>
             </div>
           </div>
@@ -329,7 +333,7 @@ export function SubscriptionsPage() {
             onClick={() => void handleGoogleSignInForYouTube()}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold hover:opacity-90 shrink-0"
           >
-            <span>Sign in with Google</span>
+            <span>{user?.googleSub ? 'Grant Read Permission' : 'Sign in with Google'}</span>
           </button>
         </div>
       )}
@@ -341,7 +345,7 @@ export function SubscriptionsPage() {
           className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-700 dark:text-amber-300 flex flex-wrap items-center justify-between gap-3"
         >
           <span>
-            {firstPage?.errorMessage || 'Your Google YouTube authorization expired. Sign in with Google to refresh access.'}
+            {firstPage?.errorMessage || 'Your read-only authorization expired. Sign in with Google to refresh access.'}
           </span>
           <button
             type="button"
@@ -358,7 +362,7 @@ export function SubscriptionsPage() {
           role="alert"
           className="rounded-xl bg-red-500/10 border border-red-500/30 p-3.5 text-xs text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-3"
         >
-          <span>{firstPage.errorMessage || 'Unable to load subscription data from YouTube right now.'}</span>
+          <span>{firstPage.errorMessage || 'Unable to load subscription data right now.'}</span>
           <button
             type="button"
             onClick={handleRefresh}
@@ -453,7 +457,7 @@ export function SubscriptionsPage() {
               <div className="flex items-center justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                  Your YouTube Subscriptions
+                  Synced Subscriptions
                 </span>
                 <div className="flex items-center gap-3">
                   {hasMoreChannels && (
@@ -527,7 +531,7 @@ export function SubscriptionsPage() {
                 />
               ) : (
                 <>
-                  <VideoGrid videos={ytVideos} onSaveToPlaylist={setPlaylistVideo} keyPrefix="ytsub" />
+                  <VideoGrid videos={ytVideos} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} keyPrefix="ytsub" />
                   <div ref={sentinelRef} className="h-4" />
                   {ytSubFeedQuery.isFetchNextPageError && (
                     <div className="flex flex-col items-center gap-2 pt-2">
@@ -580,12 +584,19 @@ export function SubscriptionsPage() {
             </div>
           )}
           {localVideos.length > 0 && (
-            <VideoGrid videos={localVideos} onSaveToPlaylist={setPlaylistVideo} keyPrefix="localsub" />
+            <VideoGrid videos={localVideos} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} keyPrefix="localsub" />
           )}
         </section>
       )}
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
+      <DownloadModal
+        video={downloadVideo}
+        onClose={() => setDownloadVideo(null)}
+        onSaveToPlaylist={() => {
+          if (downloadVideo) setPlaylistVideo(downloadVideo);
+        }}
+      />
     </div>
   );
 }

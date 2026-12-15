@@ -11,6 +11,7 @@ import { SearchListSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
+import { DownloadModal } from '../components/DownloadModal';
 import type { ChannelDetail, Playlist, VideoItem } from '../types';
 import { formatSubscribers } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
@@ -35,6 +36,7 @@ export function SearchPage() {
   const [deviceSettings] = useDeviceSettings();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
+  const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -586,10 +588,10 @@ export function SearchPage() {
             return (
               <>
                 {orderedVideos.slice(0, 1).map((video) => (
-                  <VideoCard key={video.id} video={video} layout="row" eager onSaveToPlaylist={setPlaylistVideo} />
+                  <VideoCard key={video.id} video={video} layout="row" eager onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
                 ))}
                 {visibleChannels.map(renderChannelCard)}
-                {shortResults.length >= 2 && <ShortsShelf videos={shortResults} title="Shorts" />}
+                {shortResults.length >= 2 && <ShortsShelf videos={shortResults} title="Shorts" onDownload={setDownloadVideo} />}
                 {orderedVideos.slice(1).length > 0 && (
                   <div className="flex flex-col gap-3.5 sm:gap-5">
                     {orderedVideos.slice(1).map((video, idx) => (
@@ -599,6 +601,7 @@ export function SearchPage() {
                         layout="row"
                         eager={idx === 0}
                         onSaveToPlaylist={setPlaylistVideo}
+                        onDownload={setDownloadVideo}
                       />
                     ))}
                   </div>
@@ -637,6 +640,13 @@ export function SearchPage() {
       )}
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
+      <DownloadModal
+        video={downloadVideo}
+        onClose={() => setDownloadVideo(null)}
+        onSaveToPlaylist={() => {
+          if (downloadVideo) setPlaylistVideo(downloadVideo);
+        }}
+      />
     </div>
   );
 }

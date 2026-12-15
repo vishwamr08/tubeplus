@@ -1273,8 +1273,8 @@ func TestOAuthDynamicRedirectAndMultiQueryShortsPagination(t *testing.T) {
 	if gotRedir := aq.Get("redirect_uri"); gotRedir != "https://tubeplus-backend.onrender.com/api/auth/google/callback" {
 		t.Fatalf("expected explicit configured HTTPS redirect_uri (ignoring forwarded headers), got %q", gotRedir)
 	}
-	if aq.Get("response_type") != "code" || aq.Get("scope") != "openid email profile" || aq.Get("code_challenge_method") != "S256" || aq.Get("nonce") == "" || aq.Get("state") == "" {
-		t.Fatalf("expected state, nonce, PKCE S256, code, and openid email profile scope in %q", authBody.AuthURL)
+	if aq.Get("response_type") != "code" || !strings.Contains(aq.Get("scope"), "openid email profile") || !strings.Contains(aq.Get("scope"), "youtube.readonly") || aq.Get("code_challenge_method") != "S256" || aq.Get("nonce") == "" || aq.Get("state") == "" {
+		t.Fatalf("expected state, nonce, PKCE S256, code, and openid email profile + youtube.readonly scope in %q", authBody.AuthURL)
 	}
 
 	// Check YouTube connect URL uses its separate /api/youtube/connect/callback URI

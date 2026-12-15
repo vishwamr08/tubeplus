@@ -8,9 +8,10 @@ import { YouTubeShortsIcon } from './YouTubeIcons';
 interface ShortsShelfProps {
   videos: VideoItem[];
   title?: string;
+  onDownload?: (video: VideoItem) => void;
 }
 
-export const ShortsShelf = memo(function ShortsShelf({ videos, title = 'Shorts' }: ShortsShelfProps) {
+export const ShortsShelf = memo(function ShortsShelf({ videos, title = 'Shorts', onDownload }: ShortsShelfProps) {
   if (!videos.length) return null;
 
   return (
@@ -43,7 +44,7 @@ export const ShortsShelf = memo(function ShortsShelf({ videos, title = 'Shorts' 
               : '';
           return (
             <div key={s.id} className={visibilityClass}>
-              <ShortsCard video={s} fullWidth />
+              <ShortsCard video={s} fullWidth onDownload={onDownload} />
             </div>
           );
         })}

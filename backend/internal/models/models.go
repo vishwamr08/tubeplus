@@ -271,15 +271,23 @@ type YouTubeSubscriptionsFeedResponse struct {
 	ReconnectNeeded  bool                  `json:"reconnectNeeded,omitempty"`
 }
 
+type AccountSyncCategoryStatus struct {
+	Status  string `json:"status"` // synced, missing_scope, unavailable, local_only, error
+	Message string `json:"message,omitempty"`
+	Count   int    `json:"count,omitempty"`
+}
+
 type YouTubeAccountDetails struct {
-	Connected       bool                  `json:"connected"`
-	Channel         *YouTubeConnection    `json:"channel,omitempty"`
-	Videos          []Video               `json:"videos"`
-	Playlists       []Playlist            `json:"playlists"`
-	Subscriptions   []Channel             `json:"subscriptions"`
-	ActivityCheck   *YouTubeActivityCheck `json:"activityCheck,omitempty"`
-	PermissionNotes []string              `json:"permissionNotes,omitempty"`
-	ReconnectNeeded bool                  `json:"reconnectNeeded,omitempty"`
+	Connected       bool                                 `json:"connected"`
+	Channel         *YouTubeConnection                   `json:"channel,omitempty"`
+	Videos          []Video                              `json:"videos"`
+	Playlists       []Playlist                           `json:"playlists"`
+	Subscriptions   []Channel                            `json:"subscriptions"`
+	ActivityCheck   *YouTubeActivityCheck                `json:"activityCheck,omitempty"`
+	PermissionNotes []string                             `json:"permissionNotes,omitempty"`
+	ReconnectNeeded bool                                 `json:"reconnectNeeded,omitempty"`
+	MissingScope    bool                                 `json:"missingScope,omitempty"`
+	SyncStatus      map[string]AccountSyncCategoryStatus `json:"syncStatus,omitempty"`
 }
 
 type WatchHistoryEntry struct {

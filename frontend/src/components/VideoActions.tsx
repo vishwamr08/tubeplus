@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   Clock,
   Download,
-  ExternalLink,
   ListPlus,
   MoreHorizontal,
   RectangleHorizontal,
@@ -14,7 +13,6 @@ import {
 } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { formatCompactCount } from '../utils/format';
-import { isNativeApp, openExternalUrl } from '../native/capacitor';
 
 interface VideoActionsProps {
   video: VideoItem;
@@ -50,14 +48,6 @@ export const VideoActions = memo(function VideoActions({
   onOpenDownload,
 }: VideoActionsProps) {
   const [moreOpen, setMoreOpen] = useState(false);
-
-  const canShowDownload =
-    (video.downloadable && Boolean(video.streamUrl || video.mp4Url)) || hasDownloadRecord;
-  const watchOnYtUrl =
-    video.sourceType === 'youtube'
-      ? video.sourceUrl ||
-        (video.sourceId ? `https://www.youtube.com/watch?v=${encodeURIComponent(video.sourceId)}` : '')
-      : '';
 
   return (
     <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 relative">
@@ -103,30 +93,30 @@ export const VideoActions = memo(function VideoActions({
         <span>Share</span>
       </button>
 
-      {canShowDownload && (
-        <button
-          type="button"
-          onClick={onOpenDownload}
-          className={`flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[13px] font-medium shrink-0 transition-colors ${
-            downloadStatus === 'completed'
-              ? 'bg-emerald-500/15 text-emerald-500'
-              : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-          }`}
-        >
-          {downloadStatus === 'completed' ? (
-            <CheckCircle2 className="w-4 h-4" />
-          ) : (
-            <Download className="w-4 h-4" />
-          )}
-          <span>
-            {downloadStatus === 'downloading'
-              ? `${downloadProgress}%`
-              : downloadStatus === 'completed'
-              ? 'Downloaded'
-              : 'Download'}
-          </span>
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={onOpenDownload}
+        className={`flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[13px] font-medium shrink-0 transition-colors ${
+          downloadStatus === 'completed'
+            ? 'bg-emerald-500/15 text-emerald-500'
+            : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+        }`}
+      >
+        {downloadStatus === 'completed' ? (
+          <CheckCircle2 className="w-4 h-4" />
+        ) : (
+          <Download className="w-4 h-4" />
+        )}
+        <span>
+          {downloadStatus === 'downloading'
+            ? `${downloadProgress}%`
+            : downloadStatus === 'completed'
+            ? 'Downloaded'
+            : hasDownloadRecord || (video.downloadable && Boolean(video.streamUrl || video.mp4Url))
+            ? 'Download'
+            : 'Download'}
+        </span>
+      </button>
 
       <button
         type="button"
@@ -185,24 +175,6 @@ export const VideoActions = memo(function VideoActions({
               <Users className="w-4 h-4" />
               <span>{showWatchTogether ? 'Hide Watch Together' : 'Watch Together room'}</span>
             </button>
-            {watchOnYtUrl && (
-              <a
-                href={watchOnYtUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => {
-                  setMoreOpen(false);
-                  if (isNativeApp()) {
-                    e.preventDefault();
-                    void openExternalUrl(watchOnYtUrl);
-                  }
-                }}
-                className="w-full px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2.5 text-[#0f0f0f] dark:text-[#f1f1f1]"
-              >
-                <ExternalLink className="w-4 h-4 text-[#ff0000]" />
-                <span>Open on YouTube</span>
-              </a>
-            )}
           </div>
         )}
       </div>

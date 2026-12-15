@@ -146,7 +146,7 @@ export function AuthModal() {
               <span>{googleLoading ? 'Signing in with Google...' : 'Sign in with Google'}</span>
             </button>
             <p className="text-[11px] text-center text-[#606060] dark:text-[#aaaaaa] -mt-2 mb-3">
-              Automatically connects your Google account and YouTube subscriptions &amp; liked videos.
+              Signs you in to TubePlus and automatically syncs your channel subscriptions, playlists, and liked videos when authorized.
             </p>
 
             <div className="relative flex py-1.5 items-center mb-4">

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { RefreshCw, ThumbsUp, Youtube } from 'lucide-react';
+import { RefreshCw, ShieldCheck, ThumbsUp } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { openOAuthUrl } from '../native/capacitor';
@@ -9,12 +9,14 @@ import { VideoGridSkeleton } from '../components/LoadingSkeleton';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
+import { DownloadModal } from '../components/DownloadModal';
 import type { VideoItem } from '../types';
 
 export function LikedVideosPage() {
   const { user, openAuthModal } = useAuth();
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
+  const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const ytLikedQ = useInfiniteQuery({
@@ -126,9 +128,9 @@ export function LikedVideosPage() {
             <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
               {firstPage?.connected
                 ? firstPage.errorCode
-                  ? 'YouTube Liked videos require authorization'
-                  : 'Private playlist • YouTube'
-                : 'Sign in with Google to load your YouTube Liked videos'}
+                  ? 'Additional read permission required to sync your liked library'
+                  : 'Private • Synced'
+                : 'Sign in with Google to sync your liked videos'}
             </p>
           </div>
         </div>
@@ -164,11 +166,11 @@ export function LikedVideosPage() {
         ) : !firstPage?.connected ? (
           <div className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-[#fafafa] dark:bg-[#181818] p-6 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <Youtube className="w-8 h-8 text-[#ff0000] shrink-0" />
+              <ShieldCheck className="w-8 h-8 text-[#065fd4] dark:text-[#3ea6ff] shrink-0" />
               <div className="min-w-0">
-                <h2 className="text-base font-bold">Sign in with Google to see your Liked videos</h2>
+                <h2 className="text-base font-bold">Sync your Google account liked videos</h2>
                 <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                  TubePlus retrieves your YouTube liked videos with Google read-only YouTube authorization.
+                  TubePlus uses Google read-only permissions to display your liked videos here automatically.
                 </p>
               </div>
             </div>
@@ -177,7 +179,7 @@ export function LikedVideosPage() {
               onClick={() => void handleGoogleSignInForYouTube()}
               className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold hover:opacity-90"
             >
-              <span>Sign in with Google</span>
+              <span>{user?.googleSub ? 'Grant Read Permission' : 'Sign in with Google'}</span>
             </button>
           </div>
         ) : firstPage.errorCode ? (
@@ -188,13 +190,13 @@ export function LikedVideosPage() {
             <div className="space-y-1 min-w-0 flex-1">
               <div className="text-sm font-bold text-amber-700 dark:text-amber-300">
                 {firstPage.quotaLimited
-                  ? 'YouTube API quota reached'
+                  ? 'API rate limit reached'
                   : firstPage.reconnectNeeded
-                  ? 'YouTube authorization needs refresh'
-                  : 'Unable to fetch YouTube Liked videos'}
+                  ? 'Read permission needs refresh'
+                  : 'Unable to sync Liked videos'}
               </div>
               <p className="text-xs text-[#404040] dark:text-[#d0d0d0]">
-                {firstPage.errorMessage || 'Could not retrieve your YouTube Liked videos right now.'}
+                {firstPage.errorMessage || 'Could not retrieve your synced Liked videos right now.'}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -218,12 +220,12 @@ export function LikedVideosPage() {
           </div>
         ) : ytItems.length === 0 ? (
           <EmptyState
-            title="No liked videos on YouTube"
-            description="Videos you like on your YouTube channel will appear here. Videos marked private or removed by uploaders are not returned by YouTube."
+            title="No synced liked videos yet"
+            description="Videos you like on your connected account will appear here. Private or removed videos are excluded."
           />
         ) : (
           <>
-            <VideoGrid videos={ytItems} onSaveToPlaylist={setPlaylistVideo} />
+            <VideoGrid videos={ytItems} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
             <div ref={sentinelRef} className="h-4" />
             {ytLikedQ.isFetchNextPageError && (
               <div className="flex flex-col items-center gap-2 pt-2">
@@ -269,11 +271,18 @@ export function LikedVideosPage() {
         ) : localItems.length === 0 ? (
           <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">No TubePlus likes yet.</p>
         ) : (
-          <VideoGrid videos={localItems} onSaveToPlaylist={setPlaylistVideo} />
+          <VideoGrid videos={localItems} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
         )}
       </section>
 
       {playlistVideo && <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />}
+      <DownloadModal
+        video={downloadVideo}
+        onClose={() => setDownloadVideo(null)}
+        onSaveToPlaylist={() => {
+          if (downloadVideo) setPlaylistVideo(downloadVideo);
+        }}
+      />
     </div>
   );
 }

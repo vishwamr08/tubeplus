@@ -891,15 +891,25 @@ func (c *Client) FetchCategories(ctx context.Context) ([]models.Category, error)
 }
 
 func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.Channel, error) {
+	return c.FetchChannelPaged(ctx, ytChannelID, "", "")
+}
+
+type cachedYTChannelMeta struct {
+	Channel   models.Channel
+	UploadsPL string
+}
+
+func (c *Client) fetchChannelBase(ctx context.Context, ytChannelID string) (*models.Channel, string, error) {
 	if !c.Enabled() || ytChannelID == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 	ytChannelID = strings.TrimPrefix(strings.TrimSpace(ytChannelID), "yt_")
-	cacheKey := "yt:channel:v2:" + ytChannelID
+	metaKey := "yt:channel:meta:v1:" + ytChannelID
 	if c.cache != nil {
-		if cached, ok := c.cache.Get(cacheKey); ok {
-			ch := cached.(models.Channel)
-			return &ch, nil
+		if cached, ok := c.cache.Get(metaKey); ok {
+			m := cached.(cachedYTChannelMeta)
+			cp := m.Channel
+			return &cp, m.UploadsPL, nil
 		}
 	}
 	q := url.Values{}
@@ -908,7 +918,7 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 	q.Set("key", c.apiKey)
 	body, err := c.doGet(ctx, c.apiBase+"/channels?"+q.Encode())
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var payload struct {
 		Items []struct {
@@ -942,7 +952,7 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil || len(payload.Items) == 0 {
-		return nil, err
+		return nil, "", err
 	}
 	it := payload.Items[0]
 	var subs int64
@@ -973,24 +983,200 @@ func (c *Client) FetchChannel(ctx context.Context, ytChannelID string) (*models.
 		ViewCount:             views,
 		VideosCount:           vids,
 	}
-
 	uploadsPL := strings.TrimSpace(it.ContentDetails.RelatedPlaylists.Uploads)
-	if uploadsPL != "" {
-		if recentVids, uErr := c.fetchPlaylistVideos(ctx, uploadsPL, 16); uErr == nil && len(recentVids) > 0 {
-			for i := range recentVids {
-				recentVids[i].ChannelAvatar = avatar
-				recentVids[i].ChannelHandle = it.Snippet.CustomURL
-				recentVids[i].SubscribersCount = subs
-				recentVids[i].HiddenSubscriberCount = it.Statistics.HiddenSubscriberCount
+	if c.cache != nil {
+		c.cache.Set(metaKey, cachedYTChannelMeta{Channel: ch, UploadsPL: uploadsPL}, 15*time.Minute)
+	}
+	return &ch, uploadsPL, nil
+}
+
+func (c *Client) FetchChannelPlaylistsPaged(ctx context.Context, ytChannelID, pageToken string, maxResults int) ([]models.Playlist, string, error) {
+	if !c.Enabled() || ytChannelID == "" {
+		return nil, "", nil
+	}
+	rawCh := strings.TrimPrefix(strings.TrimSpace(ytChannelID), "yt_")
+	if maxResults <= 0 || maxResults > 50 {
+		maxResults = 24
+	}
+	cacheKey := fmt.Sprintf("yt:chpl:%s:%s:%d", rawCh, pageToken, maxResults)
+	if c.cache != nil {
+		if cached, ok := c.cache.Get(cacheKey); ok {
+			res := cached.(struct {
+				Items []models.Playlist
+				Next  string
+			})
+			return res.Items, res.Next, nil
+		}
+	}
+	q := url.Values{}
+	q.Set("part", "snippet,contentDetails")
+	q.Set("channelId", rawCh)
+	q.Set("maxResults", strconv.Itoa(maxResults))
+	if pageToken != "" {
+		q.Set("pageToken", pageToken)
+	}
+	q.Set("key", c.apiKey)
+	body, err := c.doGet(ctx, c.apiBase+"/playlists?"+q.Encode())
+	if err != nil {
+		return nil, "", err
+	}
+	var payload struct {
+		NextPageToken string `json:"nextPageToken"`
+		Items         []struct {
+			ID      string `json:"id"`
+			Snippet struct {
+				Title        string `json:"title"`
+				Description  string `json:"description"`
+				ChannelTitle string `json:"channelTitle"`
+				PublishedAt  string `json:"publishedAt"`
+				Thumbnails   struct {
+					High   struct{ URL string } `json:"high"`
+					Medium struct{ URL string } `json:"medium"`
+				} `json:"thumbnails"`
+			} `json:"snippet"`
+			ContentDetails struct {
+				ItemCount int `json:"itemCount"`
+			} `json:"contentDetails"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, "", err
+	}
+	out := make([]models.Playlist, 0, len(payload.Items))
+	for _, it := range payload.Items {
+		thumb := it.Snippet.Thumbnails.High.URL
+		if thumb == "" {
+			thumb = it.Snippet.Thumbnails.Medium.URL
+		}
+		pub, _ := time.Parse(time.RFC3339, it.Snippet.PublishedAt)
+		out = append(out, models.Playlist{
+			ID:           "ytpl_" + it.ID,
+			UserID:       it.Snippet.ChannelTitle,
+			Title:        it.Snippet.Title,
+			Description:  it.Snippet.Description,
+			IsPublic:     true,
+			ThumbnailURL: thumb,
+			ItemCount:    it.ContentDetails.ItemCount,
+			CreatedAt:    pub,
+			UpdatedAt:    pub,
+		})
+	}
+	if c.cache != nil {
+		c.cache.Set(cacheKey, struct {
+			Items []models.Playlist
+			Next  string
+		}{Items: out, Next: payload.NextPageToken}, 15*time.Minute)
+	}
+	return out, payload.NextPageToken, nil
+}
+
+func (c *Client) FetchChannelPaged(ctx context.Context, ytChannelID, tab, pageToken string) (*models.Channel, error) {
+	if !c.Enabled() || ytChannelID == "" {
+		return nil, nil
+	}
+	rawCh := strings.TrimPrefix(strings.TrimSpace(ytChannelID), "yt_")
+	tabNorm := strings.ToLower(strings.TrimSpace(tab))
+	cacheKey := fmt.Sprintf("yt:channel:v3:%s:%s:%s", rawCh, tabNorm, pageToken)
+	if c.cache != nil {
+		if cached, ok := c.cache.Get(cacheKey); ok {
+			ch := cached.(models.Channel)
+			return &ch, nil
+		}
+	}
+
+	ch, uploadsPL, err := c.fetchChannelBase(ctx, rawCh)
+	if err != nil || ch == nil {
+		return nil, err
+	}
+
+	switch tabNorm {
+	case "playlists":
+		rawTok := strings.TrimPrefix(pageToken, "ytplp:")
+		pls, nextTok, pErr := c.FetchChannelPlaylistsPaged(ctx, rawCh, rawTok, 24)
+		if pErr == nil {
+			ch.Playlists = pls
+			if nextTok != "" {
+				ch.NextPageToken = "ytplp:" + nextTok
 			}
-			ch.Videos = recentVids
+		}
+	case "shorts":
+		if uploadsPL != "" {
+			rawTok := strings.TrimPrefix(pageToken, "ytplv:")
+			var shorts []models.Video
+			curTok := rawTok
+			// Scan up to 2 upload pages (50 each) to gather short-form videos cheaply (2 quota units vs 100 for search)
+			for step := 0; step < 2; step++ {
+				vids, nextTok, uErr := c.fetchPlaylistVideosPaged(ctx, uploadsPL, 50, curTok)
+				if uErr != nil {
+					break
+				}
+				for _, v := range vids {
+					if v.IsShort || (v.DurationSeconds > 0 && v.DurationSeconds <= 65) {
+						v.IsShort = true
+						v.ChannelAvatar = ch.AvatarURL
+						v.ChannelHandle = ch.Handle
+						v.SubscribersCount = ch.SubscribersCount
+						v.HiddenSubscriberCount = ch.HiddenSubscriberCount
+						shorts = append(shorts, v)
+					}
+				}
+				curTok = nextTok
+				if len(shorts) >= 12 || curTok == "" {
+					break
+				}
+			}
+			ch.Videos = shorts
+			if curTok != "" {
+				ch.NextPageToken = "ytplv:" + curTok
+			}
+		}
+	case "live":
+		if uploadsPL != "" {
+			rawTok := strings.TrimPrefix(pageToken, "ytplv:")
+			if vids, nextTok, uErr := c.fetchPlaylistVideosPaged(ctx, uploadsPL, 50, rawTok); uErr == nil {
+				var live []models.Video
+				for _, v := range vids {
+					if v.DurationSeconds == 0 || strings.EqualFold(v.Category, "Live streams") {
+						v.ChannelAvatar = ch.AvatarURL
+						v.ChannelHandle = ch.Handle
+						v.SubscribersCount = ch.SubscribersCount
+						v.HiddenSubscriberCount = ch.HiddenSubscriberCount
+						live = append(live, v)
+					}
+				}
+				ch.Videos = live
+				if nextTok != "" {
+					ch.NextPageToken = "ytplv:" + nextTok
+				}
+			}
+		}
+	default:
+		if uploadsPL != "" {
+			rawTok := strings.TrimPrefix(pageToken, "ytplv:")
+			if vids, nextTok, uErr := c.fetchPlaylistVideosPaged(ctx, uploadsPL, 24, rawTok); uErr == nil {
+				for i := range vids {
+					vids[i].ChannelAvatar = ch.AvatarURL
+					vids[i].ChannelHandle = ch.Handle
+					vids[i].SubscribersCount = ch.SubscribersCount
+					vids[i].HiddenSubscriberCount = ch.HiddenSubscriberCount
+				}
+				ch.Videos = vids
+				if nextTok != "" {
+					ch.NextPageToken = "ytplv:" + nextTok
+				}
+			}
+		}
+		if pageToken == "" && tabNorm == "" {
+			if pls, _, pErr := c.FetchChannelPlaylistsPaged(ctx, rawCh, "", 12); pErr == nil && len(pls) > 0 {
+				ch.Playlists = pls
+			}
 		}
 	}
 
 	if c.cache != nil {
-		c.cache.Set(cacheKey, ch, 15*time.Minute)
+		c.cache.Set(cacheKey, *ch, 15*time.Minute)
 	}
-	return &ch, nil
+	return ch, nil
 }
 
 func (c *Client) fetchPlaylistVideos(ctx context.Context, playlistID string, maxResults int) ([]models.Video, error) {

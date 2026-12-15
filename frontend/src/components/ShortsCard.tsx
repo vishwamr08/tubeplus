@@ -13,6 +13,7 @@ import { VideoThumbnail } from './VideoThumbnail';
 interface ShortsCardProps {
   video: VideoItem;
   onSelect?: () => void;
+  onDownload?: (video: VideoItem) => void;
   fullWidth?: boolean;
   seamlessOnMobile?: boolean;
 }
@@ -28,6 +29,7 @@ const isNewUpload = (publishedAt: string | undefined): boolean => {
 export const ShortsCard = memo(function ShortsCard({
   video,
   onSelect,
+  onDownload,
   fullWidth = true,
 }: ShortsCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -131,6 +133,16 @@ export const ShortsCard = memo(function ShortsCard({
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
         onWatchLater={handleWatchLater}
+        onDownload={
+          onDownload
+            ? (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setMenuOpen(false);
+                onDownload(video);
+              }
+            : undefined
+        }
         onShare={handleShare}
         showPlayInShorts
         vertical="above"

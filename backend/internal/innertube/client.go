@@ -54,9 +54,10 @@ type SearchResponse struct {
 }
 
 type ChannelResponse struct {
-	Channel       *models.Channel `json:"channel"`
-	Videos        []models.Video  `json:"videos"`
-	NextPageToken string          `json:"nextPageToken"`
+	Channel       *models.Channel   `json:"channel"`
+	Videos        []models.Video    `json:"videos"`
+	Playlists     []models.Playlist `json:"playlists,omitempty"`
+	NextPageToken string            `json:"nextPageToken"`
 }
 
 type PlaylistResponse struct {
@@ -405,6 +406,7 @@ func (c *Client) GetChannel(ctx context.Context, channelID, tab, pageToken strin
 			out.Channel.SourceID = strings.TrimPrefix(out.Channel.ID, "yt_")
 		}
 		out.Channel.Videos = out.Videos
+		out.Channel.Playlists = out.Playlists
 		out.Channel.NextPageToken = out.NextPageToken
 	}
 	return &out, nil

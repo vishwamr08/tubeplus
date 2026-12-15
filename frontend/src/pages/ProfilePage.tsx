@@ -10,7 +10,6 @@ import {
   ChevronRight,
   Clock,
   Download,
-  ExternalLink,
   GraduationCap,
   KeyRound,
   ListVideo,
@@ -23,7 +22,6 @@ import {
   ThumbsUp,
   User as UserIcon,
   X,
-  Youtube,
 } from 'lucide-react';
 import { api, getApiBaseUrl, setCustomBackendUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -142,7 +140,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
 
   const ytDetailsQuery = useQuery({
     queryKey: ['youtube-account-details', user?.id],
-    queryFn: api.getYouTubeAccountDetails,
+    queryFn: () => api.getYouTubeAccountDetails(),
     enabled: Boolean(user),
   });
 
@@ -205,7 +203,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         qc.removeQueries({ queryKey: [k] });
       }
       await qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
-      showToast('Switched active YouTube channel');
+      showToast('Switched active channel');
     },
     onError: (err) => showToast(err instanceof Error ? err.message : 'Unable to switch channel'),
   });
@@ -266,18 +264,26 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     mutationFn: api.refreshYouTubeAccount,
     onSuccess: () => {
       for (const k of [
+        'youtube-account',
+        'youtube-account-status',
         'youtube-account-details',
         'youtube-subscriptions-feed',
         'youtube-liked',
+        'youtube-liked-preview',
+        'history',
+        'watch-later',
+        'liked',
+        'user-playlists',
+        'subscriptions',
         'home',
         'home-shorts-shelf',
         'shorts-feed',
       ]) {
         void qc.invalidateQueries({ queryKey: [k] });
       }
-      showToast('YouTube channel info refreshed');
+      showToast('Account data synced');
     },
-    onError: (err) => showToast(err instanceof Error ? err.message : 'Refresh failed'),
+    onError: (err) => showToast(err instanceof Error ? err.message : 'Sync failed'),
   });
 
   const handleGoogleSignInForYouTube = async () => {
@@ -366,7 +372,8 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const watchLaterItems = watchLaterSummaryQ.data?.items ?? [];
   const playlistsList = playlistsSummaryQ.data?.items ?? [];
   const ytPlaylistsList = ytDetails?.playlists ?? [];
-  const coursePlaylists = [...playlistsList, ...ytPlaylistsList].filter((p) =>
+  const mergedPlaylists = [...playlistsList, ...ytPlaylistsList.filter((yp) => !playlistsList.some((p) => p.id === yp.id))];
+  const coursePlaylists = mergedPlaylists.filter((p) =>
     /course|tutorial|bootcamp|lecture|learn|lesson/i.test(p.title),
   );
   const unreadNotifications = notifSummaryQ.data?.unreadCount ?? 0;
@@ -531,8 +538,8 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#272727] font-medium"
             >
-              <Youtube className="w-3.5 h-3.5 text-[#ff0000]" />
-              <span>YouTube account</span>
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Connected Account</span>
             </button>
             <Link
               to="/diagnostics"
@@ -656,7 +663,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                 Your 2026 Recap is here!
               </div>
               <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] leading-snug mt-0.5">
-                Celebrate your year on YouTube. Get yours now.
+                Celebrate your year on TubePlus. Get yours now.
               </div>
             </Link>
             <button
@@ -694,7 +701,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         </div>
 
         <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar items-start">
-          {(videoHistory.length > 0 ? videoHistory : historyAll).slice(0, 8).map((v) => (
+          {videoHistory.slice(0, 8).map((v) => (
             <Link
               key={`you-hist-${v.id}`}
               to={`/watch/${encodeURIComponent(v.id)}`}
@@ -896,32 +903,106 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           )}
 
           {(libraryFilter === 'recents' || libraryFilter === 'playlists') && (
-            <Link
-              to="/playlists"
-              className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
-            >
-              <div className="w-[152px] shrink-0">
-                <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
-                <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
-                  {ytPlaylistsList[0]?.thumbnailUrl ? (
-                    <VideoThumbnail src={ytPlaylistsList[0].thumbnailUrl} alt="Playlists" showDuration={false} />
-                  ) : (
-                    <ListVideo className="w-6 h-6 text-[#aaaaaa]" />
-                  )}
-                  <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/75 text-white flex items-center justify-center">
-                    <ListVideo className="w-3.5 h-3.5" />
-                  </span>
+            <>
+              <Link
+                to="/playlists"
+                className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
+              >
+                <div className="w-[152px] shrink-0">
+                  <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                  <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
+                    {mergedPlaylists[0]?.thumbnailUrl ? (
+                      <VideoThumbnail src={mergedPlaylists[0].thumbnailUrl} alt="Playlists" showDuration={false} />
+                    ) : (
+                      <ListVideo className="w-6 h-6 text-[#aaaaaa]" />
+                    )}
+                    <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-black/75 text-white flex items-center justify-center">
+                      <ListVideo className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[15px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Playlists</div>
-                <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                  {playlistsList.length + ytPlaylistsList.length}{' '}
-                  {playlistsList.length + ytPlaylistsList.length === 1 ? 'playlist' : 'playlists'}
+                <div className="min-w-0 flex-1">
+                  <div className="text-[15px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Playlists</div>
+                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                    {mergedPlaylists.length} {mergedPlaylists.length === 1 ? 'playlist' : 'playlists'} • View all
+                  </div>
                 </div>
-              </div>
-              <MoreHorizontal className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-            </Link>
+                <MoreHorizontal className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+              </Link>
+
+              {(libraryFilter === 'playlists' ? mergedPlaylists : mergedPlaylists.slice(0, 3)).map((pl) => (
+                <Link
+                  key={`you-pl-${pl.id}`}
+                  to={`/playlists/${encodeURIComponent(pl.id)}`}
+                  className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
+                >
+                  <div className="w-[152px] shrink-0">
+                    <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                    <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
+                      {pl.thumbnailUrl ? (
+                        <VideoThumbnail src={pl.thumbnailUrl} alt={pl.title} showDuration={false} />
+                      ) : (
+                        <ListVideo className="w-6 h-6 text-[#aaaaaa]" />
+                      )}
+                      <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-medium">
+                        {pl.itemCount || pl.items?.length || 0}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
+                      {pl.title}
+                    </div>
+                    <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                      {pl.isPublic ? 'Public' : 'Private'} • {pl.itemCount || pl.items?.length || 0} videos
+                    </div>
+                  </div>
+                  <ChevronRight className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+                </Link>
+              ))}
+            </>
+          )}
+
+          {libraryFilter === 'watch-later' && watchLaterItems.length > 0 && (
+            <div className="pt-2 space-y-2">
+              {watchLaterItems.slice(0, 6).map((v) => (
+                <Link
+                  key={`you-wl-item-${v.id}`}
+                  to={`/watch/${encodeURIComponent(v.id)}`}
+                  className="flex items-center gap-3 py-1 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
+                >
+                  <div className="w-[120px] aspect-video rounded-lg overflow-hidden bg-[#272727] shrink-0">
+                    <VideoThumbnail src={v.thumbnailUrl} alt={v.title} durationSeconds={v.durationSeconds} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-medium line-clamp-2">{v.title}</div>
+                    <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">{v.channelName}</div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+
+          {libraryFilter === 'downloaded' && downloads.length > 0 && (
+            <div className="pt-2 space-y-2">
+              {downloads.slice(0, 6).map((d) => (
+                <Link
+                  key={`you-dl-item-${d.videoId}`}
+                  to={`/watch/${encodeURIComponent(d.videoId)}?offline=1`}
+                  className="flex items-center gap-3 py-1 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
+                >
+                  <div className="w-[120px] aspect-video rounded-lg overflow-hidden bg-[#272727] shrink-0">
+                    <VideoThumbnail src={d.thumbnailUrl} alt={d.title} durationSeconds={d.durationSeconds} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-medium line-clamp-2">{d.title}</div>
+                    <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
+                      {d.status === 'completed' ? `Offline ready • ${d.quality}` : `${d.status} • ${d.progress}%`}
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
           )}
 
           {libraryFilter === 'courses' && (
@@ -973,7 +1054,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">YouTube Premium</h3>
+              <h3 className="font-bold text-base">TubePlus Membership</h3>
               <button
                 type="button"
                 aria-label="Close Premium modal"
@@ -984,7 +1065,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               </button>
             </div>
             <p className="text-xs text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-              Manage YouTube Premium directly with Google to get ad-free YouTube playback across your signed-in YouTube account.
+              Manage your TubePlus membership perks, offline media storage for authorized uploads, and personalization controls right inside Settings.
             </p>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
@@ -994,15 +1075,13 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               >
                 Close
               </button>
-              <a
-                href="https://www.youtube.com/premium"
-                target="_blank"
-                rel="noopener noreferrer"
+              <Link
+                to="/settings"
+                onClick={() => setPremiumModalOpen(false)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#065fd4] text-white text-xs font-semibold"
               >
-                <span>Open YouTube Premium</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+                <span>Open Settings</span>
+              </Link>
             </div>
           </div>
         </div>
@@ -1013,7 +1092,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
       <div ref={manageSectionRef} className="flex gap-4 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] dark:border-[#303030] text-sm font-medium pt-2">
         {[
           { id: 'profile', label: 'Profile & Security', icon: UserIcon },
-          { id: 'youtube', label: 'Connected YouTube Channel', icon: Youtube },
+          { id: 'youtube', label: 'Connected Account & Sync', icon: CheckCircle2 },
           { id: 'settings', label: 'Settings & Privacy', icon: Settings },
         ].map((t) => (
           <button
@@ -1183,7 +1262,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               <span>Danger Zone — Delete Account</span>
             </h2>
             <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 mb-4">
-              Permanently deletes your TubePlus profile, uploaded videos, playlists, history, and connected YouTube tokens.
+              Permanently deletes your TubePlus profile, uploaded videos, playlists, history, and connected Google OAuth tokens.
             </p>
             {!confirmDelete ? (
               <button
@@ -1216,51 +1295,106 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         </div>
       )}
 
-      {/* TAB 2: Connected YouTube Channel */}
+      {/* TAB 2: Connected Google & Channel Account Sync */}
       {activeTab === 'youtube' && (
         <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-6 space-y-6">
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div>
               <h2 className="text-base font-bold flex items-center gap-2">
-                <Youtube className="w-5 h-5 text-[#ff0000]" />
-                <span>YouTube Channel</span>
+                <CheckCircle2 className={`w-5 h-5 ${ytConn ? 'text-emerald-500' : 'text-[#888]'}`} />
+                <span>Account Authentication &amp; Library Sync</span>
               </h2>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 max-w-xl">
-                Automatically synced from your Google sign-in with read-only YouTube permissions.
+                {user.googleSub
+                  ? ytConn && !ytDetails?.missingScope
+                    ? 'Google authentication and read-only channel access are already connected and synchronized automatically.'
+                    : ytDetails?.missingScope
+                    ? 'Google identity is signed in, but read-only channel permissions are required to sync subscriptions, playlists, and liked videos.'
+                    : 'Google identity is signed in. Sync or grant read permissions below if channel data is unavailable.'
+                  : 'Signed in with TubePlus email/password. Sign in with Google if you want to sync subscriptions, playlists, and liked videos.'}
               </p>
             </div>
 
             <div className="flex flex-wrap gap-2">
               {ytConn && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => refreshYTMutation.mutate()}
-                    disabled={refreshYTMutation.isPending}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${refreshYTMutation.isPending ? 'animate-spin' : ''}`} />
-                    <span>Refresh</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleGoogleSignInForYouTube}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-blue-600/15 text-blue-500"
-                  >
-                    <span>Refresh Google Sign-In</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => refreshYTMutation.mutate()}
+                  disabled={refreshYTMutation.isPending}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshYTMutation.isPending ? 'animate-spin' : ''}`} />
+                  <span>{refreshYTMutation.isPending ? 'Syncing...' : 'Sync Account Data'}</span>
+                </button>
               )}
-              {!ytConn && (
+              {(!ytConn || ytDetails?.missingScope || ytDetails?.reconnectNeeded) && (
                 <button
                   type="button"
                   onClick={handleGoogleSignInForYouTube}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90"
                 >
-                  <span>Sign in with Google</span>
+                  <span>
+                    {user.googleSub && ytDetails?.missingScope
+                      ? 'Grant Read Permission via Google'
+                      : 'Sign in with Google'}
+                  </span>
                 </button>
               )}
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+            <div className="rounded-xl border border-[#e5e5e5] dark:border-[#2e2e2e] p-3">
+              <div className="font-semibold">Google Sign-In</div>
+              <div className="text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                {user.googleSub ? 'Authenticated' : 'Email / password account'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#e5e5e5] dark:border-[#2e2e2e] p-3">
+              <div className="font-semibold">Channel Authorization</div>
+              <div className="text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                {ytConn
+                  ? ytDetails?.missingScope
+                    ? 'Connected (read scope missing)'
+                    : 'Granted (already connected)'
+                  : 'Disconnected'}
+              </div>
+            </div>
+            {ytDetails?.syncStatus && (
+              <>
+                {([
+                  ['Playlists', ytDetails.syncStatus.playlists],
+                  ['Subscriptions', ytDetails.syncStatus.subscriptions],
+                  ['Liked videos', ytDetails.syncStatus.likedVideos],
+                  ['Watch history', ytDetails.syncStatus.watchHistory],
+                  ['Saved videos', ytDetails.syncStatus.savedVideos],
+                ] as const).map(([label, st]) =>
+                  st ? (
+                    <div key={label} className="rounded-xl border border-[#e5e5e5] dark:border-[#2e2e2e] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold">{label}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                            st.status === 'synced'
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                              : st.status === 'missing_scope' || st.status === 'error'
+                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                              : 'bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]'
+                          }`}
+                        >
+                          {st.status}
+                        </span>
+                      </div>
+                      {st.message && (
+                        <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] mt-1 line-clamp-2">
+                          {st.message}
+                        </div>
+                      )}
+                    </div>
+                  ) : null
+                )}
+              </>
+            )}
           </div>
 
           {ytDetails?.permissionNotes && ytDetails.permissionNotes.length > 0 && (
@@ -1336,7 +1470,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
 
               {ytDetails && ytDetails.videos.length > 0 && (
                 <div>
-                  <h3 className="text-sm font-bold mb-3">Your Connected YouTube Uploads (Read-Only)</h3>
+                  <h3 className="text-sm font-bold mb-3">Your Synced Channel Uploads</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {ytDetails.videos.map((v) => (
                       <VideoCard key={`ytmine-${v.id}`} video={v} />
@@ -1347,30 +1481,20 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
 
               {ytDetails && ytDetails.playlists.length > 0 && (
                 <div>
-                  <h3 className="text-sm font-bold mb-3">Connected YouTube Playlists (Read-Only)</h3>
+                  <h3 className="text-sm font-bold mb-3">Synced Channel Playlists</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {ytDetails.playlists.map((pl) => (
-                      <div
+                      <Link
                         key={pl.id}
+                        to={`/playlists/${encodeURIComponent(pl.id)}`}
                         className="p-3 rounded-xl border border-[#e5e5e5] dark:border-[#303030] hover:bg-[#f9f9f9] dark:hover:bg-[#222] text-sm flex items-center justify-between gap-2"
                       >
-                        <Link
-                          to={`/playlists/${encodeURIComponent(pl.id)}`}
-                          className="min-w-0 flex-1"
-                        >
-                          <div className="font-medium truncate hover:underline">{pl.title}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium truncate">{pl.title}</div>
                           <div className="text-xs text-[#888]">{pl.itemCount} videos</div>
-                        </Link>
-                        <a
-                          href={`https://www.youtube.com/playlist?list=${encodeURIComponent(pl.id.replace(/^ytpl_/, ''))}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`Open ${pl.title} on YouTube`}
-                          className="p-2 rounded-full hover:bg-[#e5e5e5] dark:hover:bg-[#333] text-[#606060] dark:text-[#aaaaaa] shrink-0"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+                      </Link>
                     ))}
                   </div>
                 </div>

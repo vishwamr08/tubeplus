@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Download, ExternalLink, HardDrive, ListPlus, Pause, Play, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CheckCircle2, Clock, Download, HardDrive, ListPlus, Pause, Play, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { formatBytes, resolveMediaUrl } from '../utils/format';
 import {
@@ -14,7 +15,6 @@ import {
 import { useDeviceSettings } from '../utils/settings';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { isNativeApp, openExternalUrl } from '../native/capacitor';
 
 interface DownloadModalProps {
   video: VideoItem | null;
@@ -45,7 +45,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
       setQualities([]);
       setSelectedQuality('');
       setBlockedReason(
-        'Offline downloads are unavailable for standard YouTube-hosted videos in compliance with YouTube Terms of Service. Offline downloading is supported only for TubePlus Creator uploads and explicitly authorized media.'
+        'Offline downloads are only supported for TubePlus Creator uploads and explicitly authorized media in compliance with content licensing terms.'
       );
       return;
     }
@@ -108,7 +108,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
           <div className="space-y-4">
             <div className="rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-[#e5e5e5] dark:border-[#303030] p-4 space-y-2 text-sm">
               <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                Offline downloads are unavailable for this YouTube video
+                Offline download unavailable for this video
               </div>
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
                 {blockedReason}
@@ -141,23 +141,6 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                   <ListPlus className="w-4 h-4" />
                   <span>Add to TubePlus Playlist</span>
                 </button>
-              )}
-              {video.sourceUrl && (
-                <a
-                  href={video.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => {
-                    if (isNativeApp()) {
-                      e.preventDefault();
-                      void openExternalUrl(video.sourceUrl!);
-                    }
-                  }}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-[#ff0000] text-white text-sm font-medium"
-                >
-                  <span>Open on YouTube</span>
-                  <ExternalLink className="w-4 h-4" />
-                </a>
               )}
             </div>
           </div>
@@ -236,10 +219,20 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                     </button>
                   )}
                   {existing.status === 'completed' && (
-                    <span className="inline-flex items-center gap-1.5 text-xs text-emerald-500 font-medium">
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Saved offline ({existing.quality})</span>
-                    </span>
+                    <>
+                      <span className="inline-flex items-center gap-1.5 text-xs text-emerald-500 font-medium">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Saved offline ({existing.quality})</span>
+                      </span>
+                      <Link
+                        to={`/watch/${encodeURIComponent(video.id)}?offline=1`}
+                        onClick={onClose}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#0f0f0f] dark:bg-white text-white dark:text-[#0f0f0f] text-xs font-medium"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>Play Offline</span>
+                      </Link>
+                    </>
                   )}
                   <button
                     type="button"

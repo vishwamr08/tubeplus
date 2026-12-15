@@ -2,7 +2,7 @@ import { memo, useMemo, useState, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bookmark,
-  ExternalLink,
+  Download,
   Heart,
   ListPlus,
   MessageSquareText,
@@ -20,11 +20,11 @@ import {
 import type { VideoItem } from '../types';
 import { VideoPlayer, type PlayerHandle } from './VideoPlayer';
 import { formatCompactCount, resolveMediaUrl } from '../utils/format';
-import { isNativeApp, openExternalUrl } from '../native/capacitor';
 
 interface ShortsPlayerProps {
   video: VideoItem;
-  playerRef: RefObject<PlayerHandle | null>;
+  playerRef?: RefObject<PlayerHandle | null>;
+  isActive?: boolean;
   isPaused: boolean;
   muted: boolean;
   isLiked: boolean;
@@ -32,7 +32,6 @@ interface ShortsPlayerProps {
   isSubscribed: boolean;
   hasNext: boolean;
   hasPrevious: boolean;
-  dragOffsetY: number;
   onPlayStateChange: (playing: boolean) => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
@@ -40,6 +39,7 @@ interface ShortsPlayerProps {
   onDislike: () => void;
   onOpenComments: () => void;
   onSaveToPlaylist: () => void;
+  onDownload?: () => void;
   onShare: () => void;
   onSubscribe: () => void;
   onNext: () => void;
@@ -49,6 +49,7 @@ interface ShortsPlayerProps {
 export const ShortsPlayer = memo(function ShortsPlayer({
   video,
   playerRef,
+  isActive = true,
   isPaused,
   muted,
   isLiked,
@@ -56,7 +57,6 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   isSubscribed,
   hasNext,
   hasPrevious,
-  dragOffsetY,
   onPlayStateChange,
   onTogglePause,
   onToggleMute,
@@ -64,6 +64,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   onDislike,
   onOpenComments,
   onSaveToPlaylist,
+  onDownload,
   onShare,
   onSubscribe,
   onNext,
@@ -72,9 +73,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   const [descOpen, setDescOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
 
-  const ytWatchUrl =
-    video.sourceUrl ||
-    `https://www.youtube.com/watch?v=${encodeURIComponent(video.sourceId || video.id.replace(/^yt_/, ''))}`;
+  const channelUrl = video.channelId ? `/channel/${encodeURIComponent(video.channelId)}` : '/shorts';
   const soundLabel = video.attribution || `${video.channelName} • Original audio`;
   const searchChips = useMemo(() => {
     const cleanTitle = video.title
@@ -93,161 +92,169 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   }, [video.title, video.category]);
 
   return (
-    <div className="relative w-full max-w-none md:w-auto flex items-end gap-3 md:gap-4 justify-center mx-auto">
+    <div
+      aria-hidden={!isActive}
+      className="relative w-full h-full flex items-end gap-3 md:gap-4 justify-center mx-auto"
+    >
       {/* Vertical 9:16 Player Frame (full-bleed edge-to-edge on mobile black canvas, 9:16 rounded frame on desktop) */}
-      <div
-        style={dragOffsetY !== 0 ? { transform: `translateY(${dragOffsetY}px)` } : undefined}
-        className="relative isolate w-full h-[calc(100dvh-56px-env(safe-area-inset-bottom))] md:h-[min(86dvh,840px)] md:w-[calc(min(86dvh,840px)*9/16)] rounded-none md:rounded-xl overflow-hidden bg-black md:shadow-2xl md:border md:border-white/10 transition-transform duration-150 ease-out"
-      >
+      <div className="relative isolate w-full h-full md:w-[calc(min(86dvh,840px)*9/16)] rounded-none md:rounded-xl overflow-hidden bg-black md:shadow-2xl md:border md:border-white/10">
         <div className="relative z-0 w-full h-full bg-black">
           <VideoPlayer
-            ref={playerRef}
+            ref={isActive ? playerRef : undefined}
             key={video.id}
             video={video}
             variant="shorts"
+            autoPlay={isActive && !isPaused}
             hasNext={hasNext}
             hasPrevious={hasPrevious}
-            onPlayStateChange={onPlayStateChange}
+            onPlayStateChange={isActive ? onPlayStateChange : undefined}
             onNext={onNext}
             onPrevious={onPrevious}
           />
         </div>
 
-        {/* Center tap-to-pause overlay (ensures tap & swipe responsiveness above iframes) */}
-        <button
-          type="button"
-          onClick={onTogglePause}
-          aria-label={isPaused ? 'Resume Short' : 'Pause Short'}
-          className="absolute inset-x-0 top-14 bottom-36 right-16 md:right-0 z-10 [transform:translateZ(0)] bg-transparent flex items-center justify-center focus:outline-none"
-        >
-          {isPaused && (
-            <span className="w-16 h-16 rounded-full bg-black/60 text-white flex items-center justify-center backdrop-blur-sm">
-              <Play className="w-8 h-8 ml-1" fill="currentColor" />
-            </span>
-          )}
-        </button>
-
-        {/* Top-Right Search & Overflow Menu (matches Screenshot 2) */}
-        <div className="absolute top-3 right-3 z-30 [transform:translateZ(0)] flex items-center gap-2">
-          <Link
-            to="/search"
-            aria-label="Search Shorts"
-            className="w-10 h-10 md:w-9 md:h-9 rounded-full bg-black/35 hover:bg-black/60 text-white backdrop-blur-sm flex items-center justify-center transition-colors"
-          >
-            <Search className="w-5 h-5" strokeWidth={2} />
-          </Link>
-          <div className="relative">
+        {isActive && (
+          <>
+            {/* Center tap-to-pause overlay (ensures tap & swipe responsiveness above iframes) */}
             <button
               type="button"
-              onClick={() => setMoreOpen((p) => !p)}
-              aria-label="Short menu"
-              className="w-10 h-10 md:w-9 md:h-9 rounded-full bg-black/35 hover:bg-black/60 text-white backdrop-blur-sm flex items-center justify-center transition-colors"
+              onClick={onTogglePause}
+              aria-label={isPaused ? 'Resume Short' : 'Pause Short'}
+              className="absolute inset-x-0 top-14 bottom-36 right-16 md:right-0 z-10 [transform:translateZ(0)] bg-transparent flex items-center justify-center focus:outline-none"
             >
-              <MoreHorizontal className="w-5 h-5" />
+              {isPaused && (
+                <span className="w-16 h-16 rounded-full bg-black/60 text-white flex items-center justify-center backdrop-blur-sm">
+                  <Play className="w-8 h-8 ml-1" fill="currentColor" />
+                </span>
+              )}
             </button>
-          </div>
-        </div>
 
-        {/* Bottom Creator, Title & Search Chips Overlay (matches Screenshot 2) */}
-        <div
-          onDoubleClick={() => {
-            if (!isLiked) onLike();
-          }}
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 [transform:translateZ(0)] bg-gradient-to-t from-black via-black/70 to-transparent px-3.5 pr-16 md:pr-6 pb-3.5 pt-16 text-white space-y-2"
-        >
-          <div className="pointer-events-auto flex items-center gap-2 flex-wrap">
-            <Link
-              to={`/channel/${encodeURIComponent(video.channelId)}`}
-              className="flex items-center gap-2 min-w-0"
+            {/* Top-Right Search & Overflow Menu (matches Screenshot 2) */}
+            <div className="absolute top-3 right-3 z-30 [transform:translateZ(0)] flex items-center gap-2">
+              <Link
+                to="/search"
+                aria-label="Search Shorts"
+                className="w-10 h-10 md:w-9 md:h-9 rounded-full bg-black/35 hover:bg-black/60 text-white backdrop-blur-sm flex items-center justify-center transition-colors"
+              >
+                <Search className="w-5 h-5" strokeWidth={2} />
+              </Link>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMoreOpen((p) => !p)}
+                  aria-label="Short menu"
+                  className="w-10 h-10 md:w-9 md:h-9 rounded-full bg-black/35 hover:bg-black/60 text-white backdrop-blur-sm flex items-center justify-center transition-colors"
+                >
+                  <MoreHorizontal className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Bottom Creator, Title & Search Chips Overlay (matches Screenshot 2) */}
+            <div
+              onDoubleClick={() => {
+                if (!isLiked) onLike();
+              }}
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-20 [transform:translateZ(0)] bg-gradient-to-t from-black via-black/70 to-transparent px-3.5 pr-16 md:pr-6 pb-3.5 pt-16 text-white space-y-2"
             >
-              {video.channelAvatar ? (
-                <img
-                  src={resolveMediaUrl(video.channelAvatar)}
-                  alt={video.channelName}
-                  className="w-8 h-8 rounded-full object-cover shrink-0 border border-white/25"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full bg-[#ff0000] text-white text-xs font-bold flex items-center justify-center shrink-0">
-                  {video.channelName.charAt(0).toUpperCase()}
+              <div className="pointer-events-auto flex items-center gap-2 flex-wrap">
+                <Link
+                  to={channelUrl}
+                  className="flex items-center gap-2 min-w-0"
+                >
+                  {video.channelAvatar ? (
+                    <img
+                      src={resolveMediaUrl(video.channelAvatar)}
+                      alt={video.channelName}
+                      className="w-8 h-8 rounded-full object-cover shrink-0 border border-white/25"
+                    />
+                  ) : (
+                    <div className="w-8 h-8 rounded-full bg-[#ff0000] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                      {video.channelName.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <span className="text-[14px] font-semibold truncate max-w-[165px] drop-shadow">
+                    @{video.channelHandle?.replace(/^@/, '') || video.channelName}
+                  </span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={onSubscribe}
+                  className={`px-3.5 h-8 rounded-full text-xs font-semibold transition-colors ${
+                    isSubscribed
+                      ? 'bg-white/20 text-white hover:bg-white/30'
+                      : 'bg-white text-black hover:bg-white/90'
+                  }`}
+                >
+                  {isSubscribed ? 'Subscribed' : 'Subscribe'}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setDescOpen((d) => !d)}
+                className="pointer-events-auto text-left text-[14px] font-normal line-clamp-2 leading-snug drop-shadow block w-full"
+              >
+                {video.title}
+              </button>
+
+              {video.description && descOpen && (
+                <div className="pointer-events-auto">
+                  <p
+                    onClick={() => setDescOpen(false)}
+                    className="text-xs text-white/85 max-h-24 overflow-y-auto whitespace-pre-line cursor-pointer"
+                  >
+                    {video.description}
+                  </p>
                 </div>
               )}
-              <span className="text-[14px] font-semibold truncate max-w-[165px] drop-shadow">
-                @{video.channelHandle?.replace(/^@/, '') || video.channelName}
-              </span>
-            </Link>
-            <button
-              type="button"
-              onClick={onSubscribe}
-              className={`px-3.5 h-8 rounded-full text-xs font-semibold transition-colors ${
-                isSubscribed
-                  ? 'bg-white/20 text-white hover:bg-white/30'
-                  : 'bg-white text-black hover:bg-white/90'
-              }`}
-            >
-              {isSubscribed ? 'Subscribed' : 'Subscribe'}
-            </button>
-          </div>
 
-          <button
-            type="button"
-            onClick={() => setDescOpen((d) => !d)}
-            className="pointer-events-auto text-left text-[14px] font-normal line-clamp-2 leading-snug drop-shadow block w-full"
-          >
-            {video.title}
-          </button>
-
-          {video.description && descOpen && (
-            <div className="pointer-events-auto">
-              <p
-                onClick={() => setDescOpen(false)}
-                className="text-xs text-white/85 max-h-24 overflow-y-auto whitespace-pre-line cursor-pointer"
-              >
-                {video.description}
-              </p>
+              {searchChips.length > 0 && (
+                <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto no-scrollbar pt-0.5">
+                  {searchChips.map((chip) => (
+                    <Link
+                      key={chip}
+                      to={`/search?q=${encodeURIComponent(chip)}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-[11px] font-medium text-white whitespace-nowrap shrink-0"
+                    >
+                      <Search className="w-3 h-3 shrink-0" />
+                      <span className="truncate max-w-[150px]">Search &quot;{chip}&quot;</span>
+                    </Link>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
+          </>
+        )}
+      </div>
 
-          {searchChips.length > 0 && (
-            <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto no-scrollbar pt-0.5">
-              {searchChips.map((chip) => (
-                <Link
-                  key={chip}
-                  to={`/search?q=${encodeURIComponent(chip)}`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-[11px] font-medium text-white whitespace-nowrap shrink-0"
-                >
-                  <Search className="w-3 h-3 shrink-0" />
-                  <span className="truncate max-w-[150px]">Search &quot;{chip}&quot;</span>
-                </Link>
-              ))}
-            </div>
-          )}
+      {/* Responsive Right Action Rail (Screenshot 2: Like, Comments, Save, Share, Remix, Channel Sound Square) */}
+      {isActive && (
+        <div className="absolute right-2.5 bottom-3 md:static md:pb-2 flex flex-col items-center gap-2.5 md:gap-3 z-30 [transform:translateZ(0)]">
+          <ActionRailButtons
+            isPaused={isPaused}
+            muted={muted}
+            isLiked={isLiked}
+            isDisliked={isDisliked}
+            likesCount={video.likesCount}
+            commentsCount={video.commentsCount ?? 0}
+            channelUrl={channelUrl}
+            channelName={video.channelName}
+            channelAvatar={video.channelAvatar}
+            soundLabel={soundLabel}
+            moreOpen={moreOpen}
+            onToggleMore={() => setMoreOpen((p) => !p)}
+            onTogglePause={onTogglePause}
+            onToggleMute={onToggleMute}
+            onLike={onLike}
+            onDislike={onDislike}
+            onOpenComments={onOpenComments}
+            onSaveToPlaylist={onSaveToPlaylist}
+            onDownload={onDownload}
+            onShare={onShare}
+          />
         </div>
-      </div>
-
-      {/* Responsive Right Action Rail (Screenshot 2: Like, Comments, Save, Share, Remix, Sound Square) */}
-      <div className="absolute right-2.5 bottom-3 md:static md:pb-2 flex flex-col items-center gap-2.5 md:gap-3 z-30 [transform:translateZ(0)]">
-        <ActionRailButtons
-          isPaused={isPaused}
-          muted={muted}
-          isLiked={isLiked}
-          isDisliked={isDisliked}
-          likesCount={video.likesCount}
-          commentsCount={video.commentsCount ?? 0}
-          ytWatchUrl={ytWatchUrl}
-          channelName={video.channelName}
-          channelAvatar={video.channelAvatar}
-          soundLabel={soundLabel}
-          moreOpen={moreOpen}
-          onToggleMore={() => setMoreOpen((p) => !p)}
-          onTogglePause={onTogglePause}
-          onToggleMute={onToggleMute}
-          onLike={onLike}
-          onDislike={onDislike}
-          onOpenComments={onOpenComments}
-          onSaveToPlaylist={onSaveToPlaylist}
-          onShare={onShare}
-        />
-      </div>
+      )}
     </div>
   );
 });
@@ -259,7 +266,7 @@ interface ActionRailButtonsProps {
   isDisliked: boolean;
   likesCount: number;
   commentsCount: number;
-  ytWatchUrl: string;
+  channelUrl: string;
   soundLabel: string;
   moreOpen: boolean;
   onToggleMore: () => void;
@@ -269,6 +276,7 @@ interface ActionRailButtonsProps {
   onDislike: () => void;
   onOpenComments: () => void;
   onSaveToPlaylist: () => void;
+  onDownload?: () => void;
   onShare: () => void;
 }
 
@@ -279,7 +287,7 @@ function ActionRailButtons({
   isDisliked,
   likesCount,
   commentsCount,
-  ytWatchUrl,
+  channelUrl,
   soundLabel,
   moreOpen,
   onToggleMore,
@@ -289,6 +297,7 @@ function ActionRailButtons({
   onDislike,
   onOpenComments,
   onSaveToPlaylist,
+  onDownload,
   onShare,
   channelName,
   channelAvatar,
@@ -421,22 +430,27 @@ function ActionRailButtons({
             <ListPlus className="w-4 h-4" />
             <span>Save to playlist</span>
           </button>
+          {onDownload && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleMore();
+                onDownload();
+              }}
+              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] text-left"
+            >
+              <Download className="w-4 h-4" />
+              <span>Download</span>
+            </button>
+          )}
         </div>
       )}
 
-      {/* Bottom Channel Sound Square / Watch on YouTube link (Screenshot 2) */}
-      <a
-        href={ytWatchUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={(e) => {
-          if (isNativeApp()) {
-            e.preventDefault();
-            void openExternalUrl(ytWatchUrl);
-          }
-        }}
-        aria-label="Watch on YouTube"
-        title="Watch on YouTube"
+      {/* Bottom Channel Sound Square (Screenshot 2) */}
+      <Link
+        to={channelUrl}
+        aria-label={`Open ${channelName} channel`}
+        title={channelName}
         className="flex flex-col items-center gap-0.5 sm:gap-1 mt-0.5"
       >
         <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg overflow-hidden bg-[#272727] border-2 border-white/75 relative">
@@ -447,12 +461,8 @@ function ActionRailButtons({
               {channelName.charAt(0).toUpperCase()}
             </div>
           )}
-          <span className="sr-only">Open on YouTube</span>
-          <span className="hidden sm:flex absolute bottom-0 right-0 w-3.5 h-3.5 bg-[#ff0000] rounded-tl items-center justify-center">
-            <ExternalLink className="w-2.5 h-2.5 text-white" />
-          </span>
         </div>
-      </a>
+      </Link>
     </>
   );
 }

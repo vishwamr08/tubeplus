@@ -384,6 +384,32 @@ async function handleSearch(body) {
   };
 }
 
+function extractPlaylistsFromList(list) {
+  const out = [];
+  const seen = new Set();
+  const visit = (item) => {
+    if (!item || typeof item !== 'object') return;
+    if (item.type === 'RichItem' && item.content) {
+      visit(item.content);
+      return;
+    }
+    if (item.type === 'Shelf' || item.type === 'RichShelf' || item.type === 'Grid') {
+      const nested = item.content?.items || item.items || item.contents || [];
+      for (const child of nested) visit(child);
+      return;
+    }
+    const np = normalizePlaylistNode(item);
+    if (np && !seen.has(np.id)) {
+      seen.add(np.id);
+      out.push(np);
+    }
+  };
+  for (const item of list || []) {
+    visit(item);
+  }
+  return out;
+}
+
 async function handleChannel(body) {
   const yt = await getYT();
   const rawId = String(body.channelId || '').trim().replace(/^yt_/, '');
@@ -391,11 +417,13 @@ async function handleChannel(body) {
 
   let feed;
   let chInfo = null;
+  let activeTab = tab;
   if (body.continuationToken && continuations.has(body.continuationToken)) {
     const entry = continuations.get(body.continuationToken);
     continuations.delete(body.continuationToken);
     feed = await entry.feedObj.getContinuation();
     chInfo = entry.channel || null;
+    if (entry.tab) activeTab = entry.tab;
   } else {
     if (!rawId) throw new Error('channelId is required');
     const ch = await yt.getChannel(rawId);
@@ -409,10 +437,12 @@ async function handleChannel(body) {
       bannerUrl: pickBestThumb(ch.metadata?.banner),
       subscribersCount: parseCompactViews(textOf(ch.header?.subscribers)),
     };
-    if (tab === 'shorts' && typeof ch.getShorts === 'function') {
+    if (activeTab === 'shorts' && typeof ch.getShorts === 'function') {
       feed = await ch.getShorts();
-    } else if ((tab === 'live' || tab === 'streams') && typeof ch.getLiveStreams === 'function') {
+    } else if ((activeTab === 'live' || activeTab === 'streams') && typeof ch.getLiveStreams === 'function') {
       feed = await ch.getLiveStreams();
+    } else if (activeTab === 'playlists' && typeof ch.getPlaylists === 'function') {
+      feed = await ch.getPlaylists();
     } else {
       feed = await ch.getVideos();
     }
@@ -420,19 +450,22 @@ async function handleChannel(body) {
 
   const fallbackCh = chInfo
     ? { id: chInfo.id, name: chInfo.name, handle: chInfo.handle, avatar: chInfo.avatarUrl }
-    : { id: rawId ? `yt_${rawId}` : '', name: 'YouTube Creator', handle: '', avatar: '' };
-  const videos = extractVideosFromList(feed.videos || feed.current_tab?.content?.contents || [], fallbackCh);
+    : { id: rawId ? `yt_${rawId}` : '', name: 'Creator', handle: '', avatar: '' };
+  const rawContents = feed?.videos || feed?.playlists || feed?.current_tab?.content?.contents || [];
+  const videos = activeTab === 'playlists' ? [] : extractVideosFromList(rawContents, fallbackCh);
+  const playlists = activeTab === 'playlists' ? extractPlaylistsFromList(feed?.playlists || feed?.current_tab?.content?.contents || []) : [];
 
   let nextPageToken = '';
   if (feed?.has_continuation) {
     pruneContinuations();
     nextPageToken = 'it:' + crypto.randomUUID();
-    continuations.set(nextPageToken, { feedObj: feed, channel: chInfo, createdAt: Date.now() });
+    continuations.set(nextPageToken, { feedObj: feed, channel: chInfo, tab: activeTab, createdAt: Date.now() });
   }
 
   return {
     channel: chInfo,
     videos,
+    playlists,
     nextPageToken,
   };
 }

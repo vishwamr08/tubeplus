@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
 import { openOAuthUrl } from '../native/capacitor';
@@ -11,6 +11,7 @@ import { VideoGridSkeleton, ShortsGridSkeleton } from '../components/LoadingSkel
 import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
+import { DownloadModal } from '../components/DownloadModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -45,7 +46,8 @@ const DEFAULT_CATEGORIES = [
 ];
 
 export function HomePage() {
-  const { user, youtubePermissionNote, clearYouTubePermissionNote, openAuthModal } = useAuth();
+  const { user, loading: authLoading, youtubePermissionNote, clearYouTubePermissionNote, openAuthModal } = useAuth();
+  const qc = useQueryClient();
   const { showToast } = useToast();
   const [deviceSettings] = useDeviceSettings();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -76,6 +78,8 @@ export function HomePage() {
     }
   });
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
+  const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [pullDistance, setPullDistance] = useState(0);
   const [leadCount, setLeadCount] = useState<number>(() => {
     if (typeof window === 'undefined') return 2;
@@ -85,7 +89,6 @@ export function HomePage() {
   const pullStartYRef = useRef<number | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const restoredScrollRef = useRef<string>('');
-  const prefetchedKeyRef = useRef<string>('');
 
   useEffect(() => {
     const onResize = () => {
@@ -137,6 +140,7 @@ export function HomePage() {
         pageToken: pageParam || undefined,
         limit: homeLimit,
       }),
+    enabled: !authLoading,
     getNextPageParam: (lastPage) =>
       !lastPage.endOfFeed && lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0
         ? lastPage.nextPageToken
@@ -151,38 +155,9 @@ export function HomePage() {
   const shortsShelfQuery = useQuery({
     queryKey: ['home-shorts-shelf', user?.id ?? 'anon'],
     queryFn: () => api.getShorts({ limit: SOURCE_LIMITS.shorts }),
-    enabled: isMainFeedTab,
+    enabled: !authLoading && isMainFeedTab,
     staleTime: 5 * 60_000,
   });
-
-  // Background prefetch second batch smoothly after initial render (unless Data Saver is enabled)
-  useEffect(() => {
-    if (deviceSettings.dataSaverEnabled) return;
-    const key = `${user?.id ?? 'anon'}:${selectedCategory}:${sortBy}`;
-    if (
-      homeQuery.isSuccess &&
-      (homeQuery.data?.pages?.length ?? 0) === 1 &&
-      homeQuery.hasNextPage &&
-      !homeQuery.isFetchingNextPage &&
-      prefetchedKeyRef.current !== key
-    ) {
-      const timer = window.setTimeout(() => {
-        prefetchedKeyRef.current = key;
-        void homeQuery.fetchNextPage();
-      }, 250);
-      return () => window.clearTimeout(timer);
-    }
-  }, [
-    deviceSettings.dataSaverEnabled,
-    user?.id,
-    selectedCategory,
-    sortBy,
-    homeQuery.isSuccess,
-    homeQuery.data?.pages?.length,
-    homeQuery.hasNextPage,
-    homeQuery.isFetchingNextPage,
-    homeQuery.fetchNextPage,
-  ]);
 
   useEffect(() => {
     if (deviceSettings.dataSaverEnabled) return;
@@ -213,16 +188,20 @@ export function HomePage() {
   // Preserve server feed order & deduplicate IDs cleanly so scroll position stays stable across pages
   const videos = useMemo(() => {
     const seen = new Set<string>();
-    const out: VideoItem[] = [];
+    const nonShortOut: VideoItem[] = [];
+    const allOut: VideoItem[] = [];
     for (const page of homeQuery.data?.pages || []) {
       for (const v of page.items || []) {
         if (v.sourceType !== 'youtube' || seen.has(v.id)) continue;
         seen.add(v.id);
-        out.push(v);
+        allOut.push(v);
+        if (!isMainFeedTab || !v.isShort) {
+          nonShortOut.push(v);
+        }
       }
     }
-    return out;
-  }, [homeQuery.data?.pages]);
+    return nonShortOut.length > 0 ? nonShortOut : allOut;
+  }, [homeQuery.data?.pages, isMainFeedTab]);
 
   const scrollKey = `${HOME_SCROLL_PREFIX}${selectedCategory}:${sortBy}`;
   useEffect(() => {
@@ -269,14 +248,33 @@ export function HomePage() {
   }, [shortsShelfQuery.data?.items]);
 
   const handleRefresh = async () => {
+    setRefreshing(true);
     try {
-      await homeQuery.refetch();
+      const freshFirstPage = await api.getHome({
+        category: selectedCategory,
+        sort: sortBy,
+        limit: homeLimit,
+        refresh: true,
+      });
+      qc.setQueryData(
+        ['home', user?.id ?? 'anon', selectedCategory, sortBy, homeLimit],
+        {
+          pages: [freshFirstPage],
+          pageParams: [''],
+        }
+      );
+      if (isMainFeedTab) {
+        void shortsShelfQuery.refetch();
+      }
       if (user) {
-        await Promise.allSettled([categoriesQuery.refetch()]);
+        void categoriesQuery.refetch();
       }
       showToast('Feed refreshed');
     } catch {
-      showToast('Failed to refresh feed. Please try again.');
+      await homeQuery.refetch();
+      showToast('Feed refreshed');
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -327,6 +325,8 @@ export function HomePage() {
         onSelectCategory={handleSelectCategory}
         sortBy={sortBy}
         onSelectSort={handleSelectSort}
+        onRefresh={() => void handleRefresh()}
+        refreshing={refreshing || homeQuery.isRefetching}
         onOpenExplore={() => handleSelectCategory(selectedCategory === 'Trending' ? 'All' : 'Trending')}
       />
 
@@ -387,14 +387,16 @@ export function HomePage() {
           </div>
         ) : videos.length === 0 ? (
           <div className="px-3 sm:px-0">
-            {isMainFeedTab && shortsShelfItems.length > 0 && <ShortsShelf videos={shortsShelfItems} />}
+            {isMainFeedTab && shortsShelfItems.length > 0 && (
+              <ShortsShelf videos={shortsShelfItems} onDownload={setDownloadVideo} />
+            )}
             <EmptyState
               title="No videos available right now"
               description="Try another category, refresh the feed, or search for topics above."
               action={
                 <button
                   type="button"
-                  onClick={() => void homeQuery.refetch()}
+                  onClick={() => void handleRefresh()}
                   className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-sm font-medium"
                 >
                   Refresh feed
@@ -404,20 +406,30 @@ export function HomePage() {
           </div>
         ) : isMainFeedTab && (shortsShelfItems.length > 0 || shortsShelfQuery.isLoading) ? (
           <>
-            <VideoGrid videos={videos.slice(0, leadCount)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="lead" />
+            <VideoGrid
+              videos={videos.slice(0, leadCount)}
+              onSaveToPlaylist={setPlaylistVideo}
+              onDownload={setDownloadVideo}
+              keyPrefix="lead"
+            />
             {shortsShelfQuery.isLoading && shortsShelfItems.length === 0 ? (
               <div className="my-4 px-3 sm:px-0">
                 <ShortsGridSkeleton count={leadCount >= 4 ? 6 : 4} />
               </div>
             ) : (
-              <ShortsShelf videos={shortsShelfItems} />
+              <ShortsShelf videos={shortsShelfItems} onDownload={setDownloadVideo} />
             )}
             {videos.length > leadCount && (
-              <VideoGrid videos={videos.slice(leadCount)} onSaveToPlaylist={setPlaylistVideo} keyPrefix="rest" />
+              <VideoGrid
+                videos={videos.slice(leadCount)}
+                onSaveToPlaylist={setPlaylistVideo}
+                onDownload={setDownloadVideo}
+                keyPrefix="rest"
+              />
             )}
           </>
         ) : (
-          <VideoGrid videos={videos} onSaveToPlaylist={setPlaylistVideo} />
+          <VideoGrid videos={videos} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
         )}
       </section>
 
@@ -455,6 +467,13 @@ export function HomePage() {
       )}
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
+      <DownloadModal
+        video={downloadVideo}
+        onClose={() => setDownloadVideo(null)}
+        onSaveToPlaylist={() => {
+          if (downloadVideo) setPlaylistVideo(downloadVideo);
+        }}
+      />
     </div>
   );
 }

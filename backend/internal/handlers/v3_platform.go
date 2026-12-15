@@ -157,8 +157,12 @@ func (s *Server) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// GetYouTubeAccountDetails fetches live connected YouTube channel details, uploads, playlists, and subscriptions.
+// GetYouTubeAccountDetails fetches live connected channel details, uploads, playlists, and subscriptions.
 func (s *Server) GetYouTubeAccountDetails(w http.ResponseWriter, r *http.Request) {
+	s.serveYouTubeAccountDetails(w, r, r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1")
+}
+
+func (s *Server) serveYouTubeAccountDetails(w http.ResponseWriter, r *http.Request, forceRefresh bool) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	conn, err := s.resolveYouTubeConnection(r, claims.UserID)
 	if err != nil || conn == nil {
@@ -167,6 +171,10 @@ func (s *Server) GetYouTubeAccountDetails(w http.ResponseWriter, r *http.Request
 			Videos:        []models.Video{},
 			Playlists:     []models.Playlist{},
 			Subscriptions: []models.Channel{},
+			SyncStatus: map[string]models.AccountSyncCategoryStatus{
+				"watchHistory": {Status: "local_only", Message: "Saved across your TubePlus sessions"},
+				"savedVideos":  {Status: "local_only", Message: "Saved across your TubePlus sessions"},
+			},
 		})
 		return
 	}
@@ -180,7 +188,10 @@ func (s *Server) GetYouTubeAccountDetails(w http.ResponseWriter, r *http.Request
 		})
 		return
 	}
-	details, updatedConn, fetchErr := s.Google.FetchAuthorizedYouTubeDetails(r.Context(), conn)
+	if forceRefresh {
+		s.Google.InvalidateUserCache(claims.UserID)
+	}
+	details, updatedConn, fetchErr := s.Google.FetchAuthorizedYouTubeDetailsWithRefresh(r.Context(), conn, forceRefresh)
 	if fetchErr != nil {
 		writeErr(w, http.StatusBadGateway, fetchErr.Error())
 		return
@@ -192,9 +203,9 @@ func (s *Server) GetYouTubeAccountDetails(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, details)
 }
 
-// RefreshYouTubeAccount refreshes the stored YouTube OAuth token (if needed) and updates channel metadata.
+// RefreshYouTubeAccount refreshes the stored OAuth token (if needed), clears user caches, and returns fresh channel/playlist/subscription data.
 func (s *Server) RefreshYouTubeAccount(w http.ResponseWriter, r *http.Request) {
-	s.GetYouTubeAccountDetails(w, r)
+	s.serveYouTubeAccountDetails(w, r, true)
 }
 
 // ToggleDislike toggles a TubePlus-native dislike reaction on a video.

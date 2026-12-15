@@ -7,6 +7,7 @@ import {
   Check,
   CheckCheck,
   ChevronRight,
+  ListVideo,
   LogOut,
   Moon,
   MoreVertical,
@@ -20,7 +21,6 @@ import {
   User,
   UserCircle,
   Users,
-  Youtube,
 } from 'lucide-react';
 import { YouTubeLogoMark, YouTubeMenuIcon } from './YouTubeIcons';
 import { SearchBar } from './SearchBar';
@@ -130,7 +130,7 @@ export function Header({
       ]) {
         void qc.invalidateQueries({ queryKey: [k] });
       }
-      showToast('Switched YouTube channel');
+      showToast('Switched active channel');
     },
     onError: () => showToast('Could not switch channel'),
   });
@@ -463,17 +463,17 @@ export function Header({
                       </div>
                     </div>
 
-                    {/* Authorized YouTube Channel & Brand Account Switcher */}
+                    {/* Connected Channel & Brand Account Switcher */}
                     <div className="px-4 py-2 border-b border-black/10 dark:border-white/10 space-y-1.5">
                       {ytConnected ? (
                         <>
                           <div className="flex items-center justify-between gap-2 py-1 text-xs">
                             <span className="flex items-center gap-2 min-w-0">
-                              <Youtube className="w-4 h-4 text-[#ff0000] shrink-0" />
-                              <span className="truncate">YouTube: {ytAccountQ.data?.channel?.channelTitle}</span>
+                              <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                              <span className="truncate">Channel: {ytAccountQ.data?.channel?.channelTitle}</span>
                             </span>
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                              Active
+                              Synced
                             </span>
                           </div>
                           {ytAccountQ.data?.channel?.availableChannels && ytAccountQ.data.channel.availableChannels.length > 1 && (
@@ -496,20 +496,29 @@ export function Header({
                             </div>
                           )}
                         </>
+                      ) : ytAccountQ.isFetching ? (
+                        <div className="py-1 text-xs text-[#606060] dark:text-[#aaaaaa]">
+                          Checking synced account...
+                        </div>
+                      ) : user.googleSub && !ytAccountQ.data?.hasReadScope ? (
+                        <Link
+                          to="/profile"
+                          onClick={() => setUserMenuOpen(false)}
+                          className="w-full flex items-center justify-between gap-2 py-1 text-xs text-amber-600 dark:text-amber-400 hover:underline"
+                        >
+                          <span className="truncate">Additional read permission needed for library sync</span>
+                        </Link>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUserMenuOpen(false);
-                            openAuthModal();
-                          }}
-                          className="w-full flex items-center justify-between gap-2 py-1 text-xs hover:text-[#065fd4] dark:hover:text-[#3ea6ff] text-left"
+                        <Link
+                          to="/profile"
+                          onClick={() => setUserMenuOpen(false)}
+                          className="w-full flex items-center justify-between gap-2 py-1 text-xs hover:text-[#065fd4] dark:hover:text-[#3ea6ff]"
                         >
                           <span className="flex items-center gap-2 min-w-0">
-                            <Youtube className="w-4 h-4 text-[#ff0000] shrink-0" />
-                            <span className="truncate">Sign in with Google for YouTube</span>
+                            <UserCircle className="w-4 h-4 shrink-0" />
+                            <span className="truncate">Manage Google account & sync</span>
                           </span>
-                        </button>
+                        </Link>
                       )}
                     </div>
 
@@ -564,7 +573,7 @@ export function Header({
                         onClick={() => setUserMenuOpen(false)}
                         className="flex items-center gap-3 px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
                       >
-                        <Youtube className="w-4 h-4 shrink-0" />
+                        <ListVideo className="w-4 h-4 shrink-0" />
                         <span>Library & Playlists</span>
                       </Link>
                     </div>

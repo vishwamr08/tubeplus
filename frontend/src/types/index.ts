@@ -199,6 +199,12 @@ export interface YouTubeLikedVideosResponse {
   maxReachableNote?: string;
 }
 
+export interface AccountSyncCategoryStatus {
+  status: 'synced' | 'missing_scope' | 'unavailable' | 'local_only' | 'error';
+  message?: string;
+  count?: number;
+}
+
 export interface YouTubeAccountDetails {
   connected: boolean;
   channel?: YouTubeConnection;
@@ -208,6 +214,8 @@ export interface YouTubeAccountDetails {
   activityCheck?: YouTubeActivityCheck;
   permissionNotes?: string[];
   reconnectNeeded?: boolean;
+  missingScope?: boolean;
+  syncStatus?: Record<string, AccountSyncCategoryStatus>;
 }
 
 export interface UserProfile {

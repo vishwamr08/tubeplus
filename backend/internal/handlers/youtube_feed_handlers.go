@@ -8,9 +8,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
+	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
@@ -102,6 +104,7 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 	}
 	subPageToken := strings.TrimSpace(r.URL.Query().Get("subPageToken"))
 	forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
+	channelsOnly := r.URL.Query().Get("channelsOnly") == "true" || r.URL.Query().Get("channelsOnly") == "1"
 
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	if page < 1 {
@@ -235,6 +238,28 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 	}
 
 	subs := subPage.Channels
+	if subs == nil {
+		subs = []models.Channel{}
+	}
+	if channelsOnly {
+		writeJSON(w, http.StatusOK, models.YouTubeSubscriptionsFeedResponse{
+			Connected:        true,
+			Channel:          conn,
+			Channels:         subs,
+			Items:            []models.Video{},
+			Page:             page,
+			Limit:            limit,
+			Total:            0,
+			TotalChannels:    len(subs),
+			HasMore:          false,
+			NextSubPageToken: subPage.NextPageToken,
+			HasMoreChannels:  subPage.HasMore,
+			SubSort:          subSort,
+			MaxReachableNote: subPage.MaxReachableNote,
+			Source:           "youtube_subscriptions",
+		})
+		return
+	}
 	targetSubs := subs
 	if channelFilter != "" {
 		var matched []models.Channel
@@ -396,23 +421,29 @@ type cachedHomePool struct {
 }
 
 // buildPersonalizedHomeFeed combines official activities.list check, subscribed channel uploads,
-// liked videos channel/topic patterns, user preferences, and regional India trending discovery.
-func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseWriter, r *http.Request, userID, pageToken string, limit int) *personalizedFeedResult {
-	if userID == "" || s.Google == nil {
+// liked videos channel/topic patterns, user preferences, TubePlus watch/search activity, and regional trending discovery.
+func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseWriter, r *http.Request, userID, pageToken string, limit int, forceRefresh bool) *personalizedFeedResult {
+	if userID == "" {
 		return nil
 	}
-	conn, err := s.resolveYouTubeConnection(r, userID)
-	if err != nil || conn == nil {
-		return nil
+	var conn *models.YouTubeConnection
+	var accessTok string
+	if s.Google != nil {
+		if c, err := s.resolveYouTubeConnection(r, userID); err == nil && c != nil {
+			if tok, updatedConn, tokErr := s.Google.EnsureValidAccessToken(ctx, c); tokErr == nil {
+				accessTok = tok
+				if updatedConn != nil {
+					s.persistYouTubeConnection(ctx, w, *updatedConn)
+					c = updatedConn
+				}
+				conn = c
+			}
+		}
 	}
 
-	accessTok, updatedConn, tokErr := s.Google.EnsureValidAccessToken(ctx, conn)
-	if tokErr != nil {
-		return nil
-	}
-	if updatedConn != nil {
-		s.persistYouTubeConnection(ctx, w, *updatedConn)
-		conn = updatedConn
+	channelTitle := ""
+	if conn != nil {
+		channelTitle = conn.ChannelTitle
 	}
 
 	if limit <= 0 || limit > 50 {
@@ -420,6 +451,33 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 	}
 
 	poolCacheKey := "yt:homefy:" + userID
+	if pageToken == "" && !forceRefresh && s.Google != nil {
+		if pool, ok := s.getCachedHomePool(poolCacheKey); ok && len(pool.Items) > 0 {
+			end := limit
+			if end > len(pool.Items) {
+				end = len(pool.Items)
+			}
+			nextTok := ""
+			if end < len(pool.Items) || pool.DiscoveryCursor != "" {
+				nextTok = "fy:" + strconv.Itoa(end) + ":" + pool.DiscoveryCursor
+			} else if s.IT != nil && s.IT.Enabled() {
+				nextTok = "ithome:"
+			} else if s.YT != nil && s.YT.Enabled() {
+				nextTok = "srch:"
+			}
+			return &personalizedFeedResult{
+				Items:         pool.Items[:end],
+				ActivityCheck: pool.ActivityCheck,
+				ChannelTitle:  channelTitle,
+				NextPageToken: nextTok,
+				Total:         len(pool.Items),
+				FailedSources: pool.FailedSources,
+				FeedBreakdown: pool.Breakdown,
+				EndOfFeed:     nextTok == "",
+			}
+		}
+	}
+
 	if strings.HasPrefix(pageToken, "fy:") {
 		rest := strings.TrimPrefix(pageToken, "fy:")
 		parts := strings.SplitN(rest, ":", 2)
@@ -455,7 +513,7 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 					return &personalizedFeedResult{
 						Items:         pool.Items[offset:end],
 						ActivityCheck: pool.ActivityCheck,
-						ChannelTitle:  conn.ChannelTitle,
+						ChannelTitle:  channelTitle,
 						NextPageToken: nextTok,
 						Total:         len(pool.Items),
 						FailedSources: pool.FailedSources,
@@ -469,7 +527,7 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 				ytRes, ytErr := s.YT.FetchPopularPagedWithRegion(ctx, "", "IN", discCursor, 50)
 				if ytErr == nil && ytRes != nil && len(ytRes.Videos) > 0 {
 					for i := range ytRes.Videos {
-						ytRes.Videos[i].PersonalizedReason = "Trending in India"
+						ytRes.Videos[i].PersonalizedReason = "Popular right now"
 					}
 					nextTok := ""
 					if ytRes.NextPageToken != "" {
@@ -481,7 +539,7 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 					}
 					return &personalizedFeedResult{
 						Items:         ytRes.Videos,
-						ChannelTitle:  conn.ChannelTitle,
+						ChannelTitle:  channelTitle,
 						NextPageToken: nextTok,
 						Total:         offset + len(ytRes.Videos),
 						EndOfFeed:     nextTok == "",
@@ -497,7 +555,7 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 				}
 				return &personalizedFeedResult{
 					Items:         itRes.Videos,
-					ChannelTitle:  conn.ChannelTitle,
+					ChannelTitle:  channelTitle,
 					NextPageToken: nextTok,
 					Total:         offset + len(itRes.Videos),
 					EndOfFeed:     nextTok == "",
@@ -506,13 +564,98 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 		}
 		return &personalizedFeedResult{
 			Items:        []models.Video{},
-			ChannelTitle: conn.ChannelTitle,
+			ChannelTitle: channelTitle,
 			EndOfFeed:    true,
 		}
 	}
 
-	// Build rich personalized pool on initial page load
-	actCheck, actIDs := s.Google.FetchHomeActivities(ctx, accessTok, userID, "")
+	// Build rich personalized pool concurrently on initial page load
+	var (
+		actCheck   *models.YouTubeActivityCheck
+		actIDs     []string
+		actVids    []models.Video
+		likedRes   *models.YouTubeLikedVideosResponse
+		likedErr   error
+		subPage    *auth.SubscriptionsPageResult
+		subErr     error
+		subVids    []models.Video
+		subVidErr  error
+		popAll     *youtube.SearchResponse
+		popAllErr  error
+		itHomeRes  *innertube.RelatedResponse
+		prefs      *models.UserPreferences
+		hist       []models.Video
+		localLiked []models.Video
+		watchLater []models.Video
+		searchHist []models.SearchHistoryItem
+		localChans []models.Channel
+		localSubVs []models.Video
+	)
+
+	var wg sync.WaitGroup
+
+	// Local store reads (fast, in-memory)
+	prefs, _ = s.Store.GetUserPreferences(ctx, userID)
+	hist, _ = s.Store.ListWatchHistory(ctx, userID)
+	localLiked, _ = s.Store.ListLikedVideos(ctx, userID)
+	watchLater, _ = s.Store.ListWatchLater(ctx, userID)
+	searchHist, _ = s.Store.ListSearchHistory(ctx, userID, 10)
+	localChans, localSubVs, _ = s.Store.ListSubscriptions(ctx, userID)
+
+	hasYouTubeOAuth := conn != nil && accessTok != "" && s.Google != nil
+	hasLocalSignals := len(hist) > 0 || len(localLiked) > 0 || len(watchLater) > 0 || len(searchHist) > 0 || len(localChans) > 0 || (prefs != nil && len(prefs.PreferredCategories) > 0)
+	if !hasYouTubeOAuth && !hasLocalSignals {
+		return nil
+	}
+
+	if hasYouTubeOAuth {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			actCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			actCheck, actIDs = s.Google.FetchHomeActivities(actCtx, accessTok, userID, "")
+			if len(actIDs) > 0 {
+				if v, err := s.Google.FetchVideosByIDsWithOAuth(actCtx, accessTok, actIDs, "From your home activity"); err == nil {
+					actVids = v
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			likedRes, likedErr = s.Google.FetchYouTubeLikedVideos(ctx, conn, accessTok, "", 25, forceRefresh)
+		}()
+		go func() {
+			defer wg.Done()
+			subPage, subErr = s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, "", "relevance", forceRefresh)
+			if subErr == nil && subPage != nil && len(subPage.Channels) > 0 {
+				subVids, subVidErr = s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subPage.Channels, auth.SubFeedOptions{
+					MaxChannels:      36,
+					VideosPerChannel: 4,
+					ForceRefresh:     forceRefresh,
+				})
+			}
+		}()
+	}
+
+	if s.YT != nil && s.YT.Enabled() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			popAll, popAllErr = s.YT.FetchPopularPagedWithRegion(ctx, "", "IN", "", 50)
+		}()
+	} else if s.IT != nil && s.IT.Enabled() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if res, err := s.IT.GetHomeFeed(ctx, "", ""); err == nil {
+				itHomeRes = res
+			}
+		}()
+	}
+
+	wg.Wait()
+
 	var candidates []models.Video
 	seen := make(map[string]bool)
 	var failedSources []string
@@ -534,18 +677,12 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 		}
 	}
 
-	if len(actIDs) > 0 {
-		if actVids, err := s.Google.FetchVideosByIDsWithOAuth(ctx, accessTok, actIDs, "From your YouTube home activity"); err == nil {
-			for _, v := range actVids {
-				addCandidate(v, "subscriptions")
-			}
-		}
+	for _, v := range actVids {
+		addCandidate(v, "subscriptions")
 	}
 
-	// 1. Fetch user's Liked Videos on YouTube to extract liked channels & categories (plus include liked candidates lightly ranked)
 	likedChannelWeights := make(map[string]float64)
 	likedCatWeights := make(map[string]float64)
-	likedRes, likedErr := s.Google.FetchYouTubeLikedVideos(ctx, conn, accessTok, "", 25, false)
 	if likedErr != nil {
 		failedSources = append(failedSources, "liked_videos")
 	} else if likedRes != nil {
@@ -558,20 +695,29 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 			}
 		}
 	}
+	for _, lv := range localLiked {
+		if lv.ChannelID != "" {
+			likedChannelWeights[lv.ChannelID] += 18.0
+		}
+		if lv.Category != "" {
+			likedCatWeights[strings.ToLower(lv.Category)] += 16.0
+		}
+	}
 
-	// 2. Fetch subscribed YouTube channels + recent uploads across up to 36 channels
-	subPage, subErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, "", "relevance", false)
 	subChannelSet := make(map[string]bool)
+	for _, ch := range localChans {
+		subChannelSet[ch.ID] = true
+	}
+	for _, v := range localSubVs {
+		addCandidate(v, "subscriptions")
+	}
 	if subErr != nil {
 		failedSources = append(failedSources, "subscriptions")
 	} else if subPage != nil && len(subPage.Channels) > 0 {
 		for _, ch := range subPage.Channels {
 			subChannelSet[ch.ID] = true
 		}
-		if subVids, err := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subPage.Channels, auth.SubFeedOptions{
-			MaxChannels:      36,
-			VideosPerChannel: 4,
-		}); err != nil {
+		if subVidErr != nil {
 			failedSources = append(failedSources, "subscription_uploads")
 		} else {
 			for _, v := range subVids {
@@ -579,11 +725,6 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 			}
 		}
 	}
-
-	// 3. Add user preferences, liked category discovery, and Trending in India (IN) discovery (50 results/call)
-	prefs, _ := s.Store.GetUserPreferences(ctx, userID)
-	hist, _ := s.Store.ListWatchHistory(ctx, userID)
-	localLiked, _ := s.Store.ListLikedVideos(ctx, userID)
 
 	var discCursor string
 	if s.YT != nil && s.YT.Enabled() {
@@ -602,30 +743,72 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 			targetCat = hist[0].Category
 		}
 
+		var catPop *youtube.SearchResponse
+		var searchPop *youtube.SearchResponse
+		var interestWG sync.WaitGroup
 		if targetCat != "" {
-			if popCat, err := s.YT.FetchPopularPagedWithRegion(ctx, targetCat, "IN", "", 25); err == nil && popCat != nil {
-				for _, v := range popCat.Videos {
-					if _, fromLiked := likedCatWeights[strings.ToLower(targetCat)]; fromLiked {
-						v.PersonalizedReason = "Based on your Liked Videos & interests"
-						addCandidate(v, "liked_related")
-					} else {
-						v.PersonalizedReason = "Matches your interest: " + targetCat
-						addCandidate(v, "interests")
-					}
+			interestWG.Add(1)
+			go func() {
+				defer interestWG.Done()
+				if r, err := s.YT.FetchPopularPagedWithRegion(ctx, targetCat, "IN", "", 25); err == nil {
+					catPop = r
+				}
+			}()
+		}
+		if len(searchHist) > 0 && strings.TrimSpace(searchHist[0].Query) != "" {
+			interestWG.Add(1)
+			go func(q string) {
+				defer interestWG.Done()
+				if r, err := s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+					Query:      q,
+					SearchType: "video",
+					Order:      "relevance",
+					MaxResults: 10,
+					Embeddable: true,
+				}); err == nil {
+					searchPop = r
+				}
+			}(searchHist[0].Query)
+		}
+		interestWG.Wait()
+
+		if catPop != nil {
+			for _, v := range catPop.Videos {
+				if _, fromLiked := likedCatWeights[strings.ToLower(targetCat)]; fromLiked {
+					v.PersonalizedReason = "Based on your Liked Videos & interests"
+					addCandidate(v, "liked_related")
+				} else {
+					v.PersonalizedReason = "Matches your interest: " + targetCat
+					addCandidate(v, "interests")
 				}
 			}
 		}
+		if searchPop != nil {
+			for _, v := range searchPop.Videos {
+				v.PersonalizedReason = "Related to your recent searches"
+				addCandidate(v, "interests")
+			}
+		}
 
-		if popAll, err := s.YT.FetchPopularPagedWithRegion(ctx, "", "IN", "", 50); err != nil {
+		if popAllErr != nil {
 			failedSources = append(failedSources, "regional_discovery")
 		} else if popAll != nil {
 			discCursor = popAll.NextPageToken
 			for _, v := range popAll.Videos {
 				if v.PersonalizedReason == "" {
-					v.PersonalizedReason = "Trending in India"
+					v.PersonalizedReason = "Trending"
 				}
 				addCandidate(v, "discovery")
 			}
+		}
+	}
+
+	if itHomeRes != nil {
+		for _, v := range itHomeRes.Videos {
+			addCandidate(v, "discovery")
+		}
+		if discCursor == "" && itHomeRes.NextPageToken != "" {
+			discCursor = "ithome:" + itHomeRes.NextPageToken
 		}
 	}
 
@@ -637,7 +820,7 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 	if prefs != nil {
 		prefCats = prefs.PreferredCategories
 	}
-	ranked := rankForYouVideos(candidates, subChannelSet, prefCats, likedChannelWeights, likedCatWeights, hist, localLiked)
+	ranked := rankForYouVideos(candidates, subChannelSet, prefCats, likedChannelWeights, likedCatWeights, hist, localLiked, watchLater, searchHist)
 
 	s.setCachedHomePool(poolCacheKey, models.CachedHomePool{
 		Items:           ranked,
@@ -652,7 +835,9 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 		end = len(ranked)
 	}
 	nextTok := ""
-	if end < len(ranked) || discCursor != "" {
+	if strings.HasPrefix(discCursor, "ithome:") {
+		nextTok = discCursor
+	} else if end < len(ranked) || discCursor != "" {
 		nextTok = "fy:" + strconv.Itoa(end) + ":" + discCursor
 	} else if s.IT != nil && s.IT.Enabled() {
 		nextTok = "ithome:"
@@ -663,7 +848,7 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 	return &personalizedFeedResult{
 		Items:         ranked[:end],
 		ActivityCheck: actCheck,
-		ChannelTitle:  conn.ChannelTitle,
+		ChannelTitle:  channelTitle,
 		NextPageToken: nextTok,
 		Total:         len(ranked),
 		FailedSources: failedSources,
@@ -694,8 +879,14 @@ func rankForYouVideos(
 	likedCatWeights map[string]float64,
 	history []models.Video,
 	liked []models.Video,
+	watchLater []models.Video,
+	searchHistory []models.SearchHistoryItem,
 ) []models.Video {
 	catWeights := make(map[string]float64)
+	chWeights := make(map[string]float64)
+	for k, v := range likedChannelWeights {
+		chWeights[k] += v
+	}
 	for k, v := range likedCatWeights {
 		catWeights[k] += v
 	}
@@ -705,15 +896,38 @@ func rankForYouVideos(
 		}
 	}
 	watched := make(map[string]bool, len(history))
-	for _, h := range history {
+	for idx, h := range history {
 		watched[h.ID] = true
+		recencyWeight := math.Max(4.0, 14.0-float64(idx)*0.5)
 		if h.Category != "" {
-			catWeights[strings.ToLower(h.Category)] += 10.0
+			catWeights[strings.ToLower(h.Category)] += recencyWeight
+		}
+		if h.ChannelID != "" {
+			chWeights[h.ChannelID] += recencyWeight
 		}
 	}
 	for _, l := range liked {
 		if l.Category != "" {
 			catWeights[strings.ToLower(l.Category)] += 15.0
+		}
+		if l.ChannelID != "" {
+			chWeights[l.ChannelID] += 14.0
+		}
+	}
+	for _, wl := range watchLater {
+		if wl.Category != "" {
+			catWeights[strings.ToLower(wl.Category)] += 12.0
+		}
+		if wl.ChannelID != "" {
+			chWeights[wl.ChannelID] += 10.0
+		}
+	}
+	var searchTerms []string
+	for _, sh := range searchHistory {
+		for _, word := range strings.Fields(strings.ToLower(sh.Query)) {
+			if len(word) >= 3 {
+				searchTerms = append(searchTerms, word)
+			}
 		}
 	}
 
@@ -728,14 +942,26 @@ func rankForYouVideos(
 		if subChannels[v.ChannelID] || v.SubscribedToChannel {
 			s += 44.0
 		}
-		if cw, ok := likedChannelWeights[v.ChannelID]; ok {
-			s += cw
+		if cw, ok := chWeights[v.ChannelID]; ok {
+			s += math.Min(36.0, cw)
 			if v.PersonalizedReason == "" {
-				v.PersonalizedReason = "From a channel in your Liked Videos"
+				v.PersonalizedReason = "From channels you engage with"
 			}
 		}
 		if w, ok := catWeights[strings.ToLower(v.Category)]; ok {
-			s += w
+			s += math.Min(34.0, w)
+		}
+		if len(searchTerms) > 0 {
+			hay := strings.ToLower(v.Title + " " + v.ChannelName + " " + v.Category)
+			for _, term := range searchTerms {
+				if strings.Contains(hay, term) {
+					s += 10.0
+					if v.PersonalizedReason == "" {
+						v.PersonalizedReason = "Related to your recent searches"
+					}
+					break
+				}
+			}
 		}
 		ageHours := now.Sub(v.PublishedAt).Hours()
 		switch {

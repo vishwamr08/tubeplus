@@ -10,6 +10,15 @@ import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { MiniPlayerDock } from './components/MiniPlayerDock';
+import { HomePage } from './pages/HomePage';
+import { ShortsPage } from './pages/ShortsPage';
+import { SubscriptionsPage } from './pages/SubscriptionsPage';
+import { ProfilePage } from './pages/ProfilePage';
+import { WatchPage } from './pages/WatchPage';
+import { SearchPage } from './pages/SearchPage';
+import { ChannelPage } from './pages/ChannelPage';
+import { LibraryPage } from './pages/LibraryPage';
+import { LikedVideosPage } from './pages/LikedVideosPage';
 import { initNativeShell } from './native/capacitor';
 import { localStore } from './utils/localStore';
 import { WifiOff, X } from 'lucide-react';
@@ -19,15 +28,6 @@ const UploadModal = lazy(() => import('./components/UploadModal').then((m) => ({
 const AIDiscoveryModal = lazy(() => import('./components/AIDiscoveryModal').then((m) => ({ default: m.AIDiscoveryModal })));
 const WatchTogetherPanel = lazy(() => import('./components/WatchTogetherPanel').then((m) => ({ default: m.WatchTogetherPanel })));
 
-const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
-const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })));
-const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
-const ShortsPage = lazy(() => import('./pages/ShortsPage').then((m) => ({ default: m.ShortsPage })));
-const ChannelPage = lazy(() => import('./pages/ChannelPage').then((m) => ({ default: m.ChannelPage })));
-const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
-const LibraryPage = lazy(() => import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })));
-const LikedVideosPage = lazy(() => import('./pages/LikedVideosPage').then((m) => ({ default: m.LikedVideosPage })));
-const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const DiagnosticsPage = lazy(() => import('./pages/DiagnosticsPage').then((m) => ({ default: m.DiagnosticsPage })));
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })));
@@ -123,7 +123,7 @@ function AppShell() {
           className="bg-amber-600 text-white text-xs font-medium px-3 py-1.5 flex items-center justify-center gap-2 z-50"
         >
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>You are offline — check your connection to stream YouTube videos or play saved downloads.</span>
+          <span>You are offline — check your connection to stream videos or play saved downloads.</span>
         </div>
       )}
       {!inPip && (

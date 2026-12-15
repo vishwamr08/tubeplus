@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp, X } from 'lucide-react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, ChevronUp, Send, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { PlayerHandle } from '../components/VideoPlayer';
 import { ShortsPlayer } from '../components/ShortsPlayer';
@@ -10,37 +10,54 @@ import { ShortsSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
+import { DownloadModal } from '../components/DownloadModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatRelativeTime, resolveMediaUrl } from '../utils/format';
 import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
 import type { VideoItem } from '../types';
 
-const SHORTS_INDEX_KEY = 'tubeplus_shorts_active_index';
+const SHORTS_STATE_KEY = 'tubeplus_shorts_state_v2';
+
+function readShortsState(): { index: number; muted: boolean; paused: boolean } {
+  try {
+    const raw = sessionStorage.getItem(SHORTS_STATE_KEY);
+    if (!raw) {
+      const legacy = Number(sessionStorage.getItem('tubeplus_shorts_active_index') || '0');
+      return { index: Number.isFinite(legacy) && legacy >= 0 ? legacy : 0, muted: false, paused: false };
+    }
+    const parsed = JSON.parse(raw) as { index?: number; muted?: boolean; paused?: boolean };
+    return {
+      index: typeof parsed.index === 'number' && parsed.index >= 0 ? parsed.index : 0,
+      muted: Boolean(parsed.muted),
+      paused: Boolean(parsed.paused),
+    };
+  } catch {
+    return { index: 0, muted: false, paused: false };
+  }
+}
 
 export function ShortsPage() {
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
+  const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   const targetVideoId = searchParams.get('v') || '';
   const [deviceSettings] = useDeviceSettings();
-  const [activeIndex, setActiveIndex] = useState(() => {
-    try {
-      const saved = Number(sessionStorage.getItem(SHORTS_INDEX_KEY) || '0');
-      return Number.isFinite(saved) && saved >= 0 ? saved : 0;
-    } catch {
-      return 0;
-    }
-  });
+  const initialState = useMemo(() => readShortsState(), []);
+  const [activeIndex, setActiveIndex] = useState(initialState.index);
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const [muted, setMuted] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
+  const [commentText, setCommentText] = useState('');
+  const [muted, setMuted] = useState(initialState.muted);
+  const [isPaused, setIsPaused] = useState(initialState.paused);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
+  const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [dislikedIds, setDislikedIds] = useState<Record<string, boolean>>({});
   const [subIds, setSubIds] = useState<Record<string, boolean>>({});
   const playerRef = useRef<PlayerHandle | null>(null);
+  const manualPausedRef = useRef(initialState.paused);
   const touchStartYRef = useRef<number | null>(null);
   const wheelLockRef = useRef(0);
   const preloadedThumbsRef = useRef<Set<string>>(new Set());
@@ -91,18 +108,21 @@ export function ShortsPage() {
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(SHORTS_INDEX_KEY, String(safeIndex));
+      sessionStorage.setItem(
+        SHORTS_STATE_KEY,
+        JSON.stringify({ index: safeIndex, muted, paused: manualPausedRef.current })
+      );
     } catch {
       // ignore
     }
-  }, [safeIndex]);
+  }, [safeIndex, muted, isPaused]);
 
-  // Record Shorts watch history when authenticated
+  // Record Shorts watch history with full video metadata
   useEffect(() => {
-    if (user && currentVideo?.id) {
-      void api.recordHistory({ videoId: currentVideo.id, positionSeconds: 1 }).catch(() => {});
+    if (currentVideo?.id) {
+      void api.recordHistory({ videoId: currentVideo.id, positionSeconds: 1, video: currentVideo }).catch(() => {});
     }
-  }, [user?.id, currentVideo?.id]);
+  }, [user?.id, currentVideo]);
 
   // Preload the next 2 upcoming Shorts thumbnails & next Short video metadata/buffer (skipped when Data Saver is active)
   useEffect(() => {
@@ -135,23 +155,51 @@ export function ShortsPage() {
   });
 
   const likeMutation = useMutation({
-    mutationFn: (videoId: string) => api.toggleLike(videoId),
-    onSuccess: (res, videoId) => {
-      setLikedIds((prev) => ({ ...prev, [videoId]: res.liked }));
-      if (res.liked) setDislikedIds((prev) => ({ ...prev, [videoId]: false }));
+    mutationFn: (video: VideoItem) => api.toggleLike(video.id, video),
+    onMutate: (video) => {
+      const prevLiked = likedIds[video.id] ?? Boolean(video.likedByMe);
+      const prevDisliked = dislikedIds[video.id] ?? Boolean(video.dislikedByMe);
+      setLikedIds((prev) => ({ ...prev, [video.id]: !prevLiked }));
+      if (!prevLiked) setDislikedIds((prev) => ({ ...prev, [video.id]: false }));
+      return { prevLiked, prevDisliked, videoId: video.id };
+    },
+    onSuccess: (res, video) => {
+      setLikedIds((prev) => ({ ...prev, [video.id]: res.liked }));
+      if (res.liked) setDislikedIds((prev) => ({ ...prev, [video.id]: false }));
+      void qc.invalidateQueries({ queryKey: ['liked'] });
       showToast(res.liked ? 'Liked Short' : 'Like removed');
     },
-    onError: () => showToast('Could not update like'),
+    onError: (_err, _v, ctx) => {
+      if (ctx) {
+        setLikedIds((prev) => ({ ...prev, [ctx.videoId]: ctx.prevLiked }));
+        setDislikedIds((prev) => ({ ...prev, [ctx.videoId]: ctx.prevDisliked }));
+      }
+      showToast('Could not update like');
+    },
   });
 
   const dislikeMutation = useMutation({
     mutationFn: (videoId: string) => api.toggleDislike(videoId),
+    onMutate: (videoId) => {
+      const target = shorts.find((s) => s.id === videoId);
+      const prevDisliked = dislikedIds[videoId] ?? Boolean(target?.dislikedByMe);
+      const prevLiked = likedIds[videoId] ?? Boolean(target?.likedByMe);
+      setDislikedIds((prev) => ({ ...prev, [videoId]: !prevDisliked }));
+      if (!prevDisliked) setLikedIds((prev) => ({ ...prev, [videoId]: false }));
+      return { prevDisliked, prevLiked, videoId };
+    },
     onSuccess: (res, videoId) => {
       setDislikedIds((prev) => ({ ...prev, [videoId]: res.disliked }));
       if (res.disliked) setLikedIds((prev) => ({ ...prev, [videoId]: false }));
       showToast(res.disliked ? 'Disliked Short' : 'Dislike removed');
     },
-    onError: () => showToast('Could not update reaction'),
+    onError: (_err, _id, ctx) => {
+      if (ctx) {
+        setDislikedIds((prev) => ({ ...prev, [ctx.videoId]: ctx.prevDisliked }));
+        setLikedIds((prev) => ({ ...prev, [ctx.videoId]: ctx.prevLiked }));
+      }
+      showToast('Could not update reaction');
+    },
   });
 
   const subMutation = useMutation({
@@ -161,11 +209,32 @@ export function ShortsPage() {
         avatarUrl: v.channelAvatar,
         sourceType: v.sourceType,
       }),
+    onMutate: (v) => {
+      const prevSub = subIds[v.channelId] ?? Boolean(v.subscribedToChannel);
+      setSubIds((prev) => ({ ...prev, [v.channelId]: !prevSub }));
+      return { prevSub, channelId: v.channelId };
+    },
     onSuccess: (res, v) => {
       setSubIds((prev) => ({ ...prev, [v.channelId]: res.subscribed }));
+      void qc.invalidateQueries({ queryKey: ['subscriptions'] });
       showToast(res.subscribed ? `Subscribed to ${v.channelName}` : 'Unsubscribed');
     },
-    onError: () => showToast('Could not update subscription'),
+    onError: (_err, _v, ctx) => {
+      if (ctx) {
+        setSubIds((prev) => ({ ...prev, [ctx.channelId]: ctx.prevSub }));
+      }
+      showToast('Could not update subscription');
+    },
+  });
+
+  const postCommentMutation = useMutation({
+    mutationFn: (content: string) => api.addComment(currentVideo!.id, content),
+    onSuccess: () => {
+      setCommentText('');
+      void qc.invalidateQueries({ queryKey: ['short-comments', currentVideo?.id] });
+      showToast('Comment posted');
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : 'Unable to post comment'),
   });
 
   const goToIndex = useCallback(
@@ -179,6 +248,7 @@ export function ShortsPage() {
       }
       setActiveIndex(nextIdx);
       setCommentsOpen(false);
+      manualPausedRef.current = false;
       setIsPaused(false);
       setDragOffsetY(0);
     },
@@ -189,9 +259,11 @@ export function ShortsPage() {
     if (!playerRef.current) return;
     if (isPaused) {
       playerRef.current.play();
+      manualPausedRef.current = false;
       setIsPaused(false);
     } else {
       playerRef.current.pause();
+      manualPausedRef.current = true;
       setIsPaused(true);
     }
   }, [isPaused]);
@@ -207,6 +279,9 @@ export function ShortsPage() {
       if (document.visibilityState === 'hidden' && playerRef.current) {
         playerRef.current.pause();
         setIsPaused(true);
+      } else if (document.visibilityState === 'visible' && !manualPausedRef.current && playerRef.current) {
+        playerRef.current.play();
+        setIsPaused(false);
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -269,10 +344,6 @@ export function ShortsPage() {
       </div>
     );
   }
-
-  const isLiked = likedIds[currentVideo.id] ?? Boolean(currentVideo.likedByMe);
-  const isDisliked = dislikedIds[currentVideo.id] ?? Boolean(currentVideo.dislikedByMe);
-  const isSubscribed = subIds[currentVideo.channelId] ?? Boolean(currentVideo.subscribedToChannel);
 
   const handleShare = async () => {
     const shareUrl = `${window.location.origin}/watch/${encodeURIComponent(currentVideo.id)}`;
@@ -344,53 +415,88 @@ export function ShortsPage() {
       )}
 
       <div className="relative flex items-center gap-3 sm:gap-4 w-full justify-center">
-        <ShortsPlayer
-          video={currentVideo}
-          playerRef={playerRef}
-          isPaused={isPaused}
-          muted={muted}
-          isLiked={isLiked}
-          isDisliked={isDisliked}
-          isSubscribed={isSubscribed}
-          hasNext={safeIndex + 1 < shorts.length}
-          hasPrevious={safeIndex > 0}
-          dragOffsetY={dragOffsetY}
-          onPlayStateChange={(playing) => setIsPaused(!playing)}
-          onTogglePause={handleTogglePause}
-          onToggleMute={handleToggleMute}
-          onLike={() => {
-            if (!user) {
-              openAuthModal();
-              return;
-            }
-            likeMutation.mutate(currentVideo.id);
-          }}
-          onDislike={() => {
-            if (!user) {
-              openAuthModal();
-              return;
-            }
-            dislikeMutation.mutate(currentVideo.id);
-          }}
-          onOpenComments={() => setCommentsOpen(true)}
-          onSaveToPlaylist={() => {
-            if (!user) {
-              openAuthModal();
-              return;
-            }
-            setPlaylistVideo(currentVideo);
-          }}
-          onShare={() => void handleShare()}
-          onSubscribe={() => {
-            if (!user) {
-              openAuthModal();
-              return;
-            }
-            subMutation.mutate(currentVideo);
-          }}
-          onNext={() => goToIndex(safeIndex + 1)}
-          onPrevious={() => goToIndex(safeIndex - 1)}
-        />
+        {/* Clipped 3-slot preloaded vertical Shorts carousel for zero-delay smooth transitions */}
+        <div className="relative w-full h-[calc(100dvh-56px-env(safe-area-inset-bottom))] md:h-[min(86dvh,840px)] md:w-[calc(min(86dvh,840px)*9/16+72px)] overflow-hidden">
+          {(deviceSettings.dataSaverEnabled
+            ? [safeIndex]
+            : [safeIndex - 1, safeIndex, safeIndex + 1].filter((i) => i >= 0 && i < shorts.length)
+          ).map((slotIdx) => {
+            const slotVideo = shorts[slotIdx];
+            if (!slotVideo) return null;
+            const slotActive = slotIdx === safeIndex;
+            const slotLiked = likedIds[slotVideo.id] ?? Boolean(slotVideo.likedByMe);
+            const slotDisliked = dislikedIds[slotVideo.id] ?? Boolean(slotVideo.dislikedByMe);
+            const slotSubscribed = subIds[slotVideo.channelId] ?? Boolean(slotVideo.subscribedToChannel);
+            const initialLiked = Boolean(slotVideo.likedByMe);
+            const optimisticLikes = Math.max(
+              0,
+              (slotVideo.likesCount || 0) + (slotLiked === initialLiked ? 0 : slotLiked ? 1 : -1)
+            );
+            const offsetPct = (slotIdx - safeIndex) * 100;
+            return (
+              <div
+                key={slotVideo.id}
+                style={{
+                  transform: `translate3d(0, calc(${offsetPct}% + ${dragOffsetY}px), 0)`,
+                  transition: dragOffsetY !== 0 ? 'none' : 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
+                className="absolute inset-0 will-change-transform"
+              >
+                <ShortsPlayer
+                  video={{ ...slotVideo, likesCount: optimisticLikes }}
+                  playerRef={slotActive ? playerRef : undefined}
+                  isActive={slotActive}
+                  isPaused={slotActive ? isPaused : true}
+                  muted={muted}
+                  isLiked={slotLiked}
+                  isDisliked={slotDisliked}
+                  isSubscribed={slotSubscribed}
+                  hasNext={safeIndex + 1 < shorts.length}
+                  hasPrevious={safeIndex > 0}
+                  onPlayStateChange={(playing) => {
+                    if (!slotActive) return;
+                    setIsPaused(!playing);
+                  }}
+                  onTogglePause={handleTogglePause}
+                  onToggleMute={handleToggleMute}
+                  onLike={() => {
+                    if (!user) {
+                      openAuthModal();
+                      return;
+                    }
+                    likeMutation.mutate(slotVideo);
+                  }}
+                  onDislike={() => {
+                    if (!user) {
+                      openAuthModal();
+                      return;
+                    }
+                    dislikeMutation.mutate(slotVideo.id);
+                  }}
+                  onOpenComments={() => setCommentsOpen(true)}
+                  onSaveToPlaylist={() => {
+                    if (!user) {
+                      openAuthModal();
+                      return;
+                    }
+                    setPlaylistVideo(slotVideo);
+                  }}
+                  onDownload={() => setDownloadVideo(slotVideo)}
+                  onShare={() => void handleShare()}
+                  onSubscribe={() => {
+                    if (!user) {
+                      openAuthModal();
+                      return;
+                    }
+                    subMutation.mutate(slotVideo);
+                  }}
+                  onNext={() => goToIndex(safeIndex + 1)}
+                  onPrevious={() => goToIndex(safeIndex - 1)}
+                />
+              </div>
+            );
+          })}
+        </div>
 
         {/* Desktop Up / Down Navigation Controls */}
         <div className="hidden md:flex flex-col gap-2">
@@ -466,11 +572,49 @@ export function ShortsPage() {
                 ))
               )}
             </div>
+            {currentVideo.sourceType === 'own' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!user) {
+                    openAuthModal();
+                    return;
+                  }
+                  const text = commentText.trim();
+                  if (!text || postCommentMutation.isPending) return;
+                  postCommentMutation.mutate(text);
+                }}
+                className="pt-3 border-t border-[#e5e5e5] dark:border-[#303030] flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder={user ? 'Add a comment...' : 'Sign in to comment...'}
+                  className="flex-1 px-3 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!commentText.trim() || postCommentMutation.isPending}
+                  aria-label="Post comment"
+                  className="w-8 h-8 rounded-full bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] disabled:opacity-40 flex items-center justify-center"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            )}
           </div>
         </div>
       )}
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
+      <DownloadModal
+        video={downloadVideo}
+        onClose={() => setDownloadVideo(null)}
+        onSaveToPlaylist={() => {
+          if (downloadVideo) setPlaylistVideo(downloadVideo);
+        }}
+      />
     </div>
   );
 }

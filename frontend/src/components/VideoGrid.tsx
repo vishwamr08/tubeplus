@@ -5,6 +5,7 @@ import { VideoCard } from './VideoCard';
 interface VideoGridProps {
   videos: VideoItem[];
   onSaveToPlaylist?: (video: VideoItem) => void;
+  onDownload?: (video: VideoItem) => void;
   columns?: 3 | 4;
   keyPrefix?: string;
 }
@@ -12,6 +13,7 @@ interface VideoGridProps {
 export const VideoGrid = memo(function VideoGrid({
   videos,
   onSaveToPlaylist,
+  onDownload,
   columns = 4,
   keyPrefix = '',
 }: VideoGridProps) {
@@ -28,6 +30,7 @@ export const VideoGrid = memo(function VideoGrid({
           video={video}
           eager={idx < 4}
           onSaveToPlaylist={onSaveToPlaylist}
+          onDownload={onDownload}
         />
       ))}
     </div>

@@ -582,4 +582,69 @@ export const localStore = {
     getBucket(doc, userId).searchHistory = [];
     saveLocalStore(doc);
   },
+
+  upsertRemotePlaylist(playlist: Playlist, userId?: string | null): void {
+    if (!playlist?.id) return;
+    const doc = loadLocalStore();
+    const bucket = getBucket(doc, userId);
+    const vids = Array.isArray(playlist.items)
+      ? playlist.items.map((v) => sanitizeVideo(v)).filter((v): v is VideoItem => Boolean(v)).slice(0, MAX_PLAYLIST_VIDEOS)
+      : [];
+    const idx = bucket.playlists.findIndex((p) => p.id === playlist.id);
+    const rec: LocalPlaylistRecord = {
+      id: playlist.id,
+      title: playlist.title || 'Untitled playlist',
+      description: playlist.description || '',
+      isPublic: Boolean(playlist.isPublic),
+      createdAt: playlist.createdAt || new Date().toISOString(),
+      updatedAt: playlist.updatedAt || new Date().toISOString(),
+      videos: vids.length > 0 ? vids : idx >= 0 ? bucket.playlists[idx].videos : [],
+    };
+    if (idx >= 0) {
+      bucket.playlists[idx] = rec;
+    } else {
+      bucket.playlists.unshift(rec);
+    }
+    bucket.playlists = bucket.playlists.slice(0, MAX_LOCAL_PLAYLISTS);
+    saveLocalStore(doc);
+  },
+
+  mergeRemoteWatchHistory(items: VideoItem[], userId?: string | null): void {
+    if (!items?.length) return;
+    const doc = loadLocalStore();
+    const bucket = getBucket(doc, userId);
+    const map = new Map(bucket.watchHistory.map((e) => [e.video.id, e]));
+    for (const raw of items) {
+      const safe = sanitizeVideo(raw);
+      if (!safe) continue;
+      const existing = map.get(safe.id);
+      if (!existing || existing.video.title === 'Saved video') {
+        map.set(safe.id, {
+          video: safe,
+          watchedAt: existing?.watchedAt || safe.publishedAt || new Date().toISOString(),
+          positionSeconds: Math.max(existing?.positionSeconds || 0, raw.watchProgressSeconds || 0),
+          completed: existing?.completed,
+        });
+      }
+    }
+    bucket.watchHistory = Array.from(map.values()).slice(0, MAX_WATCH_HISTORY);
+    saveLocalStore(doc);
+  },
+
+  mergeRemoteWatchLater(items: VideoItem[], userId?: string | null): void {
+    if (!items?.length) return;
+    const doc = loadLocalStore();
+    const bucket = getBucket(doc, userId);
+    const map = new Map(bucket.watchLater.map((v) => [v.id, v]));
+    for (const raw of items) {
+      const safe = sanitizeVideo(raw);
+      if (!safe) continue;
+      const existing = map.get(safe.id);
+      if (!existing || existing.title === 'Saved video') {
+        map.set(safe.id, { ...safe, inWatchLater: true });
+      }
+    }
+    bucket.watchLater = Array.from(map.values()).slice(0, MAX_WATCH_LATER);
+    saveLocalStore(doc);
+  },
 };

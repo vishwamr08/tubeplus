@@ -82,14 +82,14 @@ export function Sidebar({
 
   const ytSubsQ = useQuery({
     queryKey: ['sidebar-yt-subs', user?.id],
-    queryFn: () => api.getYouTubeSubscriptionsFeed({ page: 1, limit: 1 }),
+    queryFn: () => api.getYouTubeSubscriptionsFeed({ page: 1, limit: 1, channelsOnly: true }),
     enabled: Boolean(user) && (!collapsed || mobileOpen),
     staleTime: 5 * 60_000,
   });
 
   const localSubsQ = useQuery({
-    queryKey: ['subscriptions', user?.id],
-    queryFn: api.getSubscriptions,
+    queryKey: ['subscriptions', user?.id, 'channelsOnly'],
+    queryFn: () => api.getSubscriptions({ channelsOnly: true }),
     enabled: Boolean(user) && (!collapsed || mobileOpen),
     staleTime: 5 * 60_000,
   });

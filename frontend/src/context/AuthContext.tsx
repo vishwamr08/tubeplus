@@ -1,8 +1,13 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, getStoredToken, setStoredToken } from '../api/client';
-import type { UserProfile } from '../types';
+import type { UserProfile, YouTubeConnection } from '../types';
 import { saveDeviceSettings, normalizeLanguage } from '../utils/settings';
+
+interface SessionOptions {
+  youtubeConnected?: boolean;
+  youtubeChannel?: YouTubeConnection;
+}
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -15,7 +20,7 @@ interface AuthContextValue {
   closeAuthModal: () => void;
   login: (email: string, password: string) => Promise<void>;
   register: (username: string, email: string, password: string, displayName?: string) => Promise<void>;
-  setSession: (token: string, user: UserProfile) => void;
+  setSession: (token: string, user: UserProfile, opts?: SessionOptions) => void;
   logout: () => void;
   refreshProfile: () => Promise<void>;
 }
@@ -101,10 +106,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const setSession = (token: string, nextUser: UserProfile) => {
+  const setSession = (token: string, nextUser: UserProfile, opts?: SessionOptions) => {
     clearUserScopedCache();
     setStoredToken(token);
     setUser(nextUser);
+    if (opts && typeof opts.youtubeConnected === 'boolean') {
+      const accountState = {
+        connected: opts.youtubeConnected,
+        googleLinked: Boolean(nextUser.googleSub),
+        hasReadScope: opts.youtubeConnected,
+        channel: opts.youtubeChannel,
+      };
+      qc.setQueryData(['youtube-account'], accountState);
+      qc.setQueryData(['youtube-account-status'], accountState);
+    }
     setAuthModalOpen(false);
     void syncUserPrefsToDevice();
   };

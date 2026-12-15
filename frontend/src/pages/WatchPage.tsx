@@ -4,7 +4,6 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   ChevronDown,
   Edit3,
-  ExternalLink,
   Flag,
   ListVideo,
   Loader2,
@@ -32,7 +31,6 @@ import { useToast } from '../context/ToastContext';
 import { useMiniPlayer } from '../context/MiniPlayerContext';
 import { saveDeviceSettings, useDeviceSettings } from '../utils/settings';
 import { getDownloadRecord, resolveOfflinePlayableUrl, useDownloads } from '../utils/downloads';
-import { isNativeApp, openExternalUrl } from '../native/capacitor';
 
 export function WatchPage() {
   const { id = '' } = useParams();
@@ -663,27 +661,8 @@ export function WatchPage() {
           </div>
 
           {video.sourceType === 'youtube' && (
-            <div className="mb-4 rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-[#e5e5e5] dark:border-[#2a2a2a] px-3.5 py-2.5 text-xs text-[#606060] dark:text-[#aaaaaa] flex flex-wrap items-center justify-between gap-2">
-              <span>
-                Public YouTube comments are read-only here.
-              </span>
-              {video.sourceUrl && (
-                <a
-                  href={video.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => {
-                    if (isNativeApp()) {
-                      e.preventDefault();
-                      void openExternalUrl(video.sourceUrl!);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 text-[#ff0000] font-medium hover:underline"
-                >
-                  <span>Comment on YouTube</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              )}
+            <div className="mb-4 rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-[#e5e5e5] dark:border-[#2a2a2a] px-3.5 py-2.5 text-xs text-[#606060] dark:text-[#aaaaaa]">
+              <span>Public comments for external videos are displayed read-only inside TubePlus.</span>
             </div>
           )}
 
@@ -1077,7 +1056,12 @@ export function WatchPage() {
         <div className="flex flex-col gap-2.5">
           {filteredRelatedList.map((rel, idx) => (
             <div key={rel.id} className={!mobileRelatedExpanded && idx >= 8 ? 'hidden lg:block' : ''}>
-              <VideoCard video={rel} layout="compact" onSaveToPlaylist={setPlaylistVideo} />
+              <VideoCard
+                video={rel}
+                layout="compact"
+                onSaveToPlaylist={setPlaylistVideo}
+                onDownload={setDownloadVideo}
+              />
             </div>
           ))}
           {!mobileRelatedExpanded && filteredRelatedList.length > 8 && (

@@ -24,7 +24,6 @@ import {
   UserCircle,
   Wifi,
   X,
-  Youtube,
 } from 'lucide-react';
 import { api, getApiBaseUrl, setCustomBackendUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -189,12 +188,14 @@ export function SettingsPage() {
             />
             <SettingsNavRow
               to="/profile?tab=youtube"
-              icon={<Youtube className="w-[22px] h-[22px]" />}
-              label="YouTube account"
+              icon={<UserCircle className="w-[22px] h-[22px]" />}
+              label="Connected account & sync"
               subtitle={
                 ytConn
                   ? `${ytConn.channelTitle} • ${formatSubscribers(ytConn.subscriberCount, ytConn.hiddenSubscriberCount)}`
-                  : 'Signed in with Google for read-only YouTube sync'
+                  : user.googleSub
+                  ? 'Google account linked — manage sync permissions'
+                  : 'Link Google account for read-only library & subscription sync'
               }
               trailing={
                 <span className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] shrink-0">
