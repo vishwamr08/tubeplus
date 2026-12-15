@@ -29,6 +29,12 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { ApiError, BACKEND_URL_STORAGE_KEY, TOKEN_STORAGE_KEY, api, getApiBaseUrl, setCustomBackendUrl } from './api/client';
+import {
+  getAvailableDownloadQualities,
+  getDownloadRecord,
+  sanitizeDownloadFilename,
+  startAuthorizedDownload,
+} from './utils/downloads';
 import { formatRelativeTime, formatShortRelativeTime, formatSubscribers } from './utils/format';
 import { classifyPlaybackStatus, compatibilityCategoryLabel } from './utils/playbackCompatibility';
 import { optimizeThumbnailUrl } from './utils/settings';
@@ -523,9 +529,9 @@ describe('TubePlus Platform UI', () => {
       `/watch/${sampleOwnVideo.id}`
     );
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Download/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Download$/i })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Download/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Download$/i }));
     await waitFor(() => {
       expect(screen.getByText(/Authorized TubePlus media/i)).toBeInTheDocument();
       expect(screen.getByText('720p')).toBeInTheDocument();
@@ -1575,5 +1581,89 @@ describe('TubePlus Platform UI', () => {
     expect(screen.queryByRole('button', { name: /Refresh Google Sign-In/i })).not.toBeInTheDocument();
     expect(screen.getAllByText('My Synced Playlist').length).toBeGreaterThan(0);
     profileRender.unmount();
+  });
+
+  it('downloads authorized video files with title filename, auth header, progress, and failure retry', async () => {
+    localStorage.clear();
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'dl-auth-token');
+
+    expect(
+      sanitizeDownloadFilename('My Video: Part 1?', 'video/webm', 'attachment; filename*=UTF-8\'\'Custom%20Clip.webm')
+    ).toBe('Custom Clip.webm');
+    expect(sanitizeDownloadFilename('Creator/Demo: #1', 'video/mp4', null)).toBe('Creator Demo #1.mp4');
+
+    // Missing file (404 / Downloadable:false) must NOT fake downloadable fallback
+    vi.spyOn(api, 'getDownloadOptions').mockResolvedValueOnce({
+      downloadable: false,
+      reason: 'The media file for this video could not be found in storage.',
+      options: [],
+    });
+    const missingRes = await getAvailableDownloadQualities(sampleOwnVideo);
+    expect(missingRes.downloadable).toBe(false);
+    expect(missingRes.reason).toContain('could not be found');
+
+    // Mock browser ObjectURL + anchor click capture
+    const clickedDownloads: Array<{ href: string; download: string }> = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:http://localhost/downloaded-video');
+    URL.revokeObjectURL = vi.fn();
+    const origClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      clickedDownloads.push({ href: this.href, download: this.download });
+    };
+
+    try {
+      const samplePayload = new Uint8Array(65536).fill(42);
+      let attempt = 0;
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+        attempt++;
+        const hdrs = (init?.headers || {}) as Record<string, string>;
+        expect(hdrs['Authorization']).toBe('Bearer dl-auth-token');
+        if (attempt === 1) {
+          return new Response(JSON.stringify({ error: 'temporary upstream hiccup' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(samplePayload, {
+          status: 200,
+          headers: {
+            'Content-Type': 'video/mp4',
+            'Content-Length': String(samplePayload.byteLength),
+            'Content-Disposition': 'attachment; filename="Creator_Studio_Sample_Upload.mp4"; filename*=UTF-8\'\'Creator%20Studio%20Sample%20Upload.mp4',
+          },
+        });
+      });
+
+      await expect(
+        startAuthorizedDownload(sampleOwnVideo, '720p', '/api/media/own-demo-1/download?quality=original&exp=9999&sig=ok', 'u-1')
+      ).rejects.toThrow('temporary upstream hiccup');
+      expect(getDownloadRecord(sampleOwnVideo.id)?.status).toBe('failed');
+      expect(clickedDownloads.length).toBe(0);
+
+      // Retry succeeds, completes to 100%, and triggers browser file download with video title filename
+      const done = await startAuthorizedDownload(
+        sampleOwnVideo,
+        '720p',
+        '/api/media/own-demo-1/download?quality=original&exp=9999&sig=ok',
+        'u-1'
+      );
+      expect(done.status).toBe('completed');
+      expect(done.progress).toBe(100);
+      expect(done.bytesDownloaded).toBe(samplePayload.byteLength);
+      expect(done.filename).toBe('Creator Studio Sample Upload.mp4');
+      expect(clickedDownloads).toEqual([
+        {
+          href: 'blob:http://localhost/downloaded-video',
+          download: 'Creator Studio Sample Upload.mp4',
+        },
+      ]);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      HTMLAnchorElement.prototype.click = origClick;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
   });
 });

@@ -1,10 +1,15 @@
 package tests
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -253,6 +258,26 @@ func TestYouTubeChannelStatsCommentsAndOAuthCancel(t *testing.T) {
 		PlaybackMethod:     "html5",
 		AvailabilityStatus: "available",
 	})
+	// Missing backing file must NOT claim Downloadable: true
+	missingDlResp, err := http.Get(ts.URL + "/api/media/own_dl_test/download-options")
+	if err != nil {
+		t.Fatalf("download-options for missing file failed: %v", err)
+	}
+	var missingDl models.DownloadOptionsResponse
+	_ = json.NewDecoder(missingDlResp.Body).Decode(&missingDl)
+	missingDlResp.Body.Close()
+	if missingDl.Downloadable || missingDl.Reason == "" {
+		t.Fatalf("expected missing backing file to report Downloadable: false, got %+v", missingDl)
+	}
+
+	// Provide actual backing MP4 file in originals/ and verify options + downloadable stream
+	origDir := filepath.Join(srv.Cfg.MediaStorageDir, "originals")
+	_ = os.MkdirAll(origDir, 0o755)
+	sampleMP4 := append([]byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'}, make([]byte, 256)...)
+	if err := os.WriteFile(filepath.Join(origDir, "own_dl_test.mp4"), sampleMP4, 0o644); err != nil {
+		t.Fatalf("write sample mp4 failed: %v", err)
+	}
+
 	ownDlResp, err := http.Get(ts.URL + "/api/media/own_dl_test/download-options")
 	if err != nil {
 		t.Fatalf("download-options for own failed: %v", err)
@@ -262,6 +287,23 @@ func TestYouTubeChannelStatsCommentsAndOAuthCancel(t *testing.T) {
 	ownDlResp.Body.Close()
 	if !ownDl.Downloadable || len(ownDl.Options) != 1 || ownDl.Options[0].Quality != "720p" {
 		t.Fatalf("expected 1 authorized 720p option, got %+v", ownDl)
+	}
+	if ownDl.Options[0].FileSizeBytes != int64(len(sampleMP4)) {
+		t.Fatalf("expected file size %d, got %d", len(sampleMP4), ownDl.Options[0].FileSizeBytes)
+	}
+	dlFileResp, err := http.Get(ts.URL + ownDl.Options[0].URL)
+	if err != nil {
+		t.Fatalf("download fetch failed: %v", err)
+	}
+	dlFileResp.Body.Close()
+	if dlFileResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 downloading media, got %d", dlFileResp.StatusCode)
+	}
+	if ct := dlFileResp.Header.Get("Content-Type"); !strings.Contains(ct, "video/mp4") {
+		t.Fatalf("expected video/mp4 Content-Type, got %q", ct)
+	}
+	if disp := dlFileResp.Header.Get("Content-Disposition"); !strings.Contains(disp, "attachment") || !strings.Contains(disp, "Authorized Creator Video.mp4") {
+		t.Fatalf("expected attachment Content-Disposition with title, got %q", disp)
 	}
 
 	// 8. Session refresh endpoint
@@ -445,6 +487,192 @@ func TestHomeSectionsPlaylistSearchAndOAuthMissingCodeRedirect(t *testing.T) {
 	missingResp.Body.Close()
 	if missingResp.StatusCode != http.StatusFound || !strings.Contains(missingResp.Header.Get("Location"), "/auth/callback?error=") {
 		t.Fatalf("expected 302 redirect on missing state/code, got %d (%q)", missingResp.StatusCode, missingResp.Header.Get("Location"))
+	}
+}
+
+func TestAuthorizedDownloadFlowSmallLargeQualitiesAndSecurity(t *testing.T) {
+	ts, srv := newFullTestServer(t, "")
+	ownerTok, _ := registerUser(t, ts.URL, "dl_owner", "dl_owner@example.com", "secret123")
+	otherTok, _ := registerUser(t, ts.URL, "dl_other", "dl_other@example.com", "secret123")
+
+	// 1. Small WebM upload preserves MIME type, extension, and title filename
+	var webmBuf bytes.Buffer
+	mw := multipart.NewWriter(&webmBuf)
+	_ = mw.WriteField("title", "Quick Clip: Demo?")
+	_ = mw.WriteField("category", "Technology")
+	_ = mw.WriteField("isPublic", "true")
+	fw, _ := mw.CreateFormFile("video", "clip.webm")
+	webmBytes := append([]byte{0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01, 0x42, 0xF7, 0x81, 0x01}, []byte("webm-payload-12345")...)
+	_, _ = fw.Write(webmBytes)
+	_ = mw.Close()
+
+	upReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/media/upload", &webmBuf)
+	upReq.Header.Set("Authorization", "Bearer "+ownerTok)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upResp, err := http.DefaultClient.Do(upReq)
+	if err != nil || upResp.StatusCode != http.StatusCreated {
+		t.Fatalf("webm upload failed: %v status=%d", err, upResp.StatusCode)
+	}
+	var smallVid models.Video
+	_ = json.NewDecoder(upResp.Body).Decode(&smallVid)
+	upResp.Body.Close()
+
+	optResp, err := http.Get(ts.URL + "/api/media/" + smallVid.ID + "/download-options")
+	if err != nil {
+		t.Fatalf("download-options small failed: %v", err)
+	}
+	var smallOpts models.DownloadOptionsResponse
+	_ = json.NewDecoder(optResp.Body).Decode(&smallOpts)
+	optResp.Body.Close()
+	if !smallOpts.Downloadable || len(smallOpts.Options) == 0 {
+		t.Fatalf("expected small video downloadable, got %+v", smallOpts)
+	}
+	if smallOpts.Options[0].MimeType != "video/webm" || smallOpts.Options[0].FileSizeBytes != int64(len(webmBytes)) {
+		t.Fatalf("expected webm option metadata, got %+v", smallOpts.Options[0])
+	}
+
+	dlResp, err := http.Get(ts.URL + smallOpts.Options[0].URL)
+	if err != nil {
+		t.Fatalf("small download GET failed: %v", err)
+	}
+	gotSmall, _ := io.ReadAll(dlResp.Body)
+	dlResp.Body.Close()
+	if dlResp.StatusCode != http.StatusOK || !bytes.Equal(gotSmall, webmBytes) {
+		t.Fatalf("expected exact %d downloaded bytes (status=%d), got %d", len(webmBytes), dlResp.StatusCode, len(gotSmall))
+	}
+	if !strings.Contains(dlResp.Header.Get("Content-Type"), "video/webm") {
+		t.Fatalf("expected video/webm content-type, got %q", dlResp.Header.Get("Content-Type"))
+	}
+	if disp := dlResp.Header.Get("Content-Disposition"); !strings.Contains(disp, "attachment") || !strings.Contains(disp, "Quick Clip Demo.webm") {
+		t.Fatalf("expected cleaned webm filename in Content-Disposition, got %q", disp)
+	}
+
+	// 2. Large (4 MB) Private MP4 upload: full download + 206 Range request + auth enforcement + CORS headers
+	largeBytes := make([]byte, 4*1024*1024)
+	copy(largeBytes[:12], []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'})
+	for i := 12; i < len(largeBytes); i += 1024 {
+		largeBytes[i] = byte(i % 251)
+	}
+
+	var lgBuf bytes.Buffer
+	lgMw := multipart.NewWriter(&lgBuf)
+	_ = lgMw.WriteField("title", "Large Production Feature")
+	_ = lgMw.WriteField("category", "Film & Animation")
+	_ = lgMw.WriteField("isPublic", "false")
+	lgFw, _ := lgMw.CreateFormFile("video", "feature.mp4")
+	_, _ = lgFw.Write(largeBytes)
+	_ = lgMw.Close()
+
+	lgUpReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/media/upload", &lgBuf)
+	lgUpReq.Header.Set("Authorization", "Bearer "+ownerTok)
+	lgUpReq.Header.Set("Content-Type", lgMw.FormDataContentType())
+	lgUpResp, err := http.DefaultClient.Do(lgUpReq)
+	if err != nil || lgUpResp.StatusCode != http.StatusCreated {
+		t.Fatalf("large upload failed: %v status=%d", err, lgUpResp.StatusCode)
+	}
+	var largeVid models.Video
+	_ = json.NewDecoder(lgUpResp.Body).Decode(&largeVid)
+	lgUpResp.Body.Close()
+
+	// Non-owner rejected from download-options & download
+	otherOptResp, _ := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+"/api/media/"+largeVid.ID+"/download-options", otherTok, nil))
+	otherOptResp.Body.Close()
+	if otherOptResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-owner download-options on private video, got %d", otherOptResp.StatusCode)
+	}
+
+	ownerOptResp, _ := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+"/api/media/"+largeVid.ID+"/download-options", ownerTok, nil))
+	var lgOpts models.DownloadOptionsResponse
+	_ = json.NewDecoder(ownerOptResp.Body).Decode(&lgOpts)
+	ownerOptResp.Body.Close()
+	if !lgOpts.Downloadable || len(lgOpts.Options) == 0 || lgOpts.Options[0].FileSizeBytes != int64(len(largeBytes)) {
+		t.Fatalf("unexpected large video options: %+v", lgOpts)
+	}
+
+	// Non-owner with leaked signed URL still gets 403 on private download
+	otherDlResp, _ := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+lgOpts.Options[0].URL, otherTok, nil))
+	otherDlResp.Body.Close()
+	if otherDlResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when non-owner fetches private signed download URL, got %d", otherDlResp.StatusCode)
+	}
+
+	// Range request for 1 MB slice returns 206 Partial Content with exact bytes
+	rngReq := authedReq(http.MethodGet, ts.URL+lgOpts.Options[0].URL, ownerTok, nil)
+	rngReq.Header.Set("Range", "bytes=1048576-2097151")
+	rngResp, err := http.DefaultClient.Do(rngReq)
+	if err != nil {
+		t.Fatalf("range download failed: %v", err)
+	}
+	rngBody, _ := io.ReadAll(rngResp.Body)
+	rngResp.Body.Close()
+	if rngResp.StatusCode != http.StatusPartialContent || !bytes.Equal(rngBody, largeBytes[1048576:2097152]) {
+		t.Fatalf("expected 206 exact 1MB slice, got status=%d len=%d range=%q", rngResp.StatusCode, len(rngBody), rngResp.Header.Get("Content-Range"))
+	}
+
+	// Full large download verifies byte integrity
+	fullReq := authedReq(http.MethodGet, ts.URL+lgOpts.Options[0].URL, ownerTok, nil)
+	fullResp, err := http.DefaultClient.Do(fullReq)
+	if err != nil {
+		t.Fatalf("full large download failed: %v", err)
+	}
+	fullBody, _ := io.ReadAll(fullResp.Body)
+	fullResp.Body.Close()
+	if fullResp.StatusCode != http.StatusOK || !bytes.Equal(fullBody, largeBytes) {
+		t.Fatalf("expected full 4MB exact match (status=%d), got %d bytes", fullResp.StatusCode, len(fullBody))
+	}
+
+	// Non-existent quality returns 404
+	badQualURL := strings.Replace(lgOpts.Options[0].URL, "quality=original", "quality=999p", 1)
+	badQualResp, _ := http.DefaultClient.Do(authedReq(http.MethodGet, ts.URL+badQualURL, ownerTok, nil))
+	badQualResp.Body.Close()
+	if badQualResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for unavailable download quality, got %d", badQualResp.StatusCode)
+	}
+
+	// Non-downloadable video rejected even with valid signature
+	_ = srv.Store.UpsertVideo(context.Background(), models.Video{
+		ID:           "own_nodl",
+		SourceType:   models.SourceOwn,
+		SourceID:     "own_nodl",
+		Title:        "No Download Allowed",
+		ChannelID:    "ch_own_1",
+		ChannelName:  "Creator",
+		IsPublic:     true,
+		Downloadable: false,
+		Status:       "ready",
+	})
+	nodlURL := srv.Streaming.SignDownloadURL("own_nodl", "original")
+	nodlResp, _ := http.Get(ts.URL + nodlURL)
+	nodlResp.Body.Close()
+	if nodlResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-downloadable video, got %d", nodlResp.StatusCode)
+	}
+
+	// CORS preflight & exposed headers include Range & Content-Disposition
+	corsReq, _ := http.NewRequest(http.MethodOptions, ts.URL+smallOpts.Options[0].URL, nil)
+	corsReq.Header.Set("Origin", "http://localhost:5173")
+	corsReq.Header.Set("Access-Control-Request-Headers", "Authorization, Range")
+	corsResp, err := http.DefaultClient.Do(corsReq)
+	if err != nil {
+		t.Fatalf("CORS preflight failed: %v", err)
+	}
+	corsResp.Body.Close()
+	if !strings.Contains(corsResp.Header.Get("Access-Control-Allow-Headers"), "Range") ||
+		!strings.Contains(corsResp.Header.Get("Access-Control-Expose-Headers"), "Content-Disposition") {
+		t.Fatalf("CORS headers missing Range/Content-Disposition: allow=%q expose=%q",
+			corsResp.Header.Get("Access-Control-Allow-Headers"),
+			corsResp.Header.Get("Access-Control-Expose-Headers"))
+	}
+
+	// HLS master.m3u8 multi-rendition parser extracts resolutions sorted highest-first
+	hlsDir := filepath.Join(srv.Cfg.MediaStorageDir, "hls", largeVid.ID)
+	_ = os.MkdirAll(hlsDir, 0o755)
+	_ = os.WriteFile(filepath.Join(hlsDir, "v0.m3u8"), []byte("#EXTM3U\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hlsDir, "v1.m3u8"), []byte("#EXTM3U\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hlsDir, "master.m3u8"), []byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nv0.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720\nv1.m3u8\n"), 0o644)
+	parsedRenditions := srv.Streaming.ParseHLSRenditions(largeVid.ID)
+	if len(parsedRenditions) != 2 || parsedRenditions[0].Height != 720 || parsedRenditions[1].Height != 360 {
+		t.Fatalf("expected [720p, 360p] parsed HLS renditions, got %+v", parsedRenditions)
 	}
 }
 

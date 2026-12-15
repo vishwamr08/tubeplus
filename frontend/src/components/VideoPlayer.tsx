@@ -124,6 +124,7 @@ interface VideoPlayerProps {
   onPlayStateChange?: (playing: boolean, currentTimeSeconds: number) => void;
   onSeeked?: (currentTimeSeconds: number) => void;
   onMinimize?: (currentTimeSeconds: number) => void;
+  onOpenDownload?: () => void;
   onNext?: () => void;
   onPrevious?: () => void;
   hasNext?: boolean;
@@ -191,6 +192,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     onPlayStateChange,
     onSeeked,
     onMinimize,
+    onOpenDownload,
     onNext,
     onPrevious,
     hasNext = false,
@@ -1438,16 +1440,16 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
               </button>
             )}
 
-            {video.downloadable && directSrc && (
-              <a
-                href={directSrc}
-                download={`${video.title.replace(/[^a-z0-9_-]/gi, '_')}.mp4`}
+            {video.downloadable && directSrc && onOpenDownload && (
+              <button
+                type="button"
+                onClick={onOpenDownload}
                 className="hidden sm:flex p-1.5 rounded-full hover:bg-white/15"
                 title="Download authorized video"
                 aria-label="Download video"
               >
                 <Download className="w-4 h-4" />
-              </a>
+              </button>
             )}
 
             {onMinimize && (

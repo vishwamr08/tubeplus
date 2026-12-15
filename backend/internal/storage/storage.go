@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -23,6 +22,8 @@ type ObjectStore interface {
 	Mode() string
 	PutFile(ctx context.Context, key, localPath, contentType string) error
 	GetBytes(ctx context.Context, key string) ([]byte, error)
+	Stat(ctx context.Context, key string) (size int64, contentType string, exists bool, err error)
+	OpenStream(ctx context.Context, key, rangeHeader string) (*http.Response, error)
 	PresignedGetURL(key string, ttl time.Duration) string
 }
 
@@ -36,6 +37,11 @@ func NewFromConfig(cfg *config.Config) ObjectStore {
 			secretKey:     cfg.S3SecretKey,
 			publicBaseURL: cfg.S3PublicBaseURL,
 			http:          &http.Client{Timeout: 60 * time.Second},
+			streamHTTP: &http.Client{
+				Transport: &http.Transport{
+					ResponseHeaderTimeout: 30 * time.Second,
+				},
+			},
 		}
 	}
 	return &LocalStorage{baseDir: cfg.MediaStorageDir}
@@ -75,6 +81,21 @@ func (l *LocalStorage) GetBytes(_ context.Context, key string) ([]byte, error) {
 
 func (l *LocalStorage) PresignedGetURL(_ string, _ time.Duration) string { return "" }
 
+func (l *LocalStorage) Stat(_ context.Context, key string) (int64, string, bool, error) {
+	st, err := os.Stat(filepath.Join(l.baseDir, filepath.FromSlash(key)))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, "", false, nil
+		}
+		return 0, "", false, err
+	}
+	return st.Size(), "", true, nil
+}
+
+func (l *LocalStorage) OpenStream(_ context.Context, _ string, _ string) (*http.Response, error) {
+	return nil, os.ErrNotExist
+}
+
 // S3Storage implements Cloudflare R2 / S3-compatible PutObject and AWS Signature v4 presigned GET URLs.
 type S3Storage struct {
 	endpoint      string
@@ -84,6 +105,7 @@ type S3Storage struct {
 	secretKey     string
 	publicBaseURL string
 	http          *http.Client
+	streamHTTP    *http.Client
 }
 
 func (s *S3Storage) Mode() string { return "r2_s3" }
@@ -94,8 +116,20 @@ func (s *S3Storage) objectURL(key string) string {
 }
 
 func (s *S3Storage) PutFile(ctx context.Context, key, localPath, contentType string) error {
-	data, err := os.ReadFile(localPath)
+	f, err := os.Open(localPath)
 	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	if contentType == "" {
@@ -110,12 +144,13 @@ func (s *S3Storage) PutFile(ctx context.Context, key, localPath, contentType str
 	now := time.Now().UTC()
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
-	payloadHash := sha256Hex(data)
+	payloadHash := hex.EncodeToString(h.Sum(nil))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, f)
 	if err != nil {
 		return err
 	}
+	req.ContentLength = st.Size()
 	req.Header.Set("Host", u.Host)
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("X-Amz-Date", amzDate)
@@ -158,6 +193,83 @@ func (s *S3Storage) GetBytes(ctx context.Context, key string) ([]byte, error) {
 		return nil, fmt.Errorf("s3 get failed (%d)", resp.StatusCode)
 	}
 	return io.ReadAll(resp.Body)
+}
+
+func (s *S3Storage) Stat(ctx context.Context, key string) (int64, string, bool, error) {
+	u := s.PresignedGetURL(key, 2*time.Minute)
+	if u == "" {
+		return 0, "", false, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return 0, "", false, err
+	}
+	req.Header.Set("Range", "bytes=0-0")
+	client := s.http
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, "", false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return 0, "", false, nil
+	}
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		return 0, resp.Header.Get("Content-Type"), true, nil
+	}
+	if resp.StatusCode == http.StatusPartialContent {
+		total := parseContentRangeTotal(resp.Header.Get("Content-Range"))
+		if total <= 0 && resp.ContentLength > 0 {
+			total = resp.ContentLength
+		}
+		return total, resp.Header.Get("Content-Type"), true, nil
+	}
+	if resp.StatusCode == http.StatusOK {
+		size := resp.ContentLength
+		if size < 0 {
+			size = 0
+		}
+		return size, resp.Header.Get("Content-Type"), true, nil
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		return 0, "", false, nil
+	}
+	return 0, "", false, fmt.Errorf("s3 stat failed (%d)", resp.StatusCode)
+}
+
+func (s *S3Storage) OpenStream(ctx context.Context, key, rangeHeader string) (*http.Response, error) {
+	u := s.PresignedGetURL(key, 15*time.Minute)
+	if u == "" {
+		return nil, os.ErrNotExist
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	if rangeHeader != "" {
+		req.Header.Set("Range", rangeHeader)
+	}
+	client := s.streamHTTP
+	if client == nil {
+		client = s.http
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	return client.Do(req)
+}
+
+func parseContentRangeTotal(header string) int64 {
+	slash := strings.LastIndex(header, "/")
+	if slash < 0 || slash+1 >= len(header) {
+		return 0
+	}
+	var total int64
+	_, _ = fmt.Sscanf(strings.TrimSpace(header[slash+1:]), "%d", &total)
+	return total
 }
 
 func (s *S3Storage) PresignedGetURL(key string, ttl time.Duration) string {

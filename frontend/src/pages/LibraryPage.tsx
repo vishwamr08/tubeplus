@@ -33,6 +33,7 @@ import { formatBytes, formatDuration, formatViews, resolveMediaUrl } from '../ut
 import {
   deleteAuthorizedDownload,
   pauseAuthorizedDownload,
+  saveOfflineDownloadToDevice,
   startAuthorizedDownload,
   useDownloads,
 } from '../utils/downloads';
@@ -399,7 +400,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
             {items.map((v, idx) => (
               <div key={v.id} className="flex items-start gap-2">
                 <div className="flex-1 min-w-0">
-                  <VideoCard video={v} layout="row" />
+                  <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
                 </div>
                 {isOwner && (
                   <div className="flex flex-col gap-1">
@@ -536,7 +537,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
       )}
 
       {(section === 'library' || section === 'history') && shortsHistory.length > 0 && (
-        <ShortsShelf videos={shortsHistory.slice(0, 12)} title="Recently watched Shorts" />
+        <ShortsShelf videos={shortsHistory.slice(0, 12)} title="Recently watched Shorts" onDownload={setDownloadVideo} />
       )}
 
       {(section === 'library' || section === 'history') && (
@@ -817,6 +818,14 @@ export function LibraryPage({ section }: LibraryPageProps) {
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      onClick={() => setDownloadVideo(v)}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         setEditingVideo(v);
                         setVTitle(v.title);
@@ -918,13 +927,27 @@ export function LibraryPage({ section }: LibraryPageProps) {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {dl.status === 'completed' && (
-                      <Link
-                        to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#ff0000] text-white text-xs font-medium"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>Play Offline</span>
-                      </Link>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void saveOfflineDownloadToDevice(dl.videoId).then((ok) => {
+                              if (!ok) showToast('File could not be saved again');
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Save file</span>
+                        </button>
+                        <Link
+                          to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#ff0000] text-white text-xs font-medium"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>Play Offline</span>
+                        </Link>
+                      </>
                     )}
                     {dl.status === 'downloading' && (
                       <button
@@ -943,9 +966,9 @@ export function LibraryPage({ section }: LibraryPageProps) {
                           void startAuthorizedDownload(
                             dl.video,
                             dl.quality,
-                            resolveMediaUrl(dl.video.streamUrl || dl.video.mp4Url),
+                            dl.downloadUrl || resolveMediaUrl(dl.video.streamUrl || dl.video.mp4Url),
                             user?.id || 'guest'
-                          )
+                          ).catch((err) => showToast(err instanceof Error ? err.message : 'Unable to resume download'))
                         }
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#065fd4] text-white text-xs font-medium"
                       >

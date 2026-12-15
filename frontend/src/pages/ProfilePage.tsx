@@ -30,12 +30,13 @@ import { useToast } from '../context/ToastContext';
 import { formatSubscribers, formatViews, resolveMediaUrl } from '../utils/format';
 import { isNativeApp, openOAuthUrl } from '../native/capacitor';
 import { ChannelAvatar } from '../components/ChannelAvatar';
+import { DownloadModal } from '../components/DownloadModal';
 import { VideoCard } from '../components/VideoCard';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import { YouTubeShortsIcon } from '../components/YouTubeIcons';
 import { useDownloads } from '../utils/downloads';
 import { saveDeviceSettings } from '../utils/settings';
-import type { UserPreferences } from '../types';
+import type { UserPreferences, VideoItem } from '../types';
 
 const ALL_CATEGORIES = ['Technology', 'Education', 'Gaming', 'Music', 'Entertainment', 'Science', 'Sports', 'News', 'Programming'];
 const ALL_SOURCES = [
@@ -87,6 +88,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   });
   const manageSectionRef = useRef<HTMLDivElement>(null);
   const downloads = useDownloads(user?.id);
+  const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
 
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
 
@@ -1245,7 +1247,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {historySummaryQ.data!.items.slice(0, 4).map((v) => (
-                    <VideoCard key={`prof-hist-${v.id}`} video={v} />
+                    <VideoCard key={`prof-hist-${v.id}`} video={v} onDownload={setDownloadVideo} />
                   ))}
                 </div>
               </div>
@@ -1473,7 +1475,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                   <h3 className="text-sm font-bold mb-3">Your Synced Channel Uploads</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {ytDetails.videos.map((v) => (
-                      <VideoCard key={`ytmine-${v.id}`} video={v} />
+                      <VideoCard key={`ytmine-${v.id}`} video={v} onDownload={setDownloadVideo} />
                     ))}
                   </div>
                 </div>
@@ -1699,6 +1701,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         </section>
       )}
       </div>
+      <DownloadModal video={downloadVideo} onClose={() => setDownloadVideo(null)} />
     </div>
   );
 }

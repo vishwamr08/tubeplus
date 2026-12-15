@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api/client';
+import { ApiError, api, getApiBaseUrl, getStoredToken } from '../api/client';
 import {
   cancelNativeDownload,
   convertNativeFileSrc,
@@ -30,6 +30,10 @@ export interface DownloadedVideoRecord {
   totalBytes: number;
   speedBytesPerSec?: number;
   fileUri?: string;
+  downloadUrl?: string;
+  mimeType?: string;
+  filename?: string;
+  offlineCached?: boolean;
   error?: string;
   updatedAt: string;
   video: VideoItem;
@@ -43,6 +47,89 @@ const STORE_NAME = 'videos';
 // In-memory Web pause/abort controllers + partial chunk buffers for pause/resume
 const activeWebControllers = new Map<string, AbortController>();
 const webPartialChunks = new Map<string, { chunks: Uint8Array[]; downloaded: number; total: number }>();
+
+function extensionFromMime(mimeType?: string | null): string {
+  const low = (mimeType || '').toLowerCase();
+  if (low.includes('webm')) return '.webm';
+  if (low.includes('quicktime')) return '.mov';
+  if (low.includes('matroska')) return '.mkv';
+  return '.mp4';
+}
+
+export function sanitizeDownloadFilename(title?: string, mimeType?: string | null, contentDisposition?: string | null): string {
+  if (contentDisposition) {
+    const utf8Match = /filename\*=UTF-8''([^;\r\n]+)/i.exec(contentDisposition);
+    if (utf8Match?.[1]) {
+      try {
+        const decoded = decodeURIComponent(utf8Match[1].trim()).replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim();
+        if (decoded && !decoded.startsWith('own_')) return decoded;
+      } catch {
+        // fallback to title
+      }
+    }
+    const plainMatch = /filename="([^"]+)"/i.exec(contentDisposition);
+    if (plainMatch?.[1]) {
+      const cleaned = plainMatch[1].replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim();
+      if (cleaned && !cleaned.startsWith('own_')) return cleaned;
+    }
+  }
+  const base = (title || 'tubeplus-video')
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.\-_ ]+|[.\-_ ]+$/g, '')
+    .slice(0, 100);
+  const safeBase = base || 'tubeplus-video';
+  return `${safeBase}${extensionFromMime(mimeType)}`;
+}
+
+export function triggerBrowserFileDownload(blob: Blob, filename: string): void {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return;
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => {
+    try {
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      // ignore cleanup error
+    }
+  }, 60_000);
+}
+
+function isBackendRequestUrl(targetUrl: string): boolean {
+  if (!targetUrl) return false;
+  if (targetUrl.startsWith('/')) return true;
+  if (typeof window !== 'undefined' && targetUrl.startsWith(window.location.origin)) return true;
+  const apiBase = getApiBaseUrl();
+  return Boolean(apiBase && targetUrl.startsWith(apiBase));
+}
+
+function parseTotalFromContentRange(header: string | null): number {
+  if (!header) return 0;
+  const slash = header.lastIndexOf('/');
+  if (slash < 0) return 0;
+  const parsed = Number(header.slice(slash + 1).trim());
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function withDownloadQuery(targetUrl: string): string {
+  if (!targetUrl || targetUrl.includes('/download?') || targetUrl.endsWith('/download')) {
+    return targetUrl;
+  }
+  if (!targetUrl.includes('/api/media/') || !targetUrl.includes('/stream')) {
+    return targetUrl;
+  }
+  return targetUrl.includes('?') ? `${targetUrl}&download=1` : `${targetUrl}?download=1`;
+}
 
 function emitChanged() {
   if (typeof window !== 'undefined') {
@@ -179,7 +266,7 @@ function ensureNativeListener() {
 
 export async function getAvailableDownloadQualities(
   video: VideoItem
-): Promise<{ downloadable: boolean; reason?: string; options: Array<{ label: string; url: string; fileSizeBytes?: number }> }> {
+): Promise<{ downloadable: boolean; reason?: string; options: Array<{ label: string; quality: string; url: string; mimeType?: string; fileSizeBytes?: number }> }> {
   try {
     const res = await api.getDownloadOptions(video.id);
     if (!res.downloadable) {
@@ -189,21 +276,39 @@ export async function getAvailableDownloadQualities(
       .filter((o) => Boolean(o.url))
       .map((o) => ({
         label: o.label || o.quality,
+        quality: o.quality || o.label || 'Original',
         url: resolveMediaUrl(o.url),
+        mimeType: o.mimeType,
         fileSizeBytes: o.fileSizeBytes,
       }));
     if (opts.length > 0) {
       return { downloadable: true, options: opts };
     }
-  } catch {
-    // Fallback to verified local video metadata if endpoint unreachable
+    return {
+      downloadable: false,
+      reason: res.reason || 'No downloadable stream is currently available for this video.',
+      options: [],
+    };
+  } catch (err) {
+    if (err instanceof ApiError) {
+      return {
+        downloadable: false,
+        reason:
+          err.status === 403
+            ? err.message || 'You are not authorized to download this video.'
+            : err.status === 404
+            ? 'The media file for this video could not be found in storage.'
+            : err.message || 'Unable to check download availability right now.',
+        options: [],
+      };
+    }
   }
 
   const direct = resolveMediaUrl(video.streamUrl || video.mp4Url);
-  if (!video.downloadable || !direct) {
+  if (!video.downloadable || !direct || video.sourceType === 'youtube') {
     return {
       downloadable: false,
-      reason: 'Offline downloads are unavailable for standard YouTube-hosted videos.',
+      reason: 'Offline downloads are only supported for TubePlus Creator uploads and explicitly authorized videos in compliance with content licensing terms.',
       options: [],
     };
   }
@@ -216,7 +321,19 @@ export async function getAvailableDownloadQualities(
       : h && h > 0
       ? `${h}p (Original)`
       : 'Original Quality';
-  return { downloadable: true, options: [{ label, url: direct }] };
+  return { downloadable: true, options: [{ label, quality: h ? `${h}p` : 'Original', url: direct }] };
+}
+
+async function resolveFreshDownloadOption(video: VideoItem, preferredQuality: string): Promise<{ url: string; mimeType?: string } | null> {
+  const res = await getAvailableDownloadQualities(video);
+  if (!res.downloadable || res.options.length === 0) {
+    throw new Error(res.reason || 'Download is unavailable for this video.');
+  }
+  const low = preferredQuality.toLowerCase();
+  const match =
+    res.options.find((o) => o.label.toLowerCase() === low || o.quality.toLowerCase() === low || o.label.toLowerCase().includes(low)) ||
+    res.options[0];
+  return match ? { url: match.url, mimeType: match.mimeType } : null;
 }
 
 export async function startAuthorizedDownload(
@@ -224,11 +341,24 @@ export async function startAuthorizedDownload(
   quality: string,
   downloadUrl: string,
   userId = 'guest'
-): Promise<void> {
-  if (!video.downloadable || !downloadUrl) {
+): Promise<DownloadedVideoRecord> {
+  if (!video.downloadable && video.sourceType !== 'own') {
     throw new Error('Offline download is only available for authorized TubePlus media.');
   }
   ensureNativeListener();
+
+  let effectiveUrl = downloadUrl ? withDownloadQuery(resolveMediaUrl(downloadUrl)) : '';
+  let resolvedMime = 'video/mp4';
+  if (!effectiveUrl || effectiveUrl.includes('/stream')) {
+    const fresh = await resolveFreshDownloadOption(video, quality);
+    if (fresh?.url) {
+      effectiveUrl = fresh.url;
+      if (fresh.mimeType) resolvedMime = fresh.mimeType;
+    }
+  }
+  if (!effectiveUrl) {
+    throw new Error('No authorized download URL is available for this video.');
+  }
 
   const existing = getDownloadRecord(video.id);
   const initialRecord: DownloadedVideoRecord = {
@@ -244,6 +374,8 @@ export async function startAuthorizedDownload(
     progress: existing?.status === 'paused' ? existing.progress : 0,
     bytesDownloaded: existing?.status === 'paused' ? existing.bytesDownloaded : 0,
     totalBytes: existing?.status === 'paused' ? existing.totalBytes : 0,
+    downloadUrl: effectiveUrl,
+    mimeType: resolvedMime,
     updatedAt: new Date().toISOString(),
     video,
   };
@@ -252,69 +384,93 @@ export async function startAuthorizedDownload(
   if (isNativeApp()) {
     await startNativeDownload({
       videoId: video.id,
-      url: downloadUrl,
+      url: effectiveUrl,
       quality,
     });
-    return;
+    return initialRecord;
   }
 
-  // Web/PWA authorized download using Fetch + ReadableStream + Range resume + IndexedDB storage
   const prevBuf = webPartialChunks.get(video.id);
   const resumeOffset = existing?.status === 'paused' && prevBuf ? prevBuf.downloaded : 0;
-
-  if (navigator.storage?.estimate) {
-    try {
-      const est = await navigator.storage.estimate();
-      const avail = (est.quota || 0) - (est.usage || 0);
-      if (est.quota && avail < 15 * 1024 * 1024) {
-        upsertRecord({
-          ...initialRecord,
-          status: 'failed',
-          error: 'Insufficient browser storage space available.',
-        });
-        return;
-      }
-    } catch {
-      // ignore storage estimate failure
-    }
-  }
 
   const ctrl = new AbortController();
   activeWebControllers.set(video.id, ctrl);
 
-  try {
-    const headers: HeadersInit = {};
-    if (resumeOffset > 0) {
-      headers['Range'] = `bytes=${resumeOffset}-`;
+  const fetchMedia = async (urlToFetch: string, rangeFrom: number): Promise<Response> => {
+    const headers: Record<string, string> = {};
+    if (rangeFrom > 0) {
+      headers['Range'] = `bytes=${rangeFrom}-`;
     }
-    const resp = await fetch(downloadUrl, {
-      credentials: 'include',
+    const token = getStoredToken();
+    const isBackend = isBackendRequestUrl(urlToFetch);
+    if (token && isBackend) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    return fetch(urlToFetch, {
+      credentials: isBackend ? 'include' : 'same-origin',
       headers,
       signal: ctrl.signal,
     });
+  };
+
+  try {
+    let resp = await fetchMedia(effectiveUrl, resumeOffset);
+    // Refresh expired signed download URL once automatically (403 from expired exp/sig)
+    if (resp.status === 403) {
+      const fresh = await resolveFreshDownloadOption(video, quality);
+      if (fresh?.url && fresh.url !== effectiveUrl) {
+        effectiveUrl = fresh.url;
+        initialRecord.downloadUrl = effectiveUrl;
+        resp = await fetchMedia(effectiveUrl, resumeOffset);
+      }
+    }
     if (!resp.ok && resp.status !== 206) {
-      throw new Error(`Server returned HTTP ${resp.status}`);
+      let msg = `Server returned HTTP ${resp.status}`;
+      try {
+        const errJson = (await resp.json()) as { error?: string };
+        if (errJson?.error) msg = errJson.error;
+      } catch {
+        // ignore non-JSON body
+      }
+      throw new Error(msg);
     }
 
     const isPartial = resp.status === 206 && resumeOffset > 0;
     const chunks: Uint8Array[] = isPartial && prevBuf ? [...prevBuf.chunks] : [];
     let downloaded = isPartial ? resumeOffset : 0;
+    const contentType = resp.headers.get('content-type') || resolvedMime;
+    const contentDisposition = resp.headers.get('content-disposition');
+    const filename = sanitizeDownloadFilename(video.title, contentType, contentDisposition);
     const headerLen = Number(resp.headers.get('content-length') || '0');
-    const total = headerLen > 0 ? (isPartial ? resumeOffset + headerLen : headerLen) : 0;
+    const rangeTotal = parseTotalFromContentRange(resp.headers.get('content-range'));
+    const total = rangeTotal > 0 ? rangeTotal : headerLen > 0 ? (isPartial ? resumeOffset + headerLen : headerLen) : 0;
 
     if (!resp.body) {
-      const blob = await resp.blob();
-      await putBlobIDB(video.id, blob);
+      const rawBlob = await resp.blob();
+      const finalBlob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: contentType });
+      let offlineCached = true;
+      try {
+        await putBlobIDB(video.id, finalBlob);
+      } catch {
+        offlineCached = false;
+      }
+      triggerBrowserFileDownload(finalBlob, filename);
       webPartialChunks.delete(video.id);
-      upsertRecord({
+      activeWebControllers.delete(video.id);
+      const completed: DownloadedVideoRecord = {
         ...initialRecord,
         status: 'completed',
         progress: 100,
-        bytesDownloaded: blob.size,
-        totalBytes: blob.size,
+        bytesDownloaded: finalBlob.size,
+        totalBytes: finalBlob.size,
+        mimeType: contentType,
+        filename,
+        offlineCached,
+        error: undefined,
         updatedAt: new Date().toISOString(),
-      });
-      return;
+      };
+      upsertRecord(completed);
+      return completed;
     }
 
     const reader = resp.body.getReader();
@@ -330,7 +486,7 @@ export async function startAuthorizedDownload(
         webPartialChunks.set(video.id, { chunks, downloaded, total });
         const now = Date.now();
         const elapsed = now - lastEmit;
-        if (elapsed >= 250) {
+        if (elapsed >= 200) {
           const speedBytesPerSec = Math.round((bytesSinceEmit * 1000) / Math.max(1, elapsed));
           lastEmit = now;
           bytesSinceEmit = 0;
@@ -342,40 +498,76 @@ export async function startAuthorizedDownload(
             bytesDownloaded: downloaded,
             totalBytes: total,
             speedBytesPerSec,
+            mimeType: contentType,
+            filename,
             updatedAt: new Date().toISOString(),
           });
         }
       }
     }
 
+    if (downloaded === 0) {
+      throw new Error('Downloaded file was empty.');
+    }
+
     const blobParts = chunks.map((c) => new Uint8Array(c).buffer);
-    const finalBlob = new Blob(blobParts, { type: 'video/mp4' });
-    await putBlobIDB(video.id, finalBlob);
+    const finalBlob = new Blob(blobParts, { type: contentType });
+    let offlineCached = true;
+    try {
+      await putBlobIDB(video.id, finalBlob);
+    } catch {
+      offlineCached = false;
+    }
+    triggerBrowserFileDownload(finalBlob, filename);
     webPartialChunks.delete(video.id);
     activeWebControllers.delete(video.id);
 
-    upsertRecord({
+    const completed: DownloadedVideoRecord = {
       ...initialRecord,
       status: 'completed',
       progress: 100,
       bytesDownloaded: finalBlob.size,
       totalBytes: finalBlob.size,
+      mimeType: contentType,
+      filename,
+      offlineCached,
+      error: undefined,
       updatedAt: new Date().toISOString(),
-    });
+    };
+    upsertRecord(completed);
+    return completed;
   } catch (err) {
     activeWebControllers.delete(video.id);
     const cur = getDownloadRecord(video.id);
     if (cur?.status === 'paused') {
-      return;
+      return cur;
     }
-    upsertRecord({
+    const failed: DownloadedVideoRecord = {
       ...initialRecord,
       status: 'failed',
       bytesDownloaded: webPartialChunks.get(video.id)?.downloaded || 0,
+      totalBytes: cur?.totalBytes || 0,
       error: err instanceof Error ? err.message : 'Download interrupted',
       updatedAt: new Date().toISOString(),
-    });
+    };
+    upsertRecord(failed);
+    throw new Error(failed.error);
   }
+}
+
+export async function saveOfflineDownloadToDevice(videoId: string): Promise<boolean> {
+  const rec = getDownloadRecord(videoId);
+  if (!rec || rec.status !== 'completed') return false;
+  const blob = await getBlobIDB(videoId);
+  const filename = rec.filename || sanitizeDownloadFilename(rec.title, rec.mimeType);
+  if (blob) {
+    triggerBrowserFileDownload(blob, filename);
+    return true;
+  }
+  const fresh = await resolveFreshDownloadOption(rec.video, rec.quality).catch(() => null);
+  if (!fresh?.url) return false;
+  await startAuthorizedDownload(rec.video, rec.quality, fresh.url, rec.userId || 'guest');
+  return true;
 }
 
 export async function pauseAuthorizedDownload(videoId: string): Promise<void> {

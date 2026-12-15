@@ -435,6 +435,7 @@ export function WatchPage() {
               onPrevious={handlePrevious}
               onProgress={handleProgress}
               onMinimize={handleMinimize}
+              onOpenDownload={() => setDownloadVideo(video)}
             />
           </div>
         </div>
@@ -457,6 +458,7 @@ export function WatchPage() {
               onPrevious={handlePrevious}
               onProgress={handleProgress}
               onMinimize={handleMinimize}
+              onOpenDownload={() => setDownloadVideo(video)}
             />
           </div>
         )}

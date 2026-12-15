@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -92,7 +96,10 @@ func (s *Server) Router() http.Handler {
 
 		api.Get("/media/{id}", s.GetVideo)
 		api.Get("/media/{id}/download-options", s.GetDownloadOptions)
+		api.Get("/media/{id}/download", s.DownloadMedia)
+		api.Head("/media/{id}/download", s.DownloadMedia)
 		api.Get("/media/{id}/stream", s.StreamMedia)
+		api.Head("/media/{id}/stream", s.StreamMedia)
 		api.Get("/media/{id}/hls/{file}", s.StreamHLS)
 		api.Get("/media/{id}/thumb", s.ServeThumb)
 
@@ -1879,7 +1886,7 @@ func (s *Server) GetDownloadOptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "video not found")
 		return
 	}
-	if !v.Downloadable || v.SourceType != models.SourceOwn {
+	if !v.Downloadable || v.SourceType == models.SourceYouTube {
 		writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
 			Downloadable: false,
 			Reason:       "This video does not have an authorized downloadable source.",
@@ -1888,98 +1895,453 @@ func (s *Server) GetDownloadOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.Streaming.SignVideoURLs(v)
-	streamURL := v.StreamURL
-	if streamURL == "" {
-		streamURL = v.MP4URL
-	}
-	if streamURL == "" {
-		writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
-			Downloadable: false,
-			Reason:       "No downloadable media stream is currently available for this video.",
-			Options:      []models.DownloadOption{},
-		})
-		return
-	}
-
-	var sizeBytes int64
-	if origPath, pErr := s.Streaming.ResolveOriginalFile(v.ID); pErr == nil {
-		if st, stErr := os.Stat(origPath); stErr == nil {
-			sizeBytes = st.Size()
-		}
-	}
-
 	wVal, hVal := 0, 0
 	if v.MediaMetadata != nil {
 		wVal = v.MediaMetadata.Width
 		hVal = v.MediaMetadata.Height
 	}
-	qual := "Original"
-	label := "Original Quality"
-	switch {
-	case hVal >= 1080:
-		qual = "1080p"
-		label = "1080p Full HD (Original)"
-	case hVal >= 720:
-		qual = "720p"
-		label = "720p HD (Original)"
-	case hVal >= 480:
-		qual = "480p"
-		label = "480p (Original)"
-	case hVal > 0:
-		qual = fmt.Sprintf("%dp", hVal)
-		label = fmt.Sprintf("%dp (Original)", hVal)
+	qual, label := formatOriginalQualityLabel(hVal)
+
+	if v.SourceType != models.SourceOwn {
+		extURL := externalDownloadURL(v)
+		if extURL == "" {
+			writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
+				Downloadable: false,
+				Reason:       "No downloadable media stream is currently available for this video.",
+				Options:      []models.DownloadOption{},
+			})
+			return
+		}
+		sizeBytes, mime, ok := probeRemoteMedia(r.Context(), extURL)
+		if !ok {
+			writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
+				Downloadable: false,
+				Reason:       "The authorized external media file is currently unreachable.",
+				Options:      []models.DownloadOption{},
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
+			Downloadable: true,
+			Options: []models.DownloadOption{
+				{
+					Quality:       qual,
+					Label:         label,
+					URL:           s.Streaming.SignDownloadURL(v.ID, "original"),
+					MimeType:      mime,
+					FileSizeBytes: sizeBytes,
+					Width:         wVal,
+					Height:        hVal,
+					IsOriginal:    true,
+				},
+			},
+		})
+		return
+	}
+
+	sizeBytes, mimeType, found := s.findOwnedOriginalInfo(r.Context(), v)
+	if !found {
+		writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
+			Downloadable: false,
+			Reason:       "The media file for this video could not be found in storage.",
+			Options:      []models.DownloadOption{},
+		})
+		return
+	}
+
+	options := []models.DownloadOption{
+		{
+			Quality:       qual,
+			Label:         label,
+			URL:           s.Streaming.SignDownloadURL(v.ID, "original"),
+			MimeType:      mimeType,
+			FileSizeBytes: sizeBytes,
+			Width:         wVal,
+			Height:        hVal,
+			IsOriginal:    true,
+		},
+	}
+
+	if _, ffErr := exec.LookPath(s.Cfg.FFmpegPath); ffErr == nil {
+		for _, rItem := range s.Streaming.ParseHLSRenditions(v.ID) {
+			if hVal > 0 && rItem.Height == hVal {
+				continue
+			}
+			var rSize int64
+			if st, stErr := os.Stat(s.Streaming.CachedDownloadRenditionPath(v.ID, rItem.Height)); stErr == nil && st.Size() > 0 {
+				rSize = st.Size()
+			}
+			options = append(options, models.DownloadOption{
+				Quality:       fmt.Sprintf("%dp", rItem.Height),
+				Label:         formatRenditionLabel(rItem.Height),
+				URL:           s.Streaming.SignDownloadURL(v.ID, fmt.Sprintf("%dp", rItem.Height)),
+				MimeType:      "video/mp4",
+				FileSizeBytes: rSize,
+				Width:         rItem.Width,
+				Height:        rItem.Height,
+				IsOriginal:    false,
+			})
+		}
 	}
 
 	writeJSON(w, http.StatusOK, models.DownloadOptionsResponse{
 		Downloadable: true,
-		Options: []models.DownloadOption{
-			{
-				Quality:       qual,
-				Label:         label,
-				URL:           streamURL,
-				MimeType:      "video/mp4",
-				FileSizeBytes: sizeBytes,
-				Width:         wVal,
-				Height:        hVal,
-				IsOriginal:    true,
-			},
-		},
+		Options:      options,
 	})
 }
 
+func (s *Server) DownloadMedia(w http.ResponseWriter, r *http.Request) {
+	s.serveAuthorizedMedia(w, r, true)
+}
+
 func (s *Server) StreamMedia(w http.ResponseWriter, r *http.Request) {
+	s.serveAuthorizedMedia(w, r, r.URL.Query().Get("download") == "1")
+}
+
+func (s *Server) serveAuthorizedMedia(w http.ResponseWriter, r *http.Request, asDownload bool) {
 	id := chi.URLParam(r, "id")
 	if !s.Streaming.VerifyRequest(id, r) {
 		writeErr(w, http.StatusForbidden, "expired or invalid signed stream URL")
 		return
 	}
-	if _, err := s.Store.GetVideo(r.Context(), id, currentUserID(r)); errors.Is(err, state.ErrForbidden) {
+	v, err := s.Store.GetVideo(r.Context(), id, currentUserID(r))
+	if errors.Is(err, state.ErrForbidden) {
 		writeErr(w, http.StatusForbidden, "this video is private")
 		return
 	}
-	path, err := s.Streaming.ResolveOriginalFile(id)
-	if err == nil {
-		f, openErr := os.Open(path)
-		if openErr == nil {
-			defer f.Close()
-			if stat, statErr := f.Stat(); statErr == nil {
-				w.Header().Set("Accept-Ranges", "bytes")
-				w.Header().Set("Cache-Control", "private, max-age=300")
-				http.ServeContent(w, r, stat.Name(), stat.ModTime(), f)
+	if err != nil || v == nil {
+		writeErr(w, http.StatusNotFound, "video not found")
+		return
+	}
+	if asDownload && (!v.Downloadable || v.SourceType == models.SourceYouTube) {
+		writeErr(w, http.StatusForbidden, "this video does not have an authorized downloadable source")
+		return
+	}
+
+	quality := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("quality")))
+	if asDownload && quality != "" && quality != "original" {
+		rendPath, rendErr := s.resolveOrBuildDownloadRendition(r.Context(), v, quality)
+		if rendErr != nil {
+			writeErr(w, http.StatusNotFound, rendErr.Error())
+			return
+		}
+		if serveLocalMediaFile(w, r, rendPath, v.Title, "video/mp4", true) {
+			return
+		}
+	}
+
+	if v.SourceType == models.SourceOwn {
+		if origPath, pErr := s.Streaming.ResolveOriginalFile(id); pErr == nil {
+			ct := resolveMediaContentType(filepath.Ext(origPath), v.MimeType)
+			if serveLocalMediaFile(w, r, origPath, v.Title, ct, asDownload) {
 				return
 			}
+		}
+		if s.ObjStorage != nil && s.ObjStorage.Mode() != "local" {
+			rangeHeader := r.Header.Get("Range")
+			for _, ext := range []string{".mp4", ".webm", ".mov", ".mkv"} {
+				resp, oErr := s.ObjStorage.OpenStream(r.Context(), "originals/"+id+ext, rangeHeader)
+				if oErr != nil {
+					continue
+				}
+				if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+					ct := resolveMediaContentType(ext, resp.Header.Get("Content-Type"))
+					proxyStreamResponse(w, r, resp, ct, ext, v.Title, asDownload)
+					resp.Body.Close()
+					return
+				}
+				resp.Body.Close()
+			}
+		}
+		writeErr(w, http.StatusNotFound, "media stream not found")
+		return
+	}
+
+	if extURL := externalDownloadURL(v); extURL != "" && asDownload {
+		req, reqErr := http.NewRequestWithContext(r.Context(), r.Method, extURL, nil)
+		if reqErr == nil {
+			if rng := r.Header.Get("Range"); rng != "" {
+				req.Header.Set("Range", rng)
+			}
+			client := &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 30 * time.Second}}
+			resp, respErr := client.Do(req)
+			if respErr == nil {
+				defer resp.Body.Close()
+				if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
+					ext := extensionFromContentType(resp.Header.Get("Content-Type"))
+					ct := resolveMediaContentType(ext, resp.Header.Get("Content-Type"))
+					proxyStreamResponse(w, r, resp, ct, ext, v.Title, true)
+					return
+				}
+			}
+		}
+	}
+
+	writeErr(w, http.StatusNotFound, "media stream not found")
+}
+
+var downloadRemuxLocks sync.Map
+
+func (s *Server) findOwnedOriginalInfo(ctx context.Context, v *models.Video) (int64, string, bool) {
+	if origPath, pErr := s.Streaming.ResolveOriginalFile(v.ID); pErr == nil {
+		if st, stErr := os.Stat(origPath); stErr == nil && st.Size() > 0 {
+			return st.Size(), resolveMediaContentType(filepath.Ext(origPath), v.MimeType), true
 		}
 	}
 	if s.ObjStorage != nil && s.ObjStorage.Mode() != "local" {
 		for _, ext := range []string{".mp4", ".webm", ".mov", ".mkv"} {
-			if signedURL := s.ObjStorage.PresignedGetURL("originals/"+id+ext, s.Cfg.SignedURLTTL); signedURL != "" {
-				http.Redirect(w, r, signedURL, http.StatusTemporaryRedirect)
-				return
+			size, ct, exists, err := s.ObjStorage.Stat(ctx, "originals/"+v.ID+ext)
+			if err == nil && exists && size > 0 {
+				return size, resolveMediaContentType(ext, ct), true
 			}
 		}
 	}
-	writeErr(w, http.StatusNotFound, "media stream not found")
+	return 0, "", false
+}
+
+func (s *Server) resolveOrBuildDownloadRendition(ctx context.Context, v *models.Video, quality string) (string, error) {
+	qClean := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(quality)), "p")
+	targetH, err := strconv.Atoi(qClean)
+	if err != nil || targetH <= 0 {
+		return "", fmt.Errorf("unsupported download quality %q", quality)
+	}
+	if v.MediaMetadata != nil && v.MediaMetadata.Height == targetH {
+		if origPath, oErr := s.Streaming.ResolveOriginalFile(v.ID); oErr == nil && strings.EqualFold(filepath.Ext(origPath), ".mp4") {
+			return origPath, nil
+		}
+	}
+	cached := s.Streaming.CachedDownloadRenditionPath(v.ID, targetH)
+	if st, stErr := os.Stat(cached); stErr == nil && st.Size() > 0 {
+		return cached, nil
+	}
+	if _, ffErr := exec.LookPath(s.Cfg.FFmpegPath); ffErr != nil {
+		return "", fmt.Errorf("requested quality %s requires local transcoder", quality)
+	}
+	var match *streaming.HLSRendition
+	for _, rItem := range s.Streaming.ParseHLSRenditions(v.ID) {
+		if rItem.Height == targetH {
+			cp := rItem
+			match = &cp
+			break
+		}
+	}
+	if match == nil {
+		return "", fmt.Errorf("quality %s is not available for this video", quality)
+	}
+	playlistPath, pErr := s.Streaming.ResolveHLSFile(v.ID, match.PlaylistFile)
+	if pErr != nil {
+		return "", fmt.Errorf("quality playlist missing for %s", quality)
+	}
+
+	muVal, _ := downloadRemuxLocks.LoadOrStore(cached, &sync.Mutex{})
+	mu := muVal.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	if st, stErr := os.Stat(cached); stErr == nil && st.Size() > 0 {
+		return cached, nil
+	}
+	_ = os.MkdirAll(filepath.Dir(cached), 0o755)
+	tmp := cached + ".tmp." + uuid.NewString()[:8] + ".mp4"
+	defer os.Remove(tmp)
+
+	err = exec.CommandContext(ctx, s.Cfg.FFmpegPath, "-y", "-i", playlistPath, "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart", tmp).Run()
+	if err != nil {
+		_ = os.Remove(tmp)
+		err = exec.CommandContext(ctx, s.Cfg.FFmpegPath, "-y", "-i", playlistPath, "-c", "copy", "-movflags", "+faststart", tmp).Run()
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed preparing %s download", quality)
+	}
+	if err := os.Rename(tmp, cached); err != nil {
+		return "", err
+	}
+	return cached, nil
+}
+
+func serveLocalMediaFile(w http.ResponseWriter, r *http.Request, filePath, title, contentType string, asDownload bool) bool {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil || stat.Size() <= 0 {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(filePath))
+	if ext == "" {
+		ext = ".mp4"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	if asDownload {
+		w.Header().Set("Content-Disposition", buildContentDisposition(title, ext))
+	}
+	http.ServeContent(w, r, stat.Name(), stat.ModTime(), f)
+	return true
+}
+
+func proxyStreamResponse(w http.ResponseWriter, r *http.Request, resp *http.Response, contentType, ext, title string, asDownload bool) {
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	if cl := resp.Header.Get("Content-Length"); cl != "" {
+		w.Header().Set("Content-Length", cl)
+	}
+	if cr := resp.Header.Get("Content-Range"); cr != "" {
+		w.Header().Set("Content-Range", cr)
+	}
+	if asDownload {
+		w.Header().Set("Content-Disposition", buildContentDisposition(title, ext))
+	}
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+func formatOriginalQualityLabel(hVal int) (string, string) {
+	switch {
+	case hVal >= 2160:
+		return "2160p", "2160p 4K (Original)"
+	case hVal >= 1080:
+		return "1080p", "1080p Full HD (Original)"
+	case hVal >= 720:
+		return "720p", "720p HD (Original)"
+	case hVal >= 480:
+		return "480p", "480p (Original)"
+	case hVal > 0:
+		return fmt.Sprintf("%dp", hVal), fmt.Sprintf("%dp (Original)", hVal)
+	default:
+		return "Original", "Original Quality"
+	}
+}
+
+func formatRenditionLabel(h int) string {
+	switch {
+	case h >= 1080:
+		return fmt.Sprintf("%dp Full HD", h)
+	case h >= 720:
+		return fmt.Sprintf("%dp HD", h)
+	default:
+		return fmt.Sprintf("%dp", h)
+	}
+}
+
+func resolveMediaContentType(ext, fallback string) string {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".mp4":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/quicktime"
+	case ".mkv":
+		return "video/x-matroska"
+	}
+	if strings.HasPrefix(strings.ToLower(fallback), "video/") {
+		return fallback
+	}
+	return "video/mp4"
+}
+
+func extensionFromContentType(ct string) string {
+	low := strings.ToLower(strings.TrimSpace(ct))
+	switch {
+	case strings.Contains(low, "webm"):
+		return ".webm"
+	case strings.Contains(low, "quicktime"):
+		return ".mov"
+	case strings.Contains(low, "matroska"):
+		return ".mkv"
+	default:
+		return ".mp4"
+	}
+}
+
+func sanitizeDownloadBaseName(title string) string {
+	var b strings.Builder
+	lastSpace := false
+	for _, r := range strings.TrimSpace(title) {
+		switch {
+		case unicode.IsControl(r), strings.ContainsRune(`<>:"/\|?*`, r):
+			if !lastSpace && b.Len() > 0 {
+				b.WriteByte(' ')
+				lastSpace = true
+			}
+		case unicode.IsSpace(r):
+			if !lastSpace && b.Len() > 0 {
+				b.WriteByte(' ')
+				lastSpace = true
+			}
+		default:
+			b.WriteRune(r)
+			lastSpace = false
+		}
+	}
+	cleaned := strings.Trim(b.String(), " .-_")
+	if cleaned == "" {
+		return "tubeplus-video"
+	}
+	runes := []rune(cleaned)
+	if len(runes) > 100 {
+		cleaned = strings.Trim(string(runes[:100]), " .-_")
+	}
+	if cleaned == "" {
+		return "tubeplus-video"
+	}
+	return cleaned
+}
+
+func buildContentDisposition(title, ext string) string {
+	if ext == "" || !strings.HasPrefix(ext, ".") {
+		ext = ".mp4"
+	}
+	full := sanitizeDownloadBaseName(title) + ext
+	asciiName := strings.Map(func(r rune) rune {
+		if r >= 0x20 && r <= 0x7e && r != '"' && r != '\\' {
+			return r
+		}
+		return '_'
+	}, full)
+	if strings.Trim(asciiName, "_.") == "" {
+		asciiName = "tubeplus-video" + ext
+	}
+	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, asciiName, url.PathEscape(full))
+}
+
+func externalDownloadURL(v *models.Video) string {
+	for _, candidate := range []string{v.MP4URL, v.StreamURL} {
+		trimmed := strings.TrimSpace(candidate)
+		if strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "http://") {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func probeRemoteMedia(ctx context.Context, targetURL string) (int64, string, bool) {
+	c, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(c, http.MethodHead, targetURL, nil)
+	if err != nil {
+		return 0, "", false
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, "", false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return 0, "", false
+	}
+	size := resp.ContentLength
+	if size < 0 {
+		size = 0
+	}
+	ct := resolveMediaContentType(extensionFromContentType(resp.Header.Get("Content-Type")), resp.Header.Get("Content-Type"))
+	return size, ct, true
 }
 
 func (s *Server) StreamHLS(w http.ResponseWriter, r *http.Request) {

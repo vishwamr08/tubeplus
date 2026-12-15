@@ -3,8 +3,11 @@ package streaming
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,6 +70,75 @@ func (s *Service) SignHLSPlaylist(mediaID string, raw []byte, exp, sig string) [
 		}
 	}
 	return []byte(strings.Join(lines, "\n"))
+}
+
+func (s *Service) SignDownloadURL(videoID, quality string) string {
+	exp := time.Now().Add(s.cfg.SignedURLTTL).Unix()
+	sig := auth.SignMediaURL(s.cfg.MediaSigningSecret, videoID, exp)
+	if quality != "" {
+		return fmt.Sprintf("/api/media/%s/download?quality=%s&exp=%d&sig=%s", videoID, url.QueryEscape(quality), exp, sig)
+	}
+	return fmt.Sprintf("/api/media/%s/download?exp=%d&sig=%s", videoID, exp, sig)
+}
+
+type HLSRendition struct {
+	Width        int
+	Height       int
+	Bandwidth    int
+	PlaylistFile string
+}
+
+// ParseHLSRenditions inspects master.m3u8 for locally generated HLS variants sorted highest-first.
+func (s *Service) ParseHLSRenditions(videoID string) []HLSRendition {
+	masterPath := filepath.Join(s.cfg.MediaStorageDir, "hls", videoID, "master.m3u8")
+	raw, err := os.ReadFile(masterPath)
+	if err != nil {
+		return nil
+	}
+	lines := strings.Split(string(raw), "\n")
+	var out []HLSRendition
+	seen := make(map[int]bool)
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(line, "#EXT-X-STREAM-INF:") {
+			continue
+		}
+		var bw, w, h int
+		for _, part := range strings.Split(strings.TrimPrefix(line, "#EXT-X-STREAM-INF:"), ",") {
+			part = strings.TrimSpace(part)
+			if strings.HasPrefix(part, "BANDWIDTH=") {
+				bw, _ = strconv.Atoi(strings.TrimPrefix(part, "BANDWIDTH="))
+			} else if strings.HasPrefix(part, "RESOLUTION=") {
+				res := strings.Split(strings.TrimPrefix(part, "RESOLUTION="), "x")
+				if len(res) == 2 {
+					w, _ = strconv.Atoi(res[0])
+					h, _ = strconv.Atoi(res[1])
+				}
+			}
+		}
+		playlist := ""
+		if i+1 < len(lines) {
+			next := strings.TrimSpace(lines[i+1])
+			if next != "" && !strings.HasPrefix(next, "#") {
+				playlist = filepath.Base(next)
+				i++
+			}
+		}
+		if h <= 0 || playlist == "" || seen[h] {
+			continue
+		}
+		if _, statErr := s.ResolveHLSFile(videoID, playlist); statErr != nil {
+			continue
+		}
+		seen[h] = true
+		out = append(out, HLSRendition{Width: w, Height: h, Bandwidth: bw, PlaylistFile: playlist})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Height > out[j].Height })
+	return out
+}
+
+func (s *Service) CachedDownloadRenditionPath(videoID string, height int) string {
+	return filepath.Join(s.cfg.MediaStorageDir, "downloads", fmt.Sprintf("%s_%dp.mp4", videoID, height))
 }
 
 func (s *Service) ResolveOriginalFile(videoID string) (string, error) {

@@ -9,6 +9,7 @@ import {
   getAvailableDownloadQualities,
   getDownloadStorageUsage,
   pauseAuthorizedDownload,
+  saveOfflineDownloadToDevice,
   startAuthorizedDownload,
   useDownloads,
 } from '../utils/downloads';
@@ -28,7 +29,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
   const { showToast } = useToast();
   const [settings] = useDeviceSettings();
   const downloads = useDownloads(user?.id);
-  const [qualities, setQualities] = useState<Array<{ label: string; url: string; fileSizeBytes?: number }>>([]);
+  const [qualities, setQualities] = useState<Array<{ label: string; quality: string; url: string; mimeType?: string; fileSizeBytes?: number }>>([]);
   const [blockedReason, setBlockedReason] = useState<string>('');
   const [selectedQuality, setSelectedQuality] = useState<string>('');
   const [loadingQualities, setLoadingQualities] = useState(false);
@@ -36,14 +37,15 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
 
   const existing = video ? downloads.find((d) => d.videoId === video.id) : undefined;
   const directUrl = video ? resolveMediaUrl(video.streamUrl || video.mp4Url) : '';
-  const isAuthorized = Boolean(video?.downloadable && directUrl);
+  const isCandidate = Boolean(video && (video.downloadable || video.sourceType === 'own') && video.sourceType !== 'youtube');
 
   useEffect(() => {
     if (!video) return;
+    setQualities([]);
+    setSelectedQuality('');
+    setBlockedReason('');
     void getDownloadStorageUsage(user?.id).then((st) => setRemainingBytes(st.availableBytes));
-    if (!isAuthorized) {
-      setQualities([]);
-      setSelectedQuality('');
+    if (!isCandidate) {
       setBlockedReason(
         'Offline downloads are only supported for TubePlus Creator uploads and explicitly authorized media in compliance with content licensing terms.'
       );
@@ -63,21 +65,36 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
         setSelectedQuality(preferred?.label || res.options[0]?.label || 'Original Quality');
       })
       .finally(() => setLoadingQualities(false));
-  }, [video?.id, isAuthorized, settings.downloadQuality, user?.id]);
+  }, [video?.id, isCandidate, settings.downloadQuality, user?.id]);
 
   if (!video) return null;
 
   const handleStart = async () => {
-    const target = qualities.find((q) => q.label === selectedQuality) || qualities[0] || { label: 'Original Quality', url: directUrl };
+    const matchExisting = existing
+      ? qualities.find((q) => q.quality === existing.quality || q.label === existing.quality)
+      : undefined;
+    const target =
+      matchExisting ||
+      qualities.find((q) => q.label === selectedQuality) ||
+      qualities[0] ||
+      (existing?.downloadUrl || directUrl
+        ? {
+            label: existing?.quality || 'Original Quality',
+            quality: existing?.quality || 'original',
+            url: existing?.downloadUrl || directUrl,
+          }
+        : null);
     try {
-      await startAuthorizedDownload(video, target.label, target.url, user?.id || 'guest');
-      showToast('Authorized download started');
+      const res = await startAuthorizedDownload(video, target?.quality || target?.label || 'Original Quality', target?.url || '', user?.id || 'guest');
+      if (res.status === 'completed') {
+        showToast(res.filename ? `Downloaded "${res.filename}"` : 'Download complete');
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to start download');
     }
   };
 
-  const canDownload = isAuthorized && qualities.length > 0 && !blockedReason;
+  const canDownload = isCandidate && qualities.length > 0 && !blockedReason;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4" onClick={onClose}>
@@ -222,8 +239,18 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                     <>
                       <span className="inline-flex items-center gap-1.5 text-xs text-emerald-500 font-medium">
                         <CheckCircle2 className="w-4 h-4" />
-                        <span>Saved offline ({existing.quality})</span>
+                        <span>{existing.offlineCached === false ? `Downloaded (${existing.quality})` : `Saved offline (${existing.quality})`}</span>
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => void saveOfflineDownloadToDevice(video.id).then((ok) => {
+                          if (!ok) showToast('File could not be saved again');
+                        })}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Save file</span>
+                      </button>
                       <Link
                         to={`/watch/${encodeURIComponent(video.id)}?offline=1`}
                         onClick={onClose}

@@ -93,8 +93,9 @@ func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 					w.Header().Set("Access-Control-Allow-Origin", origin)
 					w.Header().Set("Access-Control-Allow-Credentials", "true")
 				}
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range")
+				w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, Content-Range, Accept-Ranges")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS")
 			}
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
@@ -173,8 +174,8 @@ func RateLimit(rps float64, burst int) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Skip rate limiting for HLS segment streaming bursts
-			if strings.Contains(r.URL.Path, "/stream") || strings.Contains(r.URL.Path, "/hls/") {
+			// Skip rate limiting for HLS segment streaming and media downloads
+			if strings.Contains(r.URL.Path, "/stream") || strings.Contains(r.URL.Path, "/download") || strings.Contains(r.URL.Path, "/hls/") {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -257,6 +258,7 @@ func Gzip(next http.Handler) http.Handler {
 		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") ||
 			strings.EqualFold(r.Header.Get("Upgrade"), "websocket") ||
 			strings.Contains(r.URL.Path, "/stream") ||
+			strings.Contains(r.URL.Path, "/download") ||
 			strings.Contains(r.URL.Path, "/hls/") ||
 			r.Header.Get("Range") != "" {
 			next.ServeHTTP(w, r)
