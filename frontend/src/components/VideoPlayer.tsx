@@ -471,6 +471,8 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           playsinline: 1,
           fs: 1,
           controls: variant === 'shorts' ? 0 : 1,
+          modestbranding: 1,
+          iv_load_policy: 3,
           loop: variant === 'shorts' ? 1 : 0,
           ...(variant === 'shorts' ? { playlist: ytVideoId } : {}),
           rel: 0,

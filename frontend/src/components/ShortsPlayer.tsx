@@ -25,6 +25,7 @@ interface ShortsPlayerProps {
   video: VideoItem;
   playerRef?: RefObject<PlayerHandle | null>;
   isActive?: boolean;
+  hideMobileOverlay?: boolean;
   isPaused: boolean;
   muted: boolean;
   isLiked: boolean;
@@ -50,6 +51,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   video,
   playerRef,
   isActive = true,
+  hideMobileOverlay = false,
   isPaused,
   muted,
   isLiked,
@@ -114,7 +116,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
         </div>
 
         {isActive && (
-          <>
+          <div className={hideMobileOverlay ? 'hidden md:contents' : 'contents'}>
             {/* Center tap-to-pause overlay (ensures tap & swipe responsiveness above iframes) */}
             <button
               type="button"
@@ -224,13 +226,17 @@ export const ShortsPlayer = memo(function ShortsPlayer({
                 </div>
               )}
             </div>
-          </>
+          </div>
         )}
       </div>
 
       {/* Responsive Right Action Rail (Screenshot 2: Like, Comments, Save, Share, Remix, Channel Sound Square) */}
       {isActive && (
-        <div className="absolute right-2.5 bottom-3 md:static md:pb-2 flex flex-col items-center gap-2.5 md:gap-3 z-30 [transform:translateZ(0)]">
+        <div
+          className={`absolute right-2.5 bottom-3 md:static md:pb-2 flex-col items-center gap-2.5 md:gap-3 z-30 [transform:translateZ(0)] ${
+            hideMobileOverlay ? 'hidden md:flex' : 'flex'
+          }`}
+        >
           <ActionRailButtons
             isPaused={isPaused}
             muted={muted}

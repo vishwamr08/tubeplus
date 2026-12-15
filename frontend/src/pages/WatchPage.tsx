@@ -152,6 +152,12 @@ export function WatchPage() {
       const targetCat = video.category.toLowerCase();
       const matches = relatedList.filter((item) => item.category?.toLowerCase() === targetCat);
       if (matches.length > 0) return matches;
+    } else if (relatedFilter === 'related') {
+      const targetCh = video?.channelId || video?.channelName;
+      const otherChannels = relatedList.filter(
+        (item) => (!targetCh || item.channelId !== targetCh) && item.channelName !== video?.channelName
+      );
+      if (otherChannels.length > 0) return otherChannels;
     }
     return relatedList;
   }, [relatedList, relatedFilter, video?.channelId, video?.channelName, video?.category]);

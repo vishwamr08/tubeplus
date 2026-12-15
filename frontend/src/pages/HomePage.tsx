@@ -126,6 +126,9 @@ export function HomePage() {
   const categoriesQuery = useQuery({
     queryKey: ['categories'],
     queryFn: api.getCategories,
+    staleTime: 30 * 60_000,
+    gcTime: 60 * 60_000,
+    refetchOnMount: false,
   });
 
   const homeLimit = deviceSettings.dataSaverEnabled ? 20 : SOURCE_LIMITS.home;

@@ -8,17 +8,30 @@ interface ChannelHeaderProps {
   onToggleSubscribe: () => void;
 }
 
+function normalizeChannelBannerUrl(raw?: string): string {
+  const resolved = resolveMediaUrl(raw);
+  if (!resolved) return '';
+  if (
+    (resolved.includes('yt3.googleusercontent.com') || resolved.includes('lh3.googleusercontent.com')) &&
+    !resolved.includes('=w')
+  ) {
+    return `${resolved}=w1280-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj`;
+  }
+  return resolved;
+}
+
 export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHeaderProps) {
+  const bannerSrc = normalizeChannelBannerUrl(channel.bannerUrl);
   return (
     <>
-      {channel.bannerUrl && (
-        <div className="w-full h-32 sm:h-48 rounded-xl sm:rounded-2xl overflow-hidden bg-[#272727] mt-2">
+      {bannerSrc && (
+        <div className="w-full h-24 sm:h-40 md:h-48 rounded-xl sm:rounded-2xl overflow-hidden bg-[#272727] mt-1 sm:mt-2">
           <img
-            src={resolveMediaUrl(channel.bannerUrl)}
+            src={bannerSrc}
             alt={channel.name}
-            loading="lazy"
-            decoding="async"
-            className="w-full h-full object-cover"
+            loading="eager"
+            decoding="sync"
+            className="w-full h-full object-cover object-center"
           />
         </div>
       )}
@@ -51,11 +64,11 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHe
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-center">
+        <div className="flex items-center gap-2 w-full sm:w-auto self-stretch sm:self-center">
           <button
             type="button"
             onClick={onShare}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+            className="hidden sm:flex min-w-[44px] min-h-[44px] items-center justify-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
             title="Share channel"
             aria-label="Share channel"
           >
@@ -64,9 +77,9 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHe
           <button
             type="button"
             onClick={onToggleSubscribe}
-            className={`px-5 min-h-[44px] py-2.5 rounded-full text-sm font-medium transition-colors ${
+            className={`flex-1 sm:flex-initial px-5 h-9 sm:min-h-[44px] sm:py-2.5 rounded-full text-sm font-semibold transition-colors ${
               channel.subscribedByMe
-                ? 'bg-[#f2f2f2] dark:bg-[#272727]'
+                ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
                 : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
             }`}
           >

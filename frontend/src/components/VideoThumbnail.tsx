@@ -64,7 +64,7 @@ export const VideoThumbnail = memo(function VideoThumbnail({
           alt={alt}
           loading={eager ? 'eager' : 'lazy'}
           fetchPriority={eager ? 'high' : 'auto'}
-          decoding="async"
+          decoding={eager ? 'sync' : 'async'}
           onError={() => {
             const nextFallback = getFallbackThumbUrl(activeSrc);
             if (nextFallback && nextFallback !== activeSrc) {

@@ -453,6 +453,7 @@ export function ShortsPage() {
                   video={{ ...slotVideo, likesCount: optimisticLikes }}
                   playerRef={slotActive ? playerRef : undefined}
                   isActive={slotActive}
+                  hideMobileOverlay={commentsOpen}
                   isPaused={slotActive ? isPaused : true}
                   muted={muted}
                   isLiked={slotLiked}
