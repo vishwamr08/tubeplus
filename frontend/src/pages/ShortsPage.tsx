@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, Send, SlidersHorizontal, ThumbsUp, X } from 'lucide-react';
 import { api } from '../api/client';
@@ -41,8 +41,9 @@ export function ShortsPage() {
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
   const qc = useQueryClient();
+  const { id: routeShortId = '' } = useParams();
   const [searchParams] = useSearchParams();
-  const targetVideoId = searchParams.get('v') || '';
+  const targetVideoId = routeShortId || searchParams.get('v') || '';
   const [deviceSettings] = useDeviceSettings();
   const initialState = useMemo(() => readShortsState(), []);
   const [activeIndex, setActiveIndex] = useState(initialState.index);
@@ -51,6 +52,7 @@ export function ShortsPage() {
   const [commentText, setCommentText] = useState('');
   const [muted, setMuted] = useState(initialState.muted);
   const [isPaused, setIsPaused] = useState(initialState.paused);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
@@ -106,6 +108,10 @@ export function ShortsPage() {
 
   const safeIndex = shorts.length > 0 ? Math.min(activeIndex, shorts.length - 1) : 0;
   const currentVideo = shorts[safeIndex];
+
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [safeIndex]);
 
   useEffect(() => {
     try {
@@ -238,6 +244,15 @@ export function ShortsPage() {
     onError: (err) => showToast(err instanceof Error ? err.message : 'Unable to post comment'),
   });
 
+  const watchLaterMutation = useMutation({
+    mutationFn: (v: VideoItem) => api.toggleWatchLater(v.id, v),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['watch-later'] });
+      showToast(res.saved ? 'Saved to Watch later' : 'Removed from Watch later');
+    },
+    onError: () => showToast('Sign in to save videos to Watch later'),
+  });
+
   const goToIndex = useCallback(
     (nextIdx: number) => {
       if (nextIdx < 0) return;
@@ -368,7 +383,7 @@ export function ShortsPage() {
 
   return (
     <div
-      className="min-h-[calc(100dvh-3.5rem)] sm:min-h-[calc(100dvh-3.5rem)] pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-4 flex flex-col items-center justify-start sm:justify-center px-0 sm:px-4 pt-0 sm:py-3 select-none overscroll-contain touch-none sm:touch-auto bg-black sm:bg-transparent"
+      className="min-h-[calc(100dvh-3.5rem)] pb-[calc(48px+env(safe-area-inset-bottom))] md:pb-4 flex flex-col items-center justify-start md:justify-center px-0 md:px-4 pt-0 md:py-3 select-none overscroll-contain touch-none md:touch-auto bg-black md:bg-transparent"
       onTouchStart={(e) => {
         if (commentsOpen || playlistVideo) return;
         touchStartYRef.current = e.touches[0]?.clientY ?? null;
@@ -418,10 +433,10 @@ export function ShortsPage() {
       <div className="relative flex items-center gap-3 sm:gap-4 w-full justify-center">
         {/* Clipped 3-slot preloaded vertical Shorts carousel (shrinks smoothly to top ~34% when comments open on mobile matching 00:18-00:22) */}
         <div
-          className={`relative w-full md:h-[min(86dvh,840px)] md:w-[calc(min(86dvh,840px)*9/16+72px)] overflow-hidden transition-[height] duration-200 ${
+          className={`relative w-full md:h-[min(calc(100dvh-88px),860px)] md:w-[calc(min(calc(100dvh-88px),860px)*9/16+80px)] overflow-hidden transition-[height] duration-200 ${
             commentsOpen
-              ? 'h-[34dvh] md:h-[min(86dvh,840px)]'
-              : 'h-[calc(100dvh-56px-env(safe-area-inset-bottom))]'
+              ? 'h-[34dvh] md:h-[min(calc(100dvh-88px),860px)]'
+              : 'h-[calc(100dvh-48px-env(safe-area-inset-bottom))]'
           }`}
         >
           {(deviceSettings.dataSaverEnabled
@@ -443,11 +458,12 @@ export function ShortsPage() {
             return (
               <div
                 key={slotVideo.id}
+                aria-hidden={!slotActive}
                 style={{
                   transform: `translate3d(0, calc(${offsetPct}% + ${dragOffsetY}px), 0)`,
                   transition: dragOffsetY !== 0 ? 'none' : 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
-                className="absolute inset-0 will-change-transform"
+                className={`absolute inset-0 will-change-transform ${slotActive ? '' : 'pointer-events-none'}`}
               >
                 <ShortsPlayer
                   video={{ ...slotVideo, likesCount: optimisticLikes }}
@@ -489,6 +505,15 @@ export function ShortsPage() {
                     }
                     setPlaylistVideo(slotVideo);
                   }}
+                  onWatchLater={() => {
+                    if (!user) {
+                      openAuthModal();
+                      return;
+                    }
+                    watchLaterMutation.mutate(slotVideo);
+                  }}
+                  moreOpen={slotActive && moreOpen}
+                  onToggleMore={() => setMoreOpen((p) => !p)}
                   onDownload={() => setDownloadVideo(slotVideo)}
                   onShare={() => void handleShare()}
                   onSubscribe={() => {

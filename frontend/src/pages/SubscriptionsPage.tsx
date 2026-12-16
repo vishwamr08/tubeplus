@@ -13,13 +13,12 @@ import { DownloadModal } from '../components/DownloadModal';
 import type { ChannelDetail, VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { openOAuthUrl } from '../native/capacitor';
 
 type SubSortOption = 'relevance' | 'alphabetical' | 'recent';
 type SubTabOption = 'videos' | 'channels';
 
 export function SubscriptionsPage() {
-  const { user, openAuthModal } = useAuth();
+  const { user, openAuthModal, signInWithGoogle, signingInWithGoogle } = useAuth();
   const { showToast } = useToast();
   const qc = useQueryClient();
 
@@ -176,20 +175,6 @@ export function SubscriptionsPage() {
     }
   };
 
-  const handleGoogleSignInForYouTube = async () => {
-    try {
-      sessionStorage.setItem('tubeplus_oauth_return', '/subscriptions');
-      const res = await api.getGoogleAuthUrl();
-      if (res.enabled && res.authUrl) {
-        await openOAuthUrl(res.authUrl);
-        return;
-      }
-      openAuthModal();
-    } catch {
-      openAuthModal();
-    }
-  };
-
   const handleRefresh = () => {
     setRefreshNonce((n) => n + 1);
     void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
@@ -218,7 +203,7 @@ export function SubscriptionsPage() {
   const localVideos = subsQuery.data?.videos || [];
 
   return (
-    <div className="max-w-[2000px] mx-auto px-3 sm:px-6 pt-3 pb-24 md:pb-12 space-y-5 sm:space-y-6">
+    <div className="max-w-[2000px] mx-auto px-3 sm:px-6 pt-3 pb-16 md:pb-12 space-y-4 sm:space-y-6">
       {/* Header + Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
@@ -330,8 +315,9 @@ export function SubscriptionsPage() {
           </div>
           <button
             type="button"
-            onClick={() => void handleGoogleSignInForYouTube()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold hover:opacity-90 shrink-0"
+            disabled={signingInWithGoogle}
+            onClick={() => void signInWithGoogle('/subscriptions')}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold hover:opacity-90 shrink-0 disabled:opacity-60"
           >
             <span>{user?.googleSub ? 'Grant Read Permission' : 'Sign in with Google'}</span>
           </button>
@@ -349,8 +335,9 @@ export function SubscriptionsPage() {
           </span>
           <button
             type="button"
-            onClick={() => void handleGoogleSignInForYouTube()}
-            className="px-4 py-1.5 rounded-full bg-amber-500 text-black font-semibold text-xs"
+            disabled={signingInWithGoogle}
+            onClick={() => void signInWithGoogle('/subscriptions')}
+            className="px-4 py-1.5 rounded-full bg-amber-500 text-black font-semibold text-xs disabled:opacity-60"
           >
             Sign in with Google
           </button>
@@ -531,7 +518,7 @@ export function SubscriptionsPage() {
                 />
               ) : (
                 <>
-                  <VideoGrid videos={ytVideos} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} keyPrefix="ytsub" />
+                  <VideoGrid videos={ytVideos} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
                   <div ref={sentinelRef} className="h-4" />
                   {ytSubFeedQuery.isFetchNextPageError && (
                     <div className="flex flex-col items-center gap-2 pt-2">
@@ -584,7 +571,7 @@ export function SubscriptionsPage() {
             </div>
           )}
           {localVideos.length > 0 && (
-            <VideoGrid videos={localVideos} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} keyPrefix="localsub" />
+            <VideoGrid videos={localVideos} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
           )}
         </section>
       )}

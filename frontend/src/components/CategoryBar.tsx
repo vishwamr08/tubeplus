@@ -1,60 +1,65 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Compass, RefreshCw } from 'lucide-react';
-
-export type HomeSortOption = 'popular' | 'recent' | 'recommended';
+import { useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Compass } from 'lucide-react';
+import type { CategoryItem } from '../types';
 
 interface CategoryBarProps {
-  categories: string[];
-  selectedCategory: string;
-  onSelectCategory: (cat: string) => void;
-  sortBy: HomeSortOption;
-  onSelectSort: (sort: HomeSortOption) => void;
-  onRefresh?: () => void;
-  refreshing?: boolean;
+  categories: CategoryItem[];
+  selected: string;
+  onSelect: (slug: string) => void;
   onOpenExplore?: () => void;
 }
 
-export const CategoryBar = memo(function CategoryBar({
+/* Matches ytm-feed-filter-chip-bar-renderer (mobile 48px) & ytd-feed-filter-chip-bar-renderer (desktop 56px) */
+export function CategoryBar({
   categories,
-  selectedCategory,
-  onSelectCategory,
-  sortBy,
-  onSelectSort,
-  onRefresh,
-  refreshing = false,
+  selected,
+  onSelect,
   onOpenExplore,
 }: CategoryBarProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(true);
 
-  const updateScrollButtons = useCallback(() => {
-    const el = scrollRef.current;
+  const updateArrows = () => {
+    const el = scrollerRef.current;
     if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 4);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
-
-  useEffect(() => {
-    updateScrollButtons();
-    window.addEventListener('resize', updateScrollButtons);
-    return () => window.removeEventListener('resize', updateScrollButtons);
-  }, [categories, updateScrollButtons]);
-
-  const scrollByAmount = (delta: number) => {
-    scrollRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
+    setCanLeft(el.scrollLeft > 4);
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
   };
 
+  const scrollBy = (dx: number) => {
+    scrollerRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
+  };
+
+  const chipList: CategoryItem[] =
+    categories.length > 0
+      ? categories.some((c) => c.slug === '' || c.name.toLowerCase() === 'all')
+        ? categories
+        : [{ id: 'all', name: 'All', slug: '' }, ...categories]
+      : [
+          { id: 'all', name: 'All', slug: '' },
+          { id: 'music', name: 'Music', slug: 'Music' },
+          { id: 'gaming', name: 'Gaming', slug: 'Gaming' },
+          { id: 'live', name: 'Live', slug: 'Live' },
+          { id: 'news', name: 'News', slug: 'News' },
+          { id: 'sports', name: 'Sports', slug: 'Sports' },
+          { id: 'podcasts', name: 'Podcasts', slug: 'Podcasts' },
+          { id: 'education', name: 'Education', slug: 'Education' },
+          { id: 'tech', name: 'Science & Tech', slug: 'Science & Technology' },
+          { id: 'entertainment', name: 'Entertainment', slug: 'Entertainment' },
+          { id: 'comedy', name: 'Comedy', slug: 'Comedy' },
+        ];
+
   return (
-    <div className="sticky top-14 z-20 h-12 sm:h-14 flex items-center justify-between gap-2 yt-frosted-header px-3 sm:px-0">
-      <div className="relative flex-1 min-w-0 flex items-center">
-        {canScrollLeft && (
-          <div className="hidden sm:flex items-center absolute left-0 inset-y-0 z-10 pr-6 bg-gradient-to-r from-white via-white/95 to-transparent dark:from-[#0f0f0f] dark:via-[#0f0f0f]/95">
+    <div className="sticky top-12 md:top-14 z-30 yt-frosted-header border-b border-black/[0.06] dark:border-white/[0.08] md:border-b-0">
+      <div className="relative flex items-center h-12 md:h-14">
+        {canLeft && (
+          <div className="hidden md:flex absolute left-0 top-0 bottom-0 items-center bg-gradient-to-r from-white via-white dark:from-[#0f0f0f] dark:via-[#0f0f0f] to-transparent pr-6 pl-2 z-10">
             <button
               type="button"
-              onClick={() => scrollByAmount(-240)}
+              onClick={() => scrollBy(-260)}
+              className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/15"
               aria-label="Scroll categories left"
-              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -62,78 +67,56 @@ export const CategoryBar = memo(function CategoryBar({
         )}
 
         <div
-          ref={scrollRef}
-          onScroll={updateScrollButtons}
-          aria-label="Categories"
-          className="flex items-center gap-2 sm:gap-3 overflow-x-auto no-scrollbar flex-1 py-1"
+          ref={scrollerRef}
+          onScroll={updateArrows}
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar px-3 md:px-6 w-full"
         >
           {onOpenExplore && (
-            <button
-              type="button"
-              onClick={onOpenExplore}
-              aria-label="Explore"
-              className="md:hidden w-9 h-8 rounded-[8px] bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] flex items-center justify-center shrink-0"
-            >
-              <Compass className="w-4 h-4" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onOpenExplore}
+                className="md:hidden shrink-0 h-8 w-10 rounded-[8px] bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center justify-center"
+                aria-label="Explore topics"
+              >
+                <Compass className="w-[18px] h-[18px]" />
+              </button>
+              <span className="md:hidden w-px h-5 bg-black/10 dark:bg-white/15 shrink-0 mx-0.5" aria-hidden="true" />
+            </>
           )}
-          {categories.map((cat) => {
-            const active = selectedCategory === cat;
+
+          {chipList.map((c) => {
+            const active = selected === c.slug;
             return (
               <button
-                key={cat}
+                key={c.id || c.name}
                 type="button"
-                aria-pressed={active}
-                onClick={() => onSelectCategory(cat)}
-                className={`px-3 h-8 rounded-[8px] text-[14px] leading-[20px] font-medium whitespace-nowrap transition-colors shrink-0 ${
+                onClick={() => onSelect(c.slug)}
+                className={`shrink-0 h-8 px-3 rounded-[8px] text-[14px] font-medium leading-5 whitespace-nowrap transition-colors ${
                   active
                     ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                    : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+                    : 'bg-black/[0.05] text-[#0f0f0f] hover:bg-black/[0.1] dark:bg-white/[0.1] dark:text-[#f1f1f1] dark:hover:bg-white/[0.2]'
                 }`}
               >
-                {cat}
+                {c.name}
               </button>
             );
           })}
         </div>
 
-        {canScrollRight && (
-          <div className="hidden sm:flex items-center absolute right-0 inset-y-0 z-10 pl-6 bg-gradient-to-l from-white via-white/95 to-transparent dark:from-[#0f0f0f] dark:via-[#0f0f0f]/95">
+        {canRight && (
+          <div className="hidden md:flex absolute right-0 top-0 bottom-0 items-center bg-gradient-to-l from-white via-white dark:from-[#0f0f0f] dark:via-[#0f0f0f] to-transparent pl-6 pr-2 z-10">
             <button
               type="button"
-              onClick={() => scrollByAmount(240)}
+              onClick={() => scrollBy(260)}
+              className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/15"
               aria-label="Scroll categories right"
-              className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
           </div>
         )}
       </div>
-
-      <div className="hidden sm:flex items-center gap-1.5 shrink-0 pl-1">
-        {sortBy !== 'popular' && (
-          <button
-            type="button"
-            onClick={() => onSelectSort('popular')}
-            className="px-3 h-8 rounded-lg text-[13px] font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
-          >
-            All sort
-          </button>
-        )}
-        {onRefresh && (
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={refreshing}
-            title="Refresh feed"
-            aria-label="Refresh feed"
-            className="w-8 h-8 flex items-center justify-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
-          >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-          </button>
-        )}
-      </div>
     </div>
   );
-});
+}

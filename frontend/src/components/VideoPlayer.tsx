@@ -3,7 +3,6 @@ import type HlsType from 'hls.js';
 import {
   AlertCircle,
   Captions,
-  Download,
   ExternalLink,
   Gauge,
   Loader2,
@@ -16,7 +15,6 @@ import {
   Settings,
   SkipBack,
   SkipForward,
-  Sliders,
   Volume2,
   VolumeX,
   WifiOff,
@@ -24,8 +22,6 @@ import {
 import type { VideoItem } from '../types';
 import { formatDuration, resolveMediaUrl } from '../utils/format';
 import { classifyPlaybackStatus, compatibilityCategoryLabel } from '../utils/playbackCompatibility';
-import { TubePlusAudioEngine } from '../audio/AudioEngine';
-import { useMediaDiagnostics } from '../context/MediaDiagnosticsContext';
 import {
   enterNativePiP,
   isNativeApp,
@@ -131,6 +127,7 @@ interface VideoPlayerProps {
   hasPrevious?: boolean;
   autoplayEnabled?: boolean;
   autoPlay?: boolean;
+  muted?: boolean;
   onToggleAutoplay?: (next: boolean) => void;
   syncLockedByGuest?: boolean;
 }
@@ -192,13 +189,13 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     onPlayStateChange,
     onSeeked,
     onMinimize,
-    onOpenDownload,
-    onNext,
+  onNext,
     onPrevious,
     hasNext = false,
     hasPrevious = false,
     autoplayEnabled = true,
     autoPlay = true,
+    muted: propMuted = false,
   },
   ref
 ) {
@@ -210,17 +207,28 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   const ytContainerRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const hlsRef = useRef<HlsType | null>(null);
-  const audioEngineRef = useRef<TubePlusAudioEngine | null>(null);
   const suppressSyncEmitRef = useRef(false);
   const latestTimeRef = useRef(initialTimeSeconds || 0);
   const autoPlayRef = useRef(autoPlay);
   autoPlayRef.current = autoPlay;
   const lockedSourcesRef = useRef<{ key: string; hls: string; direct: string }>({ key: '', hls: '', direct: '' });
 
-  const { dsp, setDsp, resetDsp, setSnapshot } = useMediaDiagnostics();
-
   const [playing, setPlaying] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(propMuted);
+
+  useEffect(() => {
+    setMuted(propMuted);
+    if (videoRef.current) {
+      videoRef.current.muted = propMuted;
+    }
+    if (ytPlayerRef.current) {
+      if (propMuted) {
+        ytPlayerRef.current.mute?.();
+      } else {
+        ytPlayerRef.current.unMute?.();
+      }
+    }
+  }, [propMuted]);
   const [volume, setVolume] = useState(1);
   const [currentTime, setCurrentTime] = useState(initialTimeSeconds);
   const [duration, setDuration] = useState(video.durationSeconds || 0);
@@ -229,7 +237,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   const [qualities, setQualities] = useState<Array<{ index: number; label: string }>>([]);
   const [selectedQuality, setSelectedQuality] = useState<number>(-1);
   const [showSettings, setShowSettings] = useState(false);
-  const [showDsp, setShowDsp] = useState(false);
 
   const [ytErrorMsg, setYtErrorMsg] = useState<string | null>(null);
   const [ytErrorCode, setYtErrorCode] = useState<number | undefined>(undefined);
@@ -246,7 +253,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   const [forceNoCors, setForceNoCors] = useState(false);
   const [preferDirect, setPreferDirect] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
-  const [outputDeviceLabel, setOutputDeviceLabel] = useState<string>('Unavailable');
 
   const isYouTube = !offlineSrc && video.sourceType === 'youtube';
   const ytVideoId = isYouTube ? extractYouTubeVideoID(video) : '';
@@ -352,19 +358,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       return videoRef.current?.paused ?? true;
     },
   }));
-
-  // Enumerate audio output device label if exposed by browser
-  useEffect(() => {
-    if (navigator.mediaDevices?.enumerateDevices) {
-      void navigator.mediaDevices
-        .enumerateDevices()
-        .then((devs) => {
-          const out = devs.find((d) => d.kind === 'audiooutput' && d.label);
-          if (out?.label) setOutputDeviceLabel(out.label);
-        })
-        .catch(() => {});
-    }
-  }, []);
 
   // Sync native Android PiP eligibility state
   useEffect(() => {
@@ -600,39 +593,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       }, 8000);
     }
 
-    setSnapshot({
-      videoId: video.id,
-      title: video.title,
-      sourceType: video.sourceType,
-      playbackMethod: 'Official YouTube IFrame Player API',
-      updatedAt: new Date().toISOString(),
-      audio: {
-        source: 'YouTube IFrame (cross-origin managed)',
-        codec: 'Unavailable',
-        bitrate: 'Unavailable',
-        sampleRate: 'Unavailable',
-        channels: 'Unavailable',
-        decoder: 'YouTube IFrame Sandbox',
-        pcmFormat: 'Unavailable',
-        resampler: 'Unavailable',
-        dspConfig: 'Unavailable (controlled by YouTube IFrame)',
-        bufferStatus: 'Unavailable',
-        outputDevice: outputDeviceLabel,
-      },
-      video: {
-        source: `YouTube (${ytVideoId})`,
-        container: 'Unavailable',
-        codec: 'Unavailable',
-        resolution: 'Unavailable',
-        frameRate: 'Unavailable',
-        bitrate: 'Unavailable',
-        selectedQuality: 'Auto (YouTube Player)',
-        bufferHealth: 'Unavailable',
-        droppedFrames: 'Unavailable',
-        decoder: 'YouTube IFrame Sandbox',
-      },
-    });
-
     return () => {
       destroyed = true;
       window.clearInterval(progressTimer);
@@ -688,15 +648,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     }
 
     setMediaLoading(true);
-
-    if (useCorsAnonymous) {
-      if (!audioEngineRef.current) {
-        audioEngineRef.current = new TubePlusAudioEngine();
-      }
-      audioEngineRef.current.attach(el, dsp);
-    } else {
-      audioEngineRef.current?.detach();
-    }
 
     const applyInitialSeek = () => {
       setMediaLoading(false);
@@ -792,95 +743,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     };
   }, [isYouTube, hlsSrc, directSrc, useCorsAnonymous, preferDirect, retryCount, video.id]);
 
-  // Sync Web Audio DSP updates
-  useEffect(() => {
-    audioEngineRef.current?.applySettings(dsp);
-  }, [dsp]);
-
-  useEffect(() => {
-    return () => {
-      audioEngineRef.current?.detach();
-      audioEngineRef.current = null;
-    };
-  }, []);
-
-  // Runtime Media Diagnostics for TubePlus-native HTML5/HLS uploads
-  useEffect(() => {
-    if (isYouTube) return;
-    const emit = () => {
-      const el = videoRef.current;
-      if (!el) return;
-      const meta = video.mediaMetadata;
-      const audioTelem = audioEngineRef.current?.getTelemetry(dsp);
-
-      let bufferSec = 0;
-      if (el.buffered && el.buffered.length > 0) {
-        const end = el.buffered.end(el.buffered.length - 1);
-        bufferSec = Math.max(0, end - el.currentTime);
-      }
-      const qStats = typeof el.getVideoPlaybackQuality === 'function' ? el.getVideoPlaybackQuality() : null;
-      const dropped = qStats ? `${qStats.droppedVideoFrames} / ${qStats.totalVideoFrames}` : 'Unavailable';
-
-      const w = el.videoWidth || meta?.width || 0;
-      const h = el.videoHeight || meta?.height || 0;
-      const resStr = w > 0 && h > 0 ? `${w}x${h}` : 'Unavailable';
-
-      const activeLevel =
-        hlsRef.current && hlsRef.current.currentLevel >= 0
-          ? qualities.find((q) => q.index === hlsRef.current?.currentLevel)?.label || 'Auto'
-          : qualities.length > 0
-          ? 'Auto'
-          : h > 0
-          ? `${h}p (Direct)`
-          : 'Unavailable';
-
-      setSnapshot({
-        videoId: video.id,
-        title: video.title,
-        sourceType: video.sourceType,
-        playbackMethod: hlsSrc ? 'HLS.js Adaptive Streaming' : 'HTML5 Direct Media',
-        updatedAt: new Date().toISOString(),
-        audio: {
-          source: 'TubePlus Creator Upload',
-          codec: meta?.audioCodec ? meta.audioCodec.toUpperCase() : 'Unavailable',
-          bitrate: meta?.bitrateKbps ? `${meta.bitrateKbps} kbps (Container)` : 'Unavailable',
-          sampleRate: audioTelem?.sampleRate
-            ? `${audioTelem.sampleRate} Hz`
-            : meta?.sampleRate
-            ? `${meta.sampleRate} Hz`
-            : 'Unavailable',
-          channels: audioTelem?.channelCount
-            ? `${audioTelem.channelCount} ch`
-            : meta?.channels
-            ? `${meta.channels} ch`
-            : 'Unavailable',
-          decoder: hlsSrc ? 'MSE / Browser Audio Decoder' : 'Browser Native Audio Decoder',
-          pcmFormat: audioTelem?.pcmFormat || 'Unavailable',
-          resampler: audioTelem?.resampler || 'Unavailable',
-          dspConfig: audioTelem?.dspSummary || 'Unavailable',
-          bufferStatus: `${bufferSec.toFixed(1)}s buffered`,
-          outputDevice: outputDeviceLabel,
-        },
-        video: {
-          source: 'TubePlus Creator Upload',
-          container: meta?.container || (hlsSrc ? 'mpegts / hls' : 'Unavailable'),
-          codec: meta?.videoCodec ? meta.videoCodec.toUpperCase() : 'Unavailable',
-          resolution: resStr,
-          frameRate: meta?.fps ? `${meta.fps} fps` : 'Unavailable',
-          bitrate: meta?.bitrateKbps ? `${meta.bitrateKbps} kbps` : 'Unavailable',
-          selectedQuality: activeLevel,
-          bufferHealth: `${bufferSec.toFixed(1)}s ahead`,
-          droppedFrames: dropped,
-          decoder: hlsSrc ? 'HLS.js + MSE Video Decoder' : 'Browser Hardware/Software Video Decoder',
-        },
-      });
-    };
-
-    emit();
-    const timer = window.setInterval(emit, 2000);
-    return () => window.clearInterval(timer);
-  }, [isYouTube, video.id, dsp, qualities, outputDeviceLabel, hlsSrc]);
-
   // Unified keyboard shortcuts for both YouTube IFrame and TubePlus HTML5 players
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -917,7 +779,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       if (!el) return;
       if (e.key === ' ' || e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        audioEngineRef.current?.resume();
         if (el.paused) void Promise.resolve(el.play()).catch(() => {});
         else el.pause();
       } else if (e.key.toLowerCase() === 'j' || e.key === 'ArrowLeft') {
@@ -939,7 +800,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   const handleTogglePlay = () => {
     const el = videoRef.current;
     if (!el) return;
-    audioEngineRef.current?.resume();
     if (el.paused) void Promise.resolve(el.play()).catch(() => {});
     else el.pause();
   };
@@ -1224,7 +1084,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         onPlay={() => {
           announceActivePlayer();
           setMediaLoading(false);
-          if (useCorsAnonymous) audioEngineRef.current?.resume();
           setPlaying(true);
           if (!suppressSyncEmitRef.current) {
             onPlayStateChange?.(true, videoRef.current?.currentTime || 0);
@@ -1408,19 +1267,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-2 relative">
-            <button
-              type="button"
-              onClick={() => {
-                setShowDsp((p) => !p);
-                setShowSettings(false);
-              }}
-              className={`hidden sm:flex p-1.5 rounded-full hover:bg-white/15 ${showDsp ? 'text-[#ff0000]' : ''}`}
-              title="Audio DSP & Equalizer"
-              aria-label="Audio DSP"
-            >
-              <Sliders className="w-4 h-4" />
-            </button>
-
             {captionsSrc && (
               <button
                 type="button"
@@ -1432,23 +1278,11 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                     tracks[0].mode = next ? 'showing' : 'hidden';
                   }
                 }}
-                className={`p-1.5 rounded-full hover:bg-white/15 ${captionsOn ? 'text-red-400' : ''}`}
+                className={`p-1.5 rounded-full hover:bg-white/15 ${captionsOn ? 'text-[#ff0033]' : ''}`}
                 title="Captions"
                 aria-label="Toggle captions"
               >
                 <Captions className="w-4 h-4" />
-              </button>
-            )}
-
-            {video.downloadable && directSrc && onOpenDownload && (
-              <button
-                type="button"
-                onClick={onOpenDownload}
-                className="hidden sm:flex p-1.5 rounded-full hover:bg-white/15"
-                title="Download authorized video"
-                aria-label="Download video"
-              >
-                <Download className="w-4 h-4" />
               </button>
             )}
 
@@ -1480,7 +1314,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
               type="button"
               onClick={() => {
                 setShowSettings((p) => !p);
-                setShowDsp(false);
               }}
               className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 rounded-full hover:bg-white/15 gap-1"
               title="Playback settings"
@@ -1498,92 +1331,6 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
             >
               <Maximize className="w-4 h-4" />
             </button>
-
-            {showDsp && (
-              <div className="absolute right-0 bottom-10 w-60 rounded-xl bg-[#1f1f1f] border border-white/10 shadow-xl p-3 text-xs z-30 space-y-2">
-                <div className="flex items-center justify-between font-medium">
-                  <span>Audio DSP</span>
-                  <button type="button" onClick={resetDsp} className="text-[11px] text-blue-400 hover:underline">
-                    Reset
-                  </button>
-                </div>
-                <label className="block">
-                  <div className="flex justify-between text-white/75">
-                    <span>Gain</span>
-                    <span>{dsp.gain.toFixed(2)}x</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={2}
-                    step={0.05}
-                    value={dsp.gain}
-                    onChange={(e) => setDsp((p) => ({ ...p, gain: Number(e.target.value) }))}
-                    className="w-full accent-[#ff0000]"
-                  />
-                </label>
-                <label className="block">
-                  <div className="flex justify-between text-white/75">
-                    <span>Bass</span>
-                    <span>{dsp.bassDb} dB</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-12}
-                    max={12}
-                    step={1}
-                    value={dsp.bassDb}
-                    onChange={(e) => setDsp((p) => ({ ...p, bassDb: Number(e.target.value) }))}
-                    className="w-full accent-[#ff0000]"
-                  />
-                </label>
-                <label className="block">
-                  <div className="flex justify-between text-white/75">
-                    <span>Mid EQ</span>
-                    <span>{dsp.midDb} dB</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-12}
-                    max={12}
-                    step={1}
-                    value={dsp.midDb}
-                    onChange={(e) => setDsp((p) => ({ ...p, midDb: Number(e.target.value) }))}
-                    className="w-full accent-[#ff0000]"
-                  />
-                </label>
-                <label className="block">
-                  <div className="flex justify-between text-white/75">
-                    <span>Treble</span>
-                    <span>{dsp.trebleDb} dB</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-12}
-                    max={12}
-                    step={1}
-                    value={dsp.trebleDb}
-                    onChange={(e) => setDsp((p) => ({ ...p, trebleDb: Number(e.target.value) }))}
-                    className="w-full accent-[#ff0000]"
-                  />
-                </label>
-                <label className="block">
-                  <div className="flex justify-between text-white/75">
-                    <span>Stereo Pan</span>
-                    <span>{dsp.pan.toFixed(1)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-1}
-                    max={1}
-                    step={0.1}
-                    value={dsp.pan}
-                    onChange={(e) => setDsp((p) => ({ ...p, pan: Number(e.target.value) }))}
-                    className="w-full accent-[#ff0000]"
-                  />
-                </label>
-              </div>
-            )}
 
             {showSettings && (
               <div className="absolute right-0 bottom-10 w-52 rounded-xl bg-[#1f1f1f] border border-white/10 shadow-xl p-2 text-xs z-30">

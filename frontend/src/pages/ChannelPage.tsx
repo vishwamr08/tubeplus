@@ -171,7 +171,7 @@ export function ChannelPage() {
   const channelShorts = allVideos.filter((v) => v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65));
 
   return (
-    <div className="max-w-[1284px] mx-auto px-3 sm:px-6 pb-24 md:pb-12">
+    <div className="max-w-[1284px] mx-auto px-3 sm:px-6 pb-16 md:pb-12">
       {/* Mobile YouTube Channel Top Navigation Bar (matches Recording 00:29 / 00:55) */}
       <div className="md:hidden sticky top-0 z-30 -mx-3 px-2 h-12 flex items-center justify-between gap-2 bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-md">
         <div className="flex items-center gap-1 min-w-0">

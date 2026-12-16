@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Clock, Loader2, Search, SearchX, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Clock, Loader2, Search, SearchX, SlidersHorizontal, X } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
 import { PlaylistCard } from '../components/PlaylistCard';
@@ -24,7 +24,6 @@ export function SearchPage() {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const q = searchParams.get('q') || '';
-  const ai = searchParams.get('ai') === 'true';
   const category = searchParams.get('category') || 'All';
   const sort = searchParams.get('sort') || 'relevance';
   const duration = searchParams.get('duration') || 'all';
@@ -50,7 +49,7 @@ export function SearchPage() {
   });
 
   const searchQuery = useInfiniteQuery({
-    queryKey: ['yt-search', q, category, sort, duration, uploadDate, searchType, embeddable, ai],
+    queryKey: ['yt-search', q, category, sort, duration, uploadDate, searchType, embeddable],
     initialPageParam: '',
     queryFn: ({ pageParam }) =>
       api.searchYouTube({
@@ -62,7 +61,6 @@ export function SearchPage() {
         uploadDate,
         type: searchType,
         embeddable,
-        ai,
         maxResults: 20,
       }),
     getNextPageParam: (lastPage) =>
@@ -148,11 +146,9 @@ export function SearchPage() {
   const clearFilters = () => {
     const next = new URLSearchParams();
     if (q) next.set('q', q);
-    if (ai) next.set('ai', 'true');
     setSearchParams(next);
   };
 
-  const firstPage = searchQuery.data?.pages?.[0];
   const shortResults = useMemo(
     () => (searchType === 'all' ? videos.filter((v) => v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65)) : []),
     [videos, searchType]
@@ -175,9 +171,9 @@ export function SearchPage() {
   if (!q.trim()) {
     const recents = searchHistoryQ.data?.items || [];
     return (
-      <div className="max-w-3xl mx-auto px-3 sm:px-6 pt-3 pb-24 md:pb-12 space-y-6">
-        {/* Inline YouTube-style Mobile Search Input Bar */}
-        <form onSubmit={submitSearch} className="md:hidden flex items-center gap-2">
+      <div className="max-w-3xl mx-auto px-3 sm:px-6 pt-2 pb-16 md:pb-12 space-y-5">
+        {/* Inline YouTube Mobile Search Input Bar (48px matching m.youtube.com) */}
+        <form onSubmit={submitSearch} className="md:hidden h-12 -mx-3 px-2 flex items-center gap-1.5 border-b border-black/[0.08] dark:border-white/[0.08]">
           <button
             type="button"
             onClick={() => navigate(-1)}
@@ -186,12 +182,14 @@ export function SearchPage() {
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <div className="flex-1 flex items-center h-10 px-3 rounded-full bg-[#f2f2f2] dark:bg-[#272727]">
+          <div className="flex-1 flex items-center h-8 px-3 rounded-full bg-[#f2f2f2] dark:bg-[#272727]">
             <input
-              type="search"
+              type="text"
+              inputMode="search"
+              enterKeyHint="search"
               value={draftQuery}
               onChange={(e) => setDraftQuery(e.target.value)}
-              placeholder="Search TubePlus"
+              placeholder="Search YouTube"
               aria-label="Search TubePlus"
               className="flex-1 min-w-0 bg-transparent text-sm outline-none text-[#0f0f0f] dark:text-[#f1f1f1]"
             />
@@ -206,6 +204,13 @@ export function SearchPage() {
               </button>
             )}
           </div>
+          <button
+            type="submit"
+            aria-label="Search"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+          >
+            <Search className="w-5 h-5" />
+          </button>
         </form>
 
         <div className="py-6 text-center space-y-4">
@@ -255,11 +260,11 @@ export function SearchPage() {
   }
 
   return (
-    <div className="max-w-[1096px] mx-auto px-3 sm:px-6 pt-2 sm:py-4 pb-24 md:pb-12">
-      {/* Single 56px Mobile Search Header (replaces top app masthead on /search) */}
+    <div className="max-w-[1096px] mx-auto px-3 sm:px-6 pt-1 sm:py-4 pb-16 md:pb-12">
+      {/* Single 48px Mobile Search Header (matches m.youtube.com mobile topbar) */}
       <form
         onSubmit={submitSearch}
-        className="md:hidden sticky top-0 z-40 pt-safe h-14 -mx-3 px-2 yt-frosted-header flex items-center gap-1.5 mb-2"
+        className="md:hidden sticky top-0 z-40 pt-safe h-12 -mx-3 px-2 yt-frosted-header flex items-center gap-1.5 mb-2 border-b border-black/[0.08] dark:border-white/[0.08]"
       >
         <button
           type="button"
@@ -269,12 +274,14 @@ export function SearchPage() {
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <div className="flex-1 flex items-center h-10 px-3.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] border border-transparent focus-within:border-[#3ea6ff]/50">
+        <div className="flex-1 flex items-center h-8 px-3 rounded-full bg-[#f2f2f2] dark:bg-[#272727] border border-transparent focus-within:border-[#3ea6ff]/50">
           <input
-            type="search"
+            type="text"
+            inputMode="search"
+            enterKeyHint="search"
             value={draftQuery}
             onChange={(e) => setDraftQuery(e.target.value)}
-            placeholder="Search TubePlus"
+            placeholder="Search YouTube"
             aria-label="Search TubePlus"
             className="flex-1 min-w-0 bg-transparent text-sm outline-none text-[#0f0f0f] dark:text-[#f1f1f1]"
           />
@@ -357,15 +364,6 @@ export function SearchPage() {
           <SlidersHorizontal className="w-4 h-4" />
         </button>
       </div>
-
-      {firstPage?.aiUsed && firstPage.enhancedQuery && (
-        <div className="pb-2">
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-blue-500/15 text-blue-600 dark:text-blue-400">
-            <Sparkles className="w-3 h-3" />
-            AI query: "{firstPage.enhancedQuery}"
-          </span>
-        </div>
-      )}
 
       {filtersOpen && (
         <div
@@ -539,7 +537,7 @@ export function SearchPage() {
         <EmptyState
           icon={<SearchX className="w-6 h-6" />}
           title="No matching results found"
-          description="Try broadening your keywords, resetting filters, or enabling the AI search toggle."
+          description="Try broadening your keywords or resetting your filters."
           action={
             hasActiveFilters ? (
               <button

@@ -6,7 +6,6 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { MiniPlayerProvider } from './context/MiniPlayerContext';
-import { MediaDiagnosticsProvider } from './context/MediaDiagnosticsContext';
 import { ShortsPage } from './pages/ShortsPage';
 import { HomePage } from './pages/HomePage';
 import { SearchPage } from './pages/SearchPage';
@@ -35,7 +34,7 @@ import {
   sanitizeDownloadFilename,
   startAuthorizedDownload,
 } from './utils/downloads';
-import { formatRelativeTime, formatShortRelativeTime, formatSubscribers } from './utils/format';
+import { formatRelativeTime, formatShortRelativeTime, formatSubscribers, resolveMediaUrl } from './utils/format';
 import { classifyPlaybackStatus, compatibilityCategoryLabel } from './utils/playbackCompatibility';
 import { optimizeThumbnailUrl } from './utils/settings';
 import {
@@ -57,11 +56,9 @@ function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
       <MemoryRouter initialEntries={[initialRoute]}>
         <ThemeProvider>
           <ToastProvider>
-            <MediaDiagnosticsProvider>
-              <MiniPlayerProvider>
-                <AuthProvider>{ui}</AuthProvider>
-              </MiniPlayerProvider>
-            </MediaDiagnosticsProvider>
+            <MiniPlayerProvider>
+              <AuthProvider>{ui}</AuthProvider>
+            </MiniPlayerProvider>
           </ToastProvider>
         </ThemeProvider>
       </MemoryRouter>
@@ -142,6 +139,7 @@ describe('TubePlus Platform UI', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Network disabled in unit tests'));
     vi.spyOn(api, 'getProfile').mockRejectedValue(new ApiError('Unauthorized', 401));
     vi.spyOn(api, 'getPreferences').mockResolvedValue({
@@ -188,12 +186,14 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getByRole('button', { name: 'Like Short' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Dislike Short' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pause Short' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Short' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'More options' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Comments' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Open .* channel/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Open channel/i })).toHaveAttribute(
       'href',
       `/channel/${encodeURIComponent(sampleYouTubeVideo.channelId)}`
     );
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+    expect(screen.getByRole('button', { name: 'Save to playlist' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Next Short' }));
     await waitFor(() => {
@@ -268,10 +268,10 @@ describe('TubePlus Platform UI', () => {
     });
     expect(screen.queryByText('Leaked Non-YouTube Clip')).not.toBeInTheDocument();
     expect(screen.queryByText('Creator Studio Sample Upload')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Entertainment' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sports' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'News' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Movies and trailers' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Live streams' })).toBeInTheDocument();
 
     const loadMoreBtn = screen.queryByRole('button', { name: /Load More/i });
     if (loadMoreBtn) {
@@ -433,41 +433,40 @@ describe('TubePlus Platform UI', () => {
     expect(compatibilityCategoryLabel('played')).toBe('1. Successfully played');
   });
 
-  it('supports Login, Register, and Forgot Password reset flows in AuthModal', async () => {
+  it('uses one unified Google Sign-In flow in AuthModal without email or password reset tabs', async () => {
     vi.spyOn(api, 'getGoogleAuthUrl').mockResolvedValue({ enabled: false, error: 'Not configured' });
-    const forgotSpy = vi.spyOn(api, 'forgotPassword').mockResolvedValue({
-      ok: true,
-      message: 'Reset prepared',
-      devResetToken: 'mock-reset-tok',
-    });
 
     renderWithProviders(<AuthModalHarness />);
     fireEvent.click(screen.getByRole('button', { name: 'Open Sign In' }));
 
-    fireEvent.click(screen.getByRole('button', { name: /Forgot password\?/i }));
-    expect(screen.getByText('Recover password')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Continue with Google|Sign in with Google/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Forgot password\?/i })).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('you@example.com')).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByPlaceholderText('you@example.com'), { target: { value: 'user@example.com' } });
-    fireEvent.click(screen.getByRole('button', { name: /Request reset token/i }));
-
+    fireEvent.click(screen.getByRole('button', { name: /Continue with Google|Sign in with Google/i }));
     await waitFor(() => {
-      expect(forgotSpy).toHaveBeenCalledWith('user@example.com');
-      expect(screen.getByDisplayValue('mock-reset-tok')).toBeInTheDocument();
+      expect(screen.getByText('Not configured')).toBeInTheDocument();
     });
   });
 
-  it('renders MobileBottomNav with 5 mobile-first items including Shorts & Create and validates HTTPS backend overrides', () => {
-    renderWithProviders(<MobileBottomNav onOpenCreate={() => {}} />, '/subscriptions');
+  it('renders MobileBottomNav with 4 m.youtube.com tabs and validates HTTPS backend overrides and Render media URLs', () => {
+    renderWithProviders(<MobileBottomNav />, '/subscriptions');
     expect(screen.getByRole('navigation', { name: /mobile bottom navigation/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument();
 
     expect(() => setCustomBackendUrl('http://insecure.example.com')).toThrow(/https/i);
     setCustomBackendUrl('https://api.tubeplus.example.com/');
     expect(getApiBaseUrl()).toBe('https://api.tubeplus.example.com');
+    expect(resolveMediaUrl('/api/media/own-demo-1/download')).toBe(
+      'https://api.tubeplus.example.com/api/media/own-demo-1/download'
+    );
+    expect(resolveMediaUrl('tubeplus-backend.onrender.com/api/media/own-demo-1/download')).toBe(
+      'https://tubeplus-backend.onrender.com/api/media/own-demo-1/download'
+    );
     setCustomBackendUrl('');
     expect(localStorage.getItem(BACKEND_URL_STORAGE_KEY)).toBeNull();
     const expectedDefault = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '') || '';
@@ -1007,7 +1006,7 @@ describe('TubePlus Platform UI', () => {
     expect(dataSaverToggle.checked).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /About TubePlus/i }));
-    expect(screen.getByText(/independent video discovery/i)).toBeInTheDocument();
+    expect(screen.getByText(/independent video streaming application/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /^Help$/i }));
     expect(screen.getByText(/Google Sign-In & YouTube access/i)).toBeInTheDocument();
@@ -1082,8 +1081,7 @@ describe('TubePlus Platform UI', () => {
     lib.unmount();
 
     renderWithProviders(<ShortsCard video={recentShort} />);
-    expect(screen.getByText('New')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Short options' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByText('Play in Shorts')).toBeInTheDocument();
     expect(screen.getByText('Save to Watch later')).toBeInTheDocument();
 
@@ -1219,8 +1217,6 @@ describe('TubePlus Platform UI', () => {
       <Header
         onToggleSidebar={() => {}}
         onOpenUpload={() => {}}
-        onOpenAI={() => {}}
-        onOpenWatchTogether={() => {}}
       />
     );
     await waitFor(() => {
@@ -1240,8 +1236,6 @@ describe('TubePlus Platform UI', () => {
         collapsed={false}
         mobileOpen={false}
         onCloseMobile={() => {}}
-        onOpenAI={() => {}}
-        onOpenWatchTogether={() => {}}
       />
     );
     await waitFor(() => {
@@ -1254,8 +1248,6 @@ describe('TubePlus Platform UI', () => {
         collapsed
         mobileOpen={false}
         onCloseMobile={() => {}}
-        onOpenAI={() => {}}
-        onOpenWatchTogether={() => {}}
       />
     );
     expect(screen.getByRole('navigation', { name: 'Mini sidebar navigation' })).toBeInTheDocument();
@@ -1307,7 +1299,7 @@ describe('TubePlus Platform UI', () => {
     });
   });
 
-  it('renders YouTube You/Library tab with View channel, Get Premium, Recap, History, Library, and Brand Account channel switching', async () => {
+  it('renders YouTube You/Library tab with View channel, Switch account, History, Library, and Brand Account channel switching', async () => {
     localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-you-tab');
     vi.spyOn(api, 'getProfile').mockResolvedValue({
       id: 'u-you-1',
@@ -1397,8 +1389,9 @@ describe('TubePlus Platform UI', () => {
     const youView = renderWithProviders(<ProfilePage />, '/profile?tab=youtube');
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'View channel' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Get Premium' })).toBeInTheDocument();
-      expect(screen.getByText('Your 2026 Recap is here!')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Switch account' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Get Premium' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Your 2026 Recap is here!')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Brand Lab' })).toBeInTheDocument();
     });
 
@@ -1406,23 +1399,19 @@ describe('TubePlus Platform UI', () => {
     await waitFor(() => {
       expect(selectSpy).toHaveBeenCalledWith('UC_BRAND');
     });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss 2026 Recap' }));
-    expect(screen.queryByText('Your 2026 Recap is here!')).not.toBeInTheDocument();
     youView.unmount();
   });
 
-  it('renders MobileBottomNav with Create action, removes separate YouTube connect API, and supports HomePage next-page error recovery', async () => {
+  it('renders 4-tab m.youtube.com MobileBottomNav, removes separate YouTube connect API, and supports HomePage next-page error recovery', async () => {
     expect((api as Record<string, unknown>).getYouTubeConnectUrl).toBeUndefined();
     expect((api as Record<string, unknown>).disconnectYouTube).toBeUndefined();
 
-    const onOpenCreate = vi.fn();
-    const navRender = renderWithProviders(<MobileBottomNav onOpenCreate={onOpenCreate} />);
+    const navRender = renderWithProviders(<MobileBottomNav />);
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument();
     navRender.unmount();
 
     vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
@@ -1495,13 +1484,11 @@ describe('TubePlus Platform UI', () => {
     const actionsRender = renderWithProviders(
       <VideoActions
         video={sampleYouTubeVideo}
-        showWatchTogether={false}
         onLike={() => {}}
         onDislike={() => {}}
         onShare={() => {}}
         onSaveToPlaylist={() => {}}
         onToggleWatchLater={() => {}}
-        onToggleWatchTogether={() => {}}
         onOpenDownload={onOpenDownload}
       />
     );
@@ -1642,6 +1629,19 @@ describe('TubePlus Platform UI', () => {
       expect(getDownloadRecord(sampleOwnVideo.id)?.status).toBe('failed');
       expect(clickedDownloads.length).toBe(0);
 
+      // HTML SPA fallback returned under a 200 status must also be rejected instead of saving HTML as .mp4
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response('<!doctype html><html><body>SPA</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+      );
+      await expect(
+        startAuthorizedDownload(sampleOwnVideo, '720p', '/api/media/own-demo-1/download?quality=original&exp=9999&sig=ok', 'u-1')
+      ).rejects.toThrow(/web page|error payload|non-media/i);
+      expect(getDownloadRecord(sampleOwnVideo.id)?.status).toBe('failed');
+      expect(clickedDownloads.length).toBe(0);
+
       // Retry succeeds, completes to 100%, and triggers browser file download with video title filename
       const done = await startAuthorizedDownload(
         sampleOwnVideo,
@@ -1659,7 +1659,7 @@ describe('TubePlus Platform UI', () => {
           download: 'Creator Studio Sample Upload.mp4',
         },
       ]);
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
     } finally {
       HTMLAnchorElement.prototype.click = origClick;
       URL.createObjectURL = origCreateObjectURL;

@@ -3,87 +3,110 @@ interface IconProps {
   filled?: boolean;
 }
 
-/** Exact hamburger SVG path extracted from YouTube masthead (#menu-icon) */
 export function YouTubeMenuIcon({ className = 'w-6 h-6' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
-      <path d="M21,6H3V5h18V6z M21,11H3v1h18V11z M21,17H3v1h18V17z" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M21 6H3V5h18v1zm0 5H3v1h18v-1zm0 6H3v1h18v-1z" />
     </svg>
   );
 }
 
-/** Exact YouTube play squircle geometry (#FF0033) extracted from yt-ringo2-svg */
 export function YouTubeLogoMark({ className = 'w-[29px] h-[20px]' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 29 20" className={className} aria-hidden="true">
+    <svg className={className} viewBox="0 0 29 20" fill="none" aria-hidden="true">
       <path
-        d="M14.4848 20C14.4848 20 23.5695 20 25.8229 19.4C27.0917 19.06 28.0459 18.08 28.3808 16.87C29 14.65 29 9.98 29 9.98C29 9.98 29 5.34 28.3808 3.14C28.0459 1.9 27.0917 0.94 25.8229 0.61C23.5695 0 14.4848 0 14.4848 0C14.4848 0 5.42037 0 3.17711 0.61C1.9286 0.94 0.954148 1.9 0.59888 3.14C0 5.34 0 9.98 0 9.98C0 9.98 0 14.65 0.59888 16.87C0.954148 18.08 1.9286 19.06 3.17711 19.4C5.42037 20 14.4848 20 14.4848 20Z"
+        d="M27.97 3.124a3.512 3.512 0 0 0-2.473-2.487C23.314.05 14.5.05 14.5.05s-8.814 0-10.997.587A3.512 3.512 0 0 0 1.03 3.124C.443 5.318.443 10 .443 10s0 4.682.587 6.876a3.512 3.512 0 0 0 2.473 2.487C5.686 19.95 14.5 19.95 14.5 19.95s8.814 0 10.997-.587a3.512 3.512 0 0 0 2.473-2.487c.587-2.194.587-6.876.587-6.876s0-4.682-.587-6.876Z"
         fill="#FF0033"
       />
-      <path d="M19 10L11.5 5.75V14.25L19 10Z" fill="white" />
+      <path d="M11.688 14.273 19.01 10l-7.322-4.273v8.546Z" fill="#FFFFFF" />
     </svg>
   );
 }
 
-export function YouTubeCreateCircleIcon({ className = 'w-7 h-7' }: { className?: string }) {
+export function YouTubeCreateCircleIcon({ className = 'w-6 h-6' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.65" aria-hidden="true">
-      <circle cx="12" cy="12" r="9.25" />
-      <path d="M12 8v8M8 12h8" strokeLinecap="round" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 1c4.97 0 9 4.03 9 9s-4.03 9-9 9-9-4.03-9-9 4.03-9 9-9zm-.5 4v4.5H7v1h4.5V17h1v-4.5H17v-1h-4.5V7h-1z" />
     </svg>
   );
 }
 
 export function YouTubeHomeIcon({ className = 'w-6 h-6', filled = false }: IconProps) {
   return filled ? (
-    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
-      <path d="M12 3.1 4 9.5V21h6v-6h4v6h6V9.5L12 3.1z" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 3.5 4 10v11h5.5v-6.5h5V21H20V10l-8-6.5Z" />
     </svg>
   ) : (
-    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 3.5 4 9.9V20.5h5.5v-6h5v6H20V9.9L12 3.5z" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="m12 4.44 7 5.6V20h-4v-6H9v6H5v-9.96l7-5.6ZM12 3 4 9.4V21h6v-6h4v6h6V9.4L12 3Z" />
     </svg>
   );
 }
 
 export function YouTubeShortsIcon({ className = 'w-6 h-6', filled = false }: IconProps) {
   return filled ? (
-    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
-      <path d="M17.77 10.32c-.77-.32-1.2-.5-1.2-.5L18 9.06c1.84-.96 2.53-3.23 1.56-5.06s-3.24-2.53-5.07-1.56L6 6.94c-1.29.68-2.07 2.04-2 3.49.07 1.42.93 2.67 2.22 3.25.03.01 1.2.5 1.2.5L6 14.93c-1.83.97-2.53 3.24-1.56 5.07.97 1.83 3.24 2.53 5.07 1.56l8.5-4.5c1.29-.68 2.06-2.04 1.99-3.49-.07-1.42-.94-2.68-2.23-3.25zM10 14.65v-5.3L15 12l-5 2.65z" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="m17.77 10.32-1.2-.5L18 9.06a3.74 3.74 0 0 0-3.5-6.62L6 6.94a3.74 3.74 0 0 0-.23 6.74l1.2.49L6 14.93a3.75 3.75 0 0 0 3.5 6.63l8.5-4.5a3.74 3.74 0 0 0-.23-6.74ZM10 14.65V9.35L15 12l-5 2.65Z" />
     </svg>
   ) : (
-    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" aria-hidden="true">
-      <path d="M16.95 10.64 15.8 10.1l1.7-.92a3.25 3.25 0 0 0-3.03-5.75l-7.95 4.2a3.25 3.25 0 0 0 .19 5.83l1.14.52-1.7.91a3.25 3.25 0 0 0 3.03 5.75l7.95-4.2a3.25 3.25 0 0 0-.18-5.8Z" />
-      <path d="M10.25 9.5v5l4.4-2.5-4.4-2.5Z" fill="currentColor" stroke="none" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M10 14.65v-5.3L15 12l-5 2.65Zm7.77-4.33-1.2-.5L18 9.06a3.74 3.74 0 0 0-3.5-6.62L6 6.94a3.74 3.74 0 0 0-.23 6.74l1.2.49L6 14.93a3.75 3.75 0 0 0 3.5 6.63l8.5-4.5a3.74 3.74 0 0 0-.23-6.74Zm-.24 5.83-8.5 4.5a2.75 2.75 0 0 1-2.56-4.86l1.15-.6 1.75-.91-1.82-.76-1.2-.49A2.74 2.74 0 0 1 6.47 7.82l8.5-4.5a2.74 2.74 0 0 1 2.56 4.86l-1.46.77-1.74.91 1.82.76 1.2.5a2.74 2.74 0 0 1 .18 4.94Z" />
     </svg>
   );
 }
 
 export function YouTubeSubscriptionsIcon({ className = 'w-6 h-6', filled = false }: IconProps) {
   return filled ? (
-    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
-      <path d="M4 6h16v2H4V6zm2-3h12v2H6V3zm14 7H4c-1.1 0-2 .9-2 2v7c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2v-7c0-1.1-.9-2-2-2zm-10 8.5v-6l5.5 3-5.5 3z" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M20 7H4V6h16v1Zm2 2H2v12h20V9Zm-12 9v-6l5 3-5 3Zm7-15H7v1h10V3Z" />
     </svg>
   ) : (
-    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M6 4h12" />
-      <path d="M4 7h16" />
-      <rect x="3" y="10" width="18" height="10.5" rx="2" />
-      <path d="M10.25 13v4.5l4.25-2.25-4.25-2.25Z" fill="currentColor" stroke="none" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M10 18v-6l5 3-5 3Zm7-15H7v1h10V3Zm3 3H4v1h16V6Zm2 3H2v12h20V9ZM3 10h18v10H3V10Z" />
     </svg>
   );
 }
 
 export function YouTubeLibraryIcon({ className = 'w-6 h-6', filled = false }: IconProps) {
   return filled ? (
-    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
-      <path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm0 4.5a3 3 0 1 1-3 3 3 3 0 0 1 3-3Zm0 13.7a7.8 7.8 0 0 1-5.8-2.6 4.8 4.8 0 0 1 4.1-2.3h3.4a4.8 4.8 0 0 1 4.1 2.3 7.8 7.8 0 0 1-5.8 2.6Z" />
     </svg>
   ) : (
-    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 7v12a1 1 0 0 0 1 1h12" />
-      <rect x="7" y="3.5" width="13.5" height="13.5" rx="2" />
-      <path d="M12 7.75v5l4.25-2.5L12 7.75Z" fill="currentColor" stroke="none" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm0 18a8 8 0 0 1-5.55-2.25 4.5 4.5 0 0 1 3.55-1.75h4a4.5 4.5 0 0 1 3.55 1.75A8 8 0 0 1 12 20Zm-3-9.5a3 3 0 1 1 3 3 3 3 0 0 1-3-3Zm9.2 6.53a5.5 5.5 0 0 0-3.32-1.89 4 4 0 1 0-5.76 0 5.5 5.5 0 0 0-3.32 1.89A8 8 0 1 1 18.2 17Z" />
+    </svg>
+  );
+}
+
+export function YouTubeHistoryIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M14.97 16.95 10 13.87V7h2v5.76l4.03 2.49-1.06 1.7zM22 12c0 5.51-4.49 10-10 10S2 17.51 2 12h1c0 4.96 4.04 9 9 9s9-4.04 9-9-4.04-9-9-9C8.81 3 5.92 4.64 4.28 7.38c-.11.18-.22.37-.31.56L3.94 8H8v1H1.96V3h1v4.74c.04-.09.07-.17.11-.25.11-.22.23-.42.35-.63C5.22 3.86 8.51 2 12 2c5.51 0 10 4.49 10 10z" />
+    </svg>
+  );
+}
+
+export function YouTubePlaylistsIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M22 7H2v1h20V7zm-9 5H2v-1h11v1zm0 4H2v-1h11v1zm2 3v-8l7 4-7 4z" />
+    </svg>
+  );
+}
+
+export function YouTubeDownloadsIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M17 18v1H6v-1h11zm-.5-6.6-.7-.7-3.8 3.7V4h-1v10.4l-3.8-3.8-.7.7 5 5 5-4.9z" />
+    </svg>
+  );
+}
+
+export function YouTubeLikedIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M18.77 11h-4.23l1.52-4.94C16.38 5.03 15.54 4 14.38 4c-.58 0-1.14.24-1.52.65L7 11H3v10h14.43c1.06 0 1.98-.67 2.19-1.61l1.34-6c.27-1.22-.77-2.39-2.19-2.39zM7 20H4v-8h3v8zm12.98-6.83-1.34 6c-.1.48-.61.83-1.21.83H8v-8.61l5.6-6.06c.19-.21.48-.33.78-.33.61 0 1.07.53.91 1.08l-1.52 4.92-.3 1h5.3c.72 0 1.32.57 1.21 1.17z" />
     </svg>
   );
 }

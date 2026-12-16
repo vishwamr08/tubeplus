@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
@@ -42,8 +42,18 @@ interface LibraryPageProps {
   section: 'library' | 'history' | 'playlists' | 'playlist-detail' | 'your-videos' | 'watch-later' | 'liked' | 'downloads';
 }
 
-export function LibraryPage({ section }: LibraryPageProps) {
+export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const { id = '' } = useParams();
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const section =
+    propSection === 'library' && tabParam === 'playlists'
+      ? 'playlists'
+      : propSection === 'library' && tabParam === 'watchlater'
+      ? 'watch-later'
+      : propSection === 'library' && tabParam === 'downloads'
+      ? 'downloads'
+      : propSection;
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
   const qc = useQueryClient();
@@ -498,7 +508,7 @@ export function LibraryPage({ section }: LibraryPageProps) {
   const creatorDash = creatorDashQ.data;
 
   return (
-    <div className="px-2.5 sm:px-6 pt-2.5 pb-24 md:pb-12 space-y-6">
+    <div className="px-3 sm:px-6 pt-3 pb-16 md:pb-12 max-w-[1284px] mx-auto space-y-6">
       {section === 'library' && (
         <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           {[
@@ -542,85 +552,92 @@ export function LibraryPage({ section }: LibraryPageProps) {
 
       {(section === 'library' || section === 'history') && (
         <section>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-[18px] sm:text-xl font-bold">
-                {section === 'library' ? 'History' : 'Watch history'}
-              </h1>
+          {section === 'history' ? (
+            <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start">
+              <div className="space-y-4 min-w-0 order-2 lg:order-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h1 className="text-[20px] sm:text-2xl font-bold">Watch history</h1>
+                </div>
+                {historyQ.isError ? (
+                  <div className="py-4 space-y-2">
+                    <p className="text-sm text-[#606060] dark:text-[#aaaaaa]">Couldn&apos;t load watch history.</p>
+                    <button
+                      type="button"
+                      onClick={() => void historyQ.refetch()}
+                      className="px-4 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : filteredHistory.length === 0 ? (
+                  <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-6">
+                    {allHistory.length === 0 ? 'Videos you watch will appear here.' : 'No matching history items.'}
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {filteredHistory.slice(0, visibleLimit).map((v) => (
+                      <div key={`hist-${v.id}`} className="flex items-start gap-2">
+                        <div className="flex-1 min-w-0">
+                          <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => deleteHistoryItemMutation.mutate(v.id)}
+                          className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#888] hover:text-red-500"
+                          title="Remove from history"
+                          aria-label="Remove from history"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                    {filteredHistory.length > visibleLimit && <div ref={librarySentinelRef} className="h-4" />}
+                  </div>
+                )}
+              </div>
+
+              <aside className="order-1 lg:order-2 lg:sticky lg:top-20 space-y-3 bg-[#f9f9f9] dark:bg-[#181818] lg:bg-transparent lg:dark:bg-transparent p-3 lg:p-0 rounded-xl">
+                {allHistory.length > 0 && (
+                  <>
+                    <div className="flex items-center gap-2 border-b border-[#ccc] dark:border-[#3f3f3f] pb-2 text-sm">
+                      <Search className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+                      <input
+                        type="text"
+                        value={historyFilter}
+                        onChange={(e) => setHistoryFilter(e.target.value)}
+                        placeholder="Search watch history"
+                        aria-label="Search watch history"
+                        className="bg-transparent outline-none flex-1 min-w-0 text-sm"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => clearHistoryMutation.mutate()}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Clear all watch history</span>
+                    </button>
+                  </>
+                )}
+              </aside>
             </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              {section === 'library' && (
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h1 className="text-[18px] sm:text-xl font-bold">History</h1>
                 <Link
                   to="/history"
                   className="px-3.5 py-1.5 rounded-full border border-black/15 dark:border-white/20 text-xs font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
                 >
                   View all
                 </Link>
-              )}
-              {section === 'history' && allHistory.length > 0 && (
-                <div className="flex items-center gap-1.5 px-3 min-h-[40px] py-1.5 rounded-full border border-[#ccc] dark:border-[#3f3f3f] text-xs w-full sm:w-auto">
-                  <Search className="w-3.5 h-3.5 text-[#888] shrink-0" />
-                  <input
-                    type="text"
-                    value={historyFilter}
-                    onChange={(e) => setHistoryFilter(e.target.value)}
-                    placeholder="Search watch history..."
-                    className="bg-transparent outline-none w-full sm:w-44"
-                  />
-                </div>
-              )}
-              {allHistory.length > 0 && section === 'history' && (
-                <button
-                  type="button"
-                  onClick={() => clearHistoryMutation.mutate()}
-                  className="px-3.5 min-h-[40px] py-1.5 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
-                >
-                  Clear watch history
-                </button>
-              )}
-            </div>
-          </div>
-
-          {section === 'history' ? (
-            historyQ.isError ? (
-              <div className="py-4 space-y-2">
-                <p className="text-sm text-[#606060] dark:text-[#aaaaaa]">Couldn&apos;t load watch history.</p>
-                <button
-                  type="button"
-                  onClick={() => void historyQ.refetch()}
-                  className="px-4 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
-                >
-                  Retry
-                </button>
               </div>
-            ) : filteredHistory.length === 0 ? (
-              <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-4">No matching history items.</div>
-            ) : (
-              <div className="space-y-4">
-                {filteredHistory.slice(0, visibleLimit).map((v) => (
-                  <div key={`hist-${v.id}`} className="flex items-start gap-2">
-                    <div className="flex-1 min-w-0">
-                      <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => deleteHistoryItemMutation.mutate(v.id)}
-                      className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#888] hover:text-red-500"
-                      title="Remove from history"
-                      aria-label="Remove from history"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
-                {filteredHistory.length > visibleLimit && <div ref={librarySentinelRef} className="h-4" />}
-              </div>
-            )
-          ) : (
-            renderGrid(
-              (videoHistory.length > 0 ? videoHistory : allHistory).slice(0, 4),
-              'Videos you watch appear here.'
-            )
+              {renderGrid(
+                (videoHistory.length > 0 ? videoHistory : allHistory).slice(0, 4),
+                'Videos you watch appear here.'
+              )}
+            </>
           )}
         </section>
       )}

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Activity,
   ArrowLeftRight,
   Bell,
   CheckCircle2,
@@ -11,14 +10,12 @@ import {
   Clock,
   Download,
   GraduationCap,
-  KeyRound,
   ListVideo,
   MoreHorizontal,
   RefreshCw,
   Search,
   Settings,
   ShieldAlert,
-  Sparkles,
   ThumbsUp,
   User as UserIcon,
   X,
@@ -28,7 +25,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { formatSubscribers, formatViews, resolveMediaUrl } from '../utils/format';
-import { isNativeApp, openOAuthUrl } from '../native/capacitor';
+import { isNativeApp } from '../native/capacitor';
 import { ChannelAvatar } from '../components/ChannelAvatar';
 import { DownloadModal } from '../components/DownloadModal';
 import { VideoCard } from '../components/VideoCard';
@@ -45,7 +42,7 @@ const ALL_SOURCES = [
 ];
 
 export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile' | 'youtube' | 'settings' }) {
-  const { user, openAuthModal, logout, refreshProfile } = useAuth();
+  const { user, openAuthModal, signInWithGoogle, signingInWithGoogle, logout, refreshProfile } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { showToast } = useToast();
   const qc = useQueryClient();
@@ -70,22 +67,11 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const [avatarUrl, setAvatarUrl] = useState('');
   const [bio, setBio] = useState('');
 
-  // Password change state
-  const [curPw, setCurPw] = useState('');
-  const [newPw, setNewPw] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState<'recents' | 'downloaded' | 'playlists' | 'courses' | 'watch-later'>('recents');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [premiumModalOpen, setPremiumModalOpen] = useState(false);
   const [mobileManageOpen, setMobileManageOpen] = useState(() => Boolean(searchParams.get('tab')));
-  const [recapDismissed, setRecapDismissed] = useState(() => {
-    try {
-      return localStorage.getItem('tubeplus:recap-dismissed:2026') === '1';
-    } catch {
-      return false;
-    }
-  });
   const manageSectionRef = useRef<HTMLDivElement>(null);
   const downloads = useDownloads(user?.id);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
@@ -225,16 +211,6 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     onError: (err) => showToast(err instanceof Error ? err.message : 'Failed updating profile'),
   });
 
-  const changePasswordMutation = useMutation({
-    mutationFn: () => api.changePassword(curPw, newPw),
-    onSuccess: () => {
-      setCurPw('');
-      setNewPw('');
-      showToast('Password updated');
-    },
-    onError: (err) => showToast(err instanceof Error ? err.message : 'Failed changing password'),
-  });
-
   const deleteAccountMutation = useMutation({
     mutationFn: api.deleteAccount,
     onSuccess: () => {
@@ -288,23 +264,9 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     onError: (err) => showToast(err instanceof Error ? err.message : 'Sync failed'),
   });
 
-  const handleGoogleSignInForYouTube = async () => {
-    try {
-      sessionStorage.setItem('tubeplus_oauth_return', '/profile');
-      const res = await api.getGoogleAuthUrl();
-      if (res.enabled && res.authUrl) {
-        await openOAuthUrl(res.authUrl);
-        return;
-      }
-      openAuthModal();
-    } catch {
-      openAuthModal();
-    }
-  };
-
   if (!user) {
     return (
-      <div className="max-w-md mx-auto px-3.5 sm:px-4 pt-2 pb-24 md:pb-12">
+      <div className="max-w-md mx-auto px-3.5 sm:px-4 pt-2 pb-16 md:pb-12">
         <div className="md:hidden flex items-center justify-end gap-0.5 pb-6">
           <Link
             to="/search"
@@ -323,9 +285,9 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         </div>
 
         <div className="py-12 sm:py-20 text-center">
-          <h1 className="text-xl font-bold mb-2">Your TubePlus Profile &amp; Library</h1>
+          <h1 className="text-xl font-bold mb-2">Your TubePlus Library</h1>
           <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-5">
-            Sign in with Google or your TubePlus account to access your history, playlists, liked videos, and channel.
+            Sign in with Google to access your watch history, playlists, liked videos, and channel.
           </p>
           <button
             type="button"
@@ -385,7 +347,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const profileAvatar = ytConn?.thumbnailUrl || user.avatarUrl;
 
   return (
-    <div className="max-w-5xl mx-auto px-3.5 sm:px-6 pt-2 sm:py-6 pb-24 md:pb-12 space-y-5">
+    <div className="max-w-5xl mx-auto px-3.5 sm:px-6 pt-2 sm:py-6 pb-16 md:pb-12 space-y-5">
       {/* Mobile YouTube "You" Top App Bar (matches Reference Screenshot 1) */}
       <div className="md:hidden flex items-center justify-between gap-2 pt-0.5">
         <button
@@ -543,14 +505,6 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
               <span>Connected Account</span>
             </button>
-            <Link
-              to="/diagnostics"
-              onClick={() => setAccountMenuOpen(false)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#272727] font-medium"
-            >
-              <Activity className="w-3.5 h-3.5" />
-              <span>Media Diagnostics</span>
-            </Link>
             <button
               type="button"
               onClick={() => {
@@ -597,24 +551,6 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           </div>
 
           <div className="hidden md:flex flex-wrap items-center gap-2">
-            <Link
-              to="/diagnostics"
-              className="flex items-center gap-1.5 px-3.5 min-h-[38px] py-1.5 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
-            >
-              <Activity className="w-3.5 h-3.5" />
-              <span>Media Diagnostics</span>
-            </Link>
-            <button
-              type="button"
-              onClick={() => {
-                logout();
-                openAuthModal();
-              }}
-              className="flex items-center gap-1.5 px-3.5 min-h-[38px] py-1.5 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-              <span>Switch account</span>
-            </button>
             <button
               type="button"
               onClick={logout}
@@ -625,7 +561,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           </div>
         </div>
 
-        {/* Dual Action Pills matching Reference Screenshot 1 */}
+        {/* Dual Action Pills (matching m.youtube.com You tab) */}
         <div className="grid grid-cols-2 gap-2.5 sm:max-w-md">
           <button
             type="button"
@@ -638,53 +574,21 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                 manageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }
             }}
-            className="min-h-[40px] py-2 px-4 rounded-full bg-[#d3e3fd] text-[#0f0f0f] text-[13px] font-semibold hover:opacity-90 transition-opacity"
+            className="min-h-[36px] py-2 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[13px] font-medium hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
           >
             View channel
           </button>
           <button
             type="button"
-            onClick={() => setPremiumModalOpen(true)}
-            className="min-h-[40px] py-2 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[13px] font-semibold hover:opacity-90 transition-opacity"
+            onClick={() => {
+              logout();
+              openAuthModal();
+            }}
+            className="min-h-[36px] py-2 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[13px] font-medium hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
           >
-            Get Premium
+            Switch account
           </button>
         </div>
-
-        {/* Yearly Recap Banner (dismissible, matching Reference Screenshot 1) */}
-        {!recapDismissed && (
-          <div className="rounded-xl bg-[#f2f2f2] dark:bg-[#212121] px-3.5 py-3 flex items-center gap-3 sm:max-w-md">
-            <Link
-              to="/history"
-              className="w-11 h-11 rounded-lg bg-gradient-to-br from-[#ff0033] via-[#ff3366] to-[#3ea6ff] text-white flex items-center justify-center shrink-0 font-bold text-xs shadow-sm"
-            >
-              <Sparkles className="w-5 h-5" />
-            </Link>
-            <Link to="/history" className="min-w-0 flex-1">
-              <div className="text-[14px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] leading-snug">
-                Your 2026 Recap is here!
-              </div>
-              <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] leading-snug mt-0.5">
-                Celebrate your year on TubePlus. Get yours now.
-              </div>
-            </Link>
-            <button
-              type="button"
-              aria-label="Dismiss 2026 Recap"
-              onClick={() => {
-                setRecapDismissed(true);
-                try {
-                  localStorage.setItem('tubeplus:recap-dismissed:2026', '1');
-                } catch {
-                  // Ignore storage errors
-                }
-              }}
-              className="p-1.5 rounded-full text-[#606060] dark:text-[#aaaaaa] hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
       </section>
 
       {/* History Horizontal Strip (matches Reference Screenshot 1) */}
@@ -1046,49 +950,6 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         </div>
       </section>
 
-      {premiumModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={() => setPremiumModalOpen(false)}
-        >
-          <div
-            className="bg-white dark:bg-[#212121] rounded-2xl max-w-sm w-full p-5 space-y-3 border border-[#e5e5e5] dark:border-[#303030]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">TubePlus Membership</h3>
-              <button
-                type="button"
-                aria-label="Close Premium modal"
-                onClick={() => setPremiumModalOpen(false)}
-                className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-              Manage your TubePlus membership perks, offline media storage for authorized uploads, and personalization controls right inside Settings.
-            </p>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setPremiumModalOpen(false)}
-                className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#303030] text-xs font-medium"
-              >
-                Close
-              </button>
-              <Link
-                to="/settings"
-                onClick={() => setPremiumModalOpen(false)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#065fd4] text-white text-xs font-semibold"
-              >
-                <span>Open Settings</span>
-              </Link>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Account Management Tabs (desktop always visible; mobile only when explicitly opened) */}
       <div className={mobileManageOpen ? 'space-y-4' : 'hidden md:block space-y-4'}>
       <div ref={manageSectionRef} className="flex gap-4 overflow-x-auto no-scrollbar border-b border-[#e5e5e5] dark:border-[#303030] text-sm font-medium pt-2">
@@ -1164,43 +1025,6 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               className="px-5 py-2 rounded-full bg-[#065fd4] text-white text-sm font-medium"
             >
               {updateProfileMutation.isPending ? 'Saving...' : 'Save Profile'}
-            </button>
-          </section>
-
-          <section className="rounded-2xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-6 space-y-4">
-            <h2 className="text-base font-bold flex items-center gap-2">
-              <KeyRound className="w-4 h-4" />
-              <span>Account Security & Password</span>
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-              <div>
-                <label className="block text-xs text-[#606060] dark:text-[#aaaaaa] mb-1">
-                  Current password {user.authProvider === 'google' ? '(leave blank if Google-only)' : ''}
-                </label>
-                <input
-                  type="password"
-                  value={curPw}
-                  onChange={(e) => setCurPw(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-[#606060] dark:text-[#aaaaaa] mb-1">New password (min 6 chars)</label>
-                <input
-                  type="password"
-                  value={newPw}
-                  onChange={(e) => setNewPw(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent outline-none"
-                />
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => changePasswordMutation.mutate()}
-              disabled={newPw.length < 6 || changePasswordMutation.isPending}
-              className="px-5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-sm font-medium disabled:opacity-50"
-            >
-              Update Password
             </button>
           </section>
 
@@ -1313,7 +1137,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                     : ytDetails?.missingScope
                     ? 'Google identity is signed in, but read-only channel permissions are required to sync subscriptions, playlists, and liked videos.'
                     : 'Google identity is signed in. Sync or grant read permissions below if channel data is unavailable.'
-                  : 'Signed in with TubePlus email/password. Sign in with Google if you want to sync subscriptions, playlists, and liked videos.'}
+                  : 'Sign in with Google to connect your channel and sync subscriptions, playlists, and liked videos.'}
               </p>
             </div>
 
@@ -1332,8 +1156,9 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               {(!ytConn || ytDetails?.missingScope || ytDetails?.reconnectNeeded) && (
                 <button
                   type="button"
-                  onClick={handleGoogleSignInForYouTube}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90"
+                  disabled={signingInWithGoogle}
+                  onClick={() => void signInWithGoogle('/profile')}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90 disabled:opacity-60"
                 >
                   <span>
                     {user.googleSub && ytDetails?.missingScope
@@ -1349,7 +1174,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
             <div className="rounded-xl border border-[#e5e5e5] dark:border-[#2e2e2e] p-3">
               <div className="font-semibold">Google Sign-In</div>
               <div className="text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                {user.googleSub ? 'Authenticated' : 'Email / password account'}
+                {user.googleSub ? 'Authenticated' : 'Not linked'}
               </div>
             </div>
             <div className="rounded-xl border border-[#e5e5e5] dark:border-[#2e2e2e] p-3">
@@ -1405,8 +1230,9 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               {ytDetails.reconnectNeeded && (
                 <button
                   type="button"
-                  onClick={handleGoogleSignInForYouTube}
-                  className="px-3 py-1 rounded-full bg-amber-500 text-black font-semibold text-xs"
+                  disabled={signingInWithGoogle}
+                  onClick={() => void signInWithGoogle('/profile')}
+                  className="px-3 py-1 rounded-full bg-amber-500 text-black font-semibold text-xs disabled:opacity-60"
                 >
                   Sign in with Google
                 </button>
@@ -1663,28 +1489,6 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
                   </button>
                 );
               })}
-            </div>
-          </div>
-
-          <div className="pt-2 border-t border-[#e5e5e5] dark:border-[#2e2e2e] space-y-2">
-            <div className="text-xs font-medium text-[#606060] dark:text-[#aaaaaa]">
-              Hosted Backend Server URL (HTTPS, optional override)
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="url"
-                value={backendUrlInput}
-                onChange={(e) => setBackendUrlInput(e.target.value)}
-                placeholder="https://your-tubeplus-backend.example.com"
-                className="flex-1 min-h-[40px] px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-xs outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleSaveBackendUrl}
-                className="px-4 min-h-[40px] py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium shrink-0"
-              >
-                Apply Server URL
-              </button>
             </div>
           </div>
 

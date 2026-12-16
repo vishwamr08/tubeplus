@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Clock, Download, HardDrive, ListPlus, Pause, Play, ShieldCheck, Trash2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Download, HardDrive, ListPlus, Loader2, Pause, Play, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { formatBytes, resolveMediaUrl } from '../utils/format';
 import {
@@ -33,6 +33,9 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
   const [blockedReason, setBlockedReason] = useState<string>('');
   const [selectedQuality, setSelectedQuality] = useState<string>('');
   const [loadingQualities, setLoadingQualities] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
+  const [downloadSuccess, setDownloadSuccess] = useState('');
   const [remainingBytes, setRemainingBytes] = useState<number | null>(null);
 
   const existing = video ? downloads.find((d) => d.videoId === video.id) : undefined;
@@ -44,6 +47,8 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
     setQualities([]);
     setSelectedQuality('');
     setBlockedReason('');
+    setDownloadError('');
+    setDownloadSuccess('');
     void getDownloadStorageUsage(user?.id).then((st) => setRemainingBytes(st.availableBytes));
     if (!isCandidate) {
       setBlockedReason(
@@ -64,6 +69,10 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
         const preferred = res.options.find((o) => o.label.toLowerCase().includes(settings.downloadQuality));
         setSelectedQuality(preferred?.label || res.options[0]?.label || 'Original Quality');
       })
+      .catch((err) => {
+        setQualities([]);
+        setBlockedReason(err instanceof Error ? err.message : 'Unable to check download availability right now.');
+      })
       .finally(() => setLoadingQualities(false));
   }, [video?.id, isCandidate, settings.downloadQuality, user?.id]);
 
@@ -73,24 +82,35 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
     const matchExisting = existing
       ? qualities.find((q) => q.quality === existing.quality || q.label === existing.quality)
       : undefined;
+    const selectedOption = qualities.find((q) => q.label === selectedQuality);
+    const fallbackUrl = existing?.status === 'paused' ? existing.downloadUrl : directUrl;
     const target =
       matchExisting ||
-      qualities.find((q) => q.label === selectedQuality) ||
+      selectedOption ||
       qualities[0] ||
-      (existing?.downloadUrl || directUrl
+      (fallbackUrl
         ? {
             label: existing?.quality || 'Original Quality',
             quality: existing?.quality || 'original',
-            url: existing?.downloadUrl || directUrl,
+            url: fallbackUrl,
           }
         : null);
+    setDownloadError('');
+    setDownloadSuccess('');
+    setStarting(true);
     try {
       const res = await startAuthorizedDownload(video, target?.quality || target?.label || 'Original Quality', target?.url || '', user?.id || 'guest');
       if (res.status === 'completed') {
-        showToast(res.filename ? `Downloaded "${res.filename}"` : 'Download complete');
+        const okMsg = res.filename ? `Downloaded "${res.filename}"` : 'Download complete';
+        setDownloadSuccess(okMsg);
+        showToast(okMsg);
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to start download');
+      const msg = err instanceof Error ? err.message : 'Unable to start download';
+      setDownloadError(msg);
+      showToast(msg);
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -199,7 +219,18 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                     style={{ width: `${Math.max(4, existing.progress)}%` }}
                   />
                 </div>
-                {existing.error && <p className="text-xs text-red-500">{existing.error}</p>}
+                {(existing.error || downloadError) && (
+                  <p className="text-xs text-red-500 flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{existing.error || downloadError}</span>
+                  </p>
+                )}
+                {downloadSuccess && existing.status === 'completed' && !existing.error && (
+                  <p className="text-xs text-emerald-500 font-medium flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{downloadSuccess}</span>
+                  </p>
+                )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {existing.status === 'downloading' && (
@@ -215,11 +246,12 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                   {(existing.status === 'paused' || existing.status === 'failed') && (
                     <button
                       type="button"
+                      disabled={starting}
                       onClick={() => void handleStart()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#ff0000] text-white text-xs font-medium"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#ff0033] text-white text-xs font-medium disabled:opacity-60"
                     >
-                      <Play className="w-3.5 h-3.5" />
-                      <span>{existing.status === 'paused' ? 'Resume' : 'Retry'}</span>
+                      {starting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                      <span>{starting ? 'Retrying...' : existing.status === 'paused' ? 'Resume' : 'Retry'}</span>
                     </button>
                   )}
                   {(existing.status === 'downloading' || existing.status === 'paused') && (
@@ -244,7 +276,8 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                       <button
                         type="button"
                         onClick={() => void saveOfflineDownloadToDevice(video.id).then((ok) => {
-                          if (!ok) showToast('File could not be saved again');
+                          if (ok) showToast(existing.filename ? `Saved "${existing.filename}"` : 'Saved to device');
+                          else showToast('File could not be saved again');
                         })}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium"
                       >
@@ -327,14 +360,26 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                   </button>
                   <button
                     type="button"
-                    disabled={loadingQualities || qualities.length === 0}
+                    disabled={loadingQualities || qualities.length === 0 || starting}
                     onClick={() => void handleStart()}
                     className="flex-1 py-2.5 px-4 rounded-full bg-[#065fd4] dark:bg-[#3ea6ff] text-white dark:text-[#0f0f0f] disabled:opacity-50 text-sm font-semibold flex items-center justify-center gap-2"
                   >
-                    <Download className="w-4 h-4" />
-                    <span>Download</span>
+                    {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                    <span>{starting ? 'Downloading...' : 'Download'}</span>
                   </button>
                 </div>
+                {downloadError && (
+                  <div className="mt-2 rounded-lg bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-500 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{downloadError}</span>
+                  </div>
+                )}
+                {downloadSuccess && !downloadError && (
+                  <div className="mt-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 text-xs text-emerald-500 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{downloadSuccess}</span>
+                  </div>
+                )}
               </>
             )}
           </div>

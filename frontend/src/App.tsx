@@ -5,7 +5,6 @@ import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { MiniPlayerProvider } from './context/MiniPlayerContext';
-import { MediaDiagnosticsProvider } from './context/MediaDiagnosticsContext';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -21,15 +20,12 @@ import { LibraryPage } from './pages/LibraryPage';
 import { LikedVideosPage } from './pages/LikedVideosPage';
 import { initNativeShell } from './native/capacitor';
 import { localStore } from './utils/localStore';
-import { WifiOff, X } from 'lucide-react';
+import { WifiOff } from 'lucide-react';
 
 const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
 const UploadModal = lazy(() => import('./components/UploadModal').then((m) => ({ default: m.UploadModal })));
-const AIDiscoveryModal = lazy(() => import('./components/AIDiscoveryModal').then((m) => ({ default: m.AIDiscoveryModal })));
-const WatchTogetherPanel = lazy(() => import('./components/WatchTogetherPanel').then((m) => ({ default: m.WatchTogetherPanel })));
 
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
-const DiagnosticsPage = lazy(() => import('./pages/DiagnosticsPage').then((m) => ({ default: m.DiagnosticsPage })));
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })));
 const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicyPage').then((m) => ({ default: m.PrivacyPolicyPage })));
 const TermsPage = lazy(() => import('./pages/TermsPage').then((m) => ({ default: m.TermsPage })));
@@ -69,8 +65,6 @@ function AppShell() {
   const [userToggledSidebar, setUserToggledSidebar] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
-  const [wtModalOpen, setWtModalOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [inPip, setInPip] = useState(false);
 
@@ -133,8 +127,6 @@ function AppShell() {
         <Header
           onToggleSidebar={handleToggleSidebar}
           onOpenUpload={() => setUploadOpen(true)}
-          onOpenAI={() => setAiOpen(true)}
-          onOpenWatchTogether={() => setWtModalOpen(true)}
           hideOnMobile={hideMobileHeader}
         />
       )}
@@ -146,18 +138,17 @@ function AppShell() {
             hidePermanent={isWatchRoute}
             mobileOpen={mobileMenuOpen}
             onCloseMobile={() => setMobileMenuOpen(false)}
-            onOpenAI={() => setAiOpen(true)}
-            onOpenWatchTogether={() => setWtModalOpen(true)}
           />
         )}
 
         <main className="flex-1 min-w-0">
           <Suspense fallback={<PageFallback />}>
             <Routes>
-              <Route path="/" element={<HomePage />} />
+              <Route path="/" element={<HomePage onOpenExplore={() => setMobileMenuOpen(true)} />} />
               <Route path="/search" element={<SearchPage />} />
               <Route path="/watch/:id" element={<WatchPage />} />
               <Route path="/shorts" element={<ShortsPage />} />
+              <Route path="/shorts/:id" element={<ShortsPage />} />
               <Route path="/channel/:id" element={<ChannelPage />} />
               <Route path="/subscriptions" element={<SubscriptionsPage />} />
               <Route path="/library" element={<LibraryPage section="library" />} />
@@ -170,42 +161,21 @@ function AppShell() {
               <Route path="/downloads" element={<LibraryPage section="downloads" />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/diagnostics" element={<DiagnosticsPage />} />
               <Route path="/auth/callback" element={<AuthCallbackPage />} />
               <Route path="/privacy" element={<PrivacyPolicyPage />} />
               <Route path="/terms" element={<TermsPage />} />
-              <Route path="*" element={<HomePage />} />
+              <Route path="*" element={<HomePage onOpenExplore={() => setMobileMenuOpen(true)} />} />
             </Routes>
           </Suspense>
         </main>
       </div>
 
-      {!inPip && !isWatchRoute && <MobileBottomNav onOpenCreate={() => setUploadOpen(true)} />}
+      {!inPip && !isWatchRoute && <MobileBottomNav />}
       <Suspense fallback={null}>
         <AuthModal />
         {uploadOpen && <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} />}
-        {aiOpen && <AIDiscoveryModal open={aiOpen} onClose={() => setAiOpen(false)} />}
       </Suspense>
       <MiniPlayerDock />
-
-      {wtModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
-          <div className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 pb-safe relative max-h-[92dvh] overflow-y-auto">
-            <button
-              type="button"
-              onClick={() => setWtModalOpen(false)}
-              className="absolute right-3 top-3 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f]"
-              aria-label="Close"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            <h3 className="font-bold text-base mb-3 pr-10">Join a Watch Together Room</h3>
-            <Suspense fallback={<div className="py-6 text-xs text-[#888]">Loading room...</div>}>
-              <WatchTogetherPanel />
-            </Suspense>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -216,13 +186,11 @@ export function App() {
       <ThemeProvider>
         <ToastProvider>
           <AuthProvider>
-            <MediaDiagnosticsProvider>
-              <MiniPlayerProvider>
-                <BrowserRouter>
-                  <AppShell />
-                </BrowserRouter>
-              </MiniPlayerProvider>
-            </MediaDiagnosticsProvider>
+            <MiniPlayerProvider>
+              <BrowserRouter>
+                <AppShell />
+              </BrowserRouter>
+            </MiniPlayerProvider>
           </AuthProvider>
         </ToastProvider>
       </ThemeProvider>

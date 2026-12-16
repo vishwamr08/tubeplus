@@ -92,10 +92,20 @@ export function triggerBrowserFileDownload(blob: Blob, filename: string): void {
   link.href = objectUrl;
   link.download = filename;
   link.rel = 'noopener';
+  link.target = '_self';
   link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
+  // Delay DOM detach so mobile Safari / WebKit and slower browsers capture the blob download before teardown
+  window.setTimeout(() => {
+    try {
+      if (link.parentNode) {
+        link.parentNode.removeChild(link);
+      }
+    } catch {
+      // ignore detach errors
+    }
+  }, 2_000);
   window.setTimeout(() => {
     try {
       URL.revokeObjectURL(objectUrl);
@@ -110,7 +120,18 @@ function isBackendRequestUrl(targetUrl: string): boolean {
   if (targetUrl.startsWith('/')) return true;
   if (typeof window !== 'undefined' && targetUrl.startsWith(window.location.origin)) return true;
   const apiBase = getApiBaseUrl();
-  return Boolean(apiBase && targetUrl.startsWith(apiBase));
+  if (apiBase && targetUrl.startsWith(apiBase)) return true;
+  const mediaOrigin = resolveMediaUrl('/api').replace(/\/api$/, '');
+  return Boolean(mediaOrigin && targetUrl.startsWith(mediaOrigin));
+}
+
+function assertDownloadMediaContentType(resp: Response, fallbackMime: string): string {
+  const raw = (resp.headers.get('content-type') || '').trim();
+  const low = raw.toLowerCase();
+  if (low.includes('text/html') || low.includes('application/json') || low.includes('text/plain')) {
+    throw new Error('Download failed: server returned a web page or error payload instead of a video file.');
+  }
+  return raw || fallbackMime;
 }
 
 function parseTotalFromContentRange(header: string | null): number {
@@ -438,7 +459,7 @@ export async function startAuthorizedDownload(
     const isPartial = resp.status === 206 && resumeOffset > 0;
     const chunks: Uint8Array[] = isPartial && prevBuf ? [...prevBuf.chunks] : [];
     let downloaded = isPartial ? resumeOffset : 0;
-    const contentType = resp.headers.get('content-type') || resolvedMime;
+    const contentType = assertDownloadMediaContentType(resp, resolvedMime);
     const contentDisposition = resp.headers.get('content-disposition');
     const filename = sanitizeDownloadFilename(video.title, contentType, contentDisposition);
     const headerLen = Number(resp.headers.get('content-length') || '0');
@@ -448,6 +469,9 @@ export async function startAuthorizedDownload(
     if (!resp.body) {
       const rawBlob = await resp.blob();
       const finalBlob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: contentType });
+      if (finalBlob.size <= 0) {
+        throw new Error('Download failed: received an empty file.');
+      }
       let offlineCached = true;
       try {
         await putBlobIDB(video.id, finalBlob);
@@ -512,6 +536,9 @@ export async function startAuthorizedDownload(
 
     const blobParts = chunks.map((c) => new Uint8Array(c).buffer);
     const finalBlob = new Blob(blobParts, { type: contentType });
+    if (finalBlob.size <= 0) {
+      throw new Error('Download failed: received an empty file.');
+    }
     let offlineCached = true;
     try {
       await putBlobIDB(video.id, finalBlob);
@@ -542,6 +569,7 @@ export async function startAuthorizedDownload(
     if (cur?.status === 'paused') {
       return cur;
     }
+    await deleteBlobIDB(video.id);
     const failed: DownloadedVideoRecord = {
       ...initialRecord,
       status: 'failed',

@@ -106,12 +106,26 @@ export function getSourceLabel(sourceType: SourceType): string {
   }
 }
 
+function normalizeMediaBase(raw: string | undefined): string {
+  const trimmed = (raw || '').trim().replace(/\/$/, '');
+  if (!trimmed) return '';
+  if (/^[a-z]+:\/\//i.test(trimmed)) return trimmed;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(trimmed)) {
+    return `http://${trimmed}`;
+  }
+  return `https://${trimmed}`;
+}
+
 export function resolveMediaUrl(url?: string): string {
   if (!url) return '';
   if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:') || url.startsWith('data:')) {
     return url;
   }
-  let base = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+  // Guard against bare-host media URLs (e.g. "tubeplus-backend.onrender.com/api/...")
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?\//i.test(url)) {
+    return `https://${url}`;
+  }
+  let base = normalizeMediaBase(import.meta.env.VITE_API_BASE_URL as string | undefined);
   if (!base && isNativeApp()) {
     base = PRODUCTION_BACKEND_URL;
   }

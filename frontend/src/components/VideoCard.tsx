@@ -1,20 +1,15 @@
-import { memo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { memo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { Bookmark, MessageSquare, MoreHorizontal, MoreVertical, Play, ThumbsUp } from 'lucide-react';
+import { MoreVertical } from 'lucide-react';
 import type { VideoItem } from '../types';
-import {
-  formatCompactCount,
-  formatRelativeTime,
-  formatShortRelativeTime,
-  formatViews,
-} from '../utils/format';
+import { formatRelativeTime, formatViews } from '../utils/format';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { ChannelAvatar } from './ChannelAvatar';
-import { VideoActionMenu } from './VideoActionMenu';
 import { VideoThumbnail } from './VideoThumbnail';
+import { VideoActionMenu } from './VideoActionMenu';
 
 interface VideoCardProps {
   video: VideoItem;
@@ -32,37 +27,13 @@ export const VideoCard = memo(function VideoCard({
   onDownload,
 }: VideoCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [savedLater, setSavedLater] = useState(Boolean(video.inWatchLater));
-  const [liked, setLiked] = useState(Boolean(video.likedByMe));
-  const navigate = useNavigate();
   const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
 
   const watchUrl = `/watch/${encodeURIComponent(video.id)}`;
   const channelUrl = `/channel/${encodeURIComponent(video.channelId)}`;
-  const isLive = video.durationSeconds === 0 && video.sourceType === 'youtube' && video.category.toLowerCase().includes('live');
-  const metaAge = formatRelativeTime(video.publishedAt);
-  const metaAgeShort = formatShortRelativeTime(video.publishedAt);
-
-  const handleToggleLike = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!user) {
-      openAuthModal();
-      return;
-    }
-    try {
-      const res = await api.toggleLike(video.id, video);
-      setLiked(res.liked);
-      void qc.invalidateQueries({ queryKey: ['liked'] });
-      void qc.invalidateQueries({ queryKey: ['video', video.id] });
-      showToast(res.liked ? 'Added to Liked videos' : 'Removed from Liked videos');
-    } catch {
-      showToast('Could not update like');
-    }
-  };
-
+  const isLive = video.status === 'live' || video.durationSeconds === 0;
   const progressPct =
     video.watchProgressSeconds && video.durationSeconds > 0
       ? Math.min(100, Math.round((video.watchProgressSeconds / video.durationSeconds) * 100))
@@ -78,7 +49,6 @@ export const VideoCard = memo(function VideoCard({
     }
     try {
       const res = await api.toggleWatchLater(video.id, video);
-      setSavedLater(res.saved);
       void qc.invalidateQueries({ queryKey: ['watch-later'] });
       void qc.invalidateQueries({ queryKey: ['video', video.id] });
       showToast(res.saved ? 'Saved to Watch later' : 'Removed from Watch later');
@@ -93,345 +63,243 @@ export const VideoCard = memo(function VideoCard({
     setMenuOpen(false);
     const shareUrl = `${window.location.origin}${watchUrl}`;
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      showToast('Link copied to clipboard');
+      if (navigator.share) {
+        await navigator.share({ title: video.title, url: shareUrl });
+      } else {
+        await navigator.clipboard?.writeText(shareUrl);
+        showToast('Link copied to clipboard');
+      }
     } catch {
-      showToast(shareUrl);
+      showToast('Link copied');
     }
   };
 
-  const actionMenu = (vertical: 'above' | 'below' = 'above') => (
-    <VideoActionMenu
-      video={{ ...video, inWatchLater: savedLater }}
-      open={menuOpen}
-      onClose={() => setMenuOpen(false)}
-      onWatchLater={handleWatchLater}
-      onSaveToPlaylist={
-        onSaveToPlaylist
-          ? (e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setMenuOpen(false);
-              if (!user) {
-                openAuthModal();
-                return;
-              }
-              onSaveToPlaylist(video);
-            }
-          : undefined
+  const handleMenuDownload = onDownload
+    ? (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuOpen(false);
+        onDownload(video);
       }
-      onDownload={
-        onDownload
-          ? (e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setMenuOpen(false);
-              onDownload(video);
-            }
-          : undefined
+    : undefined;
+
+  const handleMenuSavePlaylist = onSaveToPlaylist
+    ? (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuOpen(false);
+        onSaveToPlaylist(video);
       }
-      onShare={handleShare}
-      vertical={vertical}
-    />
-  );
+    : undefined;
 
-  if (layout === 'channel-row') {
-    return (
-      <div className="group flex flex-row sm:flex-col items-start gap-3 sm:gap-2.5 relative py-0.5 sm:py-0">
-        <Link to={watchUrl} className="w-[158px] sm:w-full shrink-0 block">
-          <VideoThumbnail
-            src={video.thumbnailUrl}
-            alt={video.title}
-            durationSeconds={video.durationSeconds}
-            isLive={isLive}
-            progressPct={progressPct}
-            roundedClassName="rounded-lg sm:rounded-xl"
-            eager={eager}
-          />
-        </Link>
-        <div className="flex-1 w-full min-w-0 pr-7 relative">
-          <Link
-            to={watchUrl}
-            className="text-[14px] sm:text-[15px] font-medium leading-[19px] sm:leading-[21px] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
-          >
-            {video.title}
-          </Link>
-          <div className="text-[12px] sm:text-[13px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-1 flex items-center gap-1 truncate">
-            <span className="shrink-0">{formatViews(video.viewsCount)}</span>
-            {metaAgeShort && (
-              <>
-                <span>•</span>
-                <span className="truncate">{metaAgeShort}</span>
-              </>
-            )}
-          </div>
-          <button
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((p) => !p)}
-            className="absolute -right-1 top-0 w-8 h-8 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
-            aria-label="Video options"
-          >
-            <MoreVertical className="w-4 h-4" />
-          </button>
-          {actionMenu('below')}
-        </div>
-      </div>
-    );
-  }
-
+  /* Watch Page Up-Next & Mobile Recommendations Compact Item (168x94 desktop / 160x90 mobile) */
   if (layout === 'compact') {
     return (
-      <div className="group flex flex-col sm:flex-row gap-2 relative bg-transparent pb-1.5 sm:pb-0">
-        <Link
-          to={watchUrl}
-          className="-mx-2.5 sm:mx-0 w-[calc(100%+1.25rem)] sm:w-[168px] shrink-0 block"
-        >
+      <div className="group flex gap-2 relative">
+        <Link to={watchUrl} className="w-[160px] lg:w-[168px] shrink-0 block">
           <VideoThumbnail
             src={video.thumbnailUrl}
             alt={video.title}
             durationSeconds={video.durationSeconds}
             isLive={isLive}
             progressPct={progressPct}
-            roundedClassName="rounded-none sm:rounded-lg"
             eager={eager}
+            roundedClassName="rounded-lg"
           />
         </Link>
-        <div className="flex-1 min-w-0 px-0.5 sm:px-0 pr-8 relative">
-          <Link
-            to={watchUrl}
-            className="text-[14px] font-medium leading-[20px] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
-          >
-            {video.title}
+        <div className="flex-1 min-w-0 pr-7">
+          <Link to={watchUrl} className="block">
+            <h3 className="text-[14px] font-medium leading-[20px] text-[#0f0f0f] dark:text-[#f1f1f1] line-clamp-2">
+              {video.title}
+            </h3>
           </Link>
           <Link
             to={channelUrl}
-            className="hidden sm:block text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-white mt-1 truncate"
+            className="text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] block truncate mt-0.5"
           >
             {video.channelName}
           </Link>
-          <div className="hidden sm:flex text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] items-center gap-1">
-            <span>{formatViews(video.viewsCount)}</span>
-            {metaAge && (
-              <>
-                <span>•</span>
-                <span>{metaAge}</span>
-              </>
-            )}
+          <div className="text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] truncate">
+            {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
           </div>
-          <div className="sm:hidden text-xs text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1 mt-0.5 truncate">
-            <Link to={channelUrl} className="hover:text-[#0f0f0f] dark:hover:text-white truncate">
-              {video.channelName}
-            </Link>
-            <span>•</span>
-            <span className="shrink-0">{formatViews(video.viewsCount)}</span>
-            {metaAge && (
-              <>
-                <span>•</span>
-                <span className="shrink-0">{metaAge}</span>
-              </>
-            )}
-          </div>
+        </div>
+        <div className="absolute top-0 right-0">
           <button
             type="button"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((p) => !p)}
-            className="sm:hidden absolute right-0 top-0 w-9 h-9 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
-            aria-label="Video options"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMenuOpen((p) => !p);
+            }}
+            className="w-8 h-8 flex items-center justify-center rounded-full text-[#606060] dark:text-[#aaaaaa] hover:bg-black/5 dark:hover:bg-white/10 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity"
+            aria-label="More options"
           >
             <MoreVertical className="w-4 h-4" />
           </button>
+          <VideoActionMenu
+            video={video}
+            open={menuOpen}
+            onClose={() => setMenuOpen(false)}
+            onWatchLater={handleWatchLater}
+            onSaveToPlaylist={handleMenuSavePlaylist}
+            onDownload={handleMenuDownload}
+            onShare={handleShare}
+          />
         </div>
-        <button
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((p) => !p)}
-          className="hidden sm:flex absolute right-0 top-0 w-8 h-8 items-center justify-center rounded-full opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-opacity"
-          aria-label="Video options"
-        >
-          <MoreVertical className="w-4 h-4" />
-        </button>
-        {actionMenu('below')}
       </div>
     );
   }
 
-  if (layout === 'row') {
+  /* Desktop Search / History Row Card (responsive: full-bleed stack on mobile < sm, row on >= sm) */
+  if (layout === 'row' || layout === 'channel-row') {
+    const thumbWidthCls =
+      layout === 'channel-row'
+        ? 'w-full sm:w-[246px]'
+        : 'w-full sm:w-[300px] lg:w-[360px]';
     return (
-      <div className="group flex flex-col sm:flex-row gap-3 sm:gap-4 relative py-1 sm:py-0">
-        <Link
-          to={watchUrl}
-          className="w-full sm:w-[360px] md:w-[420px] shrink-0 block"
-        >
+      <article className="group flex flex-col sm:flex-row gap-0 sm:gap-4 relative">
+        <Link to={watchUrl} className={`${thumbWidthCls} shrink-0 block`}>
           <VideoThumbnail
             src={video.thumbnailUrl}
             alt={video.title}
             durationSeconds={video.durationSeconds}
             isLive={isLive}
             progressPct={progressPct}
-            sourceType={video.sourceType}
-            roundedClassName="rounded-xl"
             eager={eager}
+            roundedClassName="rounded-none sm:rounded-xl"
           />
         </Link>
-        <div className="flex-1 min-w-0 pr-9 relative">
-          <Link
-            to={watchUrl}
-            className="text-[16px] sm:text-[18px] font-medium leading-[24px] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]"
-          >
-            {video.title}
+
+        {/* Responsive Metadata: m.youtube.com vertical stack on mobile (< sm), horizontal row details on desktop (>= sm) */}
+        <div className="flex flex-1 gap-3 sm:gap-0 px-3 sm:px-0 pt-3 pb-4 sm:pt-0.5 sm:pb-0 min-w-0 relative">
+          <Link to={channelUrl} className="sm:hidden shrink-0 mt-0.5">
+            <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="sm" isLive={isLive} />
           </Link>
-          <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-            {formatViews(video.viewsCount)}
-            {metaAge ? ` • ${metaAge}` : ''}
+          <div className="flex-1 flex flex-col min-w-0 pr-7 sm:pr-8">
+            <Link to={watchUrl} className="block">
+              <h3 className="text-[14px] sm:text-[18px] font-medium sm:font-normal leading-[20px] sm:leading-[26px] text-[#0f0f0f] dark:text-[#f1f1f1] line-clamp-2">
+                {video.title}
+              </h3>
+            </Link>
+            <div className="sm:hidden text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
+              {video.channelName} • {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
+            </div>
+            <div className="hidden sm:block text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-1">
+              {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
+            </div>
+            {layout === 'row' && (
+              <Link
+                to={channelUrl}
+                className="hidden sm:flex items-center gap-2 py-2.5 text-[12px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] w-fit"
+              >
+                <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="xs" />
+                <span className="truncate">{video.channelName}</span>
+              </Link>
+            )}
+            {video.description && (
+              <p className="hidden sm:line-clamp-2 text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-1">
+                {video.description}
+              </p>
+            )}
           </div>
-          <Link to={channelUrl} className="flex items-center gap-2 my-2.5 w-fit">
-            <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="xs" />
-            <span className="text-[12px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-white truncate">
-              {video.channelName}
-            </span>
-          </Link>
-          {video.description && (
-            <p className="hidden sm:line-clamp-2 text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa]">
-              {video.description}
-            </p>
-          )}
-          <button
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((p) => !p)}
-            className="flex absolute right-0 top-0 w-9 h-9 items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
-            aria-label="Video options"
-          >
-            <MoreVertical className="w-4 h-4" />
-          </button>
-          {actionMenu('below')}
+          <div className="absolute top-2 right-1.5 sm:top-0 sm:right-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setMenuOpen((p) => !p);
+              }}
+              className="w-8 h-8 flex items-center justify-center rounded-full text-[#0f0f0f] sm:text-[#606060] dark:text-[#f1f1f1] dark:sm:text-[#aaaaaa] sm:hover:bg-black/5 dark:sm:hover:bg-white/10"
+              aria-label="More options"
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+            <VideoActionMenu
+              video={video}
+              open={menuOpen}
+              onClose={() => setMenuOpen(false)}
+              onWatchLater={handleWatchLater}
+              onSaveToPlaylist={handleMenuSavePlaylist}
+              onDownload={handleMenuDownload}
+              onShare={handleShare}
+            />
+          </div>
         </div>
-      </div>
+      </article>
     );
   }
 
-  // Mobile YouTube Feed Card (Screenshot 3) + Desktop YouTube Rich Grid Card
-  const mobileHandle = video.channelHandle
-    ? (video.channelHandle.startsWith('@') ? video.channelHandle : `@${video.channelHandle}`)
-    : video.channelName;
-
+  /* Default Home / Subscriptions / Channel Grid Card (exact m.youtube.com mobile + desktop rich-grid) */
   return (
     <article className="group flex flex-col relative">
-      <Link to={watchUrl} className="block w-full">
+      <Link to={watchUrl} className="block">
         <VideoThumbnail
           src={video.thumbnailUrl}
           alt={video.title}
           durationSeconds={video.durationSeconds}
           isLive={isLive}
           progressPct={progressPct}
-          sourceType={video.sourceType}
-          roundedClassName="rounded-none sm:rounded-xl"
           eager={eager}
+          roundedClassName="rounded-none sm:rounded-xl"
         />
       </Link>
 
-      {/* Responsive Feed Card Body: Mobile (Screenshot 3) + Desktop Rich Grid */}
-      <div className="px-3 sm:px-0 pt-2.5 sm:pt-3 pb-3 sm:pb-0 grid grid-cols-[36px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-2 sm:gap-x-3 sm:gap-y-0.5 items-center sm:items-start relative">
-        <Link
-          to={channelUrl}
-          aria-label={video.channelName}
-          className="col-start-1 row-start-2 sm:row-start-1 sm:row-span-2 sm:mt-0.5 shrink-0"
-        >
+      <div className="flex gap-3 px-3 pt-3 pb-4 sm:px-0 sm:pt-3 sm:pb-0 relative">
+        <Link to={channelUrl} className="shrink-0 mt-0.5" aria-label={`Go to ${video.channelName}`}>
           <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="sm" isLive={isLive} />
         </Link>
 
-        <Link
-          to={watchUrl}
-          className="col-span-3 sm:col-span-1 sm:col-start-2 sm:row-start-1 block text-[15px] sm:text-[16px] font-medium leading-[20px] sm:leading-[22px] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1] sm:pr-7"
-        >
-          {video.title}
-        </Link>
-
-        <div className="col-start-2 row-start-2 sm:col-start-2 sm:row-start-2 min-w-0 sm:pr-7">
-          <Link
-            to={channelUrl}
-            className="block text-[12px] sm:text-[14px] leading-[16px] sm:leading-[20px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] truncate"
-          >
-            {mobileHandle}
+        <div className="flex-1 min-w-0 pr-7">
+          <Link to={watchUrl} className="block">
+            <h3 className="text-[14px] sm:text-[16px] font-medium leading-[20px] sm:leading-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] line-clamp-2">
+              {video.title}
+            </h3>
           </Link>
-          <div className="text-[12px] sm:text-[14px] leading-[16px] sm:leading-[20px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1.5 sm:gap-1 truncate mt-0.5 sm:mt-0">
-            <span className="sm:hidden inline-flex items-center gap-0.5 shrink-0">
-              <Play className="w-2.5 h-2.5 stroke-[2]" />
-              <span>{formatCompactCount(video.viewsCount)}</span>
-            </span>
-            <span className="hidden sm:inline shrink-0">{formatViews(video.viewsCount)}</span>
-            {(metaAge || metaAgeShort) && (
-              <>
-                <span className="hidden sm:inline">•</span>
-                <span className="sm:hidden truncate">{metaAgeShort || metaAge}</span>
-                <span className="hidden sm:inline truncate">{metaAge}</span>
-              </>
-            )}
+
+          {/* Mobile single-line metadata matching lockupMetadataViewModel ("Channel • 70M views • 2 years ago") */}
+          <div className="sm:hidden text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
+            {video.channelName} • {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
+          </div>
+
+          {/* Desktop 2-line metadata */}
+          <div className="hidden sm:block mt-1">
+            <Link
+              to={channelUrl}
+              className="text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] block truncate"
+            >
+              {video.channelName}
+            </Link>
+            <div className="text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] truncate">
+              {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
+            </div>
           </div>
         </div>
 
-        <div className="col-start-3 row-start-2 sm:col-start-3 sm:row-start-1 flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleToggleLike}
-            aria-label="Like video"
-            className={`sm:hidden w-9 h-9 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${
-              liked ? 'text-[#065fd4] dark:text-[#3ea6ff]' : 'text-[#0f0f0f] dark:text-[#f1f1f1]'
-            }`}
-          >
-            <ThumbsUp className="w-[18px] h-[18px] stroke-[1.75]" />
-          </button>
+        <div className="absolute top-2.5 right-1 sm:right-0">
           <button
             type="button"
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              navigate(`${watchUrl}#comments`);
+              setMenuOpen((p) => !p);
             }}
-            aria-label="Comments"
-            className="sm:hidden w-9 h-9 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+            className="w-8 h-8 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+            aria-label="More actions"
           >
-            <MessageSquare className="w-[18px] h-[18px] stroke-[1.75]" />
+            <MoreVertical className="w-4 h-4" />
           </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (!user) {
-                openAuthModal();
-                return;
-              }
-              if (onSaveToPlaylist) onSaveToPlaylist(video);
-              else void handleWatchLater(e);
-            }}
-            aria-label="Save video"
-            className={`sm:hidden w-9 h-9 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${
-              savedLater ? 'text-[#065fd4] dark:text-[#3ea6ff]' : 'text-[#0f0f0f] dark:text-[#f1f1f1]'
-            }`}
-          >
-            <Bookmark className="w-[18px] h-[18px] stroke-[1.75]" />
-          </button>
-          <button
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((p) => !p)}
-            aria-label="Video options"
-            className="w-9 h-9 -mr-1.5 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          >
-            <MoreHorizontal className="sm:hidden w-[18px] h-[18px]" />
-            <MoreVertical className="hidden sm:block w-[18px] h-[18px]" />
-          </button>
+          <VideoActionMenu
+            video={video}
+            open={menuOpen}
+            onClose={() => setMenuOpen(false)}
+            onWatchLater={handleWatchLater}
+            onSaveToPlaylist={handleMenuSavePlaylist}
+            onDownload={handleMenuDownload}
+            onShare={handleShare}
+          />
         </div>
       </div>
-
-      {actionMenu('below')}
     </article>
   );
 });

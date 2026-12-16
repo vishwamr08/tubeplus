@@ -8,7 +8,6 @@ import {
   ListVideo,
   Loader2,
   MessageSquare,
-  Sparkles,
   ThumbsUp,
   Trash2,
 } from 'lucide-react';
@@ -18,10 +17,9 @@ import { VideoCard } from '../components/VideoCard';
 import { WatchPageHeader } from '../components/WatchPageHeader';
 import { WatchPageSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
-import { WatchTogetherPanel } from '../components/WatchTogetherPanel';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
-import type { CommentItem, VideoItem, VideoSummaryResponse } from '../types';
+import type { CommentItem, VideoItem } from '../types';
 import {
   formatRelativeTime,
   formatViews,
@@ -34,7 +32,7 @@ import { getDownloadRecord, resolveOfflinePlayableUrl, useDownloads } from '../u
 
 export function WatchPage() {
   const { id = '' } = useParams();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { user, openAuthModal } = useAuth();
@@ -44,12 +42,9 @@ export function WatchPage() {
 
   const [deviceSettings] = useDeviceSettings();
   const downloads = useDownloads(user?.id);
-  const initialRoom = searchParams.get('room') || '';
   const listId = searchParams.get('list') || '';
   const offlineMode = searchParams.get('offline') === '1';
-  const [roomCode, setRoomCode] = useState(initialRoom);
   const [descExpanded, setDescExpanded] = useState(false);
-  const [showWatchTogether, setShowWatchTogether] = useState(Boolean(initialRoom));
   const [autoplay, setAutoplay] = useState(deviceSettings.autoplayEnabled);
   const [commentText, setCommentText] = useState('');
   const [commentSort, setCommentSort] = useState<'newest' | 'top'>('top');
@@ -59,7 +54,6 @@ export function WatchPage() {
   const [editingText, setEditingText] = useState('');
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
-  const [summaryData, setSummaryData] = useState<VideoSummaryResponse | null>(null);
   const [offlineSrc, setOfflineSrc] = useState<string | null>(null);
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
   const [mobileCommentsOpen, setMobileCommentsOpen] = useState(false);
@@ -182,7 +176,6 @@ export function WatchPage() {
   }, [id]);
 
   useEffect(() => {
-    setSummaryData(null);
     setDescExpanded(false);
     setReplyTarget(null);
     setEditingCommentId(null);
@@ -268,12 +261,6 @@ export function WatchPage() {
   const reportCommentMutation = useMutation({
     mutationFn: (cid: string) => api.reportComment(cid),
     onSuccess: () => showToast('Comment reported for review'),
-  });
-
-  const summarizeMutation = useMutation({
-    mutationFn: () => api.summarizeVideo(id),
-    onSuccess: (res) => setSummaryData(res),
-    onError: (err) => showToast(err instanceof Error ? err.message : 'Summary unavailable for this source'),
   });
 
   const handleCommentSubmit = (e: React.FormEvent) => {
@@ -400,8 +387,6 @@ export function WatchPage() {
     }
   }
 
-  const dlRecord = downloads.find((d) => d.videoId === video.id);
-
   if (isPipMode) {
     return (
       <div className="fixed inset-0 z-50 bg-black flex items-center justify-center">
@@ -418,7 +403,7 @@ export function WatchPage() {
   }
 
   return (
-    <div className={theaterMode ? 'pb-8 md:pb-12' : 'max-w-[1754px] mx-auto px-2.5 sm:px-6 py-0 sm:py-6 pb-8 md:pb-12 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_1fr] gap-3.5 sm:gap-5 lg:gap-6'}>
+    <div className={theaterMode ? 'pb-16 md:pb-12' : 'max-w-[1754px] mx-auto px-3 sm:px-6 py-0 sm:py-6 pb-16 md:pb-12 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_auto_1fr] gap-3.5 sm:gap-5 lg:gap-6'}>
       {theaterMode && (
         <div className="w-full bg-black mb-4">
           <div className="max-w-[1440px] mx-auto">
@@ -441,38 +426,35 @@ export function WatchPage() {
         </div>
       )}
 
-      <div className={theaterMode ? 'max-w-[1754px] mx-auto px-2.5 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_1fr] gap-3.5 sm:gap-5 lg:gap-6' : 'contents'}>
-      <div className="min-w-0 order-1 lg:order-none lg:col-start-1 lg:row-start-1">
-        {!theaterMode && (
-          <div className="sticky top-0 z-30 bg-black lg:static -mx-2.5 sm:mx-0">
-            <VideoPlayer
-              ref={playerRef}
-              video={video}
-              offlineSrc={offlineSrc}
-              initialTimeSeconds={video.watchProgressSeconds || 0}
-              hasNext={Boolean(nextVideo)}
-              hasPrevious={window.history.length > 1}
-              autoplayEnabled={autoplay}
-              onToggleAutoplay={handleToggleAutoplay}
-              onNext={nextTargetUrl ? handleNext : undefined}
-              onPrevious={handlePrevious}
-              onProgress={handleProgress}
-              onMinimize={handleMinimize}
-              onOpenDownload={() => setDownloadVideo(video)}
-            />
-          </div>
-        )}
+      <div className={theaterMode ? 'max-w-[1754px] mx-auto px-3 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_auto_1fr] gap-3.5 sm:gap-5 lg:gap-6' : 'contents'}>
+      {!theaterMode && (
+        <div className="sticky top-0 z-30 bg-black lg:static lg:col-start-1 lg:row-start-1 order-1 lg:order-none -mx-3 sm:mx-0">
+          <VideoPlayer
+            ref={playerRef}
+            video={video}
+            offlineSrc={offlineSrc}
+            initialTimeSeconds={video.watchProgressSeconds || 0}
+            hasNext={Boolean(nextVideo)}
+            hasPrevious={window.history.length > 1}
+            autoplayEnabled={autoplay}
+            onToggleAutoplay={handleToggleAutoplay}
+            onNext={nextTargetUrl ? handleNext : undefined}
+            onPrevious={handlePrevious}
+            onProgress={handleProgress}
+            onMinimize={handleMinimize}
+            onOpenDownload={() => setDownloadVideo(video)}
+          />
+        </div>
+      )}
 
+      <div className="min-w-0 order-2 lg:order-none lg:col-start-1 lg:row-start-2 space-y-3">
         <WatchPageHeader
           video={video}
-          descExpanded={descExpanded}
-          onToggleDesc={() => setDescExpanded((p) => !p)}
-          showWatchTogether={showWatchTogether}
+          isSubscribed={Boolean(video.subscribedToChannel)}
+          subscribersCount={video.subscribersCount || 0}
+          subscribePending={subscribeMutation.isPending}
           theaterMode={theaterMode}
-          downloadStatus={dlRecord?.status}
-          downloadProgress={dlRecord?.progress}
-          hasDownloadRecord={Boolean(dlRecord)}
-          onSubscribe={() => {
+          onToggleSubscribe={() => {
             if (!user) {
               openAuthModal();
               return;
@@ -508,9 +490,9 @@ export function WatchPage() {
             }
             watchLaterMutation.mutate();
           }}
-          onToggleWatchTogether={() => setShowWatchTogether((p) => !p)}
           onToggleTheater={() => setTheaterMode((p) => !p)}
           onOpenDownload={() => setDownloadVideo(video)}
+          onExpandDescription={() => setDescExpanded(true)}
         />
 
         {/* YouTube-style rounded Description Box (teaser on desktop, full when expanded on any width) */}
@@ -536,21 +518,6 @@ export function WatchPage() {
                 </span>
               )}
             </div>
-
-            {descExpanded && video.sourceType !== 'youtube' && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  summarizeMutation.mutate();
-                }}
-                disabled={summarizeMutation.isPending}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#065fd4] text-white text-xs font-medium hover:opacity-90 disabled:opacity-60"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{summarizeMutation.isPending ? 'Summarizing...' : 'AI Summary'}</span>
-              </button>
-            )}
           </div>
 
           <p className={`whitespace-pre-line text-[#0f0f0f] dark:text-[#f1f1f1] ${descExpanded ? '' : 'line-clamp-2'}`}>
@@ -570,42 +537,23 @@ export function WatchPage() {
               ...more
             </button>
           ) : (
-            <>
-              {summaryData && (
-                <div className="pt-2.5 border-t border-black/10 dark:border-white/10">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#065fd4] dark:text-[#3ea6ff] mb-1">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>AI Summary (from authorized transcript/metadata)</span>
-                  </div>
-                  <p className="text-sm mb-2">{summaryData.summary}</p>
-                  {summaryData.keyPoints.length > 0 && (
-                    <ul className="list-disc pl-5 text-xs space-y-1 text-[#606060] dark:text-[#cccccc]">
-                      {summaryData.keyPoints.map((pt, i) => (
-                        <li key={i}>{pt}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              <button
-                type="button"
-                aria-expanded={descExpanded}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDescExpanded(false);
-                }}
-                className="font-semibold text-xs text-[#0f0f0f] dark:text-[#f1f1f1] hover:underline"
-              >
-                Show less
-              </button>
-            </>
+            <button
+              type="button"
+              aria-expanded={descExpanded}
+              onClick={(e) => {
+                e.stopPropagation();
+                setDescExpanded(false);
+              }}
+              className="font-semibold text-xs text-[#0f0f0f] dark:text-[#f1f1f1] hover:underline"
+            >
+              Show less
+            </button>
           )}
         </div>
       </div>
 
-      {/* Comments Section (Desktop: Col 1 Row 2 below description; Mobile: order-2 right below actions & before Up next) */}
-      <div className="min-w-0 order-2 lg:order-none lg:col-start-1 lg:row-start-2">
+      {/* Comments Section (Desktop: Col 1 Row 3 below description; Mobile: order-3 below actions & before Up next) */}
+      <div className="min-w-0 order-3 lg:order-none lg:col-start-1 lg:row-start-3">
         {/* Mobile Comments Teaser Pill (matches YouTube Mobile Watch card) */}
         <button
           type="button"
@@ -959,8 +907,8 @@ export function WatchPage() {
         </section>
       </div>
 
-      {/* Right Column on Desktop / Below Comments on Mobile: Playlist Queue + Watch Together + Related */}
-      <aside className="space-y-3 sm:space-y-4 order-3 lg:order-none lg:col-start-2 lg:row-start-1 lg:row-span-2">
+      {/* Right Column on Desktop / Below Comments on Mobile: Playlist Queue + Related */}
+      <aside className="space-y-3 sm:space-y-4 order-4 lg:order-none lg:col-start-2 lg:row-start-1 lg:row-span-3">
         {playlistQuery.data && playlistItems.length > 0 && (
           <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] p-3">
             <div className="flex items-center justify-between mb-2">
@@ -988,31 +936,6 @@ export function WatchPage() {
               ))}
             </div>
           </div>
-        )}
-
-        {showWatchTogether && (
-          <WatchTogetherPanel
-            video={video}
-            initialRoomCode={roomCode || initialRoom}
-            playerRef={playerRef}
-            onRoomChange={(nextRoom) => {
-              setRoomCode(nextRoom);
-              const nextParams = new URLSearchParams(searchParams);
-              if (nextRoom) {
-                nextParams.set('room', nextRoom);
-              } else {
-                nextParams.delete('room');
-              }
-              setSearchParams(nextParams, { replace: true });
-            }}
-            onSyncRemoteVideo={(targetVideoId) => {
-              if (targetVideoId && targetVideoId !== video.id) {
-                const activeRoom = roomCode || initialRoom;
-                const query = activeRoom ? `?room=${encodeURIComponent(activeRoom)}` : '';
-                navigate(`/watch/${encodeURIComponent(targetVideoId)}${query}`);
-              }
-            }}
-          />
         )}
 
         <div className="flex items-center justify-between">

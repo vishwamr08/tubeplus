@@ -18,8 +18,8 @@ import {
   Server,
   Shield,
   SlidersHorizontal,
-  Sparkles,
   Sun,
+  ThumbsUp,
   Trash2,
   UserCircle,
   Wifi,
@@ -260,7 +260,7 @@ export function SettingsPage() {
         />
 
         <SettingsToggleRow
-          icon={<Sparkles className="w-[22px] h-[22px]" />}
+          icon={<ThumbsUp className="w-[22px] h-[22px]" />}
           label="Personalized For You"
           subtitle="Rank recommendations using watch history and liked topics"
           checked={settings.aiPersonalizationEnabled}
@@ -409,30 +409,32 @@ export function SettingsPage() {
           onClick={() => setLegalModal('about')}
         />
 
-        {/* Backend URL Configuration + Privacy Summary */}
+        {/* Android Backend URL Configuration (native app only) + Privacy Summary */}
         <div className="pt-3 mt-2 border-t border-[#e5e5e5] dark:border-[#272727] space-y-3">
-          <div className="px-1 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-medium text-[#606060] dark:text-[#aaaaaa]">
-              <Server className="w-3.5 h-3.5" />
-              <span>TubePlus Backend Server URL (HTTPS) {isNativeApp() ? '— Android Configured' : ''}</span>
+          {isNativeApp() && (
+            <div className="px-1 space-y-2">
+              <div className="flex items-center gap-2 text-xs font-medium text-[#606060] dark:text-[#aaaaaa]">
+                <Server className="w-3.5 h-3.5" />
+                <span>TubePlus Backend Server URL (HTTPS) — Android Configured</span>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={backendUrlInput}
+                  onChange={(e) => setBackendUrlInput(e.target.value)}
+                  placeholder="https://tubeplus-backend.onrender.com"
+                  className="flex-1 min-h-[40px] px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-xs outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveBackendUrl}
+                  className="px-4 min-h-[40px] py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium shrink-0"
+                >
+                  Save Server URL
+                </button>
+              </div>
             </div>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="url"
-                value={backendUrlInput}
-                onChange={(e) => setBackendUrlInput(e.target.value)}
-                placeholder="https://tubeplus-backend.onrender.com"
-                className="flex-1 min-h-[40px] px-3 py-2 rounded-lg border border-[#ccc] dark:border-[#3f3f3f] bg-transparent text-xs outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleSaveBackendUrl}
-                className="px-4 min-h-[40px] py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium shrink-0"
-              >
-                Save Server URL
-              </button>
-            </div>
-          </div>
+          )}
 
           <div className="rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-3.5 text-xs text-[#606060] dark:text-[#aaaaaa] space-y-1">
             <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center gap-1.5">
@@ -486,20 +488,11 @@ export function SettingsPage() {
             {legalModal === 'about' ? (
               <div className="text-xs text-[#606060] dark:text-[#cccccc] space-y-2.5 leading-relaxed">
                 <p>
-                  <strong>TubePlus v1.0.0</strong> is an independent video discovery, Shorts, Watch Together, and Creator Studio application built with React, Go, and Capacitor.
+                  <strong>TubePlus</strong> is an independent video streaming application built with React, Go, and Capacitor.
                 </p>
                 <p>
                   TubePlus integrates with the official YouTube Data API v3 and official YouTube IFrame Player API for public discovery and playback. TubePlus is an independent project and is not an official YouTube or Google LLC product.
                 </p>
-                <div className="pt-2 flex flex-wrap gap-2">
-                  <Link
-                    to="/diagnostics"
-                    onClick={() => setLegalModal(null)}
-                    className="px-3.5 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#2f2f2f] font-medium"
-                  >
-                    Open Media Diagnostics
-                  </Link>
-                </div>
               </div>
             ) : legalModal === 'help' ? (
               <div className="text-xs text-[#606060] dark:text-[#cccccc] space-y-3 leading-relaxed">
@@ -523,13 +516,6 @@ export function SettingsPage() {
                   >
                     Send Feedback
                   </button>
-                  <Link
-                    to="/diagnostics"
-                    onClick={() => setLegalModal(null)}
-                    className="px-3.5 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#2f2f2f] font-medium"
-                  >
-                    Media Diagnostics
-                  </Link>
                 </div>
               </div>
             ) : legalModal === 'feedback' ? (

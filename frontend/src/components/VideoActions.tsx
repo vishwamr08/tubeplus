@@ -1,179 +1,142 @@
 import { memo, useState } from 'react';
 import {
-  CheckCircle2,
+  Bookmark,
   Clock,
   Download,
   ListPlus,
+  Maximize2,
   MoreHorizontal,
-  RectangleHorizontal,
   Share2,
   ThumbsDown,
   ThumbsUp,
-  Users,
 } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { formatCompactCount } from '../utils/format';
+import { formatViews } from '../utils/format';
 
 interface VideoActionsProps {
   video: VideoItem;
-  showWatchTogether: boolean;
   theaterMode?: boolean;
-  downloadStatus?: 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
-  downloadProgress?: number;
-  hasDownloadRecord?: boolean;
   onLike: () => void;
   onDislike: () => void;
   onShare: () => void;
   onSaveToPlaylist: () => void;
   onToggleWatchLater: () => void;
-  onToggleWatchTogether: () => void;
   onToggleTheater?: () => void;
   onOpenDownload: () => void;
 }
 
 export const VideoActions = memo(function VideoActions({
   video,
-  showWatchTogether,
   theaterMode = false,
-  downloadStatus,
-  downloadProgress = 0,
-  hasDownloadRecord = false,
   onLike,
   onDislike,
   onShare,
   onSaveToPlaylist,
   onToggleWatchLater,
-  onToggleWatchTogether,
   onToggleTheater,
   onOpenDownload,
 }: VideoActionsProps) {
   const [moreOpen, setMoreOpen] = useState(false);
 
+  const pillClass =
+    'h-9 inline-flex items-center gap-1.5 px-3.5 rounded-full bg-black/[0.05] dark:bg-white/[0.1] hover:bg-black/[0.1] dark:hover:bg-white/[0.2] text-[14px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1] whitespace-nowrap shrink-0 transition-colors';
+
   return (
-    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 relative">
-      <div className="flex items-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] overflow-hidden shrink-0">
+    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar sm:overflow-visible sm:flex-wrap relative -mx-3 px-3 sm:mx-0 sm:px-0 py-0.5">
+      {/* Split Like / Dislike Pill */}
+      <div className="inline-flex items-center h-9 rounded-full bg-black/[0.05] dark:bg-white/[0.1] overflow-hidden shrink-0">
         <button
           type="button"
           onClick={onLike}
-          title="Like"
-          className={`flex items-center gap-1.5 px-3.5 h-9 text-[13px] font-medium transition-colors ${
-            video.likedByMe
-              ? 'bg-blue-600/15 text-blue-600 dark:text-blue-400'
-              : 'hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+          className={`h-full flex items-center gap-1.5 pl-3.5 pr-3 text-[14px] font-medium hover:bg-black/[0.08] dark:hover:bg-white/[0.15] transition-colors ${
+            video.likedByMe ? 'text-[#065fd4] dark:text-[#3ea6ff]' : 'text-[#0f0f0f] dark:text-[#f1f1f1]'
           }`}
+          aria-pressed={Boolean(video.likedByMe)}
+          aria-label="Like"
         >
-          <ThumbsUp className="w-4 h-4" />
-          <span>{video.likesCount > 0 ? formatCompactCount(video.likesCount) : 'Like'}</span>
+          <ThumbsUp className={`w-[18px] h-[18px] ${video.likedByMe ? 'fill-current' : ''}`} />
+          <span>{video.likesCount > 0 ? formatViews(video.likesCount).replace(' views', '') : 'Like'}</span>
         </button>
-        <div className="w-px h-5 bg-[#ccc] dark:bg-[#3f3f3f]" />
+        <span className="w-px h-5 bg-black/15 dark:bg-white/20" aria-hidden="true" />
         <button
           type="button"
           onClick={onDislike}
-          title="Dislike"
-          aria-label="Dislike"
-          className={`flex items-center gap-1.5 px-3 h-9 text-[13px] font-medium transition-colors ${
-            video.dislikedByMe
-              ? 'bg-red-600/15 text-red-500'
-              : 'hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+          className={`h-full flex items-center justify-center px-3 hover:bg-black/[0.08] dark:hover:bg-white/[0.15] transition-colors ${
+            video.dislikedByMe ? 'text-[#065fd4] dark:text-[#3ea6ff]' : 'text-[#0f0f0f] dark:text-[#f1f1f1]'
           }`}
+          aria-pressed={Boolean(video.dislikedByMe)}
+          aria-label="Dislike"
+          title="I dislike this"
         >
-          <ThumbsDown className="w-4 h-4" />
-          {(video.dislikesCount || 0) > 0 && (
-            <span>{formatCompactCount(video.dislikesCount || 0)}</span>
-          )}
+          <ThumbsDown className={`w-[18px] h-[18px] ${video.dislikedByMe ? 'fill-current' : ''}`} />
         </button>
       </div>
 
-      <button
-        type="button"
-        onClick={onShare}
-        className="flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[13px] font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
-      >
-        <Share2 className="w-4 h-4" />
+      {/* Share */}
+      <button type="button" onClick={onShare} className={pillClass}>
+        <Share2 className="w-[18px] h-[18px]" />
         <span>Share</span>
       </button>
 
+      {/* Download */}
       <button
         type="button"
         onClick={onOpenDownload}
-        className={`flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[13px] font-medium shrink-0 transition-colors ${
-          downloadStatus === 'completed'
-            ? 'bg-emerald-500/15 text-emerald-500'
-            : 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-        }`}
+        className={pillClass}
+        title="Download"
+        aria-label="Download"
       >
-        {downloadStatus === 'completed' ? (
-          <CheckCircle2 className="w-4 h-4" />
-        ) : (
-          <Download className="w-4 h-4" />
-        )}
-        <span>
-          {downloadStatus === 'downloading'
-            ? `${downloadProgress}%`
-            : downloadStatus === 'completed'
-            ? 'Downloaded'
-            : hasDownloadRecord || (video.downloadable && Boolean(video.streamUrl || video.mp4Url))
-            ? 'Download'
-            : 'Download'}
-        </span>
+        <Download className="w-[18px] h-[18px]" />
+        <span>Download</span>
       </button>
 
-      <button
-        type="button"
-        onClick={onSaveToPlaylist}
-        className="flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[13px] font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] shrink-0"
-      >
-        <ListPlus className="w-4 h-4" />
+      {/* Save to playlist */}
+      <button type="button" onClick={onSaveToPlaylist} className={pillClass}>
+        <ListPlus className="w-[18px] h-[18px]" />
         <span>Save</span>
       </button>
 
-      <div className="relative shrink-0">
+      {/* Watch later quick toggle on mobile scroll bar */}
+      <button type="button" onClick={onToggleWatchLater} className={`${pillClass} sm:hidden`}>
+        {video.inWatchLater ? <Bookmark className="w-[18px] h-[18px]" /> : <Clock className="w-[18px] h-[18px]" />}
+        <span>{video.inWatchLater ? 'Saved' : 'Watch later'}</span>
+      </button>
+
+      {/* Overflow menu (desktop) */}
+      <div className="relative hidden sm:block">
         <button
           type="button"
-          aria-haspopup="menu"
-          aria-expanded={moreOpen}
-          aria-label="More video actions"
           onClick={() => setMoreOpen((p) => !p)}
-          className="w-9 h-9 flex items-center justify-center rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+          className="w-9 h-9 rounded-full bg-black/[0.05] dark:bg-white/[0.1] hover:bg-black/[0.1] dark:hover:bg-white/[0.2] flex items-center justify-center shrink-0"
+          aria-label="More actions"
         >
-          <MoreHorizontal className="w-4 h-4" />
+          <MoreHorizontal className="w-[18px] h-[18px]" />
         </button>
         {moreOpen && (
-          <div className="fixed sm:absolute right-3 sm:right-0 bottom-16 sm:bottom-auto sm:top-11 w-56 rounded-xl bg-white dark:bg-[#282828] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl py-1.5 z-40 text-sm">
+          <div className="absolute right-0 top-11 w-56 rounded-xl bg-white dark:bg-[#282828] border border-black/10 dark:border-white/15 shadow-2xl py-2 z-50 text-[14px]">
             {onToggleTheater && (
               <button
                 type="button"
                 onClick={() => {
-                  setMoreOpen(false);
                   onToggleTheater();
+                  setMoreOpen(false);
                 }}
-                className="hidden lg:flex w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] items-center gap-2.5"
+                className="w-full text-left flex items-center gap-3 px-4 py-2.5 hover:bg-black/5 dark:hover:bg-white/10"
               >
-                <RectangleHorizontal className="w-4 h-4" />
+                <Maximize2 className="w-4 h-4 shrink-0" />
                 <span>{theaterMode ? 'Default view' : 'Theater mode'}</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => {
-                setMoreOpen(false);
                 onToggleWatchLater();
-              }}
-              className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2.5"
-            >
-              <Clock className="w-4 h-4" />
-              <span>{video.inWatchLater ? 'Remove from Watch later' : 'Save to Watch later'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 setMoreOpen(false);
-                onToggleWatchTogether();
               }}
-              className="w-full text-left px-4 py-2 hover:bg-[#f2f2f2] dark:hover:bg-[#3f3f3f] flex items-center gap-2.5"
+              className="w-full text-left flex items-center gap-3 px-4 py-2.5 hover:bg-black/5 dark:hover:bg-white/10"
             >
-              <Users className="w-4 h-4" />
-              <span>{showWatchTogether ? 'Hide Watch Together' : 'Watch Together room'}</span>
+              {video.inWatchLater ? <Bookmark className="w-4 h-4 shrink-0" /> : <Clock className="w-4 h-4 shrink-0" />}
+              <span>{video.inWatchLater ? 'Remove from Watch later' : 'Save to Watch later'}</span>
             </button>
           </div>
         )}

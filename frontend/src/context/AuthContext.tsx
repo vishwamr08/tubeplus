@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, getStoredToken, setStoredToken } from '../api/client';
 import type { UserProfile, YouTubeConnection } from '../types';
 import { saveDeviceSettings, normalizeLanguage } from '../utils/settings';
+import { isNativeApp, openOAuthUrl } from '../native/capacitor';
 
 interface SessionOptions {
   youtubeConnected?: boolean;
@@ -13,13 +14,15 @@ interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
   authModalOpen: boolean;
+  signingInWithGoogle: boolean;
+  googleAuthError: string | null;
   youtubePermissionNote: string | null;
+  clearGoogleAuthError: () => void;
   clearYouTubePermissionNote: () => void;
   setYouTubePermissionNote: (note: string | null) => void;
   openAuthModal: () => void;
   closeAuthModal: () => void;
-  login: (email: string, password: string) => Promise<void>;
-  register: (username: string, email: string, password: string, displayName?: string) => Promise<void>;
+  signInWithGoogle: (returnTo?: string) => Promise<void>;
   setSession: (token: string, user: UserProfile, opts?: SessionOptions) => void;
   logout: () => void;
   refreshProfile: () => Promise<void>;
@@ -32,7 +35,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(Boolean(getStoredToken()));
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [signingInWithGoogle, setSigningInWithGoogle] = useState(false);
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
   const [youtubePermissionNote, setYoutubePermissionNote] = useState<string | null>(null);
+  const googleAuthLockRef = useRef(false);
 
   const syncUserPrefsToDevice = async () => {
     try {
@@ -97,10 +103,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       'youtube-liked',
       'user-playlists',
       'creator-dashboard',
-      'user-preferences',
-      'recommendations',
       'notifications',
-      'search-history',
     ]) {
       qc.removeQueries({ queryKey: [key] });
     }
@@ -110,6 +113,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     clearUserScopedCache();
     setStoredToken(token);
     setUser(nextUser);
+    setGoogleAuthError(null);
+    setSigningInWithGoogle(false);
+    googleAuthLockRef.current = false;
     if (opts && typeof opts.youtubeConnected === 'boolean') {
       const accountState = {
         connected: opts.youtubeConnected,
@@ -124,20 +130,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void syncUserPrefsToDevice();
   };
 
-  const login = async (email: string, password: string) => {
-    const res = await api.login({ email, password });
-    setSession(res.token, res.user);
-  };
-
-  const register = async (username: string, email: string, password: string, displayName?: string) => {
-    const res = await api.register({ username, email, password, displayName });
-    setSession(res.token, res.user);
+  const signInWithGoogle = async (returnTo?: string) => {
+    if (googleAuthLockRef.current) return;
+    googleAuthLockRef.current = true;
+    setGoogleAuthError(null);
+    setSigningInWithGoogle(true);
+    try {
+      const current = `${window.location.pathname}${window.location.search}`;
+      const resolvedReturn =
+        returnTo || (!current.startsWith('/auth') ? current : '/');
+      try {
+        sessionStorage.setItem('tubeplus_oauth_return', resolvedReturn || '/');
+      } catch {
+        // ignore storage errors
+      }
+      const res = await api.getGoogleAuthUrl();
+      if (!res.enabled || !res.authUrl) {
+        const msg = res.error || 'Google sign-in is temporarily unavailable.';
+        setGoogleAuthError(msg);
+        setAuthModalOpen(true);
+        return;
+      }
+      await openOAuthUrl(res.authUrl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start Google Sign-In';
+      setGoogleAuthError(msg);
+      setAuthModalOpen(true);
+    } finally {
+      if (!isNativeApp()) {
+        setSigningInWithGoogle(false);
+        googleAuthLockRef.current = false;
+      } else {
+        setSigningInWithGoogle(false);
+        googleAuthLockRef.current = false;
+      }
+    }
   };
 
   const logout = () => {
     void api.logout().catch(() => {});
     setStoredToken(null);
     setUser(null);
+    setGoogleAuthError(null);
     setYoutubePermissionNote(null);
     clearUserScopedCache();
   };
@@ -148,13 +182,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         loading,
         authModalOpen,
+        signingInWithGoogle,
+        googleAuthError,
         youtubePermissionNote,
+        clearGoogleAuthError: () => setGoogleAuthError(null),
         clearYouTubePermissionNote: () => setYoutubePermissionNote(null),
         setYouTubePermissionNote: setYoutubePermissionNote,
-        openAuthModal: () => setAuthModalOpen(true),
-        closeAuthModal: () => setAuthModalOpen(false),
-        login,
-        register,
+        openAuthModal: () => {
+          setGoogleAuthError(null);
+          setAuthModalOpen(true);
+        },
+        closeAuthModal: () => {
+          setGoogleAuthError(null);
+          setAuthModalOpen(false);
+        },
+        signInWithGoogle,
         setSession,
         logout,
         refreshProfile,

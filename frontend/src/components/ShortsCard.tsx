@@ -1,30 +1,21 @@
-import { memo, useState } from 'react';
+import React, { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { MoreVertical } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { api } from '../api/client';
 import { formatViews } from '../utils/format';
+import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { VideoActionMenu } from './VideoActionMenu';
 import { VideoThumbnail } from './VideoThumbnail';
+import { VideoActionMenu } from './VideoActionMenu';
 
 interface ShortsCardProps {
   video: VideoItem;
   onSelect?: () => void;
   onDownload?: (video: VideoItem) => void;
   fullWidth?: boolean;
-  seamlessOnMobile?: boolean;
 }
-
-const isNewUpload = (publishedAt: string | undefined): boolean => {
-  if (!publishedAt) return false;
-  const pubMs = new Date(publishedAt).getTime();
-  if (Number.isNaN(pubMs)) return false;
-  const diffDays = (Date.now() - pubMs) / (1000 * 60 * 60 * 24);
-  return diffDays >= 0 && diffDays <= 7;
-};
 
 export const ShortsCard = memo(function ShortsCard({
   video,
@@ -37,8 +28,7 @@ export const ShortsCard = memo(function ShortsCard({
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
 
-  const isNew = isNewUpload(video.publishedAt);
-  const watchUrl = `/watch/${encodeURIComponent(video.id)}`;
+  const watchUrl = `/shorts/${encodeURIComponent(video.id)}`;
 
   const handleWatchLater = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -64,69 +54,75 @@ export const ShortsCard = memo(function ShortsCard({
     setMenuOpen(false);
     const shareUrl = `${window.location.origin}${watchUrl}`;
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      showToast('Short link copied');
+      if (navigator.share) {
+        await navigator.share({ title: video.title, url: shareUrl });
+      } else {
+        await navigator.clipboard?.writeText(shareUrl);
+        showToast('Link copied');
+      }
     } catch {
-      showToast(shareUrl);
+      showToast('Link copied');
     }
   };
 
-  const thumbBody = (
-    <div className="group relative aspect-[9/16] w-full overflow-hidden rounded-lg sm:rounded-xl bg-[#181818]">
-      <VideoThumbnail
-        src={video.thumbnailUrl}
-        alt={video.title}
-        aspectRatio="shorts"
-        showDuration={false}
-        eager
-      />
-      {isNew && (
-        <div className="absolute top-2 left-2">
-          <span className="inline-block px-2 py-0.5 rounded-[4px] bg-white/95 text-[#0f0f0f] sm:bg-black/65 sm:text-white text-[11px] font-semibold leading-tight">
-            New
-          </span>
-        </div>
-      )}
-    </div>
+  const thumb = (
+    <VideoThumbnail
+      src={video.thumbnailUrl}
+      alt={video.title}
+      aspectRatio="shorts"
+      durationSeconds={0}
+      roundedClassName="rounded-[8px] sm:rounded-xl"
+    />
   );
 
   return (
-    <div className={`relative flex flex-col ${fullWidth ? 'w-full' : 'w-[168px] sm:w-[210px] shrink-0'}`}>
-      {onSelect ? (
-        <button type="button" onClick={onSelect} className="w-full text-left block">
-          {thumbBody}
-        </button>
-      ) : (
-        <Link to={`/shorts?v=${encodeURIComponent(video.id)}`} className="block w-full">
-          {thumbBody}
-        </Link>
-      )}
+    <div className={`group relative ${fullWidth ? 'w-full' : 'w-[160px] sm:w-[205px] shrink-0'}`}>
+      <div className="relative">
+        {onSelect ? (
+          <button type="button" onClick={onSelect} className="block w-full text-left">
+            {thumb}
+          </button>
+        ) : (
+          <Link to={watchUrl} className="block">
+            {thumb}
+          </Link>
+        )}
 
-      {/* Responsive Title: overlaid at bottom on mobile (Screenshot 3 & 4), below thumbnail on desktop */}
-      <Link
-        to={`/shorts?v=${encodeURIComponent(video.id)}`}
-        className="absolute inset-x-0 bottom-0 sm:static bg-gradient-to-t from-black/85 via-black/35 to-transparent sm:bg-none p-2.5 pt-8 sm:p-0 sm:mt-2 sm:pr-7 block rounded-b-lg sm:rounded-none"
-      >
-        <div className="text-[13px] sm:text-[16px] font-medium leading-[17px] sm:leading-[22px] line-clamp-2 text-white sm:text-[#0f0f0f] sm:dark:text-[#f1f1f1] drop-shadow sm:drop-shadow-none">
-          {video.title}
-        </div>
-        <div className="hidden sm:block text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
-          {formatViews(video.viewsCount)}
-        </div>
-      </Link>
+        {/* Responsive Shorts metadata: gradient overlay on mobile (< sm), clean stack below poster on desktop (>= sm) */}
+        <div className="sm:flex sm:items-start sm:justify-between sm:gap-1 sm:pt-2">
+          <div className="pointer-events-none sm:pointer-events-auto absolute sm:static inset-x-0 bottom-0 p-2.5 sm:p-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent sm:bg-none sm:from-transparent sm:via-transparent sm:to-transparent rounded-b-[8px] sm:rounded-none min-w-0 flex-1">
+            {onSelect ? (
+              <button type="button" onClick={onSelect} className="block text-left">
+                <h3 className="text-[14px] font-medium leading-[18px] sm:leading-[20px] text-white sm:text-[#0f0f0f] dark:sm:text-[#f1f1f1] line-clamp-2 drop-shadow sm:drop-shadow-none">
+                  {video.title}
+                </h3>
+              </button>
+            ) : (
+              <Link to={watchUrl} className="block">
+                <h3 className="text-[14px] font-medium leading-[18px] sm:leading-[20px] text-white sm:text-[#0f0f0f] dark:sm:text-[#f1f1f1] line-clamp-2 drop-shadow sm:drop-shadow-none">
+                  {video.title}
+                </h3>
+              </Link>
+            )}
+            <div className="text-[12px] leading-[18px] text-white/85 sm:text-[#606060] dark:sm:text-[#aaaaaa] mt-0.5 drop-shadow sm:drop-shadow-none">
+              {formatViews(video.viewsCount)}
+            </div>
+          </div>
 
-      <button
-        type="button"
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setMenuOpen((p) => !p);
-        }}
-        className="absolute right-1 top-1 sm:top-auto sm:bottom-4 sm:-right-1.5 z-10 w-8 h-8 rounded-full text-white sm:text-[#0f0f0f] sm:dark:text-[#f1f1f1] sm:hover:bg-black/5 sm:dark:hover:bg-white/10 flex items-center justify-center drop-shadow sm:drop-shadow-none transition-colors"
-        aria-label="Short options"
-      >
-        <MoreVertical className="w-4 h-4" />
-      </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMenuOpen((p) => !p);
+            }}
+            className="absolute sm:static top-1.5 right-1 sm:top-auto sm:right-auto w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded-full text-white sm:text-[#606060] dark:sm:text-[#aaaaaa] drop-shadow sm:drop-shadow-none hover:bg-black/40 sm:hover:bg-black/5 dark:sm:hover:bg-white/10 shrink-0"
+            aria-label="More actions"
+          >
+            <MoreVertical className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
 
       <VideoActionMenu
         video={video}
@@ -145,7 +141,6 @@ export const ShortsCard = memo(function ShortsCard({
         }
         onShare={handleShare}
         showPlayInShorts
-        vertical="above"
       />
     </div>
   );

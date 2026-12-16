@@ -3,7 +3,6 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { RefreshCw, ShieldCheck, ThumbsUp } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { openOAuthUrl } from '../native/capacitor';
 import { VideoGrid } from '../components/VideoGrid';
 import { VideoGridSkeleton } from '../components/LoadingSkeleton';
 import { EmptyState } from '../components/EmptyState';
@@ -13,7 +12,7 @@ import { DownloadModal } from '../components/DownloadModal';
 import type { VideoItem } from '../types';
 
 export function LikedVideosPage() {
-  const { user, openAuthModal } = useAuth();
+  const { user, openAuthModal, signInWithGoogle, signingInWithGoogle } = useAuth();
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
@@ -39,20 +38,6 @@ export function LikedVideosPage() {
     queryFn: api.getLikedVideos,
     enabled: Boolean(user),
   });
-
-  const handleGoogleSignInForYouTube = async () => {
-    try {
-      sessionStorage.setItem('tubeplus_oauth_return', '/liked');
-      const res = await api.getGoogleAuthUrl();
-      if (res.enabled && res.authUrl) {
-        await openOAuthUrl(res.authUrl);
-        return;
-      }
-      openAuthModal();
-    } catch {
-      openAuthModal();
-    }
-  };
 
   const hasNextLikedPage = ytLikedQ.hasNextPage;
   const isFetchingNextLikedPage = ytLikedQ.isFetchingNextPage;
@@ -176,8 +161,9 @@ export function LikedVideosPage() {
             </div>
             <button
               type="button"
-              onClick={() => void handleGoogleSignInForYouTube()}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold hover:opacity-90"
+              disabled={signingInWithGoogle}
+              onClick={() => void signInWithGoogle('/liked')}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-semibold hover:opacity-90 disabled:opacity-60"
             >
               <span>{user?.googleSub ? 'Grant Read Permission' : 'Sign in with Google'}</span>
             </button>
@@ -210,8 +196,9 @@ export function LikedVideosPage() {
               {firstPage.reconnectNeeded && (
                 <button
                   type="button"
-                  onClick={() => void handleGoogleSignInForYouTube()}
-                  className="px-4 py-2 rounded-full bg-[#ff0000] text-white text-xs font-semibold"
+                  disabled={signingInWithGoogle}
+                  onClick={() => void signInWithGoogle('/liked')}
+                  className="px-4 py-2 rounded-full bg-[#ff0000] text-white text-xs font-semibold disabled:opacity-60"
                 >
                   Sign in with Google
                 </button>

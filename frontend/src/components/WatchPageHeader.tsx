@@ -1,120 +1,110 @@
 import { memo } from 'react';
 import { Link } from 'react-router-dom';
+import { Bell, CheckCircle2 } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { formatShortRelativeTime, formatSubscribers, formatCompactCount } from '../utils/format';
+import { formatRelativeTime, formatSubscribers, formatViews } from '../utils/format';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoActions } from './VideoActions';
 
 interface WatchPageHeaderProps {
   video: VideoItem;
-  descExpanded: boolean;
-  onToggleDesc: () => void;
-  showWatchTogether: boolean;
+  isSubscribed: boolean;
+  subscribersCount: number;
+  subscribePending: boolean;
   theaterMode?: boolean;
-  downloadStatus?: 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
-  downloadProgress?: number;
-  hasDownloadRecord?: boolean;
-  onSubscribe: () => void;
+  onToggleSubscribe: () => void;
   onLike: () => void;
   onDislike: () => void;
   onShare: () => void;
   onSaveToPlaylist: () => void;
   onToggleWatchLater: () => void;
-  onToggleWatchTogether: () => void;
   onToggleTheater?: () => void;
   onOpenDownload: () => void;
+  onExpandDescription?: () => void;
 }
 
 export const WatchPageHeader = memo(function WatchPageHeader({
   video,
-  descExpanded,
-  onToggleDesc,
-  showWatchTogether,
+  isSubscribed,
+  subscribersCount,
+  subscribePending,
   theaterMode = false,
-  downloadStatus,
-  downloadProgress,
-  hasDownloadRecord,
-  onSubscribe,
+  onToggleSubscribe,
   onLike,
   onDislike,
   onShare,
   onSaveToPlaylist,
   onToggleWatchLater,
-  onToggleWatchTogether,
   onToggleTheater,
   onOpenDownload,
+  onExpandDescription,
 }: WatchPageHeaderProps) {
+  const channelUrl = `/channel/${encodeURIComponent(video.channelId)}`;
+
   return (
-    <div className="space-y-2.5 sm:space-y-3 mt-2.5 sm:mt-3">
+    <div className="space-y-3">
+      {/* Title + mobile views line */}
       <div>
-        <h1 className="text-[18px] sm:text-[20px] font-bold leading-[26px] sm:leading-[28px] tracking-[-0.01em] text-[#0f0f0f] dark:text-[#f1f1f1]">
+        <h1 className="text-[18px] sm:text-[20px] font-bold leading-[24px] sm:leading-[28px] text-[#0f0f0f] dark:text-[#f1f1f1]">
           {video.title}
         </h1>
-        <button
-          type="button"
-          aria-expanded={descExpanded}
-          onClick={onToggleDesc}
-          className="mt-1 lg:hidden text-left text-xs text-[#606060] dark:text-[#aaaaaa] flex flex-wrap items-center gap-1.5 hover:text-[#0f0f0f] dark:hover:text-white"
-        >
-          <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">
-            {formatCompactCount(video.viewsCount)} views
-          </span>
-          {video.publishedAt && <span>{formatShortRelativeTime(video.publishedAt)}</span>}
-          <span className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] ml-0.5">
-            {descExpanded ? 'less' : '...more'}
-          </span>
-        </button>
+        <div className="sm:hidden mt-1 text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1.5 flex-wrap">
+          <span>{formatViews(video.viewsCount)}</span>
+          <span>•</span>
+          <span>{formatRelativeTime(video.publishedAt)}</span>
+          {onExpandDescription && (
+            <button
+              type="button"
+              onClick={onExpandDescription}
+              className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1] ml-0.5"
+            >
+              ...more
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Channel + Subscribe Pill + Single-Row Action Pills */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+      {/* Desktop: channel + subscribe on left, action pills on right; Mobile: stacked slim-owner-renderer + scrollable pills */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="flex items-center justify-between sm:justify-start gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <Link to={`/channel/${encodeURIComponent(video.channelId)}`} className="shrink-0">
-              <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="sm" />
-            </Link>
-            <div className="min-w-0 mr-1">
-              <Link
-                to={`/channel/${encodeURIComponent(video.channelId)}`}
-                className="font-semibold text-sm sm:text-base block truncate"
-              >
-                {video.channelName}
-              </Link>
-              <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">
-                {video.hiddenSubscriberCount || (video.subscribersCount !== undefined && video.subscribersCount > 0)
-                  ? formatSubscribers(video.subscribersCount || 0, video.hiddenSubscriberCount)
-                  : video.sourceType === 'own'
-                  ? 'TubePlus Creator'
-                  : 'Creator'}
+          <Link to={channelUrl} className="flex items-center gap-3 min-w-0">
+            <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="md" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1 font-medium text-[15px] sm:text-[16px] leading-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
+                <span className="truncate">{video.channelName}</span>
+                {video.sourceType === 'youtube' && (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+                )}
+              </div>
+              <div className="text-[12px] leading-[16px] text-[#606060] dark:text-[#aaaaaa]">
+                {formatSubscribers(subscribersCount, video.hiddenSubscriberCount)}
               </div>
             </div>
-          </div>
+          </Link>
+
           <button
             type="button"
-            onClick={onSubscribe}
-            className={`px-4 h-9 rounded-full text-[14px] font-medium transition-colors shrink-0 ${
-              video.subscribedToChannel
-                ? 'bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-[#0f0f0f] dark:text-[#f1f1f1]'
-                : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] hover:opacity-90'
+            disabled={subscribePending}
+            onClick={onToggleSubscribe}
+            className={`h-9 px-4 rounded-full text-[14px] font-medium transition-colors flex items-center gap-1.5 shrink-0 disabled:opacity-60 ${
+              isSubscribed
+                ? 'bg-black/[0.06] dark:bg-white/[0.12] text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/10 dark:hover:bg-white/20'
+                : 'bg-[#0f0f0f] text-white hover:bg-[#272727] dark:bg-[#f1f1f1] dark:text-[#0f0f0f] dark:hover:bg-[#d9d9d9]'
             }`}
           >
-            {video.subscribedToChannel ? 'Subscribed' : 'Subscribe'}
+            {isSubscribed && <Bell className="w-4 h-4" />}
+            <span>{isSubscribed ? 'Subscribed' : 'Subscribe'}</span>
           </button>
         </div>
 
         <VideoActions
           video={video}
-          showWatchTogether={showWatchTogether}
           theaterMode={theaterMode}
-          downloadStatus={downloadStatus}
-          downloadProgress={downloadProgress}
-          hasDownloadRecord={hasDownloadRecord}
           onLike={onLike}
           onDislike={onDislike}
           onShare={onShare}
           onSaveToPlaylist={onSaveToPlaylist}
           onToggleWatchLater={onToggleWatchLater}
-          onToggleWatchTogether={onToggleWatchTogether}
           onToggleTheater={onToggleTheater}
           onOpenDownload={onOpenDownload}
         />

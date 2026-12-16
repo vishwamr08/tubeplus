@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Share2 } from 'lucide-react';
 import type { ChannelDetail } from '../types';
 import { formatSubscribers, formatViews, getSourceLabel, resolveMediaUrl } from '../utils/format';
@@ -22,15 +23,23 @@ function normalizeChannelBannerUrl(raw?: string): string {
 
 export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHeaderProps) {
   const bannerSrc = normalizeChannelBannerUrl(channel.bannerUrl);
+  const [bannerError, setBannerError] = useState(false);
+
+  useEffect(() => {
+    setBannerError(false);
+  }, [bannerSrc]);
+
   return (
     <>
-      {bannerSrc && (
+      {bannerSrc && !bannerError && (
         <div className="w-full h-24 sm:h-40 md:h-48 rounded-xl sm:rounded-2xl overflow-hidden bg-[#272727] mt-1 sm:mt-2">
           <img
             src={bannerSrc}
             alt={channel.name}
             loading="eager"
             decoding="sync"
+            referrerPolicy="no-referrer"
+            onError={() => setBannerError(true)}
             className="w-full h-full object-cover object-center"
           />
         </div>
@@ -42,6 +51,7 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHe
             <img
               src={resolveMediaUrl(channel.avatarUrl)}
               alt={channel.name}
+              referrerPolicy="no-referrer"
               className="w-16 h-16 sm:w-28 sm:h-28 rounded-full object-cover bg-[#272727] shrink-0"
             />
           ) : (

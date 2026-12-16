@@ -2,130 +2,92 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Design tokens aligned with YouTube Desktop / Shorts / Delhi Player reference capture */
 :root {
-  /* Extracted YouTube Web & Player Layout Measurements */
-  --yt-masthead-height: 56px;
-  --yt-guide-width: 240px;
-  --yt-mini-guide-width: 72px;
-  --ytd-rich-grid-item-margin: 16px;
-  --ytd-rich-grid-row-margin: 32px;
-  --ytd-rich-grid-item-min-width: 310px;
-  --ytd-rich-grid-item-max-width: 500px;
-  --ytd-watch-flexy-sidebar-width: 402px;
-  --ytd-watch-compact-thumbnail-width: 168px;
-  --yt-delhi-bottom-controls-height: 72px;
-
-  /* YouTube Light Theme Design System Tokens */
+  color-scheme: light;
   --yt-spec-base-background: #ffffff;
   --yt-spec-raised-background: #ffffff;
   --yt-spec-menu-background: #ffffff;
+  --yt-spec-inverted-background: #0f0f0f;
+  --yt-spec-additive-background: rgba(0, 0, 0, 0.05);
+  --yt-spec-touch-response: rgba(0, 0, 0, 0.1);
+  --yt-spec-outline: rgba(0, 0, 0, 0.1);
+  --yt-spec-10-percent-layer: rgba(0, 0, 0, 0.1);
   --yt-spec-text-primary: #0f0f0f;
   --yt-spec-text-secondary: #606060;
-  --yt-spec-10-percent-layer: rgba(0, 0, 0, 0.05);
-  --yt-spec-outline: rgba(0, 0, 0, 0.1);
+  --yt-spec-text-primary-inverse: #ffffff;
   --yt-spec-call-to-action: #065fd4;
+  --yt-spec-suggested-action: #def1ff;
   --yt-spec-brand-red: #ff0033;
-  --yt-skeleton-bg: #e3e3e3;
-
+  --yt-spec-badge-chip-background: rgba(0, 0, 0, 0.05);
+  --ytd-masthead-height: 56px;
+  --ytd-persistent-guide-width: 240px;
+  --ytd-mini-guide-width: 72px;
+  --ytd-rich-grid-item-margin: 16px;
+  --ytd-rich-grid-row-margin: 32px;
+  --ytd-watch-flexy-sidebar-width: 402px;
+  --ytd-shorts-player-ratio: 0.5625;
+  --ytd-shorts-player-height: calc(100vh - 96px);
+  --ytd-shorts-player-width: calc(var(--ytd-shorts-player-height) * var(--ytd-shorts-player-ratio));
   --tp-bg: #ffffff;
-  --tp-frosted-bg: rgba(255, 255, 255, 0.92);
-  --tp-surface: #f8f8f8;
-  --tp-surface-elevated: #ffffff;
-  --tp-pill: #f2f2f2;
-  --tp-pill-hover: #e5e5e5;
-  --tp-chip-active-bg: #0f0f0f;
-  --tp-chip-active-text: #ffffff;
-  --tp-text: #0f0f0f;
-  --tp-text-muted: #606060;
+  --tp-surface: #f2f2f2;
+  --tp-surface-hover: #e5e5e5;
   --tp-border: rgba(0, 0, 0, 0.1);
-  --tp-search-border: #cccccc;
-  --tp-search-btn-bg: #f8f8f8;
-  --tp-cta: #065fd4;
-  --tp-cta-soft: #def1ff;
+  --tp-text: #0f0f0f;
+  --tp-muted: #606060;
   --tp-accent: #ff0033;
 }
 
-.dark {
-  /* YouTube Dark Theme Design System Tokens */
+html.dark {
+  color-scheme: dark;
   --yt-spec-base-background: #0f0f0f;
   --yt-spec-raised-background: #212121;
   --yt-spec-menu-background: #282828;
+  --yt-spec-inverted-background: #f1f1f1;
+  --yt-spec-additive-background: rgba(255, 255, 255, 0.1);
+  --yt-spec-touch-response: rgba(255, 255, 255, 0.2);
+  --yt-spec-outline: rgba(255, 255, 255, 0.2);
+  --yt-spec-10-percent-layer: rgba(255, 255, 255, 0.1);
   --yt-spec-text-primary: #f1f1f1;
   --yt-spec-text-secondary: #aaaaaa;
-  --yt-spec-10-percent-layer: rgba(255, 255, 255, 0.1);
-  --yt-spec-outline: rgba(255, 255, 255, 0.2);
+  --yt-spec-text-primary-inverse: #0f0f0f;
   --yt-spec-call-to-action: #3ea6ff;
+  --yt-spec-suggested-action: #263850;
   --yt-spec-brand-red: #ff0033;
-  --yt-skeleton-bg: #292929;
-
+  --yt-spec-badge-chip-background: rgba(255, 255, 255, 0.1);
   --tp-bg: #0f0f0f;
-  --tp-frosted-bg: rgba(15, 15, 15, 0.85);
-  --tp-surface: #1b1b1b;
-  --tp-surface-elevated: #212121;
-  --tp-pill: #272727;
-  --tp-pill-hover: #3f3f3f;
-  --tp-chip-active-bg: #f1f1f1;
-  --tp-chip-active-text: #0f0f0f;
+  --tp-surface: #272727;
+  --tp-surface-hover: #3f3f3f;
+  --tp-border: rgba(255, 255, 255, 0.1);
   --tp-text: #f1f1f1;
-  --tp-text-muted: #aaaaaa;
-  --tp-border: rgba(255, 255, 255, 0.2);
-  --tp-search-border: #303030;
-  --tp-search-btn-bg: rgba(255, 255, 255, 0.08);
-  --tp-cta: #3ea6ff;
-  --tp-cta-soft: #263850;
+  --tp-muted: #aaaaaa;
   --tp-accent: #ff0033;
 }
 
-@layer base {
-  html {
-    font-family: 'Roboto', 'Arial', system-ui, -apple-system, sans-serif;
-    overflow-x: hidden;
-    -webkit-tap-highlight-color: transparent;
-    background-color: var(--tp-bg);
-    color: var(--tp-text);
-  }
-
-  body {
-    margin: 0;
-    overflow-y: scroll;
-    overflow-x: hidden;
-    background-color: var(--tp-bg);
-    color: var(--tp-text);
-    padding-left: env(safe-area-inset-left);
-    padding-right: env(safe-area-inset-right);
-  }
-
-  button,
-  a,
-  [role='button'],
-  input,
-  select,
-  textarea {
-    touch-action: manipulation;
-  }
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.pt-safe {
-  padding-top: env(safe-area-inset-top);
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--tp-bg);
+  color: var(--tp-text);
+  font-family: 'Roboto', Arial, sans-serif;
+  overflow-x: clip;
 }
 
-.pb-safe {
-  padding-bottom: env(safe-area-inset-bottom);
+.font-mono,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-.yt-frosted-header {
-  background-color: var(--tp-frosted-bg);
-  backdrop-filter: blur(48px);
-  -webkit-backdrop-filter: blur(48px);
-}
-
-.yt-progress-gradient {
-  background: linear-gradient(90deg, #ff0033 80%, #ff2791);
-}
-
-/* YouTube desktop scrollbar matching reference CSS (www-main-desktop-home-page-skeleton-2x.css) */
+/* YouTube-style thin scrollbars */
 ::-webkit-scrollbar {
-  width: 16px;
+  width: 8px;
   height: 8px;
 }
 
@@ -134,24 +96,62 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  height: 56px;
-  border-radius: 8px;
-  border: 4px solid transparent;
-  background-clip: content-box;
-  background-color: hsl(0, 0%, 67%);
+  background: rgba(128, 128, 128, 0.4);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: hsl(0, 0%, 52%);
-  border: 4px solid transparent;
-  background-clip: content-box;
+  background: rgba(128, 128, 128, 0.65);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
 
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+/* YouTube frosted masthead & sticky chipbar backdrop */
+.yt-frosted-header {
+  background-color: rgba(255, 255, 255, 0.96);
+  -webkit-backdrop-filter: blur(48px);
+  backdrop-filter: blur(48px);
+}
+
+html.dark .yt-frosted-header {
+  background-color: rgba(15, 15, 15, 0.92);
+}
+
+/* Delhi modern progress rail (#ff0033 -> #ff2791) */
+.yt-progress-gradient {
+  background: linear-gradient(90deg, #ff0033 0%, #ff0033 78%, #ff2791 100%);
+}
+
+/* Delhi modern frosted pill controls */
+.yt-delhi-pill {
+  background-color: rgba(15, 15, 15, 0.62);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+/* Safe-area padding for mobile iOS / Android WebView */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Responsive desktop Shorts frame sizing aligned with captured ytd-shorts geometry */
+@media (min-width: 768px) {
+  .yt-shorts-frame {
+    height: min(calc(100dvh - 88px), 860px);
+    min-height: 520px;
+    width: calc(min(calc(100dvh - 88px), 860px) * 0.5625);
+    min-width: 315px;
+    max-width: 484px;
+  }
 }
