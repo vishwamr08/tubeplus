@@ -4,6 +4,7 @@ import {
   cancelNativeDownload,
   convertNativeFileSrc,
   deleteNativeDownload,
+  exportNativeDownload,
   getNativeStorageStats,
   isNativeApp,
   listenNativeDownloads,
@@ -44,9 +45,93 @@ const DOWNLOADS_EVENT = 'tubeplus-downloads-changed';
 const DB_NAME = 'tubeplus_offline_media';
 const STORE_NAME = 'videos';
 
-// In-memory Web pause/abort controllers + partial chunk buffers for pause/resume
+// In-memory Web pause/abort controllers, concurrent deduplication & partial chunk buffers for pause/resume
 const activeWebControllers = new Map<string, AbortController>();
+const inflightDownloads = new Map<string, Promise<DownloadedVideoRecord>>();
+const syncedDownloadUsers = new Set<string>();
 const webPartialChunks = new Map<string, { chunks: Uint8Array[]; downloaded: number; total: number }>();
+
+function syncDownloadRecordToBackend(record: DownloadedVideoRecord): void {
+  if (!getStoredToken() || !record.videoId || record.video.sourceType === 'youtube') return;
+  void api
+    .upsertDownloadRecord({
+      videoId: record.videoId,
+      title: record.title,
+      channelId: record.channelId,
+      channelName: record.channelName,
+      thumbnailUrl: record.thumbnailUrl,
+      sourceType: record.video.sourceType || 'own',
+      quality: record.quality || 'original',
+      mimeType: record.mimeType || 'video/mp4',
+      fileSizeBytes: record.totalBytes || record.bytesDownloaded || 0,
+      status: record.status,
+      errorMessage: record.error,
+      localFileUri: record.fileUri,
+      video: record.video,
+    })
+    .catch(() => {});
+}
+
+async function hydrateRemoteDownloads(userId: string): Promise<void> {
+  if (!userId || userId === 'guest' || !getStoredToken() || syncedDownloadUsers.has(userId)) return;
+  syncedDownloadUsers.add(userId);
+  try {
+    const res = await api.getDownloads();
+    const remoteItems = res.items || [];
+    if (remoteItems.length === 0) return;
+    const all = listAllDownloadRecords();
+    const byKey = new Map(all.map((r) => [`${r.userId || 'guest'}::${r.videoId}`, r]));
+    let changed = false;
+    for (const item of remoteItems) {
+      const key = `${userId}::${item.videoId}`;
+      const existing = byKey.get(key) || all.find((r) => r.videoId === item.videoId);
+      if (!existing) {
+        all.push({
+          videoId: item.videoId,
+          userId,
+          title: item.title || 'Downloaded video',
+          channelName: item.channelName || 'TubePlus Creator',
+          channelId: item.channelId || '',
+          thumbnailUrl: item.thumbnailUrl || '',
+          durationSeconds: 0,
+          quality: item.quality || 'original',
+          status: item.status === 'completed' || item.status === 'failed' || item.status === 'paused' ? item.status : 'completed',
+          progress: item.status === 'completed' ? 100 : 0,
+          bytesDownloaded: item.fileSizeBytes || 0,
+          totalBytes: item.fileSizeBytes || 0,
+          fileUri: item.localFileUri || undefined,
+          mimeType: item.mimeType || 'video/mp4',
+          offlineCached: Boolean(item.localFileUri && isNativeApp()),
+          error: item.errorMessage || undefined,
+          updatedAt: item.updatedAt || item.downloadedAt || new Date().toISOString(),
+          video: {
+            id: item.videoId,
+            sourceType: item.sourceType || 'own',
+            sourceId: item.videoId,
+            title: item.title || 'Downloaded video',
+            description: '',
+            thumbnailUrl: item.thumbnailUrl || '',
+            durationSeconds: 0,
+            viewsCount: 0,
+            likesCount: 0,
+            publishedAt: item.downloadedAt || new Date().toISOString(),
+            channelId: item.channelId || '',
+            channelName: item.channelName || 'TubePlus Creator',
+            channelAvatar: '',
+            category: 'Downloads',
+            isShort: false,
+            downloadable: item.sourceType !== 'youtube',
+            status: 'ready',
+          },
+        });
+        changed = true;
+      }
+    }
+    if (changed) saveAllRecords(all);
+  } catch {
+    syncedDownloadUsers.delete(userId);
+  }
+}
 
 function extensionFromMime(mimeType?: string | null): string {
   const low = (mimeType || '').toLowerCase();
@@ -270,7 +355,7 @@ function ensureNativeListener() {
       saveAllRecords(listAllDownloadRecords().filter((r) => r.videoId !== ev.videoId));
       return;
     }
-    upsertRecord({
+    const nextRec: DownloadedVideoRecord = {
       ...cur,
       status: ev.status,
       progress: ev.progress,
@@ -279,9 +364,14 @@ function ensureNativeListener() {
       speedBytesPerSec: ev.speedBytesPerSec ?? 0,
       quality: ev.quality || cur.quality,
       fileUri: ev.fileUri || cur.fileUri,
+      offlineCached: ev.status === 'completed' ? true : cur.offlineCached,
       error: ev.error || undefined,
       updatedAt: new Date().toISOString(),
-    });
+    };
+    upsertRecord(nextRec);
+    if (ev.status === 'completed' || ev.status === 'failed') {
+      syncDownloadRecordToBackend(nextRec);
+    }
   });
 }
 
@@ -363,9 +453,30 @@ export async function startAuthorizedDownload(
   downloadUrl: string,
   userId = 'guest'
 ): Promise<DownloadedVideoRecord> {
-  if (!video.downloadable && video.sourceType !== 'own') {
+  if ((!video.downloadable && video.sourceType !== 'own') || video.sourceType === 'youtube') {
     throw new Error('Offline download is only available for authorized TubePlus media.');
   }
+  const existingInflight = inflightDownloads.get(video.id);
+  if (existingInflight) {
+    return existingInflight;
+  }
+  const runPromise = runAuthorizedDownload(video, quality, downloadUrl, userId);
+  inflightDownloads.set(video.id, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    if (inflightDownloads.get(video.id) === runPromise) {
+      inflightDownloads.delete(video.id);
+    }
+  }
+}
+
+async function runAuthorizedDownload(
+  video: VideoItem,
+  quality: string,
+  downloadUrl: string,
+  userId = 'guest'
+): Promise<DownloadedVideoRecord> {
   ensureNativeListener();
 
   let effectiveUrl = downloadUrl ? withDownloadQuery(resolveMediaUrl(downloadUrl)) : '';
@@ -403,10 +514,12 @@ export async function startAuthorizedDownload(
   upsertRecord(initialRecord);
 
   if (isNativeApp()) {
+    const token = getStoredToken();
     await startNativeDownload({
       videoId: video.id,
       url: effectiveUrl,
       quality,
+      authToken: token && isBackendRequestUrl(effectiveUrl) ? token : undefined,
     });
     return initialRecord;
   }
@@ -494,6 +607,7 @@ export async function startAuthorizedDownload(
         updatedAt: new Date().toISOString(),
       };
       upsertRecord(completed);
+      syncDownloadRecordToBackend(completed);
       return completed;
     }
 
@@ -562,6 +676,7 @@ export async function startAuthorizedDownload(
       updatedAt: new Date().toISOString(),
     };
     upsertRecord(completed);
+    syncDownloadRecordToBackend(completed);
     return completed;
   } catch (err) {
     activeWebControllers.delete(video.id);
@@ -579,6 +694,7 @@ export async function startAuthorizedDownload(
       updatedAt: new Date().toISOString(),
     };
     upsertRecord(failed);
+    syncDownloadRecordToBackend(failed);
     throw new Error(failed.error);
   }
 }
@@ -586,8 +702,12 @@ export async function startAuthorizedDownload(
 export async function saveOfflineDownloadToDevice(videoId: string): Promise<boolean> {
   const rec = getDownloadRecord(videoId);
   if (!rec || rec.status !== 'completed') return false;
-  const blob = await getBlobIDB(videoId);
   const filename = rec.filename || sanitizeDownloadFilename(rec.title, rec.mimeType);
+  if (isNativeApp()) {
+    const exported = await exportNativeDownload(videoId, filename);
+    if (exported) return true;
+  }
+  const blob = await getBlobIDB(videoId);
   if (blob) {
     triggerBrowserFileDownload(blob, filename);
     return true;
@@ -635,6 +755,9 @@ export async function deleteAuthorizedDownload(videoId: string): Promise<void> {
     await deleteBlobIDB(videoId);
   }
   saveAllRecords(listAllDownloadRecords().filter((r) => r.videoId !== videoId));
+  if (getStoredToken()) {
+    void api.deleteDownloadRecord(videoId).catch(() => {});
+  }
 }
 
 export async function resolveOfflinePlayableUrl(videoId: string): Promise<string | null> {
@@ -685,6 +808,9 @@ export function useDownloads(userId?: string): DownloadedVideoRecord[] {
   useEffect(() => {
     ensureNativeListener();
     setItems(listUserDownloadRecords(userId));
+    if (userId && userId !== 'guest') {
+      void hydrateRemoteDownloads(userId);
+    }
     const onUpdate = () => setItems(listUserDownloadRecords(userId));
     window.addEventListener(DOWNLOADS_EVENT, onUpdate);
     return () => window.removeEventListener(DOWNLOADS_EVENT, onUpdate);

@@ -18,6 +18,7 @@ export interface DeviceSettings {
   notificationsEnabled: boolean;
   dataSaverEnabled: boolean;
   language: LanguageSetting;
+  historyPaused: boolean;
 }
 
 const SETTINGS_KEY = 'tubeplus_settings_v1';
@@ -32,6 +33,7 @@ const DEFAULT_SETTINGS: DeviceSettings = {
   notificationsEnabled: true,
   dataSaverEnabled: false,
   language: 'en',
+  historyPaused: false,
 };
 
 export function normalizeLanguage(raw?: string): LanguageSetting {

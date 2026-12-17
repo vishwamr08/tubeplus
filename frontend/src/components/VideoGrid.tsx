@@ -5,9 +5,17 @@ interface VideoGridProps {
   videos: VideoItem[];
   onSaveToPlaylist?: (video: VideoItem) => void;
   onDownload?: (video: VideoItem) => void;
+  onNotInterested?: (video: VideoItem) => void;
+  onDontRecommendChannel?: (video: VideoItem) => void;
 }
 
-export function VideoGrid({ videos, onSaveToPlaylist, onDownload }: VideoGridProps) {
+export function VideoGrid({
+  videos,
+  onSaveToPlaylist,
+  onDownload,
+  onNotInterested,
+  onDontRecommendChannel,
+}: VideoGridProps) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-0 sm:gap-x-4 sm:gap-y-8">
       {videos.map((v, idx) => (
@@ -17,6 +25,8 @@ export function VideoGrid({ videos, onSaveToPlaylist, onDownload }: VideoGridPro
           eager={idx < 4}
           onSaveToPlaylist={onSaveToPlaylist}
           onDownload={onDownload}
+          onNotInterested={onNotInterested}
+          onDontRecommendChannel={onDontRecommendChannel}
         />
       ))}
     </div>

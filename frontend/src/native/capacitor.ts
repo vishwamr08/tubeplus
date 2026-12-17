@@ -24,9 +24,10 @@ interface TubePlusNativePlugin {
   isPipSupported(): Promise<{ supported: boolean }>;
   enterPip(opts?: { aspectWidth?: number; aspectHeight?: number }): Promise<{ entered: boolean }>;
   openMedia3Player(opts: { url: string; title: string; positionSeconds?: number; enterPip?: boolean }): Promise<void>;
-  startDownload(opts: { videoId: string; url: string; quality: string }): Promise<{ started: boolean; filePath: string }>;
+  startDownload(opts: { videoId: string; url: string; quality: string; authToken?: string }): Promise<{ started: boolean; filePath: string }>;
   pauseDownload(opts: { videoId: string }): Promise<void>;
   cancelDownload(opts: { videoId: string }): Promise<void>;
+  exportDownload(opts: { videoId: string; filename?: string }): Promise<{ exported: boolean; uri?: string }>;
   deleteDownload(opts: { videoId: string }): Promise<{ deleted: boolean }>;
   getStorageStats(): Promise<{ usedBytes: number; availableBytes: number; fileCount: number }>;
   addListener(eventName: 'pipModeChanged', cb: (data: { active: boolean }) => void): Promise<PluginListenerHandle>;
@@ -102,8 +103,23 @@ export async function openNativeMedia3Player(opts: {
   }
 }
 
-export async function startNativeDownload(opts: { videoId: string; url: string; quality: string }): Promise<{ started: boolean; filePath: string }> {
+export async function startNativeDownload(opts: {
+  videoId: string;
+  url: string;
+  quality: string;
+  authToken?: string;
+}): Promise<{ started: boolean; filePath: string }> {
   return TubePlusNative.startDownload(opts);
+}
+
+export async function exportNativeDownload(videoId: string, filename?: string): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    const res = await TubePlusNative.exportDownload({ videoId, filename });
+    return Boolean(res.exported);
+  } catch {
+    return false;
+  }
 }
 
 export async function pauseNativeDownload(videoId: string): Promise<void> {

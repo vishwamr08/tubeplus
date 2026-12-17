@@ -16,19 +16,23 @@ import {
   Play,
   Plus,
   Search,
+  Settings,
   Share2,
   ThumbsUp,
   Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
+import { ChannelAvatar } from '../components/ChannelAvatar';
 import { ShortsShelf } from '../components/ShortsShelf';
 import { PlaylistCard } from '../components/PlaylistCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
+import { useDeviceSettings } from '../utils/settings';
 import { formatBytes, formatDuration, formatViews, resolveMediaUrl } from '../utils/format';
 import {
   deleteAuthorizedDownload,
@@ -55,9 +59,11 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       ? 'downloads'
       : propSection;
   const { user, openAuthModal } = useAuth();
+  const { theme } = useTheme();
   const { showToast } = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const [deviceSettings, updateDeviceSettings] = useDeviceSettings();
   const downloads = useDownloads(user?.id);
 
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
@@ -131,12 +137,49 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     enabled: section === 'playlist-detail' && Boolean(id),
   });
 
+  const prefsQ = useQuery({
+    queryKey: ['user-preferences', user?.id],
+    queryFn: api.getPreferences,
+    enabled: Boolean(user) && (section === 'history' || section === 'library'),
+  });
+
+  useEffect(() => {
+    if (prefsQ.data && typeof prefsQ.data.historyPaused === 'boolean' && prefsQ.data.historyPaused !== deviceSettings.historyPaused) {
+      updateDeviceSettings({ historyPaused: prefsQ.data.historyPaused });
+    }
+  }, [prefsQ.data?.historyPaused]);
+
+  const toggleHistoryPausedMutation = useMutation({
+    mutationFn: async (nextPaused: boolean) => {
+      updateDeviceSettings({ historyPaused: nextPaused });
+      if (!user) return { historyPaused: nextPaused };
+      return api.savePreferences({
+        userId: user.id,
+        preferredCategories: prefsQ.data?.preferredCategories || [],
+        preferredSources: prefsQ.data?.preferredSources || ['youtube', 'own'],
+        aiPersonalizationEnabled: deviceSettings.aiPersonalizationEnabled,
+        autoplayEnabled: deviceSettings.autoplayEnabled,
+        ...(prefsQ.data || {}),
+        theme,
+        historyPaused: nextPaused,
+      });
+    },
+    onSuccess: (res) => {
+      if (user?.id) {
+        qc.setQueryData(['user-preferences', user.id], res);
+      }
+      showToast(res.historyPaused ? 'Watch history paused' : 'Watch history resumed');
+    },
+    onError: () => showToast('Could not update watch history preference'),
+  });
+
   const clearHistoryMutation = useMutation({
     mutationFn: api.clearHistory,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['history'] });
       showToast('Watch history cleared');
     },
+    onError: () => showToast('Could not clear watch history'),
   });
 
   const deleteHistoryItemMutation = useMutation({
@@ -145,6 +188,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       void qc.invalidateQueries({ queryKey: ['history'] });
       showToast('Removed from history');
     },
+    onError: () => showToast('Could not remove history item'),
   });
 
   const markWatchedMutation = useMutation({
@@ -508,30 +552,85 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const creatorDash = creatorDashQ.data;
 
   return (
-    <div className="px-3 sm:px-6 pt-3 pb-16 md:pb-12 max-w-[1284px] mx-auto space-y-6">
+    <div className="px-3 sm:px-6 pt-3 pb-20 md:pb-12 max-w-[1284px] mx-auto space-y-6">
       {section === 'library' && (
-        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          {[
-            { to: '/history', label: 'History', subtitle: 'Watch & Shorts history', icon: History },
-            { to: '/watch-later', label: 'Watch later', subtitle: 'Saved for later', icon: Clock },
-            { to: '/liked', label: 'Liked videos', subtitle: 'Videos you liked', icon: ThumbsUp },
-            { to: '/playlists', label: 'Playlists', subtitle: 'Saved collections', icon: ListVideo },
-            { to: '/downloads', label: 'Downloads', subtitle: 'Available offline', icon: Download },
-            { to: '/your-videos', label: 'Your videos', subtitle: 'Creator Studio', icon: Bookmark },
-          ].map((tile) => (
-            <Link
-              key={tile.to}
-              to={tile.to}
-              className="rounded-2xl bg-[#f2f2f2] dark:bg-[#272727]/75 p-3.5 hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors flex items-center gap-2.5 min-h-[58px]"
-            >
-              <tile.icon className="w-4 h-4 text-[#ff0033] shrink-0" />
-              <div className="min-w-0">
-                <div className="text-[13px] font-semibold truncate text-[#0f0f0f] dark:text-[#f1f1f1]">{tile.label}</div>
-                <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate">{tile.subtitle}</div>
+        <>
+          {user ? (
+            <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 pb-2 border-b border-black/10 dark:border-white/10">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <ChannelAvatar src={user.avatarUrl} name={user.displayName || user.username} size="xl" />
+                <div className="min-w-0">
+                  <h2 className="text-[20px] sm:text-2xl font-bold truncate leading-tight">
+                    {user.displayName || user.username}
+                  </h2>
+                  <div className="text-[13px] text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
+                    @{user.username}
+                  </div>
+                </div>
               </div>
-            </Link>
-          ))}
-        </section>
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                <Link
+                  to="/channel/me"
+                  className="shrink-0 h-9 px-3.5 rounded-full bg-black/[0.06] dark:bg-white/[0.1] hover:bg-black/10 dark:hover:bg-white/20 text-[13px] font-medium inline-flex items-center"
+                >
+                  View channel
+                </Link>
+                <Link
+                  to="/profile"
+                  className="shrink-0 h-9 px-3.5 rounded-full bg-black/[0.06] dark:bg-white/[0.1] hover:bg-black/10 dark:hover:bg-white/20 text-[13px] font-medium inline-flex items-center"
+                >
+                  Manage account
+                </Link>
+                <Link
+                  to="/settings"
+                  aria-label="Settings"
+                  className="shrink-0 w-9 h-9 rounded-full bg-black/[0.06] dark:bg-white/[0.1] hover:bg-black/10 dark:hover:bg-white/20 inline-flex items-center justify-center"
+                >
+                  <Settings className="w-4 h-4" />
+                </Link>
+              </div>
+            </section>
+          ) : (
+            <section className="rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] border border-black/[0.08] dark:border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-[16px] font-bold">Your TubePlus Library</h2>
+                <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                  Sign in with Google to sync history, playlists, Watch later, liked videos, and your channel.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openAuthModal}
+                className="self-start sm:self-center shrink-0 h-9 px-5 rounded-full bg-[#065fd4] text-white text-[13px] font-semibold"
+              >
+                Sign in
+              </button>
+            </section>
+          )}
+
+          <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            {[
+              { to: '/history', label: 'History', subtitle: 'Watch & Shorts history', icon: History },
+              { to: '/watch-later', label: 'Watch later', subtitle: 'Saved for later', icon: Clock },
+              { to: '/liked', label: 'Liked videos', subtitle: 'Videos you liked', icon: ThumbsUp },
+              { to: '/playlists', label: 'Playlists', subtitle: 'Saved collections', icon: ListVideo },
+              { to: '/downloads', label: 'Downloads', subtitle: 'Available offline', icon: Download },
+              { to: '/your-videos', label: 'Your videos', subtitle: 'Creator Studio', icon: Bookmark },
+            ].map((tile) => (
+              <Link
+                key={tile.to}
+                to={tile.to}
+                className="rounded-2xl bg-[#f2f2f2] dark:bg-[#272727]/75 p-3.5 hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors flex items-center gap-2.5 min-h-[58px]"
+              >
+                <tile.icon className="w-4 h-4 text-[#ff0033] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold truncate text-[#0f0f0f] dark:text-[#f1f1f1]">{tile.label}</div>
+                  <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate">{tile.subtitle}</div>
+                </div>
+              </Link>
+            ))}
+          </section>
+        </>
       )}
 
       {section === 'library' && continueWatching.length > 0 && (
@@ -597,6 +696,11 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
               </div>
 
               <aside className="order-1 lg:order-2 lg:sticky lg:top-20 space-y-3 bg-[#f9f9f9] dark:bg-[#181818] lg:bg-transparent lg:dark:bg-transparent p-3 lg:p-0 rounded-xl">
+                {deviceSettings.historyPaused && (
+                  <div className="px-3 py-2 rounded-lg bg-[#f2f2f2] dark:bg-[#272727] text-xs text-[#606060] dark:text-[#aaaaaa]">
+                    Watch history is currently paused. New videos won&apos;t be added until you turn it back on.
+                  </div>
+                )}
                 {allHistory.length > 0 && (
                   <>
                     <div className="flex items-center gap-2 border-b border-[#ccc] dark:border-[#3f3f3f] pb-2 text-sm">
@@ -613,13 +717,21 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                     <button
                       type="button"
                       onClick={() => clearHistoryMutation.mutate()}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]"
+                      className="w-full inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]"
                     >
                       <Trash2 className="w-4 h-4" />
                       <span>Clear all watch history</span>
                     </button>
                   </>
                 )}
+                <button
+                  type="button"
+                  onClick={() => toggleHistoryPausedMutation.mutate(!deviceSettings.historyPaused)}
+                  className="w-full inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]"
+                >
+                  {deviceSettings.historyPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                  <span>{deviceSettings.historyPaused ? 'Turn on watch history' : 'Pause watch history'}</span>
+                </button>
               </aside>
             </div>
           ) : (
@@ -931,9 +1043,11 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                         {dl.channelName} • {dl.quality} •{' '}
                         {dl.totalBytes > 0 ? formatBytes(dl.totalBytes) : formatBytes(dl.bytesDownloaded)}
                       </div>
-                      <div className="text-[11px] mt-0.5 capitalize text-[#888]">
+                      <div className="text-[11px] mt-0.5 text-[#888]">
                         {dl.status === 'completed'
-                          ? 'Ready for offline playback'
+                          ? dl.offlineCached === false
+                            ? 'Synced from account — tap Save file to cache offline on this device'
+                            : 'Ready for offline playback'
                           : dl.status === 'downloading'
                           ? `Downloading (${dl.progress}%)`
                           : dl.status === 'paused'

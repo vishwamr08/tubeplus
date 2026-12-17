@@ -14,6 +14,7 @@ interface SearchBarProps {
   onSubmit: (e: React.FormEvent) => void;
   onRunSearch: (term: string) => void;
   onClearHistory: () => void;
+  onDeleteHistoryItem?: (idOrQuery: string) => void;
   onVoiceSearch: () => void;
   mobile?: boolean;
   onCloseMobile?: () => void;
@@ -31,6 +32,7 @@ export function SearchBar({
   onSubmit,
   onRunSearch,
   onClearHistory,
+  onDeleteHistoryItem,
   onVoiceSearch,
   mobile = false,
   onCloseMobile,
@@ -189,6 +191,16 @@ export function SearchBar({
                   >
                     <ArrowUpLeft className="w-4 h-4" />
                   </button>
+                  {onDeleteHistoryItem && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteHistoryItem(h.id || h.query)}
+                      className="w-8 h-8 flex items-center justify-center rounded-full text-[#606060] dark:text-[#aaaaaa] hover:text-red-500 hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+                      aria-label={`Remove search ${h.query}`}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               ))}
             </>

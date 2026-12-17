@@ -24,6 +24,7 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
 	"github.com/vishwamr08/tubeplus/backend/internal/websocket"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
+	"github.com/vishwamr08/tubeplus/backend/migrations"
 )
 
 func main() {
@@ -35,12 +36,42 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Stateless, database-free runtime store with optional local snapshot persistence across restarts
-	ephemeral := state.NewEphemeralStore()
-	if snapErr := ephemeral.EnableSnapshot(filepath.Join(cfg.MediaStorageDir, "runtime_state.json")); snapErr != nil {
-		logger.Warn("runtime_snapshot_enable_failed", "error", snapErr)
+	var store state.Store
+	storeMode := "ephemeral_snapshot"
+	if cfg.DatabaseURL != "" {
+		pgStore, pgErr := state.NewPostgresStore(context.Background(), cfg.DatabaseURL)
+		if pgErr != nil {
+			if cfg.Env == "production" {
+				logger.Error("postgres_connect_failed_in_production", "error", pgErr)
+				os.Exit(1)
+			}
+			logger.Warn("postgres_connect_failed_falling_back_to_ephemeral", "error", pgErr)
+		} else {
+			if migErr := pgStore.EnsureSchemaFS(context.Background(), migrations.Files); migErr != nil {
+				pgStore.Close()
+				if cfg.Env == "production" {
+					logger.Error("postgres_migration_failed", "error", migErr)
+					os.Exit(1)
+				}
+				logger.Warn("postgres_migration_warning", "error", migErr)
+			} else {
+				logger.Info("database_connected", "driver", "supabase_postgres")
+				store = pgStore
+				storeMode = "supabase_postgres"
+			}
+		}
 	}
-	defer ephemeral.Close()
+	if store == nil {
+		if cfg.DatabaseURL == "" {
+			logger.Warn("database_url_unset_using_ephemeral_snapshot_fallback")
+		}
+		ephemeral := state.NewEphemeralStore()
+		if snapErr := ephemeral.EnableSnapshot(filepath.Join(cfg.MediaStorageDir, "runtime_state.json")); snapErr != nil {
+			logger.Warn("runtime_snapshot_enable_failed", "error", snapErr)
+		}
+		store = ephemeral
+	}
+	defer store.Close()
 
 	appCache := cache.New(cfg.CacheTTL)
 	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
@@ -60,16 +91,16 @@ func main() {
 
 	objStorage := storage.NewFromConfig(cfg)
 	streamSvc := streaming.NewService(cfg)
-	mediaPipeline := media.NewPipeline(cfg, ephemeral, logger, objStorage)
+	mediaPipeline := media.NewPipeline(cfg, store, logger, objStorage)
 	aiSvc := recommendations.NewService(cfg.GroqAPIKey, cfg.GroqModel, appCache)
-	searchSvc := search.NewService(ephemeral, ytClient, nil, aiSvc, streamSvc, itClient)
-	ytSearchSvc := search.NewYouTubeSearchService(ephemeral, ytClient, aiSvc)
+	searchSvc := search.NewService(store, ytClient, nil, aiSvc, streamSvc, itClient)
+	ytSearchSvc := search.NewYouTubeSearchService(store, ytClient, aiSvc)
 	ytSearchSvc.SetInnerTube(itClient)
-	wsHub := websocket.NewHub(ephemeral, logger, cfg.FrontendOrigins)
+	wsHub := websocket.NewHub(store, logger, cfg.FrontendOrigins)
 
 	srv := &handlers.Server{
 		Cfg:              cfg,
-		Store:            ephemeral,
+		Store:            store,
 		Logger:           logger,
 		Google:           googleSvc,
 		YT:               ytClient,
@@ -97,7 +128,7 @@ func main() {
 			"host", cfg.Host,
 			"port", cfg.Port,
 			"addr", httpServer.Addr,
-			"mode", "stateless_no_database",
+			"mode", storeMode,
 			"youtube_enabled", ytClient.Enabled(),
 			"innertube_enabled", itClient.Enabled(),
 			"groq_enabled", aiSvc.Enabled(),

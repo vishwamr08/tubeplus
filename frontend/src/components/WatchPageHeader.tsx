@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell, CheckCircle2 } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { formatRelativeTime, formatSubscribers, formatViews } from '../utils/format';
+import { decodeHtmlEntities, formatRelativeTime, formatSubscribers, formatViews } from '../utils/format';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoActions } from './VideoActions';
 
@@ -46,7 +46,7 @@ export const WatchPageHeader = memo(function WatchPageHeader({
       {/* Title + mobile views line */}
       <div>
         <h1 className="text-[18px] sm:text-[20px] font-bold leading-[24px] sm:leading-[28px] text-[#0f0f0f] dark:text-[#f1f1f1]">
-          {video.title}
+          {decodeHtmlEntities(video.title)}
         </h1>
         <div className="sm:hidden mt-1 text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1.5 flex-wrap">
           <span>{formatViews(video.viewsCount)}</span>
@@ -71,7 +71,7 @@ export const WatchPageHeader = memo(function WatchPageHeader({
             <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="md" />
             <div className="min-w-0">
               <div className="flex items-center gap-1 font-medium text-[15px] sm:text-[16px] leading-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
-                <span className="truncate">{video.channelName}</span>
+                <span className="truncate">{decodeHtmlEntities(video.channelName)}</span>
                 {video.sourceType === 'youtube' && (
                   <CheckCircle2 className="w-3.5 h-3.5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
                 )}

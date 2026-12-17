@@ -124,12 +124,7 @@ export function ShortsPage() {
     }
   }, [safeIndex, muted, isPaused]);
 
-  // Record Shorts watch history with full video metadata
-  useEffect(() => {
-    if (currentVideo?.id) {
-      void api.recordHistory({ videoId: currentVideo.id, positionSeconds: 1, video: currentVideo }).catch(() => {});
-    }
-  }, [user?.id, currentVideo]);
+  const recordedStartsRef = useRef<Set<string>>(new Set());
 
   // Preload the next 2 upcoming Shorts thumbnails & next Short video metadata/buffer (skipped when Data Saver is active)
   useEffect(() => {
@@ -436,7 +431,7 @@ export function ShortsPage() {
           className={`relative w-full md:h-[min(calc(100dvh-88px),860px)] md:w-[calc(min(calc(100dvh-88px),860px)*9/16+80px)] overflow-hidden transition-[height] duration-200 ${
             commentsOpen
               ? 'h-[34dvh] md:h-[min(calc(100dvh-88px),860px)]'
-              : 'h-[calc(100dvh-48px-env(safe-area-inset-bottom))]'
+              : 'h-[calc(100dvh-56px-env(safe-area-inset-bottom))]'
           }`}
         >
           {(deviceSettings.dataSaverEnabled
@@ -462,8 +457,10 @@ export function ShortsPage() {
                 style={{
                   transform: `translate3d(0, calc(${offsetPct}% + ${dragOffsetY}px), 0)`,
                   transition: dragOffsetY !== 0 ? 'none' : 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  zIndex: slotActive ? 10 : 0,
+                  visibility: slotActive || dragOffsetY !== 0 ? 'visible' : 'hidden',
                 }}
-                className={`absolute inset-0 will-change-transform ${slotActive ? '' : 'pointer-events-none'}`}
+                className={`absolute inset-0 overflow-hidden will-change-transform ${slotActive ? '' : 'pointer-events-none'}`}
               >
                 <ShortsPlayer
                   video={{ ...slotVideo, likesCount: optimisticLikes }}
@@ -480,6 +477,39 @@ export function ShortsPage() {
                   onPlayStateChange={(playing) => {
                     if (!slotActive) return;
                     setIsPaused(!playing);
+                  }}
+                  onPlaybackStart={(sec, dur) => {
+                    if (!slotActive) return;
+                    const key = `${user?.id || 'guest'}::${slotVideo.id}`;
+                    if (recordedStartsRef.current.has(key)) return;
+                    recordedStartsRef.current.add(key);
+                    void api
+                      .recordHistory({
+                        videoId: slotVideo.id,
+                        positionSeconds: Math.floor(sec),
+                        watchedDurationSeconds: 1,
+                        durationSeconds: Math.floor(dur || slotVideo.durationSeconds || 0),
+                        completed: false,
+                        video: slotVideo,
+                      })
+                      .catch(() => {});
+                  }}
+                  onProgress={(sec, dur, delta) => {
+                    if (!slotActive) return;
+                    const effDur = Math.floor(dur || slotVideo.durationSeconds || 0);
+                    const cleanPos = Math.floor(sec);
+                    const cleanDelta = Math.max(0, Math.floor(delta || 0));
+                    if (cleanPos <= 0 && cleanDelta <= 0) return;
+                    void api
+                      .recordHistory({
+                        videoId: slotVideo.id,
+                        positionSeconds: cleanPos,
+                        watchedDurationSeconds: cleanDelta,
+                        durationSeconds: effDur,
+                        completed: effDur > 0 && cleanPos / effDur >= 0.9,
+                        video: slotVideo,
+                      })
+                      .catch(() => {});
                   }}
                   onTogglePause={handleTogglePause}
                   onToggleMute={handleToggleMute}
@@ -557,7 +587,7 @@ export function ShortsPage() {
       {/* Comments Bottom Sheet (leaves top ~34dvh video visible on mobile matching Recording 00:18-00:22) */}
       {commentsOpen && (
         <div
-          className="fixed inset-x-0 bottom-0 top-[34dvh] md:inset-0 z-50 flex items-end md:items-center justify-center md:bg-black/60 md:p-4"
+          className="fixed inset-x-0 bottom-0 top-[34dvh] md:inset-0 z-[60] flex items-end md:items-center justify-center md:bg-black/60 md:p-4 isolate"
           onClick={() => setCommentsOpen(false)}
         >
           <div

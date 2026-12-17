@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { MoreVertical } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { formatViews } from '../utils/format';
+import { decodeHtmlEntities, formatViews } from '../utils/format';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -68,7 +68,7 @@ export const ShortsCard = memo(function ShortsCard({
   const thumb = (
     <VideoThumbnail
       src={video.thumbnailUrl}
-      alt={video.title}
+      alt={decodeHtmlEntities(video.title)}
       aspectRatio="shorts"
       durationSeconds={0}
       roundedClassName="rounded-[8px] sm:rounded-xl"
@@ -94,13 +94,13 @@ export const ShortsCard = memo(function ShortsCard({
             {onSelect ? (
               <button type="button" onClick={onSelect} className="block text-left">
                 <h3 className="text-[14px] font-medium leading-[18px] sm:leading-[20px] text-white sm:text-[#0f0f0f] dark:sm:text-[#f1f1f1] line-clamp-2 drop-shadow sm:drop-shadow-none">
-                  {video.title}
+                  {decodeHtmlEntities(video.title)}
                 </h3>
               </button>
             ) : (
               <Link to={watchUrl} className="block">
                 <h3 className="text-[14px] font-medium leading-[18px] sm:leading-[20px] text-white sm:text-[#0f0f0f] dark:sm:text-[#f1f1f1] line-clamp-2 drop-shadow sm:drop-shadow-none">
-                  {video.title}
+                  {decodeHtmlEntities(video.title)}
                 </h3>
               </Link>
             )}

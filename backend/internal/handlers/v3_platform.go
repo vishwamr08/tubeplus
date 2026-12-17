@@ -212,7 +212,12 @@ func (s *Server) RefreshYouTubeAccount(w http.ResponseWriter, r *http.Request) {
 func (s *Server) ToggleDislike(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	id := chi.URLParam(r, "id")
-	s.ensureVideoStored(r.Context(), id, claims.UserID)
+	var meta struct {
+		Video *models.Video `json:"video"`
+	}
+	_ = decodeJSON(r, &meta)
+	s.ensureAuthenticatedUserProfile(r.Context(), claims)
+	s.ensureVideoStored(r.Context(), id, claims.UserID, meta.Video)
 	disliked, likes, dislikes, err := s.Store.ToggleDislike(r.Context(), claims.UserID, id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "video not found")

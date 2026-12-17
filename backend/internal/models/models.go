@@ -65,6 +65,7 @@ type UserPreferences struct {
 	NotifyComments           bool     `json:"notifyComments"`
 	NotifySubscriptions      bool     `json:"notifySubscriptions"`
 	NotifyUploads            bool     `json:"notifyUploads"`
+	HistoryPaused            bool     `json:"historyPaused"`
 }
 
 type Category struct {
@@ -144,6 +145,10 @@ type Video struct {
 	Transcript            string         `json:"transcript,omitempty"`
 	Tags                  []string       `json:"tags,omitempty"`
 	WatchProgressSeconds  int            `json:"watchProgressSeconds,omitempty"`
+	WatchDurationSeconds  int            `json:"watchDurationSeconds,omitempty"`
+	CompletionPercent     float64        `json:"completionPercent,omitempty"`
+	WatchedAt             *time.Time     `json:"watchedAt,omitempty"`
+	Completed             bool           `json:"completed,omitempty"`
 	LikedByMe             bool           `json:"likedByMe,omitempty"`
 	DislikedByMe          bool           `json:"dislikedByMe,omitempty"`
 	InWatchLater          bool           `json:"inWatchLater,omitempty"`
@@ -291,10 +296,14 @@ type YouTubeAccountDetails struct {
 }
 
 type WatchHistoryEntry struct {
-	VideoID         string    `json:"videoId"`
-	PositionSeconds int       `json:"positionSeconds"`
-	Completed       bool      `json:"completed"`
-	WatchedAt       time.Time `json:"watchedAt"`
+	VideoID                string    `json:"videoId"`
+	PositionSeconds        int       `json:"positionSeconds"`
+	WatchedDurationSeconds int       `json:"watchedDurationSeconds,omitempty"`
+	DurationSeconds        int       `json:"durationSeconds,omitempty"`
+	CompletionPercent      float64   `json:"completionPercent,omitempty"`
+	WatchCount             int       `json:"watchCount,omitempty"`
+	Completed              bool      `json:"completed"`
+	WatchedAt              time.Time `json:"watchedAt"`
 }
 
 type SourcesStatus struct {

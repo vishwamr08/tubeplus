@@ -29,6 +29,8 @@ type storeSnapshot struct {
 	Notifications map[string][]models.Notification               `json:"notifications,omitempty"`
 	SearchHistory map[string][]models.SearchHistoryItem          `json:"searchHistory,omitempty"`
 	DeletedUsers  map[string]bool                                `json:"deletedUsers,omitempty"`
+	Downloads     map[string]map[string]models.DownloadRecord    `json:"downloads,omitempty"`
+	RecFeedback   map[string][]models.RecommendationFeedback     `json:"recFeedback,omitempty"`
 }
 
 // EnableSnapshot loads persisted runtime state from disk (if present) and schedules
@@ -103,6 +105,12 @@ func (s *EphemeralStore) EnableSnapshot(filePath string) error {
 			if snap.DeletedUsers != nil {
 				s.deletedUsers = snap.DeletedUsers
 			}
+			if snap.Downloads != nil {
+				s.downloads = snap.Downloads
+			}
+			if snap.RecFeedback != nil {
+				s.recFeedback = snap.RecFeedback
+			}
 			s.mu.Unlock()
 		}
 	}
@@ -152,6 +160,8 @@ func (s *EphemeralStore) SaveSnapshot() error {
 		Notifications: s.notifications,
 		SearchHistory: s.searchHistory,
 		DeletedUsers:  s.deletedUsers,
+		Downloads:     s.downloads,
+		RecFeedback:   s.recFeedback,
 	}
 	raw, err := json.Marshal(snap)
 	s.mu.RUnlock()

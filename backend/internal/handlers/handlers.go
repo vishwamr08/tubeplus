@@ -127,12 +127,21 @@ func (s *Server) Router() http.Handler {
 			authR.Post("/discovery/sync", s.TriggerDiscoverySync)
 
 			authR.Get("/search/history", s.GetSearchHistoryHandler)
+			authR.Delete("/search/history/{id}", s.DeleteSearchHistoryItemHandler)
 			authR.Delete("/search/history", s.ClearSearchHistoryHandler)
 
 			authR.Get("/user/history", s.GetHistory)
 			authR.Post("/user/history", s.RecordHistory)
 			authR.Delete("/user/history/{videoId}", s.DeleteHistoryItemHandler)
 			authR.Delete("/user/history", s.ClearHistory)
+
+			authR.Get("/user/downloads", s.ListDownloadsHandler)
+			authR.Post("/user/downloads", s.UpsertDownloadHandler)
+			authR.Delete("/user/downloads/{videoId}", s.DeleteDownloadHandler)
+
+			authR.Get("/recommendations/feedback", s.GetRecommendationFeedbackHandler)
+			authR.Post("/recommendations/feedback", s.SaveRecommendationFeedbackHandler)
+			authR.Delete("/recommendations/feedback", s.DeleteRecommendationFeedbackHandler)
 
 			authR.Get("/user/playlists", s.GetUserPlaylists)
 			authR.Post("/user/playlists", s.CreatePlaylist)
@@ -185,11 +194,17 @@ func (s *Server) Health(w http.ResponseWriter, _ *http.Request) {
 	if s.ObjStorage != nil && s.ObjStorage.Mode() != "local" {
 		storageMode = s.ObjStorage.Mode()
 	}
+	dbMode := "ephemeral"
+	serverMode := "stateless"
+	if _, isPG := s.Store.(*state.PostgresStore); isPG {
+		dbMode = "supabase_postgres"
+		serverMode = "persistent"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":   "ok",
 		"version":  "2.0.0",
-		"mode":     "stateless",
-		"database": "none",
+		"mode":     serverMode,
+		"database": dbMode,
 		"storage":  storageMode,
 		"sources":  s.sourcesStatus(),
 	})
@@ -697,6 +712,9 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	blockedVideos, blockedChannels := s.recommendationFeedbackSets(ctx, userID)
+	all = filterAndDiversifyFeed(all, blockedVideos, blockedChannels)
+
 	total := len(all)
 	var items []models.Video
 	hasMore := nextPageToken != ""
@@ -769,6 +787,9 @@ func (s *Server) Search(w http.ResponseWriter, r *http.Request) {
 	}
 	userID := currentUserID(r)
 	if userID != "" {
+		if claims, ok := middleware.ClaimsFromContext(r.Context()); ok {
+			s.ensureAuthenticatedUserProfile(ctx, claims)
+		}
 		_ = s.Store.RecordSearchQuery(ctx, userID, q, "youtube")
 	}
 	res := s.SearchSvc.Search(ctx, search.SearchParams{
@@ -978,6 +999,8 @@ func (s *Server) GetRelated(w http.ResponseWriter, r *http.Request) {
 	if related == nil {
 		related = []models.Video{}
 	}
+	blockedVideos, blockedChannels := s.recommendationFeedbackSets(r.Context(), userID)
+	related = filterAndDiversifyFeed(related, blockedVideos, blockedChannels)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items":         related,
 		"nextPageToken": nextTok,
@@ -1095,6 +1118,7 @@ func (s *Server) AddComment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.ensureAuthenticatedUserProfile(r.Context(), claims)
 	u, _ := s.Store.GetUserByID(r.Context(), claims.UserID)
 	name := claims.Username
 	avatar := ""
@@ -1288,6 +1312,7 @@ func (s *Server) ToggleSubscribe(w http.ResponseWriter, r *http.Request) {
 	if meta.Name == "" {
 		meta.Name = id
 	}
+	s.ensureAuthenticatedUserProfile(r.Context(), claims)
 	sub, count, err := s.Store.ToggleSubscription(r.Context(), claims.UserID, models.Channel{
 		ID:         id,
 		SourceType: meta.SourceType,
@@ -1324,6 +1349,7 @@ func (s *Server) ToggleLike(w http.ResponseWriter, r *http.Request) {
 		Video *models.Video `json:"video"`
 	}
 	_ = decodeJSON(r, &meta)
+	s.ensureAuthenticatedUserProfile(r.Context(), claims)
 	s.ensureVideoStored(r.Context(), id, claims.UserID, meta.Video)
 	liked, count, err := s.Store.ToggleLike(r.Context(), claims.UserID, id)
 	if err != nil {
@@ -1518,29 +1544,45 @@ func (s *Server) GetHistory(w http.ResponseWriter, r *http.Request) {
 func (s *Server) RecordHistory(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	var req struct {
-		VideoID         string        `json:"videoId"`
-		PositionSeconds int           `json:"positionSeconds"`
-		Completed       bool          `json:"completed"`
-		Video           *models.Video `json:"video"`
+		VideoID                string        `json:"videoId"`
+		PositionSeconds        int           `json:"positionSeconds"`
+		WatchedDurationSeconds int           `json:"watchedDurationSeconds"`
+		DurationSeconds        int           `json:"durationSeconds"`
+		Completed              bool          `json:"completed"`
+		Video                  *models.Video `json:"video"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid payload")
 		return
 	}
-	if strings.TrimSpace(req.VideoID) == "" {
+	req.VideoID = strings.TrimSpace(req.VideoID)
+	if req.VideoID == "" {
 		writeErr(w, http.StatusBadRequest, "videoId is required")
+		return
+	}
+	if prefs, pErr := s.Store.GetUserPreferences(r.Context(), claims.UserID); pErr == nil && prefs != nil && prefs.HistoryPaused {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "paused": true})
 		return
 	}
 	if req.PositionSeconds < 0 {
 		req.PositionSeconds = 0
 	}
+	if req.WatchedDurationSeconds < 0 {
+		req.WatchedDurationSeconds = 0
+	}
+	if req.DurationSeconds < 0 {
+		req.DurationSeconds = 0
+	}
+	s.ensureAuthenticatedUserProfile(r.Context(), claims)
 	s.ensureVideoStored(r.Context(), req.VideoID, claims.UserID, req.Video)
-	if err := s.Store.RecordWatchHistory(r.Context(), claims.UserID, req.VideoID, req.PositionSeconds, req.Completed); err != nil {
+	if err := s.Store.RecordWatchHistoryWithStats(r.Context(), claims.UserID, req.VideoID, req.PositionSeconds, req.WatchedDurationSeconds, req.DurationSeconds, req.Completed); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.invalidateUserHomeCache(claims.UserID)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	if req.PositionSeconds <= 5 || req.Completed {
+		s.invalidateUserHomeCache(claims.UserID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "paused": false})
 }
 
 func (s *Server) ClearHistory(w http.ResponseWriter, r *http.Request) {
@@ -1581,6 +1623,7 @@ func (s *Server) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "playlist title is required")
 		return
 	}
+	s.ensureAuthenticatedUserProfile(r.Context(), claims)
 	pl, err := s.Store.CreatePlaylist(r.Context(), models.Playlist{
 		ID:          uuid.NewString(),
 		UserID:      claims.UserID,
@@ -1608,6 +1651,7 @@ func (s *Server) AddPlaylistItem(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid payload")
 		return
 	}
+	s.ensureAuthenticatedUserProfile(r.Context(), claims)
 	s.ensureVideoStored(r.Context(), req.VideoID, claims.UserID, req.Video)
 	if err := s.Store.AddPlaylistItem(r.Context(), claims.UserID, plID, req.VideoID); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -1649,6 +1693,7 @@ func (s *Server) ToggleWatchLater(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "videoId required")
 		return
 	}
+	s.ensureAuthenticatedUserProfile(r.Context(), claims)
 	s.ensureVideoStored(r.Context(), req.VideoID, claims.UserID, req.Video)
 	saved, err := s.Store.ToggleWatchLater(r.Context(), claims.UserID, req.VideoID)
 	if err != nil {

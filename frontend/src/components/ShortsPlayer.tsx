@@ -16,7 +16,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { formatViews, resolveMediaUrl } from '../utils/format';
+import { decodeHtmlEntities, formatViews, resolveMediaUrl } from '../utils/format';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoPlayer, type PlayerHandle } from './VideoPlayer';
 
@@ -33,6 +33,8 @@ interface ShortsPlayerProps {
   hasNext: boolean;
   hasPrevious: boolean;
   onPlayStateChange: (playing: boolean) => void;
+  onPlaybackStart?: (currentTimeSeconds: number, durationSeconds: number) => void;
+  onProgress?: (seconds: number, duration: number, watchedDeltaSeconds?: number) => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
   onLike: () => void;
@@ -60,6 +62,8 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   isDisliked,
   isSubscribed,
   onPlayStateChange,
+  onPlaybackStart,
+  onProgress,
   onTogglePause,
   onToggleMute,
   onLike,
@@ -75,7 +79,9 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   onToggleMore,
 }: ShortsPlayerProps) {
   const channelUrl = `/channel/${encodeURIComponent(video.channelId)}`;
-  const handle = video.channelHandle || `@${video.channelName.replace(/\s+/g, '').toLowerCase()}`;
+  const channelName = decodeHtmlEntities(video.channelName);
+  const titleText = decodeHtmlEntities(video.title);
+  const handle = video.channelHandle || `@${channelName.replace(/\s+/g, '').toLowerCase()}`;
 
   const moreMenu = moreOpen ? (
     <div
@@ -184,14 +190,14 @@ export const ShortsPlayer = memo(function ShortsPlayer({
 
       <Link
         to={channelUrl}
-        aria-label={`Open channel ${video.channelName}`}
+        aria-label={`Open channel ${channelName}`}
         className="w-9 h-9 sm:w-10 sm:h-10 rounded-[6px] overflow-hidden bg-[#272727] border-2 border-white/80 shrink-0"
       >
         {video.channelAvatar ? (
-          <img src={resolveMediaUrl(video.channelAvatar)} alt={video.channelName} className="w-full h-full object-cover" />
+          <img src={resolveMediaUrl(video.channelAvatar)} alt={channelName} className="w-full h-full object-cover" />
         ) : (
           <span className="w-full h-full flex items-center justify-center text-white text-xs font-bold">
-            {video.channelName.charAt(0).toUpperCase()}
+            {channelName.charAt(0).toUpperCase()}
           </span>
         )}
       </Link>
@@ -202,15 +208,27 @@ export const ShortsPlayer = memo(function ShortsPlayer({
     <div className="relative w-full h-full flex items-center justify-center">
       {/* 9:16 Vertical Shorts Stage (Full-bleed mobile / 12px rounded ytd-shorts desktop) */}
       <div className="relative w-full h-full md:yt-shorts-frame bg-black md:rounded-[12px] overflow-hidden shadow-2xl">
-        <VideoPlayer
-          ref={isActive ? playerRef : undefined}
-          video={video}
-          variant="shorts"
-          autoPlay={isActive && !isPaused}
-          muted={muted}
-          onPlayStateChange={(playing) => onPlayStateChange(playing)}
-          onNext={onNext}
-        />
+        {isActive ? (
+          <VideoPlayer
+            ref={playerRef}
+            video={video}
+            variant="shorts"
+            autoPlay={!isPaused}
+            muted={muted}
+            onPlayStateChange={(playing) => onPlayStateChange(playing)}
+            onPlaybackStart={onPlaybackStart}
+            onProgress={onProgress}
+            onNext={onNext}
+          />
+        ) : video.thumbnailUrl ? (
+          <img
+            src={resolveMediaUrl(video.thumbnailUrl)}
+            alt={titleText}
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full bg-[#111]" />
+        )}
 
         {/* Tap overlay to toggle pause/play without breaking YouTube iframe controls */}
         <button
@@ -221,7 +239,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
         />
 
         {isPaused && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+          <div className="pointer-events-none absolute inset-0 z-20 [transform:translateZ(0)] flex items-center justify-center">
             <div className="w-16 h-16 rounded-full bg-black/55 backdrop-blur-sm text-white flex items-center justify-center">
               <Play className="w-8 h-8 fill-white ml-1" />
             </div>
@@ -232,7 +250,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
         <div
           className={`absolute ${
             hideMobileOverlay ? 'top-14 md:top-3' : 'top-3'
-          } left-3 z-20 flex items-center gap-2`}
+          } left-3 z-30 [transform:translateZ(0)] flex items-center gap-2`}
         >
           <button
             type="button"
@@ -259,10 +277,14 @@ export const ShortsPlayer = memo(function ShortsPlayer({
         </div>
 
         {/* Bottom-left Reel Metadata Overlay (reelChannelBarViewModel + shortsVideoTitleViewModel) */}
-        <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/85 via-black/40 to-transparent pt-16 pb-4 pl-3 pr-16 md:pr-4 pointer-events-none">
+        <div
+          className={`${
+            hideMobileOverlay ? 'hidden md:block' : ''
+          } absolute inset-x-0 bottom-0 z-30 [transform:translateZ(0)] bg-gradient-to-t from-black/85 via-black/40 to-transparent pt-16 pb-4 pl-3 pr-16 md:pr-4 pointer-events-none`}
+        >
           <div className="flex items-center gap-2.5 mb-2 pointer-events-auto">
             <Link to={channelUrl} className="shrink-0">
-              <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="sm" />
+              <ChannelAvatar src={video.channelAvatar} name={channelName} size="sm" />
             </Link>
             <Link to={channelUrl} className="text-[14px] font-medium text-white truncate hover:underline drop-shadow">
               {handle}
@@ -284,7 +306,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
             </button>
           </div>
           <p className="text-[14px] leading-[20px] text-white line-clamp-2 drop-shadow pointer-events-auto">
-            {video.title}
+            {titleText}
           </p>
         </div>
 
@@ -294,7 +316,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
       <div
         className={`${
           hideMobileOverlay ? 'hidden md:flex' : 'flex'
-        } absolute md:static right-2.5 bottom-4 md:ml-4 md:self-end md:pb-1 z-20 flex-col items-center gap-3.5 md:gap-4`}
+        } absolute md:static right-2.5 bottom-4 md:ml-4 md:self-end md:pb-1 z-30 [transform:translateZ(0)] flex-col items-center gap-3.5 md:gap-4`}
       >
         {railButtons}
       </div>

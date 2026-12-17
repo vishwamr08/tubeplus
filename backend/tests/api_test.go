@@ -639,8 +639,8 @@ func TestExpiredTokensSignedURLExpirationAndProdConfigGuard(t *testing.T) {
 	var hBody map[string]any
 	_ = json.NewDecoder(hResp.Body).Decode(&hBody)
 	hResp.Body.Close()
-	if hBody["database"] != "none" || hBody["mode"] != "stateless" {
-		t.Fatalf("expected stateless/no-db health payload, got %+v", hBody)
+	if (hBody["database"] != "none" && hBody["database"] != "ephemeral") || hBody["mode"] != "stateless" {
+		t.Fatalf("expected stateless health payload, got %+v", hBody)
 	}
 }
 

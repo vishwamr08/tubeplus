@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -69,6 +69,17 @@ export function Sidebar({
   const [subsExpanded, setSubsExpanded] = useState(false);
   const activeCategory = new URLSearchParams(location.search).get('category') || '';
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseMobile();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, onCloseMobile]);
+
   const ytSubsQ = useQuery({
     queryKey: ['sidebar-yt-subs', user?.id],
     queryFn: () => api.getYouTubeSubscriptionsFeed({ page: 1, limit: 1, channelsOnly: true }),
@@ -97,15 +108,15 @@ export function Sidebar({
 
   const youItems = [
     { to: '/history', label: 'History', icon: History },
-    { to: '/library?tab=playlists', label: 'Playlists', icon: ListVideo },
-    { to: '/profile?tab=creator', label: 'Your videos', icon: Video },
-    { to: '/library?tab=watchlater', label: 'Watch later', icon: Clock },
+    { to: '/playlists', label: 'Playlists', icon: ListVideo },
+    { to: '/your-videos', label: 'Your videos', icon: Video },
+    { to: '/watch-later', label: 'Watch later', icon: Clock },
     { to: '/liked', label: 'Liked videos', icon: ThumbsUp },
-    { to: '/library?tab=downloads', label: 'Downloads', icon: Download },
+    { to: '/downloads', label: 'Downloads', icon: Download },
   ];
 
   const rowClass = (isActive: boolean) =>
-    `flex items-center gap-6 px-3 h-10 rounded-[10px] text-[14px] transition-colors ${
+    `flex items-center gap-5 md:gap-6 px-3 min-h-[48px] md:min-h-0 md:h-10 rounded-[10px] text-[15px] md:text-[14px] transition-colors ${
       isActive
         ? 'bg-black/10 dark:bg-white/15 font-medium text-[#0f0f0f] dark:text-[#f1f1f1]'
         : 'text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10 font-normal'
@@ -331,14 +342,17 @@ export function Sidebar({
 
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation drawer"
+          className="fixed inset-0 z-[70] bg-black/60 flex"
           onClick={onCloseMobile}
         >
           <div
-            className="w-[240px] h-full bg-white dark:bg-[#0f0f0f] overflow-y-auto shadow-2xl"
+            className="w-[74vw] max-w-[290px] md:w-[240px] h-full bg-white dark:bg-[#212121] md:dark:bg-[#0f0f0f] overflow-y-auto shadow-2xl pb-safe"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between h-14 px-4 border-b border-black/10 dark:border-white/10">
+            <div className="flex items-center justify-between min-h-[48px] pt-safe px-3 sm:px-4 border-b border-black/10 dark:border-white/10">
               <div className="flex items-center gap-3">
                 <button
                   type="button"

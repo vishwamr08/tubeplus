@@ -539,6 +539,7 @@ func (s *Server) SavePreferences(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Language) != "en" {
 		req.Language = "en"
 	}
+	s.ensureAuthenticatedUserProfile(r.Context(), claims)
 	if err := s.Store.SaveUserPreferences(r.Context(), req); err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed saving preferences")
 		return

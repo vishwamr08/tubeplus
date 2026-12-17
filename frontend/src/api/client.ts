@@ -8,7 +8,9 @@ import type {
   CreatorDashboard,
   NotificationItem,
   PaginatedVideosResponse,
+  DownloadMetadataItem,
   Playlist,
+  RecommendationFeedbackItem,
   RecommendationsResponse,
   SearchHistoryItem,
   SearchResponse,
@@ -25,6 +27,7 @@ import type {
 } from '../types';
 
 import { getOAuthRedirectOrigin, isNativeApp } from '../native/capacitor';
+import { loadDeviceSettings, saveDeviceSettings } from '../utils/settings';
 import { localStore } from '../utils/localStore';
 
 function getLocalUserScope(): string {
@@ -622,59 +625,108 @@ export const api = {
     const scope = getLocalUserScope();
     const localItems = localStore.listWatchHistory(scope);
     if (!getStoredToken()) return { items: localItems };
-    const remote = await request<{ items: VideoItem[] }>('/api/user/history');
-    if (remote.items?.length) {
-      localStore.mergeRemoteWatchHistory(remote.items, scope);
+    try {
+      const remote = await request<{ items: VideoItem[] }>('/api/user/history');
+      const items = remote.items || [];
+      localStore.replaceWatchHistory(items, scope);
+      return { items };
+    } catch {
+      return { items: localItems };
     }
-    return { items: mergeVideos(localStore.listWatchHistory(scope), remote.items || []) };
   },
 
-  recordHistory: async (payload: { videoId: string; positionSeconds: number; completed?: boolean; video?: VideoItem }) => {
+  recordHistory: async (payload: {
+    videoId: string;
+    positionSeconds: number;
+    watchedDurationSeconds?: number;
+    durationSeconds?: number;
+    completed?: boolean;
+    video?: VideoItem;
+  }) => {
+    const settings = loadDeviceSettings();
+    if (settings.historyPaused) {
+      return { ok: true, paused: true };
+    }
     const scope = getLocalUserScope();
-    localStore.recordWatchHistory(
-      payload.video || stubVideo(payload.videoId),
-      payload.positionSeconds,
-      Boolean(payload.completed),
-      scope
-    );
-    if (!getStoredToken()) return { ok: true };
+    if (!getStoredToken()) {
+      localStore.recordWatchHistory(
+        payload.video || stubVideo(payload.videoId),
+        payload.positionSeconds,
+        Boolean(payload.completed),
+        scope,
+        {
+          watchedDurationSeconds: payload.watchedDurationSeconds,
+          durationSeconds: payload.durationSeconds,
+        }
+      );
+      return { ok: true, paused: false };
+    }
     try {
-      return await request<{ ok: boolean }>('/api/user/history', {
+      const res = await request<{ ok: boolean; paused?: boolean }>('/api/user/history', {
         method: 'POST',
         body: JSON.stringify({
           videoId: payload.videoId,
           positionSeconds: payload.positionSeconds,
-          completed: payload.completed,
+          watchedDurationSeconds: payload.watchedDurationSeconds || 0,
+          durationSeconds: payload.durationSeconds || payload.video?.durationSeconds || 0,
+          completed: Boolean(payload.completed),
           video: payload.video,
         }),
       });
+      if (res.paused) {
+        saveDeviceSettings({ historyPaused: true });
+      } else {
+        localStore.recordWatchHistory(
+          payload.video || stubVideo(payload.videoId),
+          payload.positionSeconds,
+          Boolean(payload.completed),
+          scope,
+          {
+            watchedDurationSeconds: payload.watchedDurationSeconds,
+            durationSeconds: payload.durationSeconds,
+          }
+        );
+      }
+      return res;
     } catch {
+      localStore.recordWatchHistory(
+        payload.video || stubVideo(payload.videoId),
+        payload.positionSeconds,
+        Boolean(payload.completed),
+        scope,
+        {
+          watchedDurationSeconds: payload.watchedDurationSeconds,
+          durationSeconds: payload.durationSeconds,
+        }
+      );
       return { ok: true };
     }
   },
 
   clearHistory: async () => {
-    localStore.clearWatchHistory(getLocalUserScope());
-    if (!getStoredToken()) return { ok: true };
-    try {
-      return await request<{ ok: boolean }>('/api/user/history', {
-        method: 'DELETE',
-      });
-    } catch {
+    const scope = getLocalUserScope();
+    if (!getStoredToken()) {
+      localStore.clearWatchHistory(scope);
       return { ok: true };
     }
+    const res = await request<{ ok: boolean }>('/api/user/history', {
+      method: 'DELETE',
+    });
+    localStore.clearWatchHistory(scope);
+    return res;
   },
 
   deleteHistoryItem: async (videoId: string) => {
-    localStore.removeWatchHistoryItem(videoId, getLocalUserScope());
-    if (!getStoredToken()) return { ok: true };
-    try {
-      return await request<{ ok: boolean }>(`/api/user/history/${encodeURIComponent(videoId)}`, {
-        method: 'DELETE',
-      });
-    } catch {
+    const scope = getLocalUserScope();
+    if (!getStoredToken()) {
+      localStore.removeWatchHistoryItem(videoId, scope);
       return { ok: true };
     }
+    const res = await request<{ ok: boolean }>(`/api/user/history/${encodeURIComponent(videoId)}`, {
+      method: 'DELETE',
+    });
+    localStore.removeWatchHistoryItem(videoId, scope);
+    return res;
   },
 
   getSearchHistory: async () => {
@@ -710,6 +762,86 @@ export const api = {
     } catch {
       return { ok: true };
     }
+  },
+
+  deleteSearchHistoryItem: async (idOrQuery: string) => {
+    const scope = getLocalUserScope();
+    localStore.removeSearchHistoryItem(idOrQuery, scope);
+    if (!getStoredToken()) return { ok: true };
+    try {
+      return await request<{ ok: boolean }>(`/api/search/history/${encodeURIComponent(idOrQuery)}`, {
+        method: 'DELETE',
+      });
+    } catch {
+      return { ok: true };
+    }
+  },
+
+  getDownloads: async () => {
+    if (!getStoredToken()) return { items: [] as DownloadMetadataItem[] };
+    return request<{ items: DownloadMetadataItem[] }>('/api/user/downloads');
+  },
+
+  upsertDownloadRecord: async (payload: {
+    videoId: string;
+    title: string;
+    channelId?: string;
+    channelName?: string;
+    thumbnailUrl?: string;
+    sourceType: VideoItem['sourceType'];
+    quality: string;
+    mimeType?: string;
+    fileSizeBytes: number;
+    status: DownloadMetadataItem['status'];
+    errorMessage?: string;
+    localFileUri?: string;
+    video?: VideoItem;
+  }) => {
+    if (!getStoredToken()) return { ok: false };
+    return request<{ ok: boolean; record: DownloadMetadataItem }>('/api/user/downloads', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteDownloadRecord: async (videoId: string) => {
+    if (!getStoredToken()) return { ok: true };
+    return request<{ ok: boolean }>(`/api/user/downloads/${encodeURIComponent(videoId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  getRecommendationFeedback: async () => {
+    if (!getStoredToken()) return { items: [] as RecommendationFeedbackItem[] };
+    return request<{ items: RecommendationFeedbackItem[] }>('/api/recommendations/feedback');
+  },
+
+  saveRecommendationFeedback: async (payload: {
+    videoId?: string;
+    channelId?: string;
+    feedbackType: 'not_interested' | 'dont_recommend_channel';
+    reason?: string;
+  }) => {
+    if (!getStoredToken()) return { ok: true };
+    return request<{ ok: boolean; feedback: RecommendationFeedbackItem }>('/api/recommendations/feedback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteRecommendationFeedback: async (params: {
+    videoId?: string;
+    channelId?: string;
+    feedbackType?: string;
+  }) => {
+    if (!getStoredToken()) return { ok: true };
+    const qs = new URLSearchParams();
+    if (params.videoId) qs.set('videoId', params.videoId);
+    if (params.channelId) qs.set('channelId', params.channelId);
+    if (params.feedbackType) qs.set('feedbackType', params.feedbackType);
+    return request<{ ok: boolean }>(`/api/recommendations/feedback?${qs.toString()}`, {
+      method: 'DELETE',
+    });
   },
 
   getSearchSuggestions: (q: string) =>

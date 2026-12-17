@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Compass } from 'lucide-react';
 import type { CategoryItem } from '../types';
 
@@ -30,6 +30,13 @@ export function CategoryBar({
   const scrollBy = (dx: number) => {
     scrollerRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    const activeEl = scrollerRef.current?.querySelector<HTMLButtonElement>('[data-selected="true"]');
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+  }, [selected]);
 
   const chipList: CategoryItem[] =
     categories.length > 0
@@ -91,6 +98,7 @@ export function CategoryBar({
               <button
                 key={c.id || c.name}
                 type="button"
+                data-selected={active ? 'true' : undefined}
                 onClick={() => onSelect(c.slug)}
                 className={`shrink-0 h-8 px-3 rounded-[8px] text-[14px] font-medium leading-5 whitespace-nowrap transition-colors ${
                   active

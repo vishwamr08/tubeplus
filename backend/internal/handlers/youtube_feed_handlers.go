@@ -5,11 +5,13 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
 	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
@@ -450,15 +452,17 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 		limit = 24
 	}
 
+	blockedVideos, blockedChannels := s.recommendationFeedbackSets(ctx, userID)
 	poolCacheKey := "yt:homefy:" + userID
 	if pageToken == "" && !forceRefresh && s.Google != nil {
 		if pool, ok := s.getCachedHomePool(poolCacheKey); ok && len(pool.Items) > 0 {
+			filtered := filterAndDiversifyFeed(pool.Items, blockedVideos, blockedChannels)
 			end := limit
-			if end > len(pool.Items) {
-				end = len(pool.Items)
+			if end > len(filtered) {
+				end = len(filtered)
 			}
 			nextTok := ""
-			if end < len(pool.Items) || pool.DiscoveryCursor != "" {
+			if end < len(filtered) || pool.DiscoveryCursor != "" {
 				nextTok = "fy:" + strconv.Itoa(end) + ":" + pool.DiscoveryCursor
 			} else if s.IT != nil && s.IT.Enabled() {
 				nextTok = "ithome:"
@@ -466,11 +470,11 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 				nextTok = "srch:"
 			}
 			return &personalizedFeedResult{
-				Items:         pool.Items[:end],
+				Items:         filtered[:end],
 				ActivityCheck: pool.ActivityCheck,
 				ChannelTitle:  channelTitle,
 				NextPageToken: nextTok,
-				Total:         len(pool.Items),
+				Total:         len(filtered),
 				FailedSources: pool.FailedSources,
 				FeedBreakdown: pool.Breakdown,
 				EndOfFeed:     nextTok == "",
@@ -511,7 +515,7 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 						nextTok = "srch:"
 					}
 					return &personalizedFeedResult{
-						Items:         pool.Items[offset:end],
+						Items:         filterAndDiversifyFeed(pool.Items[offset:end], blockedVideos, blockedChannels),
 						ActivityCheck: pool.ActivityCheck,
 						ChannelTitle:  channelTitle,
 						NextPageToken: nextTok,
@@ -670,6 +674,9 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 		if v.ID == "" || seen[v.ID] || v.AvailabilityStatus == "private" {
 			return
 		}
+		if blockedVideos[v.ID] || (v.ChannelID != "" && blockedChannels[v.ChannelID]) {
+			return
+		}
 		seen[v.ID] = true
 		candidates = append(candidates, v)
 		if bucket != "" {
@@ -820,7 +827,8 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 	if prefs != nil {
 		prefCats = prefs.PreferredCategories
 	}
-	ranked := rankForYouVideos(candidates, subChannelSet, prefCats, likedChannelWeights, likedCatWeights, hist, localLiked, watchLater, searchHist)
+	ranked := rankForYouVideosWithFeedback(candidates, subChannelSet, prefCats, likedChannelWeights, likedCatWeights, hist, localLiked, watchLater, searchHist, blockedVideos, blockedChannels)
+	ranked = filterAndDiversifyFeed(ranked, blockedVideos, blockedChannels)
 
 	s.setCachedHomePool(poolCacheKey, models.CachedHomePool{
 		Items:           ranked,
@@ -882,8 +890,240 @@ func rankForYouVideos(
 	watchLater []models.Video,
 	searchHistory []models.SearchHistoryItem,
 ) []models.Video {
+	return rankForYouVideosWithFeedback(
+		candidates,
+		subChannels,
+		prefCategories,
+		likedChannelWeights,
+		likedCatWeights,
+		history,
+		liked,
+		watchLater,
+		searchHistory,
+		nil,
+		nil,
+	)
+}
+
+func (s *Server) recommendationFeedbackSets(ctx context.Context, userID string) (map[string]bool, map[string]bool) {
+	blockedVideos := make(map[string]bool)
+	blockedChannels := make(map[string]bool)
+	if s == nil || s.Store == nil || userID == "" {
+		return blockedVideos, blockedChannels
+	}
+	items, err := s.Store.ListRecommendationFeedback(ctx, userID)
+	if err != nil {
+		return blockedVideos, blockedChannels
+	}
+	for _, fb := range items {
+		switch fb.FeedbackType {
+		case "not_interested":
+			if fb.VideoID != "" {
+				blockedVideos[fb.VideoID] = true
+			}
+		case "dont_recommend_channel":
+			if fb.ChannelID != "" {
+				blockedChannels[fb.ChannelID] = true
+			}
+		}
+	}
+	return blockedVideos, blockedChannels
+}
+
+func normalizeFeedThumbKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return strings.ToLower(trimmed)
+	}
+	host := strings.ToLower(u.Host)
+	path := strings.ToLower(u.Path)
+	if strings.Contains(host, "ytimg.com") {
+		parts := strings.Split(strings.Trim(path, "/"), "/")
+		if len(parts) >= 2 && parts[0] == "vi" {
+			return "ytimg:" + parts[1]
+		}
+	}
+	return host + path
+}
+
+func normalizeFeedTitleKey(title string) string {
+	var b strings.Builder
+	lastSpace := true
+	for _, r := range strings.ToLower(strings.TrimSpace(title)) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			lastSpace = false
+		} else if !lastSpace {
+			b.WriteByte(' ')
+			lastSpace = true
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func extractFeedTopicTokens(text string) []string {
+	var tokens []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() >= 4 {
+			tok := cur.String()
+			switch tok {
+			case "this", "that", "with", "from", "your", "have", "what", "when", "where", "how", "video", "official", "full", "episode", "live":
+			default:
+				tokens = append(tokens, tok)
+			}
+		}
+		cur.Reset()
+	}
+	for _, r := range strings.ToLower(text) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			cur.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return tokens
+}
+
+// filterAndDiversifyFeed removes explicitly blocked items/channels, eliminates
+// duplicate IDs/thumbnails/titles, and prevents single-channel or single-category bursts.
+func filterAndDiversifyFeed(items []models.Video, blockedVideos, blockedChannels map[string]bool) []models.Video {
+	if len(items) == 0 {
+		return items
+	}
+	deduped := make([]models.Video, 0, len(items))
+	seenID := make(map[string]bool, len(items))
+	seenThumb := make(map[string]bool, len(items))
+	seenChThumb := make(map[string]bool, len(items))
+	seenTitle := make(map[string]bool, len(items))
+
+	for _, v := range items {
+		if v.ID == "" || seenID[v.ID] || v.DislikedByMe {
+			continue
+		}
+		if blockedVideos != nil && blockedVideos[v.ID] {
+			continue
+		}
+		if blockedChannels != nil && v.ChannelID != "" && blockedChannels[v.ChannelID] {
+			continue
+		}
+		tk := normalizeFeedThumbKey(v.ThumbnailURL)
+		nk := normalizeFeedTitleKey(v.Title)
+		chThumbKey := ""
+		if v.ChannelID != "" && tk != "" {
+			chThumbKey = v.ChannelID + "|" + tk
+		}
+		if tk != "" && !strings.HasPrefix(tk, "example.com") && seenThumb[tk] {
+			continue
+		}
+		if chThumbKey != "" && seenChThumb[chThumbKey] {
+			continue
+		}
+		if nk != "" && len(nk) >= 12 && seenTitle[nk] {
+			continue
+		}
+		seenID[v.ID] = true
+		if tk != "" && !strings.HasPrefix(tk, "example.com") {
+			seenThumb[tk] = true
+		}
+		if chThumbKey != "" {
+			seenChThumb[chThumbKey] = true
+		}
+		if nk != "" {
+			seenTitle[nk] = true
+		}
+		deduped = append(deduped, v)
+	}
+
+	if len(deduped) <= 3 {
+		return deduped
+	}
+
+	const maxPerChannel = 2
+	const maxConsecCategory = 2
+	chCounts := make(map[string]int, len(deduped))
+	primary := make([]models.Video, 0, len(deduped))
+	deferred := make([]models.Video, 0)
+	prevCh := ""
+	prevCat := ""
+	catRun := 0
+
+	for _, v := range deduped {
+		chKey := v.ChannelID
+		if chKey == "" {
+			chKey = strings.ToLower(strings.TrimSpace(v.ChannelName))
+		}
+		catKey := strings.ToLower(strings.TrimSpace(v.Category))
+		sameConsecCh := chKey != "" && chKey == prevCh
+		exceedCh := chKey != "" && chCounts[chKey] >= maxPerChannel
+		exceedCat := catKey != "" && catKey == prevCat && catRun >= maxConsecCategory
+
+		if sameConsecCh || exceedCh || exceedCat {
+			deferred = append(deferred, v)
+			continue
+		}
+		primary = append(primary, v)
+		if chKey != "" {
+			chCounts[chKey]++
+			prevCh = chKey
+		} else {
+			prevCh = ""
+		}
+		if catKey != "" && catKey == prevCat {
+			catRun++
+		} else {
+			prevCat = catKey
+			catRun = 1
+		}
+	}
+
+	// Second pass: place deferred items in positions that avoid adjacent channel duplicates if possible.
+	for _, v := range deferred {
+		chKey := v.ChannelID
+		if len(primary) == 0 || chKey == "" || primary[len(primary)-1].ChannelID != chKey {
+			primary = append(primary, v)
+			continue
+		}
+		inserted := false
+		for i := 1; i < len(primary); i++ {
+			if primary[i-1].ChannelID != chKey && primary[i].ChannelID != chKey {
+				primary = append(primary[:i+1], primary[i:]...)
+				primary[i] = v
+				inserted = true
+				break
+			}
+		}
+		if !inserted {
+			primary = append(primary, v)
+		}
+	}
+
+	return primary
+}
+
+func rankForYouVideosWithFeedback(
+	candidates []models.Video,
+	subChannels map[string]bool,
+	prefCategories []string,
+	likedChannelWeights map[string]float64,
+	likedCatWeights map[string]float64,
+	history []models.Video,
+	liked []models.Video,
+	watchLater []models.Video,
+	searchHistory []models.SearchHistoryItem,
+	blockedVideos map[string]bool,
+	blockedChannels map[string]bool,
+) []models.Video {
 	catWeights := make(map[string]float64)
 	chWeights := make(map[string]float64)
+	chWatchFreq := make(map[string]int)
+	topicWeights := make(map[string]float64)
+
 	for k, v := range likedChannelWeights {
 		chWeights[k] += v
 	}
@@ -899,11 +1139,24 @@ func rankForYouVideos(
 	for idx, h := range history {
 		watched[h.ID] = true
 		recencyWeight := math.Max(4.0, 14.0-float64(idx)*0.5)
+		engagementMult := 1.0
+		if h.Completed || h.CompletionPercent >= 60.0 || h.WatchDurationSeconds >= 90 {
+			engagementMult = 1.65
+		} else if h.CompletionPercent > 0 && h.CompletionPercent < 10.0 && h.DurationSeconds >= 60 {
+			engagementMult = 0.25
+		}
+		w := recencyWeight * engagementMult
 		if h.Category != "" {
-			catWeights[strings.ToLower(h.Category)] += recencyWeight
+			catWeights[strings.ToLower(h.Category)] += w
 		}
 		if h.ChannelID != "" {
-			chWeights[h.ChannelID] += recencyWeight
+			chWeights[h.ChannelID] += w
+			chWatchFreq[h.ChannelID]++
+		}
+		if engagementMult >= 1.0 {
+			for _, tok := range extractFeedTopicTokens(h.Title + " " + strings.Join(h.Tags, " ")) {
+				topicWeights[tok] += 2.5 * engagementMult
+			}
 		}
 	}
 	for _, l := range liked {
@@ -912,6 +1165,9 @@ func rankForYouVideos(
 		}
 		if l.ChannelID != "" {
 			chWeights[l.ChannelID] += 14.0
+		}
+		for _, tok := range extractFeedTopicTokens(l.Title) {
+			topicWeights[tok] += 3.0
 		}
 	}
 	for _, wl := range watchLater {
@@ -923,10 +1179,12 @@ func rankForYouVideos(
 		}
 	}
 	var searchTerms []string
-	for _, sh := range searchHistory {
+	for idx, sh := range searchHistory {
+		searchWeight := math.Max(5.0, 14.0-float64(idx)*1.2)
 		for _, word := range strings.Fields(strings.ToLower(sh.Query)) {
 			if len(word) >= 3 {
 				searchTerms = append(searchTerms, word)
+				topicWeights[word] += searchWeight
 			}
 		}
 	}
@@ -938,28 +1196,57 @@ func rankForYouVideos(
 	now := time.Now().UTC()
 	scored := make([]scoredItem, 0, len(candidates))
 	for _, v := range candidates {
+		if blockedVideos != nil && blockedVideos[v.ID] {
+			continue
+		}
+		if blockedChannels != nil && v.ChannelID != "" && blockedChannels[v.ChannelID] {
+			continue
+		}
 		s := 0.0
 		if subChannels[v.ChannelID] || v.SubscribedToChannel {
 			s += 44.0
+			if v.PersonalizedReason == "" {
+				v.PersonalizedReason = "From your subscriptions"
+			}
 		}
 		if cw, ok := chWeights[v.ChannelID]; ok {
-			s += math.Min(36.0, cw)
+			s += math.Min(38.0, cw)
 			if v.PersonalizedReason == "" {
-				v.PersonalizedReason = "From channels you engage with"
+				v.PersonalizedReason = "From channels you watch"
 			}
+		}
+		if freq := chWatchFreq[v.ChannelID]; freq > 1 {
+			s += math.Min(12.0, float64(freq)*2.0)
 		}
 		if w, ok := catWeights[strings.ToLower(v.Category)]; ok {
 			s += math.Min(34.0, w)
+			if v.PersonalizedReason == "" && w >= 18.0 {
+				v.PersonalizedReason = "Matches your interests"
+			}
 		}
-		if len(searchTerms) > 0 {
-			hay := strings.ToLower(v.Title + " " + v.ChannelName + " " + v.Category)
+		if len(searchTerms) > 0 || len(topicWeights) > 0 {
+			hay := strings.ToLower(v.Title + " " + v.ChannelName + " " + v.Category + " " + strings.Join(v.Tags, " "))
+			matchedSearch := false
 			for _, term := range searchTerms {
 				if strings.Contains(hay, term) {
 					s += 10.0
+					matchedSearch = true
 					if v.PersonalizedReason == "" {
 						v.PersonalizedReason = "Related to your recent searches"
 					}
 					break
+				}
+			}
+			topicBonus := 0.0
+			for _, tok := range extractFeedTopicTokens(v.Title + " " + strings.Join(v.Tags, " ")) {
+				if tw, ok := topicWeights[tok]; ok {
+					topicBonus += tw
+				}
+			}
+			if topicBonus > 0 {
+				s += math.Min(16.0, topicBonus)
+				if !matchedSearch && v.PersonalizedReason == "" && topicBonus >= 6.0 {
+					v.PersonalizedReason = "Similar to videos you watched"
 				}
 			}
 		}
@@ -974,15 +1261,24 @@ func rankForYouVideos(
 		}
 		if v.ViewsCount > 0 {
 			s += math.Min(12.0, math.Log10(float64(v.ViewsCount)+1)*1.8)
+			if v.LikesCount > 0 {
+				likeRatio := float64(v.LikesCount) / float64(v.ViewsCount)
+				if likeRatio > 0.03 {
+					s += math.Min(6.0, likeRatio*80.0)
+				}
+			}
 		}
 		if v.DurationSeconds > 0 && !v.IsShort {
 			s += 4.0
 		}
 		if v.AvailabilityStatus != "available" {
-			s -= 15.0
+			s -= 18.0
+		}
+		if v.DislikedByMe {
+			s -= 80.0
 		}
 		if watched[v.ID] {
-			s -= 25.0
+			s -= 32.0
 		}
 		scored = append(scored, scoredItem{video: v, score: s})
 	}

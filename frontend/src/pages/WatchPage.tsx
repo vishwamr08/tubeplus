@@ -73,28 +73,32 @@ export function WatchPage() {
     return () => window.removeEventListener('tubeplus-pip-change', onPip);
   }, []);
 
-  useEffect(() => {
-    let revokedUrl: string | null = null;
-    if (offlineRecord?.status === 'completed') {
-      void resolveOfflinePlayableUrl(id).then((url) => {
-        if (url && url.startsWith('blob:')) revokedUrl = url;
-        if (offlineMode || !navigator.onLine) {
-          setOfflineSrc(url);
-        }
-      });
-    } else {
-      setOfflineSrc(null);
-    }
-    return () => {
-      if (revokedUrl) URL.revokeObjectURL(revokedUrl);
-    };
-  }, [id, offlineRecord?.status, offlineMode]);
-
   const videoQuery = useQuery({
     queryKey: ['video', id],
     queryFn: () => api.getVideo(id),
     enabled: Boolean(id) && !(offlineMode && offlineRecord?.video),
   });
+
+  useEffect(() => {
+    let cancelled = false;
+    let revokedUrl: string | null = null;
+    if (offlineRecord?.status === 'completed' && (offlineMode || !navigator.onLine || videoQuery.isError)) {
+      void resolveOfflinePlayableUrl(id).then((url) => {
+        if (cancelled) {
+          if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
+          return;
+        }
+        if (url && url.startsWith('blob:')) revokedUrl = url;
+        setOfflineSrc(url);
+      });
+    } else {
+      setOfflineSrc(null);
+    }
+    return () => {
+      cancelled = true;
+      if (revokedUrl) URL.revokeObjectURL(revokedUrl);
+    };
+  }, [id, offlineRecord?.status, offlineMode, videoQuery.isError]);
 
   const relatedQuery = useInfiniteQuery({
     queryKey: ['related', id],
@@ -182,11 +186,8 @@ export function WatchPage() {
     setRelatedFilter('all');
   }, [id]);
 
-  useEffect(() => {
-    if (video) {
-      void api.recordHistory({ videoId: video.id, positionSeconds: video.watchProgressSeconds || 0, video }).catch(() => {});
-    }
-  }, [user?.id, video?.id]);
+  const startedHistoryRef = useRef<string>('');
+  const completedHistoryRef = useRef<string>('');
 
   const likeMutation = useMutation({
     mutationFn: () => api.toggleLike(id, video || undefined),
@@ -303,13 +304,49 @@ export function WatchPage() {
   const videoId = video?.id || id;
   const videoTitle = video?.title || '';
 
-  const handleProgress = useCallback(
-    (sec: number) => {
-      if (user && videoId && sec > 3) {
-        void api.recordHistory({ videoId, positionSeconds: Math.floor(sec) }).catch(() => {});
-      }
+  const handlePlaybackStart = useCallback(
+    (sec: number, dur: number) => {
+      if (!video || !videoId) return;
+      const key = `${user?.id || 'guest'}::${videoId}`;
+      if (startedHistoryRef.current === key) return;
+      startedHistoryRef.current = key;
+      const effDur = Math.floor(dur || video.durationSeconds || 0);
+      void api
+        .recordHistory({
+          videoId,
+          positionSeconds: Math.floor(sec),
+          watchedDurationSeconds: 1,
+          durationSeconds: effDur,
+          completed: false,
+          video,
+        })
+        .catch(() => {});
     },
-    [user?.id, videoId]
+    [user?.id, video, videoId]
+  );
+
+  const handleProgress = useCallback(
+    (sec: number, dur: number, watchedDelta?: number) => {
+      if (!videoId) return;
+      const effDur = Math.floor(dur || video?.durationSeconds || 0);
+      const cleanPos = Math.floor(sec);
+      const cleanDelta = Math.max(0, Math.floor(watchedDelta || 0));
+      const key = `${user?.id || 'guest'}::${videoId}`;
+      const isCompleted = effDur > 0 && cleanPos / effDur >= 0.9;
+      if (isCompleted) completedHistoryRef.current = key;
+      if (cleanPos <= 0 && cleanDelta <= 0 && !isCompleted) return;
+      void api
+        .recordHistory({
+          videoId,
+          positionSeconds: cleanPos,
+          watchedDurationSeconds: cleanDelta,
+          durationSeconds: effDur,
+          completed: isCompleted || completedHistoryRef.current === key,
+          video,
+        })
+        .catch(() => {});
+    },
+    [user?.id, video, videoId]
   );
 
   const handleMinimize = useCallback(
@@ -418,6 +455,7 @@ export function WatchPage() {
               onToggleAutoplay={handleToggleAutoplay}
               onNext={nextTargetUrl ? handleNext : undefined}
               onPrevious={handlePrevious}
+              onPlaybackStart={handlePlaybackStart}
               onProgress={handleProgress}
               onMinimize={handleMinimize}
               onOpenDownload={() => setDownloadVideo(video)}
@@ -428,7 +466,7 @@ export function WatchPage() {
 
       <div className={theaterMode ? 'max-w-[1754px] mx-auto px-3 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_auto_1fr] gap-3.5 sm:gap-5 lg:gap-6' : 'contents'}>
       {!theaterMode && (
-        <div className="sticky top-0 z-30 bg-black lg:static lg:col-start-1 lg:row-start-1 order-1 lg:order-none -mx-3 sm:mx-0">
+        <div className="sticky top-0 pt-safe lg:pt-0 z-30 bg-black lg:static lg:col-start-1 lg:row-start-1 order-1 lg:order-none -mx-3 sm:mx-0">
           <VideoPlayer
             ref={playerRef}
             video={video}
@@ -440,6 +478,7 @@ export function WatchPage() {
             onToggleAutoplay={handleToggleAutoplay}
             onNext={nextTargetUrl ? handleNext : undefined}
             onPrevious={handlePrevious}
+            onPlaybackStart={handlePlaybackStart}
             onProgress={handleProgress}
             onMinimize={handleMinimize}
             onOpenDownload={() => setDownloadVideo(video)}

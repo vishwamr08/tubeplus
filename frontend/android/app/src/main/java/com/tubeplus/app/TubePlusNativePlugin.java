@@ -2,11 +2,15 @@ package com.tubeplus.app;
 
 import android.app.Activity;
 import android.app.PictureInPictureParams;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.StatFs;
+import android.provider.MediaStore;
 import android.util.Rational;
 
 import com.getcapacitor.JSArray;
@@ -17,8 +21,10 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Map;
@@ -170,6 +176,7 @@ public class TubePlusNativePlugin extends Plugin {
         String videoId = call.getString("videoId", "");
         String urlStr = call.getString("url", "");
         String quality = call.getString("quality", "original");
+        String authToken = call.getString("authToken", "");
         if (videoId.isEmpty() || urlStr.isEmpty()) {
             call.reject("videoId and url are required");
             return;
@@ -203,6 +210,9 @@ public class TubePlusNativePlugin extends Plugin {
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(30000);
+                if (authToken != null && !authToken.isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + authToken);
+                }
                 if (existingBytes > 0) {
                     conn.setRequestProperty("Range", "bytes=" + existingBytes + "-");
                 }
@@ -215,6 +225,9 @@ public class TubePlusNativePlugin extends Plugin {
                     conn = (HttpURLConnection) url.openConnection();
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(30000);
+                    if (authToken != null && !authToken.isEmpty()) {
+                        conn.setRequestProperty("Authorization", "Bearer " + authToken);
+                    }
                     code = conn.getResponseCode();
                 }
                 if (code >= 400) {
@@ -319,6 +332,85 @@ public class TubePlusNativePlugin extends Plugin {
         if (part.exists()) part.delete();
         emitDownloadEvent(videoId, "cancelled", 0, 0, 0, 0L, "", "", "");
         call.resolve();
+    }
+
+    @PluginMethod
+    public void exportDownload(PluginCall call) {
+        String videoId = call.getString("videoId", "");
+        String filename = call.getString("filename", "");
+        if (videoId.isEmpty()) {
+            call.reject("videoId is required");
+            return;
+        }
+        String safeId = videoId.replaceAll("[^a-zA-Z0-9_-]", "_");
+        File src = new File(getDownloadsDir(), safeId + ".mp4");
+        if (!src.exists() || src.length() == 0L) {
+            call.reject("Offline video file not found on device");
+            return;
+        }
+        String cleanName = (filename == null || filename.trim().isEmpty())
+                ? safeId + ".mp4"
+                : filename.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1f]", " ").trim();
+        if (!cleanName.toLowerCase().endsWith(".mp4") && !cleanName.toLowerCase().endsWith(".webm") && !cleanName.toLowerCase().endsWith(".mkv")) {
+            cleanName = cleanName + ".mp4";
+        }
+        final String targetName = cleanName;
+        downloadExecutor.execute(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver resolver = getContext().getContentResolver();
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, targetName);
+                    values.put(MediaStore.Downloads.MIME_TYPE, "video/mp4");
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TubePlus");
+                    values.put(MediaStore.Downloads.IS_PENDING, 1);
+                    Uri itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (itemUri == null) {
+                        call.reject("Could not create entry in Downloads folder");
+                        return;
+                    }
+                    try (InputStream in = new FileInputStream(src);
+                         OutputStream out = resolver.openOutputStream(itemUri)) {
+                        if (out == null) {
+                            call.reject("Could not open Downloads output stream");
+                            return;
+                        }
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                        }
+                        out.flush();
+                    }
+                    values.clear();
+                    values.put(MediaStore.Downloads.IS_PENDING, 0);
+                    resolver.update(itemUri, values, null, null);
+                    JSObject ret = new JSObject();
+                    ret.put("exported", true);
+                    ret.put("uri", itemUri.toString());
+                    call.resolve(ret);
+                    return;
+                }
+                File pubDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TubePlus");
+                if (!pubDir.exists()) pubDir.mkdirs();
+                File dst = new File(pubDir, targetName);
+                try (InputStream in = new FileInputStream(src);
+                     OutputStream out = new FileOutputStream(dst)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
+                }
+                JSObject ret = new JSObject();
+                ret.put("exported", true);
+                ret.put("uri", "file://" + dst.getAbsolutePath());
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject(ex.getMessage() != null ? ex.getMessage() : "Export failed");
+            }
+        });
     }
 
     @PluginMethod

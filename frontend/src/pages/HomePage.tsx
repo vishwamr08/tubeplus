@@ -12,6 +12,7 @@ import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { useDeviceSettings } from '../utils/settings';
 import type { VideoItem } from '../types';
 
@@ -30,7 +31,16 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
     signInWithGoogle,
   } = useAuth();
   const qc = useQueryClient();
+  const { showToast } = useToast();
   const [deviceSettings] = useDeviceSettings();
+  const [hiddenVideoIds, setHiddenVideoIds] = useState<Record<string, boolean>>({});
+  const [hiddenChannelIds, setHiddenChannelIds] = useState<Record<string, boolean>>({});
+  const [undoBanner, setUndoBanner] = useState<{
+    videoId?: string;
+    channelId?: string;
+    feedbackType: 'not_interested' | 'dont_recommend_channel';
+    label: string;
+  } | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const urlCategory = searchParams.get('category');
 
@@ -122,12 +132,79 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
     for (const p of pages) {
       for (const v of p.items || []) {
         if (!v?.id || v.sourceType !== 'youtube' || seen.has(v.id)) continue;
+        if (hiddenVideoIds[v.id]) continue;
+        if (v.channelId && hiddenChannelIds[v.channelId]) continue;
         seen.add(v.id);
         out.push(v);
       }
     }
     return out;
-  }, [homeQuery.data?.pages]);
+  }, [homeQuery.data?.pages, hiddenVideoIds, hiddenChannelIds]);
+
+  const handleNotInterested = async (video: VideoItem) => {
+    setHiddenVideoIds((prev) => ({ ...prev, [video.id]: true }));
+    setUndoBanner({
+      videoId: video.id,
+      feedbackType: 'not_interested',
+      label: 'Video removed from your recommendations',
+    });
+    try {
+      await api.saveRecommendationFeedback({
+        videoId: video.id,
+        feedbackType: 'not_interested',
+      });
+    } catch {
+      showToast('Could not save feedback right now');
+    }
+  };
+
+  const handleDontRecommendChannel = async (video: VideoItem) => {
+    const chId = video.channelId || video.channelName;
+    if (!chId) return;
+    setHiddenChannelIds((prev) => ({ ...prev, [chId]: true }));
+    setUndoBanner({
+      channelId: chId,
+      feedbackType: 'dont_recommend_channel',
+      label: `Won't recommend videos from ${video.channelName}`,
+    });
+    try {
+      await api.saveRecommendationFeedback({
+        channelId: chId,
+        feedbackType: 'dont_recommend_channel',
+      });
+    } catch {
+      showToast('Could not save channel preference right now');
+    }
+  };
+
+  const handleUndoFeedback = async () => {
+    if (!undoBanner) return;
+    const cur = undoBanner;
+    setUndoBanner(null);
+    if (cur.videoId) {
+      setHiddenVideoIds((prev) => {
+        const next = { ...prev };
+        delete next[cur.videoId!];
+        return next;
+      });
+    }
+    if (cur.channelId) {
+      setHiddenChannelIds((prev) => {
+        const next = { ...prev };
+        delete next[cur.channelId!];
+        return next;
+      });
+    }
+    try {
+      await api.deleteRecommendationFeedback({
+        videoId: cur.videoId,
+        channelId: cur.channelId,
+        feedbackType: cur.feedbackType,
+      });
+    } catch {
+      // ignore undo error
+    }
+  };
 
   const scrollKey = `${HOME_SCROLL_PREFIX}${apiCategory}`;
   useEffect(() => {
@@ -236,6 +313,22 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
         </div>
       )}
 
+      {undoBanner && (
+        <div
+          role="status"
+          className="mx-3 sm:mx-6 mt-3 rounded-xl bg-[#212121] text-white dark:bg-[#272727] px-3.5 py-2.5 text-[13px] flex items-center justify-between gap-3"
+        >
+          <span className="truncate">{undoBanner.label}</span>
+          <button
+            type="button"
+            onClick={() => void handleUndoFeedback()}
+            className="text-[#3ea6ff] font-medium shrink-0 hover:underline"
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
       <div className="sm:px-6 pt-0 sm:pt-4">
         {homeQuery.isLoading ? (
           <div className="space-y-6">
@@ -263,6 +356,8 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
               videos={topVideos}
               onSaveToPlaylist={(v) => setPlaylistVideo(v)}
               onDownload={(v) => setDownloadVideo(v)}
+              onNotInterested={(v) => void handleNotInterested(v)}
+              onDontRecommendChannel={(v) => void handleDontRecommendChannel(v)}
             />
 
             {isMainFeedTab && shorts.length > 0 && (
@@ -277,6 +372,8 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
                 videos={restVideos}
                 onSaveToPlaylist={(v) => setPlaylistVideo(v)}
                 onDownload={(v) => setDownloadVideo(v)}
+                onNotInterested={(v) => void handleNotInterested(v)}
+                onDontRecommendChannel={(v) => void handleDontRecommendChannel(v)}
               />
             )}
           </>

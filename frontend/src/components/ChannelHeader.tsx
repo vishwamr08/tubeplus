@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Share2 } from 'lucide-react';
 import type { ChannelDetail } from '../types';
-import { formatSubscribers, formatViews, getSourceLabel, resolveMediaUrl } from '../utils/format';
+import { decodeHtmlEntities, formatSubscribers, formatViews, getSourceLabel, resolveMediaUrl } from '../utils/format';
 
 interface ChannelHeaderProps {
   channel: ChannelDetail;
@@ -32,7 +32,7 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHe
   return (
     <>
       {bannerSrc && !bannerError && (
-        <div className="w-full h-24 sm:h-40 md:h-48 rounded-xl sm:rounded-2xl overflow-hidden bg-[#272727] mt-1 sm:mt-2">
+        <div className="-mx-3 sm:mx-0 w-[calc(100%+1.5rem)] sm:w-full aspect-[6.2/1] sm:aspect-auto sm:h-40 md:h-48 rounded-none sm:rounded-2xl overflow-hidden bg-[#272727] mt-0 sm:mt-2">
           <img
             src={bannerSrc}
             alt={channel.name}
@@ -60,7 +60,7 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHe
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <h1 className="text-xl sm:text-3xl font-bold truncate">{channel.name}</h1>
+            <h1 className="text-xl sm:text-3xl font-bold truncate">{decodeHtmlEntities(channel.name)}</h1>
             <div className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
               {channel.handle || channel.sourceId} •{' '}
               {formatSubscribers(channel.subscribersCount, channel.hiddenSubscriberCount)} •{' '}
@@ -69,7 +69,7 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHe
               {channel.sourceType === 'own' ? ` • ${getSourceLabel(channel.sourceType)}` : ''}
             </div>
             <p className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa] line-clamp-2 mt-1 max-w-2xl">
-              {channel.description}
+              {decodeHtmlEntities(channel.description)}
             </p>
           </div>
         </div>

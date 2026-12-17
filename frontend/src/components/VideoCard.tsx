@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { MoreVertical } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { formatRelativeTime, formatViews } from '../utils/format';
+import { decodeHtmlEntities, formatRelativeTime, formatViews } from '../utils/format';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -17,6 +17,8 @@ interface VideoCardProps {
   eager?: boolean;
   onSaveToPlaylist?: (video: VideoItem) => void;
   onDownload?: (video: VideoItem) => void;
+  onNotInterested?: (video: VideoItem) => void;
+  onDontRecommendChannel?: (video: VideoItem) => void;
 }
 
 export const VideoCard = memo(function VideoCard({
@@ -25,6 +27,8 @@ export const VideoCard = memo(function VideoCard({
   eager = false,
   onSaveToPlaylist,
   onDownload,
+  onNotInterested,
+  onDontRecommendChannel,
 }: VideoCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const qc = useQueryClient();
@@ -92,6 +96,24 @@ export const VideoCard = memo(function VideoCard({
       }
     : undefined;
 
+  const handleMenuNotInterested = onNotInterested
+    ? (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuOpen(false);
+        onNotInterested(video);
+      }
+    : undefined;
+
+  const handleMenuDontRecommendChannel = onDontRecommendChannel
+    ? (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuOpen(false);
+        onDontRecommendChannel(video);
+      }
+    : undefined;
+
   /* Watch Page Up-Next & Mobile Recommendations Compact Item (168x94 desktop / 160x90 mobile) */
   if (layout === 'compact') {
     return (
@@ -131,10 +153,10 @@ export const VideoCard = memo(function VideoCard({
               e.stopPropagation();
               setMenuOpen((p) => !p);
             }}
-            className="w-8 h-8 flex items-center justify-center rounded-full text-[#606060] dark:text-[#aaaaaa] hover:bg-black/5 dark:hover:bg-white/10 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity"
+            className="w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center rounded-full text-[#606060] dark:text-[#aaaaaa] hover:bg-black/5 dark:hover:bg-white/10 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity"
             aria-label="More options"
           >
-            <MoreVertical className="w-4 h-4" />
+            <MoreVertical className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
           </button>
           <VideoActionMenu
             video={video}
@@ -143,6 +165,8 @@ export const VideoCard = memo(function VideoCard({
             onWatchLater={handleWatchLater}
             onSaveToPlaylist={handleMenuSavePlaylist}
             onDownload={handleMenuDownload}
+            onNotInterested={handleMenuNotInterested}
+            onDontRecommendChannel={handleMenuDontRecommendChannel}
             onShare={handleShare}
           />
         </div>
@@ -161,7 +185,7 @@ export const VideoCard = memo(function VideoCard({
         <Link to={watchUrl} className={`${thumbWidthCls} shrink-0 block`}>
           <VideoThumbnail
             src={video.thumbnailUrl}
-            alt={video.title}
+            alt={decodeHtmlEntities(video.title)}
             durationSeconds={video.durationSeconds}
             isLive={isLive}
             progressPct={progressPct}
@@ -173,16 +197,16 @@ export const VideoCard = memo(function VideoCard({
         {/* Responsive Metadata: m.youtube.com vertical stack on mobile (< sm), horizontal row details on desktop (>= sm) */}
         <div className="flex flex-1 gap-3 sm:gap-0 px-3 sm:px-0 pt-3 pb-4 sm:pt-0.5 sm:pb-0 min-w-0 relative">
           <Link to={channelUrl} className="sm:hidden shrink-0 mt-0.5">
-            <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="sm" isLive={isLive} />
+            <ChannelAvatar src={video.channelAvatar} name={decodeHtmlEntities(video.channelName)} size="sm" isLive={isLive} />
           </Link>
           <div className="flex-1 flex flex-col min-w-0 pr-7 sm:pr-8">
             <Link to={watchUrl} className="block">
               <h3 className="text-[14px] sm:text-[18px] font-medium sm:font-normal leading-[20px] sm:leading-[26px] text-[#0f0f0f] dark:text-[#f1f1f1] line-clamp-2">
-                {video.title}
+                {decodeHtmlEntities(video.title)}
               </h3>
             </Link>
             <div className="sm:hidden text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
-              {video.channelName} • {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
+              {decodeHtmlEntities(video.channelName)} • {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
             </div>
             <div className="hidden sm:block text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-1">
               {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
@@ -192,13 +216,13 @@ export const VideoCard = memo(function VideoCard({
                 to={channelUrl}
                 className="hidden sm:flex items-center gap-2 py-2.5 text-[12px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] w-fit"
               >
-                <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="xs" />
-                <span className="truncate">{video.channelName}</span>
+                <ChannelAvatar src={video.channelAvatar} name={decodeHtmlEntities(video.channelName)} size="xs" />
+                <span className="truncate">{decodeHtmlEntities(video.channelName)}</span>
               </Link>
             )}
             {video.description && (
               <p className="hidden sm:line-clamp-2 text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-1">
-                {video.description}
+                {decodeHtmlEntities(video.description)}
               </p>
             )}
           </div>
@@ -236,7 +260,7 @@ export const VideoCard = memo(function VideoCard({
       <Link to={watchUrl} className="block">
         <VideoThumbnail
           src={video.thumbnailUrl}
-          alt={video.title}
+          alt={decodeHtmlEntities(video.title)}
           durationSeconds={video.durationSeconds}
           isLive={isLive}
           progressPct={progressPct}
@@ -246,20 +270,20 @@ export const VideoCard = memo(function VideoCard({
       </Link>
 
       <div className="flex gap-3 px-3 pt-3 pb-4 sm:px-0 sm:pt-3 sm:pb-0 relative">
-        <Link to={channelUrl} className="shrink-0 mt-0.5" aria-label={`Go to ${video.channelName}`}>
-          <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="sm" isLive={isLive} />
+        <Link to={channelUrl} className="shrink-0 mt-0.5" aria-label={`Go to ${decodeHtmlEntities(video.channelName)}`}>
+          <ChannelAvatar src={video.channelAvatar} name={decodeHtmlEntities(video.channelName)} size="sm" isLive={isLive} />
         </Link>
 
         <div className="flex-1 min-w-0 pr-7">
           <Link to={watchUrl} className="block">
             <h3 className="text-[14px] sm:text-[16px] font-medium leading-[20px] sm:leading-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] line-clamp-2">
-              {video.title}
+              {decodeHtmlEntities(video.title)}
             </h3>
           </Link>
 
           {/* Mobile single-line metadata matching lockupMetadataViewModel ("Channel • 70M views • 2 years ago") */}
           <div className="sm:hidden text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
-            {video.channelName} • {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
+            {decodeHtmlEntities(video.channelName)} • {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
           </div>
 
           {/* Desktop 2-line metadata */}
@@ -268,7 +292,7 @@ export const VideoCard = memo(function VideoCard({
               to={channelUrl}
               className="text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] block truncate"
             >
-              {video.channelName}
+              {decodeHtmlEntities(video.channelName)}
             </Link>
             <div className="text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] truncate">
               {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
@@ -276,7 +300,7 @@ export const VideoCard = memo(function VideoCard({
           </div>
         </div>
 
-        <div className="absolute top-2.5 right-1 sm:right-0">
+        <div className="absolute top-2 right-0 sm:top-2.5">
           <button
             type="button"
             onClick={(e) => {
@@ -284,10 +308,10 @@ export const VideoCard = memo(function VideoCard({
               e.stopPropagation();
               setMenuOpen((p) => !p);
             }}
-            className="w-8 h-8 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+            className="w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
             aria-label="More actions"
           >
-            <MoreVertical className="w-4 h-4" />
+            <MoreVertical className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
           </button>
           <VideoActionMenu
             video={video}
@@ -296,6 +320,8 @@ export const VideoCard = memo(function VideoCard({
             onWatchLater={handleWatchLater}
             onSaveToPlaylist={handleMenuSavePlaylist}
             onDownload={handleMenuDownload}
+            onNotInterested={handleMenuNotInterested}
+            onDontRecommendChannel={handleMenuDontRecommendChannel}
             onShare={handleShare}
           />
         </div>

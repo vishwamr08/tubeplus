@@ -449,14 +449,14 @@ describe('TubePlus Platform UI', () => {
     });
   });
 
-  it('renders MobileBottomNav with 4 m.youtube.com tabs and validates HTTPS backend overrides and Render media URLs', () => {
-    renderWithProviders(<MobileBottomNav />, '/subscriptions');
+  it('renders MobileBottomNav with 5 m.youtube.com tabs and validates HTTPS backend overrides and Render media URLs', () => {
+    renderWithProviders(<MobileBottomNav onOpenCreate={() => {}} />, '/subscriptions');
     expect(screen.getByRole('navigation', { name: /mobile bottom navigation/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument();
 
     expect(() => setCustomBackendUrl('http://insecure.example.com')).toThrow(/https/i);
     setCustomBackendUrl('https://api.tubeplus.example.com/');
@@ -1402,16 +1402,16 @@ describe('TubePlus Platform UI', () => {
     youView.unmount();
   });
 
-  it('renders 4-tab m.youtube.com MobileBottomNav, removes separate YouTube connect API, and supports HomePage next-page error recovery', async () => {
+  it('renders 5-tab m.youtube.com MobileBottomNav, removes separate YouTube connect API, and supports HomePage next-page error recovery', async () => {
     expect((api as Record<string, unknown>).getYouTubeConnectUrl).toBeUndefined();
     expect((api as Record<string, unknown>).disconnectYouTube).toBeUndefined();
 
-    const navRender = renderWithProviders(<MobileBottomNav />);
+    const navRender = renderWithProviders(<MobileBottomNav onOpenCreate={() => {}} />);
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument();
     navRender.unmount();
 
     vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
@@ -1601,6 +1601,7 @@ describe('TubePlus Platform UI', () => {
     };
 
     try {
+      const upsertSpy = vi.spyOn(api, 'upsertDownloadRecord').mockResolvedValue({ ok: true } as never);
       const samplePayload = new Uint8Array(65536).fill(42);
       let attempt = 0;
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
@@ -1660,10 +1661,119 @@ describe('TubePlus Platform UI', () => {
         },
       ]);
       expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(upsertSpy).toHaveBeenCalled();
     } finally {
       HTMLAnchorElement.prototype.click = origClick;
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
     }
+  });
+
+  it('does not record premature WatchPage history on mount and supports History pause + recommendation feedback Undo', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-mobile-flow');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'u-mobile-1',
+      username: 'mobile_user',
+      email: 'mobile@example.com',
+      displayName: 'Mobile User',
+      avatarUrl: '',
+      role: 'user',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'getVideo').mockResolvedValue(sampleYouTubeVideo);
+    vi.spyOn(api, 'getRelatedVideos').mockResolvedValue({ items: [], hasMore: false });
+    vi.spyOn(api, 'getComments').mockResolvedValue({ items: [] });
+    const recordHistSpy = vi.spyOn(api, 'recordHistory').mockResolvedValue({ ok: true, paused: false });
+
+    const watchView = renderWithProviders(
+      <Routes>
+        <Route path="/watch/:id" element={<WatchPage />} />
+      </Routes>,
+      `/watch/${sampleYouTubeVideo.id}`
+    );
+    await waitFor(() => {
+      expect(screen.getAllByText(sampleYouTubeVideo.title).length).toBeGreaterThan(0);
+    });
+    // Mounting WatchPage alone (without playback starting) must NOT record watch history
+    expect(recordHistSpy).not.toHaveBeenCalled();
+    recordHistSpy.mockRestore();
+    watchView.unmount();
+
+    // Pause watch history in LibraryPage section="history"
+    vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [sampleYouTubeVideo] });
+    let serverPrefs = {
+      userId: 'u-mobile-1',
+      theme: 'dark' as const,
+      preferredCategories: [] as string[],
+      preferredSources: ['youtube', 'own'],
+      aiPersonalizationEnabled: true,
+      autoplayEnabled: true,
+      historyPaused: false,
+    };
+    const getPrefsSpy = vi.spyOn(api, 'getPreferences').mockImplementation(async () => ({ ...serverPrefs }));
+    const savePrefsSpy = vi.spyOn(api, 'savePreferences').mockImplementation(async (p) => {
+      serverPrefs = { ...serverPrefs, ...p, theme: 'dark' };
+      return p;
+    });
+
+    const histView = renderWithProviders(<LibraryPage section="history" />, '/history');
+    await waitFor(() => {
+      expect(getPrefsSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByRole('button', { name: /Pause watch history/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Pause watch history/i }));
+    await waitFor(() => {
+      expect(savePrefsSpy).toHaveBeenCalledWith(expect.objectContaining({ historyPaused: true }));
+    });
+    // Subsequent recordHistory calls skip persistence when paused locally
+    const pausedRes = await api.recordHistory({
+      videoId: sampleYouTubeVideo.id,
+      positionSeconds: 10,
+      video: sampleYouTubeVideo,
+    });
+    expect(pausedRes.paused).toBe(true);
+    histView.unmount();
+
+    // Recommendation feedback: "Not interested" removes card optimistically & "Undo" restores it
+    vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getHome').mockResolvedValue({
+      items: [sampleYouTubeVideo],
+      page: 1,
+      limit: 30,
+      total: 1,
+      hasMore: false,
+    });
+    const saveFbSpy = vi.spyOn(api, 'saveRecommendationFeedback').mockResolvedValue({
+      ok: true,
+      feedback: {
+        id: 'fb-1',
+        userId: 'u-mobile-1',
+        videoId: sampleYouTubeVideo.id,
+        feedbackType: 'not_interested',
+        createdAt: '2026-12-10T00:00:00Z',
+      },
+    });
+    const delFbSpy = vi.spyOn(api, 'deleteRecommendationFeedback').mockResolvedValue({ ok: true });
+
+    renderWithProviders(<HomePage />, '/');
+    await waitFor(() => {
+      expect(screen.getByText(sampleYouTubeVideo.title)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    await waitFor(() => {
+      expect(screen.getByText('Not interested')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('Not interested'));
+    await waitFor(() => {
+      expect(saveFbSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ videoId: sampleYouTubeVideo.id, feedbackType: 'not_interested' })
+      );
+      expect(screen.queryByText(sampleYouTubeVideo.title)).not.toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => {
+      expect(delFbSpy).toHaveBeenCalled();
+      expect(screen.getByText(sampleYouTubeVideo.title)).toBeInTheDocument();
+    });
   });
 });

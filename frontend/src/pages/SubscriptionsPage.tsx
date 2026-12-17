@@ -203,9 +203,9 @@ export function SubscriptionsPage() {
   const localVideos = subsQuery.data?.videos || [];
 
   return (
-    <div className="max-w-[2000px] mx-auto px-3 sm:px-6 pt-3 pb-16 md:pb-12 space-y-4 sm:space-y-6">
+    <div className="max-w-[2000px] mx-auto sm:px-6 pt-3 pb-20 md:pb-12 space-y-4 sm:space-y-6">
       {/* Header + Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div className="px-3 sm:px-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
           <h1 className="text-[20px] sm:text-[24px] font-bold flex items-center gap-2 tracking-tight">
             <span>Subscriptions</span>
@@ -245,7 +245,7 @@ export function SubscriptionsPage() {
 
       {/* View Mode & Channel Sort Toolbar */}
       {ytConnected && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="px-3 sm:px-0 flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-full bg-[#f2f2f2] dark:bg-[#222222] p-1">
             <button
               type="button"
@@ -440,7 +440,7 @@ export function SubscriptionsPage() {
         <>
           {/* Connected YouTube Channels Strip */}
           {ytConnected && filteredChannels.length > 0 && (
-            <div className="space-y-2 border-b border-[#e5e5e5] dark:border-[#303030] pb-4">
+            <div className="px-3 sm:px-0 space-y-2 border-b border-[#e5e5e5] dark:border-[#303030] pb-4">
               <div className="flex items-center justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
@@ -555,9 +555,9 @@ export function SubscriptionsPage() {
       {/* TubePlus Creator Subscriptions (if user subscribed inside TubePlus) */}
       {(localChannels.length > 0 || localVideos.length > 0) && (
         <section className="pt-6 border-t border-[#e5e5e5] dark:border-[#303030] space-y-4">
-          <h2 className="text-base font-bold">Followed on TubePlus</h2>
+          <h2 className="px-3 sm:px-0 text-base font-bold">Followed on TubePlus</h2>
           {localChannels.length > 0 && (
-            <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+            <div className="px-3 sm:px-0 flex gap-4 overflow-x-auto pb-2 no-scrollbar">
               {localChannels.map((ch) => (
                 <Link
                   key={ch.id}

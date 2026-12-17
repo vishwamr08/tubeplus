@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { ListVideo, MoreHorizontal } from 'lucide-react';
 import type { Playlist } from '../types';
-import { resolveMediaUrl } from '../utils/format';
+import { decodeHtmlEntities, resolveMediaUrl } from '../utils/format';
 
 interface PlaylistCardProps {
   playlist: Playlist;
@@ -11,6 +11,8 @@ interface PlaylistCardProps {
 
 export const PlaylistCard = memo(function PlaylistCard({ playlist, layout = 'grid' }: PlaylistCardProps) {
   const to = `/playlists/${encodeURIComponent(playlist.id)}`;
+  const decodedTitle = decodeHtmlEntities(playlist.title);
+  const hasKnownCount = playlist.itemCount > 0 || !playlist.id.startsWith('ytpl_');
 
   if (layout === 'row') {
     return (
@@ -24,7 +26,7 @@ export const PlaylistCard = memo(function PlaylistCard({ playlist, layout = 'gri
             {playlist.thumbnailUrl ? (
               <img
                 src={resolveMediaUrl(playlist.thumbnailUrl)}
-                alt={playlist.title}
+                alt={decodedTitle}
                 loading="lazy"
                 className="w-full h-full object-cover"
               />
@@ -33,17 +35,19 @@ export const PlaylistCard = memo(function PlaylistCard({ playlist, layout = 'gri
             )}
             <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-semibold inline-flex items-center gap-1">
               <ListVideo className="w-3 h-3" />
-              <span>{playlist.itemCount}</span>
+              <span>{hasKnownCount ? playlist.itemCount : 'Playlist'}</span>
             </span>
           </div>
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[14px] font-semibold line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]">
-            {playlist.title}
+            {decodedTitle}
           </div>
           <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
-            {playlist.isPublic ? 'Public' : 'Private'} • {playlist.itemCount}{' '}
-            {playlist.itemCount === 1 ? 'video' : 'videos'}
+            {playlist.isPublic ? 'Public' : 'Private'}
+            {hasKnownCount
+              ? ` • ${playlist.itemCount} ${playlist.itemCount === 1 ? 'video' : 'videos'}`
+              : ' • YouTube playlist'}
           </div>
         </div>
         <MoreHorizontal className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
@@ -62,7 +66,7 @@ export const PlaylistCard = memo(function PlaylistCard({ playlist, layout = 'gri
           {playlist.thumbnailUrl ? (
             <img
               src={resolveMediaUrl(playlist.thumbnailUrl)}
-              alt={playlist.title}
+              alt={decodedTitle}
               loading="lazy"
               className="w-full h-full object-cover"
             />
@@ -72,13 +76,15 @@ export const PlaylistCard = memo(function PlaylistCard({ playlist, layout = 'gri
           <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-white text-[11px] font-semibold inline-flex items-center gap-1">
             <ListVideo className="w-3 h-3" />
             <span>
-              {playlist.itemCount} {playlist.itemCount === 1 ? 'video' : 'videos'}
+              {hasKnownCount
+                ? `${playlist.itemCount} ${playlist.itemCount === 1 ? 'video' : 'videos'}`
+                : 'Playlist'}
             </span>
           </span>
         </div>
       </div>
       <div className="font-semibold text-sm line-clamp-1 text-[#0f0f0f] dark:text-[#f1f1f1]">
-        {playlist.title}
+        {decodedTitle}
       </div>
       <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
         {playlist.isPublic ? 'Public playlist' : 'Private playlist'}

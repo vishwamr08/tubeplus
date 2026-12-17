@@ -26,14 +26,14 @@ export function AuthModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4"
+      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4"
       onClick={closeAuthModal}
       role="dialog"
       aria-modal="true"
       aria-labelledby="tubeplus-signin-title"
     >
       <div
-        className="w-full max-w-[420px] rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-black/10 dark:border-white/15 shadow-2xl p-6 pb-safe relative"
+        className="w-full max-w-[420px] max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-black/10 dark:border-white/15 shadow-2xl p-6 pb-safe relative"
         onClick={(e) => e.stopPropagation()}
       >
         <button

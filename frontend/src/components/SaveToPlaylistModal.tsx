@@ -57,7 +57,7 @@ export function SaveToPlaylistModal({ video, onClose }: SaveToPlaylistModalProps
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
+    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
       <div className="w-full max-w-sm rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 pb-safe relative max-h-[85dvh] overflow-y-auto">
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-medium text-base">Save video to...</h3>

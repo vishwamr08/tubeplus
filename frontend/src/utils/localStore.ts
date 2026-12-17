@@ -21,6 +21,9 @@ export interface LocalWatchHistoryEntry {
   video: VideoItem;
   watchedAt: string;
   positionSeconds: number;
+  watchDurationSeconds?: number;
+  durationSeconds?: number;
+  completionPercent?: number;
   completed?: boolean;
 }
 
@@ -135,6 +138,14 @@ function sanitizeBucket(raw: unknown): LocalUserBucket {
         video: vid,
         watchedAt: typeof item.watchedAt === 'string' ? item.watchedAt : new Date().toISOString(),
         positionSeconds: typeof item.positionSeconds === 'number' && item.positionSeconds >= 0 ? item.positionSeconds : 0,
+        watchDurationSeconds:
+          typeof item.watchDurationSeconds === 'number' && item.watchDurationSeconds >= 0
+            ? item.watchDurationSeconds
+            : undefined,
+        durationSeconds:
+          typeof item.durationSeconds === 'number' && item.durationSeconds > 0 ? item.durationSeconds : undefined,
+        completionPercent:
+          typeof item.completionPercent === 'number' && item.completionPercent >= 0 ? item.completionPercent : undefined,
         completed: Boolean(item.completed),
       });
       if (watchHistory.length >= MAX_WATCH_HISTORY) break;
@@ -339,25 +350,85 @@ export const localStore = {
   // Watch history
   listWatchHistory(userId?: string | null): VideoItem[] {
     const doc = loadLocalStore();
-    return getBucket(doc, userId).watchHistory.map((e) => ({
-      ...e.video,
-      watchProgressSeconds: e.positionSeconds,
-    }));
+    return [...getBucket(doc, userId).watchHistory]
+      .sort((a, b) => Date.parse(b.watchedAt || '') - Date.parse(a.watchedAt || ''))
+      .map((e) => ({
+        ...e.video,
+        watchProgressSeconds: e.positionSeconds,
+        watchDurationSeconds: e.watchDurationSeconds,
+        completionPercent: e.completionPercent,
+        watchedAt: e.watchedAt,
+        completed: Boolean(e.completed),
+      }));
   },
 
-  recordWatchHistory(video: VideoItem, positionSeconds = 0, completed = false, userId?: string | null): void {
+  recordWatchHistory(
+    video: VideoItem,
+    positionSeconds = 0,
+    completed = false,
+    userId?: string | null,
+    stats?: { watchedDurationSeconds?: number; durationSeconds?: number }
+  ): void {
     const safeVid = sanitizeVideo(video);
     if (!safeVid) return;
     const doc = loadLocalStore();
     const bucket = getBucket(doc, userId);
+    const existing = bucket.watchHistory.find((item) => item.video.id === safeVid.id);
+    const mergedVideo =
+      safeVid.title === 'Saved video' && existing?.video && existing.video.title !== 'Saved video'
+        ? existing.video
+        : safeVid;
+    const prevWatched = existing?.watchDurationSeconds || 0;
+    const deltaWatched = Math.max(0, Math.floor(stats?.watchedDurationSeconds || 0));
+    const totalWatched = prevWatched + deltaWatched;
+    const effDuration = Math.max(
+      0,
+      Math.floor(stats?.durationSeconds || mergedVideo.durationSeconds || existing?.durationSeconds || 0)
+    );
+    const cleanPos = Math.max(0, Math.floor(positionSeconds));
+    let completionPercent = existing?.completionPercent || 0;
+    if (effDuration > 0) {
+      const best = Math.max(cleanPos, Math.min(effDuration, totalWatched));
+      const nextPct = Math.min(100, (best * 100) / effDuration);
+      if (nextPct > completionPercent) completionPercent = nextPct;
+    }
+    const isCompleted = Boolean(completed || existing?.completed || completionPercent >= 90);
     const filtered = bucket.watchHistory.filter((item) => item.video.id !== safeVid.id);
     filtered.unshift({
-      video: safeVid,
+      video: mergedVideo,
       watchedAt: new Date().toISOString(),
-      positionSeconds: Math.max(0, Math.floor(positionSeconds)),
-      completed,
+      positionSeconds: cleanPos,
+      watchDurationSeconds: Math.max(totalWatched, cleanPos),
+      durationSeconds: effDuration || undefined,
+      completionPercent: completionPercent > 0 ? Math.round(completionPercent * 10) / 10 : undefined,
+      completed: isCompleted,
     });
     bucket.watchHistory = filtered.slice(0, MAX_WATCH_HISTORY);
+    saveLocalStore(doc);
+  },
+
+  replaceWatchHistory(items: VideoItem[], userId?: string | null): void {
+    const doc = loadLocalStore();
+    const bucket = getBucket(doc, userId);
+    const entries: LocalWatchHistoryEntry[] = [];
+    const seen = new Set<string>();
+    for (const raw of items || []) {
+      const safe = sanitizeVideo(raw);
+      if (!safe || seen.has(safe.id)) continue;
+      seen.add(safe.id);
+      entries.push({
+        video: safe,
+        watchedAt: raw.watchedAt || safe.publishedAt || new Date().toISOString(),
+        positionSeconds: Math.max(0, Math.floor(raw.watchProgressSeconds || 0)),
+        watchDurationSeconds:
+          typeof raw.watchDurationSeconds === 'number' ? Math.max(0, Math.floor(raw.watchDurationSeconds)) : undefined,
+        durationSeconds: safe.durationSeconds > 0 ? safe.durationSeconds : undefined,
+        completionPercent: typeof raw.completionPercent === 'number' ? raw.completionPercent : undefined,
+        completed: Boolean(raw.completed),
+      });
+      if (entries.length >= MAX_WATCH_HISTORY) break;
+    }
+    bucket.watchHistory = entries;
     saveLocalStore(doc);
   },
 
@@ -580,6 +651,17 @@ export const localStore = {
   clearSearchHistory(userId?: string | null): void {
     const doc = loadLocalStore();
     getBucket(doc, userId).searchHistory = [];
+    saveLocalStore(doc);
+  },
+
+  removeSearchHistoryItem(idOrQuery: string, userId?: string | null): void {
+    const target = idOrQuery.trim().toLowerCase();
+    if (!target) return;
+    const doc = loadLocalStore();
+    const bucket = getBucket(doc, userId);
+    bucket.searchHistory = bucket.searchHistory.filter(
+      (s) => s.id.toLowerCase() !== target && s.query.trim().toLowerCase() !== target
+    );
     saveLocalStore(doc);
   },
 

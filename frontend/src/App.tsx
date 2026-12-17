@@ -141,7 +141,7 @@ function AppShell() {
           />
         )}
 
-        <main className="flex-1 min-w-0">
+        <main className="flex-1 min-w-0 isolate">
           <Suspense fallback={<PageFallback />}>
             <Routes>
               <Route path="/" element={<HomePage onOpenExplore={() => setMobileMenuOpen(true)} />} />
@@ -170,7 +170,7 @@ function AppShell() {
         </main>
       </div>
 
-      {!inPip && !isWatchRoute && <MobileBottomNav />}
+      {!inPip && !isWatchRoute && <MobileBottomNav onOpenCreate={() => setUploadOpen(true)} />}
       <Suspense fallback={null}>
         <AuthModal />
         {uploadOpen && <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} />}

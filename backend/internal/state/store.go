@@ -59,11 +59,21 @@ type Store interface {
 
 	// History & Watch Later
 	RecordWatchHistory(ctx context.Context, userID, videoID string, positionSec int, completed bool) error
+	RecordWatchHistoryWithStats(ctx context.Context, userID, videoID string, positionSec, watchedDurationSec, durationSec int, completed bool) error
 	ListWatchHistory(ctx context.Context, userID string) ([]models.Video, error)
 	DeleteWatchHistoryItem(ctx context.Context, userID, videoID string) error
 	ClearWatchHistory(ctx context.Context, userID string) error
 	ToggleWatchLater(ctx context.Context, userID, videoID string) (saved bool, err error)
 	ListWatchLater(ctx context.Context, userID string) ([]models.Video, error)
+
+	// Downloads & Recommendation Feedback
+	UpsertDownload(ctx context.Context, d models.DownloadRecord) error
+	ListDownloads(ctx context.Context, userID string) ([]models.DownloadRecord, error)
+	DeleteDownload(ctx context.Context, userID, videoID string) error
+	SaveRecommendationFeedback(ctx context.Context, fb models.RecommendationFeedback) error
+	ListRecommendationFeedback(ctx context.Context, userID string) ([]models.RecommendationFeedback, error)
+	DeleteRecommendationFeedback(ctx context.Context, userID, videoID, channelID, feedbackType string) error
+	DeleteSearchHistoryItem(ctx context.Context, userID, idOrQuery string) error
 
 	// Playlists
 	CreatePlaylist(ctx context.Context, pl models.Playlist) (*models.Playlist, error)

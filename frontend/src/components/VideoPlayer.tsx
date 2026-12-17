@@ -116,7 +116,8 @@ interface VideoPlayerProps {
   offlineSrc?: string | null;
   initialTimeSeconds?: number;
   variant?: 'default' | 'shorts';
-  onProgress?: (seconds: number, duration: number) => void;
+  onPlaybackStart?: (currentTimeSeconds: number, durationSeconds: number) => void;
+  onProgress?: (seconds: number, duration: number, watchedDeltaSeconds?: number) => void;
   onPlayStateChange?: (playing: boolean, currentTimeSeconds: number) => void;
   onSeeked?: (currentTimeSeconds: number) => void;
   onMinimize?: (currentTimeSeconds: number) => void;
@@ -185,6 +186,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     offlineSrc = null,
     initialTimeSeconds = 0,
     variant = 'default',
+    onPlaybackStart,
     onProgress,
     onPlayStateChange,
     onSeeked,
@@ -212,6 +214,54 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   const autoPlayRef = useRef(autoPlay);
   autoPlayRef.current = autoPlay;
   const lockedSourcesRef = useRef<{ key: string; hls: string; direct: string }>({ key: '', hls: '', direct: '' });
+
+  const playbackStartFiredRef = useRef(false);
+  const lastWatchTickMsRef = useRef(0);
+  const pendingWatchedMsRef = useRef(0);
+  const lastProgressReportMsRef = useRef(0);
+  const lastTrackedVideoIdRef = useRef(video.id);
+  const onPlaybackStartRef = useRef(onPlaybackStart);
+  onPlaybackStartRef.current = onPlaybackStart;
+  const onProgressRef = useRef(onProgress);
+  onProgressRef.current = onProgress;
+
+  const markRealPlaybackActive = (curSec: number, durSec: number) => {
+    const now = Date.now();
+    if (!playbackStartFiredRef.current) {
+      playbackStartFiredRef.current = true;
+      lastProgressReportMsRef.current = now;
+      onPlaybackStartRef.current?.(curSec, durSec);
+    }
+    if (lastWatchTickMsRef.current === 0) {
+      lastWatchTickMsRef.current = now;
+    }
+  };
+
+  const accumulateAndMaybeReport = (curSec: number, durSec: number, forceFlush = false) => {
+    const now = Date.now();
+    if (lastWatchTickMsRef.current > 0) {
+      const dt = Math.min(10000, Math.max(0, now - lastWatchTickMsRef.current));
+      pendingWatchedMsRef.current += dt;
+    }
+    lastWatchTickMsRef.current = forceFlush ? 0 : now;
+    if (!playbackStartFiredRef.current) return;
+    if (!forceFlush && now - lastProgressReportMsRef.current < 5000) return;
+    const deltaSec = Math.floor(pendingWatchedMsRef.current / 1000);
+    if (!forceFlush && deltaSec < 4 && curSec < 4) return;
+    pendingWatchedMsRef.current = Math.max(0, pendingWatchedMsRef.current - deltaSec * 1000);
+    lastProgressReportMsRef.current = now;
+    onProgressRef.current?.(curSec, durSec, deltaSec);
+  };
+
+  useEffect(() => {
+    if (lastTrackedVideoIdRef.current !== video.id) {
+      playbackStartFiredRef.current = false;
+      lastWatchTickMsRef.current = 0;
+      pendingWatchedMsRef.current = 0;
+      lastProgressReportMsRef.current = 0;
+      lastTrackedVideoIdRef.current = video.id;
+    }
+  }, [video.id]);
 
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(propMuted);
@@ -513,18 +563,18 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                 // ignore
               }
             }
-            let tick = 0;
             progressTimer = window.setInterval(() => {
               if (destroyed || !ytPlayerRef.current) return;
               try {
+                const state = ytPlayerRef.current.getPlayerState();
                 const cur = ytPlayerRef.current.getCurrentTime();
                 const dur = ytPlayerRef.current.getDuration() || video.durationSeconds;
                 latestTimeRef.current = cur;
                 setCurrentTime(cur);
                 if (dur > 0) setDuration(dur);
-                tick += 1;
-                if (tick % 5 === 0) {
-                  onProgress?.(cur, dur);
+                if (state === 1) {
+                  markRealPlaybackActive(cur, dur);
+                  accumulateAndMaybeReport(cur, dur, false);
                 }
               } catch {
                 // ignore destroyed iframe reads
@@ -533,17 +583,25 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           },
           onStateChange: (e) => {
             const cur = e.target.getCurrentTime();
+            const dur = e.target.getDuration() || video.durationSeconds || 0;
             latestTimeRef.current = cur;
             if (e.data === 1) {
               announceActivePlayer();
               setPlaying(true);
               setYtLoading(false);
+              markRealPlaybackActive(cur, dur);
               if (!suppressSyncEmitRef.current) onPlayStateChange?.(true, cur);
             } else if (e.data === 2) {
               setPlaying(false);
+              accumulateAndMaybeReport(cur, dur, true);
               if (!suppressSyncEmitRef.current) onPlayStateChange?.(false, cur);
-            } else if (e.data === 0 && autoplayEnabled && onNext) {
-              onNext();
+            } else if (e.data === 0) {
+              const endDur = dur || cur;
+              markRealPlaybackActive(endDur, endDur);
+              accumulateAndMaybeReport(endDur, endDur, true);
+              if (autoplayEnabled && onNext) {
+                onNext();
+              }
             }
           },
           onError: (e) => {
@@ -593,8 +651,15 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       }, 8000);
     }
 
+    const handlePageHide = () => {
+      accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
+    };
+    window.addEventListener('pagehide', handlePageHide);
+
     return () => {
       destroyed = true;
+      window.removeEventListener('pagehide', handlePageHide);
+      accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
       window.clearInterval(progressTimer);
       window.clearInterval(readyPoll);
       window.clearTimeout(loadTimeout);
@@ -736,8 +801,15 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       if (autoPlay) void Promise.resolve(el.play()).catch(() => {});
     }
 
+    const handlePageHide = () => {
+      accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
+    };
+    window.addEventListener('pagehide', handlePageHide);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('pagehide', handlePageHide);
+      accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
       hlsRef.current?.destroy();
       hlsRef.current = null;
     };
@@ -929,8 +1001,8 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         <div
           className={
             isShortsVariant
-              ? 'relative z-0 w-full h-full overflow-hidden bg-[#111] [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
-              : 'relative z-0 w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-black [transform:translateZ(0)] [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
+              ? 'relative z-0 w-full h-full overflow-hidden bg-[#111] isolate [transform:translateZ(0)] [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0 [&>iframe]:pointer-events-none'
+              : 'relative z-0 w-full aspect-video rounded-none sm:rounded-xl overflow-hidden bg-black isolate [transform:translateZ(0)] [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0'
           }
         >
           {isShortsVariant && video.thumbnailUrl && !ytErrorMsg && (
@@ -1085,17 +1157,25 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           announceActivePlayer();
           setMediaLoading(false);
           setPlaying(true);
+          const el = videoRef.current;
+          markRealPlaybackActive(el?.currentTime || 0, el?.duration || video.durationSeconds || 0);
           if (!suppressSyncEmitRef.current) {
-            onPlayStateChange?.(true, videoRef.current?.currentTime || 0);
+            onPlayStateChange?.(true, el?.currentTime || 0);
           }
         }}
         onPause={() => {
           setPlaying(false);
+          const el = videoRef.current;
+          accumulateAndMaybeReport(el?.currentTime || 0, el?.duration || video.durationSeconds || 0, true);
           if (!suppressSyncEmitRef.current) {
-            onPlayStateChange?.(false, videoRef.current?.currentTime || 0);
+            onPlayStateChange?.(false, el?.currentTime || 0);
           }
         }}
         onEnded={() => {
+          const el = videoRef.current;
+          const endDur = el?.duration || video.durationSeconds || latestTimeRef.current;
+          markRealPlaybackActive(endDur, endDur);
+          accumulateAndMaybeReport(endDur, endDur, true);
           if (onNext) onNext();
         }}
         onSeeked={() => {
@@ -1109,8 +1189,9 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           latestTimeRef.current = el.currentTime;
           setCurrentTime(el.currentTime);
           if (el.duration) setDuration(el.duration);
-          if (Math.floor(el.currentTime) % 5 === 0) {
-            onProgress?.(el.currentTime, el.duration || video.durationSeconds);
+          if (!el.paused && !el.ended && el.currentTime > 0.25) {
+            markRealPlaybackActive(el.currentTime, el.duration || video.durationSeconds || 0);
+            accumulateAndMaybeReport(el.currentTime, el.duration || video.durationSeconds || 0, false);
           }
         }}
         onError={() => {

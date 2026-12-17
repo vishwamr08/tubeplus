@@ -21,6 +21,8 @@
   --yt-spec-brand-red: #ff0033;
   --yt-spec-badge-chip-background: rgba(0, 0, 0, 0.05);
   --ytd-masthead-height: 56px;
+  --ytm-header-height: 48px;
+  --ytm-pivot-height: 56px;
   --ytd-persistent-guide-width: 240px;
   --ytd-mini-guide-width: 72px;
   --ytd-rich-grid-item-margin: 16px;
@@ -78,6 +80,7 @@ body {
   color: var(--tp-text);
   font-family: 'Roboto', Arial, sans-serif;
   overflow-x: clip;
+  overscroll-behavior-y: contain;
 }
 
 .font-mono,
@@ -113,15 +116,25 @@ body {
   display: none;
 }
 
-/* YouTube frosted masthead & sticky chipbar backdrop */
+/* YouTube frosted masthead, sticky chipbar & pivot bar backdrop */
 .yt-frosted-header {
-  background-color: rgba(255, 255, 255, 0.96);
+  background-color: rgba(255, 255, 255, 0.94);
   -webkit-backdrop-filter: blur(48px);
   backdrop-filter: blur(48px);
 }
 
 html.dark .yt-frosted-header {
-  background-color: rgba(15, 15, 15, 0.92);
+  background-color: rgba(15, 15, 15, 0.88);
+}
+
+.ytm-frosted-pivot {
+  background-color: rgba(255, 255, 255, 0.92);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+}
+
+html.dark .ytm-frosted-pivot {
+  background-color: rgba(15, 15, 15, 0.78);
 }
 
 /* Delhi modern progress rail (#ff0033 -> #ff2791) */

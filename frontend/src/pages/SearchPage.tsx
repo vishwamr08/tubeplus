@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Clock, Loader2, Search, SearchX, SlidersHorizontal, X } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoCard } from '../components/VideoCard';
@@ -13,7 +13,7 @@ import { EmptyState } from '../components/EmptyState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
 import type { ChannelDetail, Playlist, VideoItem } from '../types';
-import { formatSubscribers } from '../utils/format';
+import { decodeHtmlEntities, formatSubscribers } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { useDeviceSettings } from '../utils/settings';
 
@@ -21,6 +21,7 @@ const POPULAR_TOPICS = ['Trending', 'Music', 'Gaming', 'Technology', 'Education'
 
 export function SearchPage() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const q = searchParams.get('q') || '';
@@ -46,6 +47,14 @@ export function SearchPage() {
     queryKey: ['search-history', user?.id],
     queryFn: api.getSearchHistory,
     enabled: Boolean(user) && !q.trim(),
+  });
+
+  const deleteSearchItemMutation = useMutation({
+    mutationFn: (idOrQ: string) => api.deleteSearchHistoryItem(idOrQ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['search-history'] });
+      void qc.invalidateQueries({ queryKey: ['search-suggestions'] });
+    },
   });
 
   const searchQuery = useInfiniteQuery({
@@ -173,7 +182,7 @@ export function SearchPage() {
     return (
       <div className="max-w-3xl mx-auto px-3 sm:px-6 pt-2 pb-16 md:pb-12 space-y-5">
         {/* Inline YouTube Mobile Search Input Bar (48px matching m.youtube.com) */}
-        <form onSubmit={submitSearch} className="md:hidden h-12 -mx-3 px-2 flex items-center gap-1.5 border-b border-black/[0.08] dark:border-white/[0.08]">
+        <form onSubmit={submitSearch} className="md:hidden sticky top-0 pt-safe z-30 yt-frosted-header min-h-[48px] -mx-3 px-2 flex items-center gap-1.5 border-b border-black/[0.08] dark:border-white/[0.08]">
           <button
             type="button"
             onClick={() => navigate(-1)}
@@ -243,15 +252,27 @@ export function SearchPage() {
               Recent searches
             </div>
             {recents.slice(0, 8).map((item) => (
-              <button
+              <div
                 key={item.id}
-                type="button"
-                onClick={() => navigate(`/search?q=${encodeURIComponent(item.query)}`)}
-                className="w-full min-h-[44px] px-2 py-2 rounded-xl flex items-center gap-3.5 hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left"
+                className="w-full min-h-[48px] px-2 rounded-xl flex items-center gap-2 hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b]"
               >
-                <Clock className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-                <span className="text-sm flex-1 truncate">{item.query}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/search?q=${encodeURIComponent(item.query)}`)}
+                  className="flex-1 min-h-[48px] flex items-center gap-3.5 text-left min-w-0"
+                >
+                  <Clock className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+                  <span className="text-sm flex-1 truncate">{item.query}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteSearchItemMutation.mutate(item.id || item.query)}
+                  aria-label={`Remove search ${item.query}`}
+                  className="w-9 h-9 flex items-center justify-center rounded-full text-[#606060] dark:text-[#aaaaaa] hover:text-red-500 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             ))}
           </div>
         )}
@@ -562,18 +583,18 @@ export function SearchPage() {
                 className="flex items-center gap-4 sm:gap-6 py-3 sm:py-4 border-y border-black/[0.06] dark:border-white/[0.08] hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] rounded-xl px-2 transition-colors"
               >
                 <div className="w-20 sm:w-[360px] md:w-[420px] flex justify-center shrink-0">
-                  <ChannelAvatar src={ch.avatarUrl} name={ch.name} size="xl" />
+                  <ChannelAvatar src={ch.avatarUrl} name={decodeHtmlEntities(ch.name)} size="xl" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="font-medium text-[16px] sm:text-[18px] truncate text-[#0f0f0f] dark:text-[#f1f1f1]">
-                    {ch.name}
+                    {decodeHtmlEntities(ch.name)}
                   </div>
                   <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
                     {ch.handle || 'Channel'} • {formatSubscribers(ch.subscribersCount, ch.hiddenSubscriberCount)}
                   </div>
                   {ch.description && (
                     <div className="text-xs text-[#606060] dark:text-[#aaaaaa] line-clamp-2 mt-1.5">
-                      {ch.description}
+                      {decodeHtmlEntities(ch.description)}
                     </div>
                   )}
                 </div>
@@ -585,13 +606,17 @@ export function SearchPage() {
 
             return (
               <>
-                {orderedVideos.slice(0, 1).map((video) => (
-                  <VideoCard key={video.id} video={video} layout="row" eager onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
-                ))}
+                {orderedVideos.slice(0, 1).length > 0 && (
+                  <div className="-mx-3 sm:mx-0">
+                    {orderedVideos.slice(0, 1).map((video) => (
+                      <VideoCard key={video.id} video={video} layout="row" eager onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
+                    ))}
+                  </div>
+                )}
                 {visibleChannels.map(renderChannelCard)}
                 {shortResults.length >= 2 && <ShortsShelf videos={shortResults} title="Shorts" onDownload={setDownloadVideo} />}
                 {orderedVideos.slice(1).length > 0 && (
-                  <div className="flex flex-col gap-3.5 sm:gap-5">
+                  <div className="-mx-3 sm:mx-0 flex flex-col gap-3.5 sm:gap-5">
                     {orderedVideos.slice(1).map((video, idx) => (
                       <VideoCard
                         key={video.id}

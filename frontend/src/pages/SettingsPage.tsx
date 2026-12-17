@@ -75,8 +75,10 @@ export function SettingsPage() {
 
   const saveBackendPrefsMutation = useMutation({
     mutationFn: api.savePreferences,
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['user-preferences'] });
+    onSuccess: (res) => {
+      if (user?.id) {
+        qc.setQueryData(['user-preferences', user.id], res);
+      }
     },
   });
 
@@ -104,11 +106,20 @@ export function SettingsPage() {
     void getDownloadStorageUsage(user?.id).then(setStorageStats);
   }, [user?.id, downloads.length]);
 
+  useEffect(() => {
+    if (prefsQ.data && typeof prefsQ.data.historyPaused === 'boolean' && prefsQ.data.historyPaused !== settings.historyPaused) {
+      updateSettings({ historyPaused: prefsQ.data.historyPaused });
+    }
+  }, [prefsQ.data?.historyPaused]);
+
   const persistSetting = (patch: Partial<typeof settings>) => {
     const next = updateSettings(patch);
-    if (user && prefsQ.data) {
+    if (user) {
       saveBackendPrefsMutation.mutate({
-        ...prefsQ.data,
+        userId: user.id,
+        preferredCategories: prefsQ.data?.preferredCategories || [],
+        preferredSources: prefsQ.data?.preferredSources || ['youtube', 'own'],
+        ...(prefsQ.data || {}),
         theme,
         pipEnabled: next.pipEnabled,
         defaultQuality: next.defaultQuality,
@@ -117,6 +128,7 @@ export function SettingsPage() {
         aiPersonalizationEnabled: next.aiPersonalizationEnabled,
         dataSaverEnabled: next.dataSaverEnabled,
         language: next.language,
+        historyPaused: next.historyPaused,
         notifyComments: next.notificationsEnabled,
         notifySubscriptions: next.notificationsEnabled,
         notifyUploads: next.notificationsEnabled,
@@ -257,6 +269,14 @@ export function SettingsPage() {
           subtitle="In-app alerts for comments, subscribers, and uploads"
           checked={settings.notificationsEnabled}
           onChange={(checked) => persistSetting({ notificationsEnabled: checked })}
+        />
+
+        <SettingsToggleRow
+          icon={<Clock className="w-[22px] h-[22px]" />}
+          label="Pause watch history"
+          subtitle="Keep new videos from being saved to your watch history"
+          checked={settings.historyPaused}
+          onChange={(checked) => persistSetting({ historyPaused: checked })}
         />
 
         <SettingsToggleRow

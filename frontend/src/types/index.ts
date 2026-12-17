@@ -51,6 +51,10 @@ export interface VideoItem {
   transcript?: string;
   tags?: string[];
   watchProgressSeconds?: number;
+  watchDurationSeconds?: number;
+  completionPercent?: number;
+  watchedAt?: string;
+  completed?: boolean;
   likedByMe?: boolean;
   dislikedByMe?: boolean;
   inWatchLater?: boolean;
@@ -267,6 +271,7 @@ export interface UserPreferences {
   notifyComments?: boolean;
   notifySubscriptions?: boolean;
   notifyUploads?: boolean;
+  historyPaused?: boolean;
 }
 
 export interface AuthResponse {
@@ -404,4 +409,33 @@ export interface MediaDiagnosticsSnapshot {
     droppedFrames: string;
     decoder: string;
   };
+}
+
+export interface DownloadMetadataItem {
+  id: string;
+  userId: string;
+  videoId: string;
+  title: string;
+  channelId?: string;
+  channelName?: string;
+  thumbnailUrl?: string;
+  sourceType: SourceType;
+  quality: string;
+  mimeType?: string;
+  fileSizeBytes: number;
+  status: 'completed' | 'failed' | 'cancelled' | 'paused' | 'downloading';
+  errorMessage?: string;
+  localFileUri?: string;
+  downloadedAt: string;
+  updatedAt?: string;
+}
+
+export interface RecommendationFeedbackItem {
+  id: string;
+  userId: string;
+  videoId?: string;
+  channelId?: string;
+  feedbackType: 'not_interested' | 'dont_recommend_channel';
+  reason?: string;
+  createdAt: string;
 }

@@ -51,7 +51,7 @@ export function Header({
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
-  const { user, signInWithGoogle, signingInWithGoogle, logout } = useAuth();
+  const { user, openAuthModal, signInWithGoogle, signingInWithGoogle, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { showToast } = useToast();
 
@@ -134,6 +134,14 @@ export function Header({
       void qc.invalidateQueries({ queryKey: ['search-history'] });
       void qc.invalidateQueries({ queryKey: ['search-suggestions'] });
       showToast('Search history cleared');
+    },
+  });
+
+  const deleteSearchHistoryItemMutation = useMutation({
+    mutationFn: (idOrQuery: string) => api.deleteSearchHistoryItem(idOrQuery),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['search-history'] });
+      void qc.invalidateQueries({ queryKey: ['search-suggestions'] });
     },
   });
 
@@ -227,12 +235,12 @@ export function Header({
 
   return (
     <header
-      className={`sticky top-0 z-40 pt-safe h-12 md:h-14 px-2 sm:px-4 items-center justify-between gap-2 ${
+      className={`sticky top-0 z-40 pt-safe min-h-[48px] md:min-h-[56px] px-2 sm:px-4 items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] md:border-b-0 ${
         mobileSearchOpen ? 'bg-white dark:bg-[#0f0f0f]' : 'yt-frosted-header'
       } ${hideOnMobile ? 'hidden md:flex' : 'flex'}`}
     >
       {mobileSearchOpen ? (
-        <div ref={searchWrapperRef} className="w-full flex items-center">
+        <div ref={searchWrapperRef} className="w-full h-12 flex items-center">
           <SearchBar
             mobile
             query={query}
@@ -246,6 +254,7 @@ export function Header({
             onSubmit={handleSubmit}
             onRunSearch={runSearch}
             onClearHistory={() => clearSearchHistoryMutation.mutate()}
+            onDeleteHistoryItem={(idOrQ) => deleteSearchHistoryItemMutation.mutate(idOrQ)}
             onVoiceSearch={handleVoiceSearch}
             onCloseMobile={() => {
               setMobileSearchOpen(false);
@@ -255,12 +264,12 @@ export function Header({
         </div>
       ) : (
         <>
-          {/* Left: Menu (desktop) + YouTube-style Brand Wordmark */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Left: Menu (mobile drawer + desktop guide) + YouTube-style Brand Wordmark */}
+          <div className="flex items-center gap-0.5 sm:gap-2 shrink-0 h-12 md:h-14">
             <button
               type="button"
               onClick={onToggleSidebar}
-              className="hidden md:flex w-10 h-10 items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+              className="flex w-9 h-9 sm:w-10 sm:h-10 items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
               aria-label="Guide menu"
             >
               <YouTubeMenuIcon className="w-6 h-6" />
@@ -268,11 +277,11 @@ export function Header({
 
             <Link
               to="/"
-              className="flex items-center gap-1.5 px-1.5 py-1 rounded-lg"
+              className="flex items-center gap-1.5 px-1 sm:px-1.5 py-1 rounded-lg"
               aria-label="TubePlus Home"
             >
-              <YouTubeLogoMark className="w-[29px] h-[20px] shrink-0" />
-              <span className="text-[19px] font-bold tracking-[-0.04em] leading-none text-[#0f0f0f] dark:text-white select-none">
+              <YouTubeLogoMark className="w-[26px] h-[18px] sm:w-[29px] sm:h-[20px] shrink-0" />
+              <span className="text-[18px] sm:text-[19px] font-bold tracking-[-0.04em] leading-none text-[#0f0f0f] dark:text-white select-none">
                 TubePlus
               </span>
             </Link>
@@ -292,19 +301,20 @@ export function Header({
               onSubmit={handleSubmit}
               onRunSearch={runSearch}
               onClearHistory={() => clearSearchHistoryMutation.mutate()}
+              onDeleteHistoryItem={(idOrQ) => deleteSearchHistoryItemMutation.mutate(idOrQ)}
               onVoiceSearch={handleVoiceSearch}
             />
           </div>
 
-          {/* Right: Mobile Search + Desktop Create/Notifications + Single Auth / User Menu */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Right: Mobile Notifications/Search + Desktop Create/Notifications + Single Auth / User Menu */}
+          <div className="flex items-center gap-0.5 sm:gap-2 shrink-0 h-12 md:h-14">
             <button
               type="button"
               onClick={() => {
                 setMobileSearchOpen(true);
                 setSearchFocused(true);
               }}
-              className="md:hidden w-10 h-10 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+              className="md:hidden w-9 h-9 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
               aria-label="Search"
             >
               <Search className="w-5 h-5" />
@@ -323,15 +333,15 @@ export function Header({
                   <span>Create</span>
                 </button>
 
-                <div ref={notifRef} className="relative hidden md:block">
+                <div ref={notifRef} className="relative">
                   <button
                     type="button"
                     onClick={() => setNotifOpen((p) => !p)}
-                    className="relative w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+                    className="relative w-9 h-9 md:w-10 md:h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
                     aria-label="Notifications"
                     title="Notifications"
                   >
-                    <Bell className="w-[22px] h-[22px]" />
+                    <Bell className="w-[21px] h-[21px] md:w-[22px] md:h-[22px]" />
                     {unreadCount > 0 && (
                       <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#ff0033] text-white text-[10px] font-bold flex items-center justify-center">
                         {unreadCount > 9 ? '9+' : unreadCount}
@@ -627,8 +637,8 @@ export function Header({
                 <button
                   type="button"
                   disabled={signingInWithGoogle}
-                  onClick={() => void signInWithGoogle()}
-                  className="inline-flex items-center gap-1.5 h-9 px-3 sm:px-3.5 rounded-full border border-black/15 dark:border-white/20 text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] text-[14px] font-medium transition-colors whitespace-nowrap disabled:opacity-60"
+                  onClick={openAuthModal}
+                  className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-full border border-black/15 dark:border-white/20 text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] text-[13px] sm:text-[14px] font-medium transition-colors whitespace-nowrap disabled:opacity-60"
                 >
                   <UserCircle className="w-5 h-5" />
                   <span>Sign in</span>

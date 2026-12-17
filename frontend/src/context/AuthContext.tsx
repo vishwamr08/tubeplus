@@ -51,6 +51,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         downloadQuality: (prefs.downloadQuality as 'highest' | '1080p' | '720p' | '480p' | '360p') || '720p',
         dataSaverEnabled: prefs.dataSaverEnabled ?? false,
         language: normalizeLanguage(prefs.language),
+        historyPaused: prefs.historyPaused ?? false,
       });
     } catch {
       // keep local device settings if offline or unauthorized
@@ -102,6 +103,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       'liked',
       'youtube-liked',
       'user-playlists',
+      'user-preferences',
+      'recommendations',
+      'recommendation-feedback',
       'creator-dashboard',
       'notifications',
     ]) {

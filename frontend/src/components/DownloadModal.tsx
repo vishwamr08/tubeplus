@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Clock, Download, HardDrive, ListPlus, Loader2, Pause, Play, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { formatBytes, resolveMediaUrl } from '../utils/format';
+import { decodeHtmlEntities, formatBytes, resolveMediaUrl } from '../utils/format';
 import {
   cancelAuthorizedDownload,
   deleteAuthorizedDownload,
@@ -79,13 +79,14 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
   if (!video) return null;
 
   const handleStart = async () => {
-    const matchExisting = existing
-      ? qualities.find((q) => q.quality === existing.quality || q.label === existing.quality)
-      : undefined;
-    const selectedOption = qualities.find((q) => q.label === selectedQuality);
+    const matchPaused =
+      existing?.status === 'paused'
+        ? qualities.find((q) => q.quality === existing.quality || q.label === existing.quality)
+        : undefined;
+    const selectedOption = qualities.find((q) => q.label === selectedQuality || q.quality === selectedQuality);
     const fallbackUrl = existing?.status === 'paused' ? existing.downloadUrl : directUrl;
     const target =
-      matchExisting ||
+      matchPaused ||
       selectedOption ||
       qualities[0] ||
       (fallbackUrl
@@ -99,7 +100,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
     setDownloadSuccess('');
     setStarting(true);
     try {
-      const res = await startAuthorizedDownload(video, target?.quality || target?.label || 'Original Quality', target?.url || '', user?.id || 'guest');
+      const res = await startAuthorizedDownload(video, target?.quality || target?.label || 'original', target?.url || '', user?.id || 'guest');
       if (res.status === 'completed') {
         const okMsg = res.filename ? `Downloaded "${res.filename}"` : 'Download complete';
         setDownloadSuccess(okMsg);
@@ -117,7 +118,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
   const canDownload = isCandidate && qualities.length > 0 && !blockedReason;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4" onClick={onClose}>
       <div
         className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 pb-safe relative max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
@@ -137,7 +138,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
           </div>
           <div className="min-w-0">
             <h2 className="text-base font-bold">Download Video</h2>
-            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">{video.title}</p>
+            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate">{decodeHtmlEntities(video.title)}</p>
           </div>
         </div>
 

@@ -45,6 +45,8 @@ type EphemeralStore struct {
 	passwordResets map[string]passwordResetEntry
 	deletedUsers   map[string]bool
 	feedbacks      []models.FeedbackItem
+	downloads      map[string]map[string]models.DownloadRecord
+	recFeedback    map[string][]models.RecommendationFeedback
 	snapshotPath   string
 	stopSnapshot   chan struct{}
 }
@@ -78,6 +80,8 @@ func NewEphemeralStore() *EphemeralStore {
 		searchHistory:  make(map[string][]models.SearchHistoryItem),
 		passwordResets: make(map[string]passwordResetEntry),
 		deletedUsers:   make(map[string]bool),
+		downloads:      make(map[string]map[string]models.DownloadRecord),
+		recFeedback:    make(map[string][]models.RecommendationFeedback),
 	}
 	s.seed()
 	return s
@@ -541,7 +545,7 @@ func (s *EphemeralStore) ListLikedVideos(_ context.Context, userID string) ([]mo
 			list = append(list, itemWithTime{v: s.decorateVideoLocked(v, userID), t: t})
 		}
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].t.After(list[j].t) })
+	sort.SliceStable(list, func(i, j int) bool { return list[i].t.After(list[j].t) })
 	out := make([]models.Video, 0, len(list))
 	for _, it := range list {
 		out = append(out, it.v)
@@ -576,23 +580,81 @@ func (s *EphemeralStore) AddComment(_ context.Context, c models.Comment) error {
 	return nil
 }
 
-func (s *EphemeralStore) RecordWatchHistory(_ context.Context, userID, videoID string, positionSec int, completed bool) error {
+func (s *EphemeralStore) RecordWatchHistory(ctx context.Context, userID, videoID string, positionSec int, completed bool) error {
+	return s.RecordWatchHistoryWithStats(ctx, userID, videoID, positionSec, 0, 0, completed)
+}
+
+func (s *EphemeralStore) RecordWatchHistoryWithStats(_ context.Context, userID, videoID string, positionSec, watchedDurationSec, durationSec int, completed bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if prefs, ok := s.userPrefs[userID]; ok && prefs.HistoryPaused {
+		return nil
+	}
 	if s.history[userID] == nil {
 		s.history[userID] = make(map[string]models.WatchHistoryEntry)
 	}
-	if _, exists := s.history[userID][videoID]; !exists {
+	existing, exists := s.history[userID][videoID]
+	if !exists {
 		if v, ok := s.videos[videoID]; ok {
 			v.ViewsCount++
 			s.videos[videoID] = v
 		}
 	}
+	if positionSec < 0 {
+		positionSec = 0
+	}
+	if watchedDurationSec < 0 {
+		watchedDurationSec = 0
+	}
+	totalWatched := existing.WatchedDurationSeconds + watchedDurationSec
+	if positionSec > totalWatched && watchedDurationSec == 0 {
+		totalWatched = positionSec
+	}
+	effDur := durationSec
+	if effDur <= 0 {
+		effDur = existing.DurationSeconds
+	}
+	if effDur <= 0 {
+		if v, ok := s.videos[videoID]; ok && v.DurationSeconds > 0 {
+			effDur = v.DurationSeconds
+		}
+	}
+	pct := existing.CompletionPercent
+	if effDur > 0 {
+		bestPos := positionSec
+		if totalWatched > bestPos && totalWatched <= effDur {
+			bestPos = totalWatched
+		}
+		calc := float64(bestPos) * 100.0 / float64(effDur)
+		if calc > 100 {
+			calc = 100
+		}
+		if calc > pct {
+			pct = calc
+		}
+	}
+	isCompleted := completed || existing.Completed || pct >= 90.0
+	watchCount := existing.WatchCount
+	if !exists {
+		watchCount = 1
+	} else if watchCount < 1 {
+		watchCount = 1
+	}
+	watchedAt := time.Now().UTC()
+	for _, prev := range s.history[userID] {
+		if !watchedAt.After(prev.WatchedAt) {
+			watchedAt = prev.WatchedAt.Add(time.Nanosecond)
+		}
+	}
 	s.history[userID][videoID] = models.WatchHistoryEntry{
-		VideoID:         videoID,
-		PositionSeconds: positionSec,
-		Completed:       completed,
-		WatchedAt:       time.Now().UTC(),
+		VideoID:                videoID,
+		PositionSeconds:        positionSec,
+		WatchedDurationSeconds: totalWatched,
+		DurationSeconds:        effDur,
+		CompletionPercent:      pct,
+		WatchCount:             watchCount,
+		Completed:              isCompleted,
+		WatchedAt:              watchedAt,
 	}
 	return nil
 }
@@ -609,10 +671,18 @@ func (s *EphemeralStore) ListWatchHistory(_ context.Context, userID string) ([]m
 		if v, ok := s.videos[vid]; ok {
 			dec := s.decorateVideoLocked(v, userID)
 			dec.WatchProgressSeconds = entry.PositionSeconds
+			dec.WatchDurationSeconds = entry.WatchedDurationSeconds
+			dec.CompletionPercent = entry.CompletionPercent
+			dec.Completed = entry.Completed
+			wat := entry.WatchedAt
+			dec.WatchedAt = &wat
+			if dec.DurationSeconds <= 0 && entry.DurationSeconds > 0 {
+				dec.DurationSeconds = entry.DurationSeconds
+			}
 			list = append(list, itemWithTime{v: dec, t: entry.WatchedAt})
 		}
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].t.After(list[j].t) })
+	sort.SliceStable(list, func(i, j int) bool { return list[i].t.After(list[j].t) })
 	out := make([]models.Video, 0, len(list))
 	for _, it := range list {
 		out = append(out, it.v)
@@ -654,7 +724,7 @@ func (s *EphemeralStore) ListWatchLater(_ context.Context, userID string) ([]mod
 			list = append(list, itemWithTime{v: s.decorateVideoLocked(v, userID), t: t})
 		}
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].t.After(list[j].t) })
+	sort.SliceStable(list, func(i, j int) bool { return list[i].t.After(list[j].t) })
 	out := make([]models.Video, 0, len(list))
 	for _, it := range list {
 		out = append(out, it.v)
@@ -792,6 +862,11 @@ func (s *EphemeralStore) decorateVideoLocked(v models.Video, userID string) mode
 	if m, ok := s.history[userID]; ok {
 		if entry, found := m[v.ID]; found {
 			v.WatchProgressSeconds = entry.PositionSeconds
+			v.WatchDurationSeconds = entry.WatchedDurationSeconds
+			v.CompletionPercent = entry.CompletionPercent
+			v.Completed = entry.Completed
+			wat := entry.WatchedAt
+			v.WatchedAt = &wat
 		}
 	}
 	return v
