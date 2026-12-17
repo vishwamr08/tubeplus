@@ -665,7 +665,7 @@ export function ShortsPage() {
                 ))
               )}
             </div>
-            {currentVideo.sourceType === 'own' ? (
+            {currentVideo.sourceType === 'own' && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -683,7 +683,7 @@ export function ShortsPage() {
                   type="text"
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
-                  placeholder={user ? 'Comment...' : 'Sign in to comment...'}
+                  placeholder={user ? 'Add a comment...' : 'Sign in to comment...'}
                   className="flex-1 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#2b2b2b] text-xs outline-none"
                 />
                 <button
@@ -695,12 +695,6 @@ export function ShortsPage() {
                   <Send className="w-3.5 h-3.5" />
                 </button>
               </form>
-            ) : (
-              <div className="pt-2.5 border-t border-[#e5e5e5] dark:border-[#303030]">
-                <div className="w-full px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#2b2b2b] text-[11px] text-[#606060] dark:text-[#aaaaaa]">
-                  Public comments for external Shorts are displayed read-only in TubePlus.
-                </div>
-              </div>
             )}
           </div>
         </div>

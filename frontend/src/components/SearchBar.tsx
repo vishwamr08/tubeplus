@@ -94,8 +94,9 @@ export function SearchBar({
             </button>
           </div>
         ) : (
-          <div className="flex flex-1 items-center h-10">
-            <div className="flex flex-1 items-center h-full rounded-l-full border border-[#cccccc] dark:border-[#303030] bg-white dark:bg-[#121212] pl-4 pr-1 focus-within:border-[#1c62b9] dark:focus-within:border-[#3ea6ff] focus-within:shadow-inner">
+          <div className="flex flex-1 items-center h-10 group/search">
+            <div className="flex flex-1 items-center h-full rounded-l-full border border-[#cccccc] dark:border-[#303030] bg-white dark:bg-[#121212] pl-4 pr-1 focus-within:border-[#1c62b9] dark:focus-within:border-[#1c62b9] focus-within:shadow-[inset_0_1px_2px_rgba(0,0,0,0.3)]">
+              <Search className="hidden group-focus-within/search:block w-4 h-4 text-[#0f0f0f] dark:text-[#f1f1f1] mr-3 shrink-0" />
               <input
                 ref={inputRef}
                 type="text"
@@ -103,7 +104,7 @@ export function SearchBar({
                 onFocus={onFocus}
                 onChange={(e) => onQueryChange(e.target.value)}
                 placeholder="Search"
-                aria-label="Search TubePlus"
+                aria-label="Search"
                 className="w-full bg-transparent text-[16px] leading-6 text-[#0f0f0f] dark:text-[#f1f1f1] placeholder-[#888888] outline-none"
               />
               {query && (
@@ -122,11 +123,11 @@ export function SearchBar({
             </div>
             <button
               type="submit"
-              className="h-10 w-16 flex items-center justify-center rounded-r-full border border-l-0 border-[#cccccc] dark:border-[#303030] bg-[#f8f8f8] dark:bg-white/[0.08] hover:bg-[#f0f0f0] dark:hover:bg-white/[0.14] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0"
+              className="h-10 w-16 flex items-center justify-center rounded-r-full border border-l-0 border-[#cccccc] dark:border-[#303030] bg-[#f8f8f8] dark:bg-[#222222] hover:bg-[#f0f0f0] dark:hover:bg-[#303030] text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0"
               aria-label="Search"
               title="Search"
             >
-              <Search className="w-5 h-5" />
+              <Search className="w-5 h-5" strokeWidth={1.75} />
             </button>
           </div>
         )}
@@ -136,7 +137,7 @@ export function SearchBar({
         type="button"
         onClick={onVoiceSearch}
         className={`${
-          mobile ? 'w-9 h-9 bg-transparent' : 'w-10 h-10 ml-3 bg-[#f2f2f2] dark:bg-white/[0.08] hover:bg-[#e5e5e5] dark:hover:bg-white/[0.16]'
+          mobile ? 'w-9 h-9 bg-transparent' : 'w-10 h-10 ml-3 bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
         } flex items-center justify-center rounded-full shrink-0 ${
           listening ? 'bg-[#ff0033] text-white' : 'text-[#0f0f0f] dark:text-[#f1f1f1]'
         }`}
@@ -151,7 +152,7 @@ export function SearchBar({
           className={
             mobile
               ? 'fixed inset-x-0 top-12 h-[calc(100dvh-48px)] z-50 bg-white dark:bg-[#0f0f0f] border-t border-black/10 dark:border-white/10 overflow-y-auto'
-              : 'absolute left-0 right-12 top-11 rounded-xl bg-white dark:bg-[#212121] border border-black/10 dark:border-white/10 shadow-2xl py-2 z-50 max-h-96 overflow-y-auto'
+              : 'absolute left-0 right-12 top-11 rounded-xl bg-white dark:bg-[#212121] border border-black/10 dark:border-white/10 shadow-[0_4px_32px_rgba(0,0,0,0.12)] dark:shadow-[0_4px_32px_rgba(0,0,0,0.5)] py-3 z-50 max-h-96 overflow-y-auto'
           }
         >
           {debouncedQ.length === 0 ? (

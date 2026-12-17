@@ -23,6 +23,60 @@ export function YouTubeLogoMark({ className = 'w-[29px] h-[20px]' }: { className
   );
 }
 
+export function YouTubeWordmark({ className = '' }: { className?: string }) {
+  return (
+    <span className={`inline-flex items-center gap-1 select-none ${className}`}>
+      <YouTubeLogoMark className="w-[29px] h-[20px] shrink-0" />
+      <span
+        className="text-[20px] font-bold leading-none tracking-[-0.045em] text-[#0f0f0f] dark:text-white"
+        style={{ fontFamily: "'Roboto Condensed', 'Roboto', Arial, sans-serif" }}
+      >
+        YouTube
+      </span>
+    </span>
+  );
+}
+
+export function YouTubeVerifiedIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zM9.8 17.3l-4.2-4.1L7 11.8l2.8 2.7L17 7.4l1.4 1.4-8.6 8.5z" />
+    </svg>
+  );
+}
+
+export function YouTubeShareIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M15 5.63 20.66 12 15 18.37V14h-1c-3.96 0-7.14 1-9.75 3.09 1.84-4.07 5.11-6.4 9.89-7.1l.86-.13V5.63M14 3v6C6.22 10.13 3.11 15.33 2 21c2.78-3.97 6.44-6 12-6v6l8-9-8-9z" />
+    </svg>
+  );
+}
+
+export function YouTubeSortIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M21 6H3V5h18v1zm-6 5H3v1h12v-1zm-6 6H3v1h6v-1z" />
+    </svg>
+  );
+}
+
+export function YouTubeWatchLaterIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M14.97 16.95 10 13.87V7h2v5.76l4.03 2.49-1.06 1.7zM12 3c-4.96 0-9 4.04-9 9s4.04 9 9 9 9-4.04 9-9-4.04-9-9-9m0-1c5.52 0 10 4.48 10 10s-4.48 10-10 10S2 17.52 2 12 6.48 2 12 2z" />
+    </svg>
+  );
+}
+
+export function YouTubeYourVideosIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="m10 8 6 4-6 4V8zm11-5v18H3V3h18zm-1 1H4v16h16V4z" />
+    </svg>
+  );
+}
+
 export function YouTubeCreateCircleIcon({ className = 'w-6 h-6' }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

@@ -58,9 +58,9 @@ export const PlaylistCard = memo(function PlaylistCard({ playlist, layout = 'gri
   return (
     <Link
       to={to}
-      className="group block rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] p-3 hover:bg-[#ececec] dark:hover:bg-[#222222] transition-colors"
+      className="group block transition-opacity"
     >
-      <div className="pt-1 mb-2.5">
+      <div className="pt-1 mb-2">
         <div className="mx-3 h-1 rounded-t bg-black/15 dark:bg-white/15" />
         <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
           {playlist.thumbnailUrl ? (
@@ -83,10 +83,10 @@ export const PlaylistCard = memo(function PlaylistCard({ playlist, layout = 'gri
           </span>
         </div>
       </div>
-      <div className="font-semibold text-sm line-clamp-1 text-[#0f0f0f] dark:text-[#f1f1f1]">
+      <div className="font-medium text-[14px] leading-[20px] line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]">
         {decodedTitle}
       </div>
-      <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+      <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] mt-0.5">
         {playlist.isPublic ? 'Public playlist' : 'Private playlist'}
       </div>
     </Link>

@@ -6,12 +6,12 @@ import {
   ListPlus,
   Maximize2,
   MoreHorizontal,
-  Share2,
   ThumbsDown,
   ThumbsUp,
 } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { formatViews } from '../utils/format';
+import { YouTubeShareIcon } from './YouTubeIcons';
 
 interface VideoActionsProps {
   video: VideoItem;
@@ -74,7 +74,7 @@ export const VideoActions = memo(function VideoActions({
 
       {/* Share */}
       <button type="button" onClick={onShare} className={pillClass}>
-        <Share2 className="w-[18px] h-[18px]" />
+        <YouTubeShareIcon className="w-[18px] h-[18px]" />
         <span>Share</span>
       </button>
 

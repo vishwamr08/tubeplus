@@ -19,6 +19,7 @@ import { WatchPageSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
+import { YouTubeSortIcon } from '../components/YouTubeIcons';
 import type { CommentItem, VideoItem } from '../types';
 import {
   formatRelativeTime,
@@ -544,9 +545,8 @@ export function WatchPage() {
           }}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-semibold text-xs text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center gap-2 flex-wrap">
+            <div className="font-semibold text-[14px] text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center gap-2 flex-wrap">
               <span>{formatViews(video.viewsCount)}</span>
-              <span>•</span>
               <span>
                 {formatRelativeTime(video.publishedAt)}
                 {descExpanded && video.publishedAt ? ` (${new Date(video.publishedAt).toLocaleDateString()})` : ''}
@@ -642,32 +642,29 @@ export function WatchPage() {
           id="comments"
           className={`mt-3 lg:mt-0 ${mobileCommentsOpen ? 'block' : 'hidden lg:block'}`}
         >
-          <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
-            <h2 className="text-base sm:text-lg font-bold">
+          <div className="flex items-center gap-6 mb-5 flex-wrap">
+            <h2 className="text-[20px] font-bold">
               {video.sourceType === 'youtube'
                 ? `${allComments.length > 0 ? `${allComments.length}+ ` : ''}Comments`
-                : `${allComments.length} TubePlus Comments`}
+                : `${allComments.length} Comments`}
             </h2>
-            <select
-              value={commentSort}
-              onChange={(e) => setCommentSort(e.target.value as 'newest' | 'top')}
-              aria-label="Sort comments"
-              className="px-3 py-1.5 rounded-full bg-white dark:bg-[#272727] text-xs font-medium outline-none"
-            >
-              <option value="top">Top comments</option>
-              <option value="newest">Newest first</option>
-            </select>
+            <label className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1] cursor-pointer">
+              <YouTubeSortIcon className="w-5 h-5" />
+              <select
+                value={commentSort}
+                onChange={(e) => setCommentSort(e.target.value as 'newest' | 'top')}
+                aria-label="Sort comments"
+                className="bg-transparent text-[14px] font-medium outline-none cursor-pointer dark:[&>option]:bg-[#212121]"
+              >
+                <option value="top">Top comments</option>
+                <option value="newest">Newest first</option>
+              </select>
+            </label>
           </div>
-
-          {video.sourceType === 'youtube' && (
-            <div className="mb-4 rounded-xl bg-[#f8f8f8] dark:bg-[#181818] border border-[#e5e5e5] dark:border-[#2a2a2a] px-3.5 py-2.5 text-xs text-[#606060] dark:text-[#aaaaaa]">
-              <span>Public comments for external videos are displayed read-only inside TubePlus.</span>
-            </div>
-          )}
 
           {video.sourceType !== 'youtube' && (
             <form onSubmit={handleCommentSubmit} className="flex items-start gap-3 mb-6">
-              <div className="w-9 h-9 rounded-full bg-[#ff0000] text-white flex items-center justify-center text-sm font-medium shrink-0">
+              <div className="w-10 h-10 rounded-full bg-[#065fd4] text-white flex items-center justify-center text-sm font-medium shrink-0">
                 {(user?.displayName || user?.username || 'G').charAt(0).toUpperCase()}
               </div>
               <div className="flex-1">
@@ -679,7 +676,7 @@ export function WatchPage() {
                     const el = e.currentTarget;
                     window.setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
                   }}
-                  placeholder={user ? 'Add a TubePlus comment...' : 'Sign in to add a comment...'}
+                  placeholder={user ? 'Add a comment...' : 'Sign in to add a comment...'}
                   className="w-full min-h-[42px] border-b border-[#ccc] dark:border-[#3f3f3f] focus:border-[#0f0f0f] dark:focus:border-white bg-transparent py-2 text-sm outline-none"
                 />
                 {commentText.trim() && (
@@ -736,23 +733,23 @@ export function WatchPage() {
                 const showReplies = isTubePlusOwn || Boolean(expandedReplies[c.id]);
                 return (
                   <div key={c.id} className="space-y-3">
-                    <div className="flex gap-3">
+                    <div className="flex gap-3 sm:gap-4">
                       {c.authorAvatar ? (
                         <img
                           src={c.authorAvatar}
                           alt={c.authorName}
                           loading="lazy"
-                          className="w-9 h-9 rounded-full object-cover bg-[#272727] shrink-0"
+                          className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover bg-[#272727] shrink-0"
                         />
                       ) : (
-                        <div className="w-9 h-9 rounded-full bg-[#3ea6ff] text-white flex items-center justify-center text-sm font-medium shrink-0">
+                        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#3ea6ff] text-white flex items-center justify-center text-sm font-medium shrink-0">
                           {c.authorName.charAt(0).toUpperCase()}
                         </div>
                       )}
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 text-xs">
+                        <div className="flex items-center gap-1.5 text-[13px]">
                           <span className="font-medium truncate">{c.authorName}</span>
-                          <span className="text-[#606060] dark:text-[#aaaaaa] shrink-0">
+                          <span className="text-[12px] text-[#606060] dark:text-[#aaaaaa] shrink-0">
                             {formatRelativeTime(c.createdAt)}
                             {c.updatedAt ? ' (edited)' : ''}
                           </span>
@@ -861,9 +858,10 @@ export function WatchPage() {
                               onClick={() =>
                                 setExpandedReplies((prev) => ({ ...prev, [c.id]: !prev[c.id] }))
                               }
-                              className="text-blue-500 font-medium hover:underline"
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[13px] font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] transition-colors"
                             >
-                              {showReplies ? `Hide ${replies.length} replies` : `View ${replies.length} replies`}
+                              <ChevronDown className={`w-4 h-4 transition-transform ${showReplies ? 'rotate-180' : ''}`} />
+                              <span>{showReplies ? `Hide ${replies.length} replies` : `${replies.length} replies`}</span>
                             </button>
                           )}
                         </div>

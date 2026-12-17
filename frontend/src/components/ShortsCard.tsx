@@ -104,7 +104,7 @@ export const ShortsCard = memo(function ShortsCard({
                 </h3>
               </Link>
             )}
-            <div className="text-[12px] leading-[18px] text-white/85 sm:text-[#606060] dark:sm:text-[#aaaaaa] mt-0.5 drop-shadow sm:drop-shadow-none">
+            <div className="text-[12px] sm:text-[14px] leading-[18px] sm:leading-[20px] text-white/85 sm:text-[#606060] dark:sm:text-[#aaaaaa] mt-0.5 drop-shadow sm:drop-shadow-none">
               {formatViews(video.viewsCount)}
             </div>
           </div>

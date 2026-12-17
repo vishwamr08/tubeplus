@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, LayoutGrid, Loader2, RefreshCw, Search, ShieldCheck, Video as VideoIcon } from 'lucide-react';
+import { LayoutGrid, Loader2, RefreshCw, Search, ShieldCheck, Video as VideoIcon } from 'lucide-react';
 import { api } from '../api/client';
 import { VideoGrid } from '../components/VideoGrid';
 import { VideoGridSkeleton } from '../components/LoadingSkeleton';
@@ -440,13 +440,9 @@ export function SubscriptionsPage() {
         <>
           {/* Connected YouTube Channels Strip */}
           {ytConnected && filteredChannels.length > 0 && (
-            <div className="px-3 sm:px-0 space-y-2 border-b border-[#e5e5e5] dark:border-[#303030] pb-4">
-              <div className="flex items-center justify-between text-xs text-[#606060] dark:text-[#aaaaaa]">
-                <span className="inline-flex items-center gap-1.5 font-medium">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                  Synced Subscriptions
-                </span>
-                <div className="flex items-center gap-3">
+            <div className="px-3 sm:px-0 space-y-2 pb-2">
+              {(hasMoreChannels || selectedChannelId) && (
+                <div className="flex items-center justify-end gap-3 text-xs">
                   {hasMoreChannels && (
                     <button
                       type="button"
@@ -467,7 +463,7 @@ export function SubscriptionsPage() {
                     </button>
                   )}
                 </div>
-              </div>
+              )}
 
               <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar">
                 <button

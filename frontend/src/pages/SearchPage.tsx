@@ -420,7 +420,7 @@ export function SearchPage() {
                     onClick={() => updateFilter('type', opt.id)}
                     className={`px-3 md:px-2.5 min-h-[36px] md:min-h-0 md:py-1 rounded-full text-xs font-medium md:font-normal ${
                       searchType === opt.id
-                        ? 'bg-[#ff0000] text-white'
+                        ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
                         : 'bg-[#f2f2f2] dark:bg-[#2f2f2f] md:dark:bg-[#272727]'
                     }`}
                   >
@@ -513,7 +513,7 @@ export function SearchPage() {
                   type="checkbox"
                   checked={embeddable}
                   onChange={(e) => updateFilter('embeddable', e.target.checked ? 'true' : 'false')}
-                  className="w-4 h-4 md:w-auto md:h-auto accent-[#ff0000]"
+                  className="w-4 h-4 md:w-auto md:h-auto accent-[#065fd4] dark:accent-[#3ea6ff]"
                 />
                 <span>Embeddable videos only</span>
               </label>
@@ -521,7 +521,7 @@ export function SearchPage() {
                 <button
                   type="button"
                   onClick={clearFilters}
-                  className="mt-2 text-xs font-medium text-[#ff0000] hover:underline"
+                  className="mt-2 text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
                 >
                   Reset all filters
                 </button>
@@ -533,7 +533,7 @@ export function SearchPage() {
 
       {/* YouTube Playlist Results */}
       {playlists.length > 0 && (
-        <div className="py-3 border-b border-black/[0.06] dark:border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="py-3 border-b border-black/[0.06] dark:border-white/[0.08] flex flex-col gap-3">
           {playlists.map((pl) => (
             <PlaylistCard key={pl.id} playlist={pl} layout="row" />
           ))}
@@ -582,7 +582,7 @@ export function SearchPage() {
                 to={`/channel/${encodeURIComponent(ch.id)}`}
                 className="flex items-center gap-4 sm:gap-6 py-3 sm:py-4 border-y border-black/[0.06] dark:border-white/[0.08] hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] rounded-xl px-2 transition-colors"
               >
-                <div className="w-20 sm:w-[360px] md:w-[420px] flex justify-center shrink-0">
+                <div className="w-20 sm:w-[300px] lg:w-[360px] flex justify-center shrink-0">
                   <ChannelAvatar src={ch.avatarUrl} name={decodeHtmlEntities(ch.name)} size="xl" />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -598,9 +598,6 @@ export function SearchPage() {
                     </div>
                   )}
                 </div>
-                <span className="px-4 h-9 inline-flex items-center rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-[13px] font-medium shrink-0">
-                  View channel
-                </span>
               </Link>
             );
 

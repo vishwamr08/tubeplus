@@ -58,7 +58,7 @@ export function CategoryBar({
         ];
 
   return (
-    <div className="sticky top-12 md:top-14 z-30 yt-frosted-header border-b border-black/[0.06] dark:border-white/[0.08] md:border-b-0">
+    <div className="sticky top-12 md:top-14 z-30 yt-frosted-header">
       <div className="relative flex items-center h-12 md:h-14">
         {canLeft && (
           <div className="hidden md:flex absolute left-0 top-0 bottom-0 items-center bg-gradient-to-r from-white via-white dark:from-[#0f0f0f] dark:via-[#0f0f0f] to-transparent pr-6 pl-2 z-10">
@@ -76,7 +76,7 @@ export function CategoryBar({
         <div
           ref={scrollerRef}
           onScroll={updateArrows}
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar px-3 md:px-6 w-full"
+          className="flex items-center gap-2 sm:gap-3 overflow-x-auto no-scrollbar px-3 md:px-6 w-full"
         >
           {onOpenExplore && (
             <>

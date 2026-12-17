@@ -27,7 +27,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { formatRelativeTime } from '../utils/format';
 import { SearchBar } from './SearchBar';
-import { YouTubeLogoMark, YouTubeMenuIcon } from './YouTubeIcons';
+import { YouTubeMenuIcon, YouTubeWordmark } from './YouTubeIcons';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -235,8 +235,8 @@ export function Header({
 
   return (
     <header
-      className={`sticky top-0 z-40 pt-safe min-h-[48px] md:min-h-[56px] px-2 sm:px-4 items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] md:border-b-0 ${
-        mobileSearchOpen ? 'bg-white dark:bg-[#0f0f0f]' : 'yt-frosted-header'
+      className={`sticky top-0 z-40 pt-safe min-h-[48px] md:min-h-[56px] px-2 sm:px-4 items-center justify-between gap-2 ${
+        mobileSearchOpen ? 'bg-white dark:bg-[#0f0f0f] border-b border-black/[0.06] dark:border-white/[0.08]' : 'yt-frosted-header'
       } ${hideOnMobile ? 'hidden md:flex' : 'flex'}`}
     >
       {mobileSearchOpen ? (
@@ -277,13 +277,10 @@ export function Header({
 
             <Link
               to="/"
-              className="flex items-center gap-1.5 px-1 sm:px-1.5 py-1 rounded-lg"
-              aria-label="TubePlus Home"
+              className="flex items-center px-1 sm:px-1.5 py-1 rounded-lg"
+              aria-label="YouTube Home"
             >
-              <YouTubeLogoMark className="w-[26px] h-[18px] sm:w-[29px] sm:h-[20px] shrink-0" />
-              <span className="text-[18px] sm:text-[19px] font-bold tracking-[-0.04em] leading-none text-[#0f0f0f] dark:text-white select-none">
-                TubePlus
-              </span>
+              <YouTubeWordmark />
             </Link>
           </div>
 
@@ -343,7 +340,7 @@ export function Header({
                   >
                     <Bell className="w-[21px] h-[21px] md:w-[22px] md:h-[22px]" />
                     {unreadCount > 0 && (
-                      <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#ff0033] text-white text-[10px] font-bold flex items-center justify-center">
+                      <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#cc0000] text-white text-[11px] font-medium flex items-center justify-center border border-white dark:border-[#0f0f0f]">
                         {unreadCount > 9 ? '9+' : unreadCount}
                       </span>
                     )}

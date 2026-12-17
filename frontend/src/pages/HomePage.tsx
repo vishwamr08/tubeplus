@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, X } from 'lucide-react';
 import { api } from '../api/client';
@@ -329,7 +329,7 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
         </div>
       )}
 
-      <div className="sm:px-6 pt-0 sm:pt-4">
+      <div className="sm:px-6 pt-0 sm:pt-3">
         {homeQuery.isLoading ? (
           <div className="space-y-6">
             <VideoGridSkeleton count={8} />
@@ -396,25 +396,19 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
 
         {hasNext && !homeQuery.isFetchNextPageError && (
           <div className="mt-6 flex justify-center px-3 sm:px-0">
+            {fetchingNext && (
+              <Loader2 className="w-6 h-6 animate-spin text-[#606060] dark:text-[#aaaaaa]" aria-label="Loading more videos" />
+            )}
             <button
               type="button"
               disabled={fetchingNext}
               onClick={() => void fetchNext()}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-black/[0.05] dark:bg-white/[0.1] hover:bg-black/10 dark:hover:bg-white/20 text-[14px] font-medium disabled:opacity-60"
+              className="sr-only"
             >
-              {fetchingNext && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{fetchingNext ? 'Loading more videos...' : 'Load More'}</span>
+              {fetchingNext ? 'Loading more videos...' : 'Load More'}
             </button>
           </div>
         )}
-
-        <footer className="mt-10 pt-4 border-t border-black/10 dark:border-white/10 px-3 sm:px-0 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#606060] dark:text-[#aaaaaa]">
-          <span>TubePlus</span>
-          <div className="flex items-center gap-4">
-            <Link to="/privacy" className="hover:underline">Privacy Policy</Link>
-            <Link to="/terms" className="hover:underline">Terms and Conditions</Link>
-          </div>
-        </footer>
       </div>
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />

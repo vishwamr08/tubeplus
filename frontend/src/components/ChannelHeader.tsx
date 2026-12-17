@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Share2 } from 'lucide-react';
 import type { ChannelDetail } from '../types';
 import { decodeHtmlEntities, formatSubscribers, formatViews, getSourceLabel, resolveMediaUrl } from '../utils/format';
+import { YouTubeShareIcon } from './YouTubeIcons';
 
 interface ChannelHeaderProps {
   channel: ChannelDetail;
@@ -52,15 +52,15 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHe
               src={resolveMediaUrl(channel.avatarUrl)}
               alt={channel.name}
               referrerPolicy="no-referrer"
-              className="w-16 h-16 sm:w-28 sm:h-28 rounded-full object-cover bg-[#272727] shrink-0"
+              className="w-16 h-16 sm:w-40 sm:h-40 rounded-full object-cover bg-[#272727] shrink-0"
             />
           ) : (
-            <div className="w-16 h-16 sm:w-28 sm:h-28 rounded-full bg-[#3ea6ff] text-white text-2xl sm:text-3xl font-bold flex items-center justify-center shrink-0">
+            <div className="w-16 h-16 sm:w-40 sm:h-40 rounded-full bg-[#3ea6ff] text-white text-2xl sm:text-5xl font-bold flex items-center justify-center shrink-0">
               {channel.name.charAt(0).toUpperCase()}
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <h1 className="text-xl sm:text-3xl font-bold truncate">{decodeHtmlEntities(channel.name)}</h1>
+            <h1 className="text-xl sm:text-[36px] sm:leading-[50px] font-bold truncate">{decodeHtmlEntities(channel.name)}</h1>
             <div className="text-xs sm:text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
               {channel.handle || channel.sourceId} •{' '}
               {formatSubscribers(channel.subscribersCount, channel.hiddenSubscriberCount)} •{' '}
@@ -82,7 +82,7 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe }: ChannelHe
             title="Share channel"
             aria-label="Share channel"
           >
-            <Share2 className="w-4 h-4" />
+            <YouTubeShareIcon className="w-5 h-5" />
           </button>
           <button
             type="button"

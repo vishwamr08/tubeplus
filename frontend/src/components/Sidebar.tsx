@@ -5,21 +5,13 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Clock,
-  Download,
-  FileText,
   Gamepad2,
-  History,
-  ListVideo,
   Music2,
   Newspaper,
   Podcast,
   Radio,
   Settings,
-  Shield,
-  ThumbsUp,
   Trophy,
-  Video,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
@@ -27,12 +19,18 @@ import { useAuth } from '../context/AuthContext';
 import type { ChannelDetail } from '../types';
 import { ChannelAvatar } from './ChannelAvatar';
 import {
+  YouTubeDownloadsIcon,
+  YouTubeHistoryIcon,
   YouTubeHomeIcon,
   YouTubeLibraryIcon,
-  YouTubeLogoMark,
+  YouTubeLikedIcon,
   YouTubeMenuIcon,
+  YouTubePlaylistsIcon,
   YouTubeShortsIcon,
   YouTubeSubscriptionsIcon,
+  YouTubeWatchLaterIcon,
+  YouTubeWordmark,
+  YouTubeYourVideosIcon,
 } from './YouTubeIcons';
 
 interface SidebarProps {
@@ -107,12 +105,12 @@ export function Sidebar({
   }, [ytSubsQ.data?.channels, localSubsQ.data?.channels]);
 
   const youItems = [
-    { to: '/history', label: 'History', icon: History },
-    { to: '/playlists', label: 'Playlists', icon: ListVideo },
-    { to: '/your-videos', label: 'Your videos', icon: Video },
-    { to: '/watch-later', label: 'Watch later', icon: Clock },
-    { to: '/liked', label: 'Liked videos', icon: ThumbsUp },
-    { to: '/downloads', label: 'Downloads', icon: Download },
+    { to: '/history', label: 'History', icon: YouTubeHistoryIcon },
+    { to: '/playlists', label: 'Playlists', icon: YouTubePlaylistsIcon },
+    { to: '/your-videos', label: 'Your videos', icon: YouTubeYourVideosIcon },
+    { to: '/watch-later', label: 'Watch later', icon: YouTubeWatchLaterIcon },
+    { to: '/liked', label: 'Liked videos', icon: YouTubeLikedIcon },
+    { to: '/downloads', label: 'Downloads', icon: YouTubeDownloadsIcon },
   ];
 
   const rowClass = (isActive: boolean) =>
@@ -172,7 +170,7 @@ export function Sidebar({
               onClick={closeOnNav ? onCloseMobile : undefined}
               className={rowClass(active)}
             >
-              <Icon className="w-5 h-5 shrink-0" />
+              <Icon className="w-6 h-6 shrink-0" />
               <span className="truncate">{item.label}</span>
             </Link>
           );
@@ -238,8 +236,8 @@ export function Sidebar({
         })}
       </div>
 
-      {/* Settings & Legal */}
-      <div className="py-3 space-y-0.5">
+      {/* Settings */}
+      <div className="py-3 border-b border-black/10 dark:border-white/10 space-y-0.5">
         <NavLink
           to="/settings"
           onClick={closeOnNav ? onCloseMobile : undefined}
@@ -248,31 +246,15 @@ export function Sidebar({
           <Settings className="w-5 h-5 shrink-0" />
           <span>Settings</span>
         </NavLink>
-        <NavLink
-          to="/privacy"
-          onClick={closeOnNav ? onCloseMobile : undefined}
-          className={({ isActive }) => rowClass(isActive)}
-        >
-          <Shield className="w-5 h-5 shrink-0" />
-          <span>Privacy</span>
-        </NavLink>
-        <NavLink
-          to="/terms"
-          onClick={closeOnNav ? onCloseMobile : undefined}
-          className={({ isActive }) => rowClass(isActive)}
-        >
-          <FileText className="w-5 h-5 shrink-0" />
-          <span>Terms</span>
-        </NavLink>
       </div>
 
-      <div className="px-3 py-3 text-[12px] text-[#606060] dark:text-[#717171] space-y-1">
-        <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+      <div className="px-3 py-3 text-[12px] text-[#606060] dark:text-[#717171] space-y-2">
+        <div className="flex flex-wrap gap-x-2 gap-y-0.5 font-medium">
           <Link to="/privacy" onClick={closeOnNav ? onCloseMobile : undefined} className="hover:underline">Privacy</Link>
           <Link to="/terms" onClick={closeOnNav ? onCloseMobile : undefined} className="hover:underline">Terms</Link>
           <Link to="/settings" onClick={closeOnNav ? onCloseMobile : undefined} className="hover:underline">Settings</Link>
         </div>
-        <div>© 2026 TubePlus</div>
+        <div className="text-[12px] text-[#909090] dark:text-[#717171]">© 2026 Google LLC</div>
       </div>
     </div>
   );
@@ -362,9 +344,8 @@ export function Sidebar({
                 >
                   <YouTubeMenuIcon className="w-6 h-6" />
                 </button>
-                <Link to="/" onClick={onCloseMobile} className="flex items-center gap-1.5">
-                  <YouTubeLogoMark className="w-[28px] h-[20px]" />
-                  <span className="text-[18px] font-bold tracking-[-0.04em]">TubePlus</span>
+                <Link to="/" onClick={onCloseMobile} className="flex items-center">
+                  <YouTubeWordmark />
                 </Link>
               </div>
               <button

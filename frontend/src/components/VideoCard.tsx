@@ -1,7 +1,7 @@
 import React, { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { MoreVertical } from 'lucide-react';
+import { Clock, MoreVertical } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { decodeHtmlEntities, formatRelativeTime, formatViews } from '../utils/format';
 import { api } from '../api/client';
@@ -10,6 +10,7 @@ import { useToast } from '../context/ToastContext';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoThumbnail } from './VideoThumbnail';
 import { VideoActionMenu } from './VideoActionMenu';
+import { YouTubeVerifiedIcon } from './YouTubeIcons';
 
 interface VideoCardProps {
   video: VideoItem;
@@ -218,6 +219,7 @@ export const VideoCard = memo(function VideoCard({
               >
                 <ChannelAvatar src={video.channelAvatar} name={decodeHtmlEntities(video.channelName)} size="xs" />
                 <span className="truncate">{decodeHtmlEntities(video.channelName)}</span>
+                {video.sourceType === 'youtube' && <YouTubeVerifiedIcon className="w-3.5 h-3.5 shrink-0" />}
               </Link>
             )}
             {video.description && (
@@ -257,7 +259,7 @@ export const VideoCard = memo(function VideoCard({
   /* Default Home / Subscriptions / Channel Grid Card (exact m.youtube.com mobile + desktop rich-grid) */
   return (
     <article className="group flex flex-col relative">
-      <Link to={watchUrl} className="block">
+      <Link to={watchUrl} className="block relative">
         <VideoThumbnail
           src={video.thumbnailUrl}
           alt={decodeHtmlEntities(video.title)}
@@ -266,7 +268,17 @@ export const VideoCard = memo(function VideoCard({
           progressPct={progressPct}
           eager={eager}
           roundedClassName="rounded-none sm:rounded-xl"
-        />
+        >
+          <button
+            type="button"
+            onClick={handleWatchLater}
+            title={video.inWatchLater ? 'Saved in Watch later' : 'Watch later'}
+            aria-label="Watch later"
+            className="hidden sm:group-hover:flex items-center justify-center absolute top-2 right-2 w-7 h-7 rounded bg-black/80 hover:bg-black text-white transition-opacity"
+          >
+            <Clock className="w-4 h-4" />
+          </button>
+        </VideoThumbnail>
       </Link>
 
       <div className="flex gap-3 px-3 pt-3 pb-4 sm:px-0 sm:pt-3 sm:pb-0 relative">
@@ -290,9 +302,10 @@ export const VideoCard = memo(function VideoCard({
           <div className="hidden sm:block mt-1">
             <Link
               to={channelUrl}
-              className="text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] block truncate"
+              className="text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] flex items-center gap-1 min-w-0"
             >
-              {decodeHtmlEntities(video.channelName)}
+              <span className="truncate">{decodeHtmlEntities(video.channelName)}</span>
+              {video.sourceType === 'youtube' && <YouTubeVerifiedIcon className="w-3.5 h-3.5 shrink-0" />}
             </Link>
             <div className="text-[14px] leading-[20px] text-[#606060] dark:text-[#aaaaaa] truncate">
               {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}

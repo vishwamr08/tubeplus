@@ -9,7 +9,6 @@ import {
   MoreVertical,
   Pause,
   Play,
-  Share2,
   ThumbsDown,
   ThumbsUp,
   Volume2,
@@ -19,6 +18,7 @@ import type { VideoItem } from '../types';
 import { decodeHtmlEntities, formatViews, resolveMediaUrl } from '../utils/format';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoPlayer, type PlayerHandle } from './VideoPlayer';
+import { YouTubeShareIcon } from './YouTubeIcons';
 
 interface ShortsPlayerProps {
   video: VideoItem;
@@ -168,7 +168,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
 
       <button type="button" onClick={onShare} aria-label="Share Short" className="flex flex-col items-center gap-1">
         <div className={circleCls}>
-          <Share2 className="w-5 h-5" />
+          <YouTubeShareIcon className="w-5 h-5" />
         </div>
         <span className={labelCls}>Share</span>
       </button>

@@ -4,12 +4,9 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   ArrowDown,
   ArrowUp,
-  Bookmark,
   Check,
-  Clock,
   Download,
   Edit3,
-  History,
   ListVideo,
   Loader2,
   Pause,
@@ -18,7 +15,6 @@ import {
   Search,
   Settings,
   Share2,
-  ThumbsUp,
   Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
@@ -556,15 +552,19 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       {section === 'library' && (
         <>
           {user ? (
-            <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 pb-2 border-b border-black/10 dark:border-white/10">
-              <div className="flex items-center gap-3.5 min-w-0">
+            <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 pb-4 border-b border-black/10 dark:border-white/10">
+              <div className="flex items-center gap-4 min-w-0">
                 <ChannelAvatar src={user.avatarUrl} name={user.displayName || user.username} size="xl" />
                 <div className="min-w-0">
-                  <h2 className="text-[20px] sm:text-2xl font-bold truncate leading-tight">
+                  <h2 className="text-[22px] sm:text-[28px] font-bold truncate leading-tight">
                     {user.displayName || user.username}
                   </h2>
-                  <div className="text-[13px] text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
-                    @{user.username}
+                  <div className="text-[13px] text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5 flex items-center gap-1.5">
+                    <span>@{user.username}</span>
+                    <span>•</span>
+                    <Link to="/channel/me" className="hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1]">
+                      View channel
+                    </Link>
                   </div>
                 </div>
               </div>
@@ -591,45 +591,22 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
               </div>
             </section>
           ) : (
-            <section className="rounded-2xl bg-[#f5f5f5] dark:bg-[#1b1b1b] border border-black/[0.08] dark:border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <section className="rounded-2xl bg-[#f2f2f2] dark:bg-[#212121] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-[16px] font-bold">Your TubePlus Library</h2>
+                <h2 className="text-[16px] font-bold">Enjoy your favorite videos</h2>
                 <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                  Sign in with Google to sync history, playlists, Watch later, liked videos, and your channel.
+                  Sign in to access videos that you&apos;ve liked or saved
                 </p>
               </div>
               <button
                 type="button"
                 onClick={openAuthModal}
-                className="self-start sm:self-center shrink-0 h-9 px-5 rounded-full bg-[#065fd4] text-white text-[13px] font-semibold"
+                className="self-start sm:self-center shrink-0 h-9 px-5 rounded-full bg-[#065fd4] text-white text-[13px] font-medium"
               >
                 Sign in
               </button>
             </section>
           )}
-
-          <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-            {[
-              { to: '/history', label: 'History', subtitle: 'Watch & Shorts history', icon: History },
-              { to: '/watch-later', label: 'Watch later', subtitle: 'Saved for later', icon: Clock },
-              { to: '/liked', label: 'Liked videos', subtitle: 'Videos you liked', icon: ThumbsUp },
-              { to: '/playlists', label: 'Playlists', subtitle: 'Saved collections', icon: ListVideo },
-              { to: '/downloads', label: 'Downloads', subtitle: 'Available offline', icon: Download },
-              { to: '/your-videos', label: 'Your videos', subtitle: 'Creator Studio', icon: Bookmark },
-            ].map((tile) => (
-              <Link
-                key={tile.to}
-                to={tile.to}
-                className="rounded-2xl bg-[#f2f2f2] dark:bg-[#272727]/75 p-3.5 hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors flex items-center gap-2.5 min-h-[58px]"
-              >
-                <tile.icon className="w-4 h-4 text-[#ff0033] shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-[13px] font-semibold truncate text-[#0f0f0f] dark:text-[#f1f1f1]">{tile.label}</div>
-                  <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate">{tile.subtitle}</div>
-                </div>
-              </Link>
-            ))}
-          </section>
         </>
       )}
 
@@ -828,11 +805,18 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
 
       {(section === 'library' || section === 'your-videos') && (
         <section className="space-y-6">
-          <div>
-            <h1 className="text-xl font-bold">TubePlus Creator Studio — Your Videos</h1>
-            <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-              Real metrics for TubePlus-hosted uploads only (separate from YouTube Studio analytics).
-            </p>
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-[18px] sm:text-xl font-bold">
+              {section === 'your-videos' ? 'Your videos' : 'Your videos'}
+            </h1>
+            {section === 'library' && (
+              <Link
+                to="/your-videos"
+                className="px-3.5 py-1.5 rounded-full border border-black/15 dark:border-white/20 text-xs font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+              >
+                View all
+              </Link>
+            )}
           </div>
 
           {creatorDash && (
@@ -1131,13 +1115,13 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
         <section className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="text-xl font-bold">TubePlus Playlists</h1>
-              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
-                Saved locally on this device
-              </span>
+              <h1 className="text-[18px] sm:text-xl font-bold">Playlists</h1>
               {section === 'library' && (
-                <Link to="/playlists" className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-                  See all
+                <Link
+                  to="/playlists"
+                  className="px-3.5 py-1.5 rounded-full border border-black/15 dark:border-white/20 text-xs font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727]"
+                >
+                  View all
                 </Link>
               )}
             </div>

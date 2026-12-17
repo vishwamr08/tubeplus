@@ -1,10 +1,11 @@
 import { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, CheckCircle2 } from 'lucide-react';
+import { Bell } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { decodeHtmlEntities, formatRelativeTime, formatSubscribers, formatViews } from '../utils/format';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoActions } from './VideoActions';
+import { YouTubeVerifiedIcon } from './YouTubeIcons';
 
 interface WatchPageHeaderProps {
   video: VideoItem;
@@ -73,7 +74,7 @@ export const WatchPageHeader = memo(function WatchPageHeader({
               <div className="flex items-center gap-1 font-medium text-[15px] sm:text-[16px] leading-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
                 <span className="truncate">{decodeHtmlEntities(video.channelName)}</span>
                 {video.sourceType === 'youtube' && (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+                  <YouTubeVerifiedIcon className="w-3.5 h-3.5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
                 )}
               </div>
               <div className="text-[12px] leading-[16px] text-[#606060] dark:text-[#aaaaaa]">

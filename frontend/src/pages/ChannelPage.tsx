@@ -246,7 +246,7 @@ export function ChannelPage() {
         <div className="space-y-8">
           {featured && (
             <section>
-              <h2 className="text-base font-bold mb-3">Latest Highlight</h2>
+              <h2 className="text-[18px] sm:text-[20px] font-bold mb-3">For you</h2>
               <div className="max-w-3xl">
                 <VideoCard
                   video={featured}
@@ -261,15 +261,15 @@ export function ChannelPage() {
             <ShortsShelf videos={channelShorts.slice(0, 10)} title="Shorts" onDownload={setDownloadVideo} />
           )}
           <section>
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <h2 className="text-base font-bold">Videos</h2>
+            <div className="flex items-center gap-3 mb-3">
+              <h2 className="text-[18px] sm:text-[20px] font-bold">Videos</h2>
               {allVideos.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setTab('videos')}
-                  className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
+                  className="text-[14px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10 px-3 py-1 rounded-full"
                 >
-                  Play all / View all
+                  Play all
                 </button>
               )}
             </div>
@@ -339,12 +339,12 @@ export function ChannelPage() {
                 : 'No videos found on this channel.'}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-3 sm:gap-y-8">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 min-[1440px]:grid-cols-4 gap-0 sm:gap-x-4 sm:gap-y-8">
               {sortedTabVideos.map((v, idx) => (
                 <VideoCard
                   key={v.id}
                   video={v}
-                  layout="channel-row"
+                  layout="grid"
                   eager={idx < 4}
                   onSaveToPlaylist={setPlaylistVideo}
                   onDownload={setDownloadVideo}

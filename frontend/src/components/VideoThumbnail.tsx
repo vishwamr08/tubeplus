@@ -79,7 +79,7 @@ export const VideoThumbnail = memo(function VideoThumbnail({
               setFailed(true);
             }
           }}
-          className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+          className="w-full h-full object-cover"
         />
       ) : (
         <div
@@ -95,7 +95,7 @@ export const VideoThumbnail = memo(function VideoThumbnail({
           LIVE
         </span>
       ) : showDuration && durationSeconds > 0 ? (
-        <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-[4px] bg-black/80 text-white text-[12px] font-medium leading-4 tabular-nums">
+        <span className="absolute bottom-2 right-2 px-1 py-[1px] rounded-[4px] bg-black/80 text-white text-[12px] font-medium leading-4 tabular-nums">
           {formatDuration(durationSeconds)}
         </span>
       ) : null}

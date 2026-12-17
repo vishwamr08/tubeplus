@@ -19,19 +19,13 @@ export const ShortsShelf = memo(function ShortsShelf({
   if (!videos.length) return null;
 
   return (
-    <section className="my-4 sm:my-8 px-3 sm:px-0">
+    <section className="my-5 sm:my-8 px-3 sm:px-0">
       <div className="flex items-center justify-between gap-2 mb-3 sm:mb-4">
         <Link to="/shorts" className="flex items-center gap-2">
           <YouTubeShortsIcon className="w-6 h-6 text-[#ff0033]" filled />
           <h2 className="text-[18px] sm:text-[20px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
             {title}
           </h2>
-        </Link>
-        <Link
-          to="/shorts"
-          className="text-[14px] font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline px-2 py-1"
-        >
-          View all
         </Link>
       </div>
 

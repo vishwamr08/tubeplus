@@ -1,7 +1,8 @@
 import React, { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { Ban, Bookmark, Clock, Download, EyeOff, ListPlus, Play, Share2, Tv } from 'lucide-react';
+import { Ban, Bookmark, Clock, Download, EyeOff, ListPlus, Play, Tv } from 'lucide-react';
 import type { VideoItem } from '../types';
+import { YouTubeShareIcon } from './YouTubeIcons';
 
 interface VideoActionMenuProps {
   video: VideoItem;
@@ -93,7 +94,7 @@ export const VideoActionMenu = memo(function VideoActionMenu({
           <span>Go to channel</span>
         </Link>
         <button type="button" onClick={onShare} className={itemClass}>
-          <Share2 className="w-5 h-5 sm:w-4 sm:h-4 shrink-0" />
+          <YouTubeShareIcon className="w-5 h-5 sm:w-4 sm:h-4 shrink-0" />
           <span>Share</span>
         </button>
         {onNotInterested && (
