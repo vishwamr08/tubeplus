@@ -11,28 +11,28 @@ import (
 )
 
 type storeSnapshot struct {
-	Users         map[string]models.UserProfile                  `json:"users,omitempty"`
-	UsersByEmail  map[string]string                              `json:"usersByEmail,omitempty"`
-	UsersBySub    map[string]string                              `json:"usersBySub,omitempty"`
-	UserPrefs     map[string]models.UserPreferences              `json:"userPrefs,omitempty"`
-	YTConnections map[string]models.YouTubeConnection            `json:"ytConnections,omitempty"`
-	Channels      map[string]models.Channel                      `json:"channels,omitempty"`
-	Videos        map[string]models.Video                        `json:"videos,omitempty"`
-	Comments      map[string][]models.Comment                    `json:"comments,omitempty"`
-	History       map[string]map[string]models.WatchHistoryEntry `json:"history,omitempty"`
-	WatchLater    map[string]map[string]time.Time                `json:"watchLater,omitempty"`
-	Likes         map[string]map[string]time.Time                `json:"likes,omitempty"`
-	Subscriptions map[string]map[string]time.Time                `json:"subscriptions,omitempty"`
-	Playlists     map[string]models.Playlist                     `json:"playlists,omitempty"`
-	PlaylistItems map[string][]string                            `json:"playlistItems,omitempty"`
-	Dislikes      map[string]map[string]time.Time                `json:"dislikes,omitempty"`
-	CommentLikes  map[string]map[string]time.Time                `json:"commentLikes,omitempty"`
-	Notifications map[string][]models.Notification               `json:"notifications,omitempty"`
-	SearchHistory map[string][]models.SearchHistoryItem          `json:"searchHistory,omitempty"`
-	DeletedUsers  map[string]bool                                `json:"deletedUsers,omitempty"`
-	Downloads       map[string]map[string]models.DownloadRecord      `json:"downloads,omitempty"`
-	RecFeedback     map[string][]models.RecommendationFeedback       `json:"recFeedback,omitempty"`
-	ImportedHistory map[string]models.ImportedWatchHistoryRecord     `json:"importedHistory,omitempty"`
+	Users           map[string]models.UserProfile                  `json:"users,omitempty"`
+	UsersByEmail    map[string]string                              `json:"usersByEmail,omitempty"`
+	UsersBySub      map[string]string                              `json:"usersBySub,omitempty"`
+	UserPrefs       map[string]models.UserPreferences              `json:"userPrefs,omitempty"`
+	YTConnections   map[string]models.YouTubeConnection            `json:"ytConnections,omitempty"`
+	Channels        map[string]models.Channel                      `json:"channels,omitempty"`
+	Videos          map[string]models.Video                        `json:"videos,omitempty"`
+	Comments        map[string][]models.Comment                    `json:"comments,omitempty"`
+	History         map[string]map[string]models.WatchHistoryEntry `json:"history,omitempty"`
+	WatchLater      map[string]map[string]time.Time                `json:"watchLater,omitempty"`
+	Likes           map[string]map[string]time.Time                `json:"likes,omitempty"`
+	Subscriptions   map[string]map[string]time.Time                `json:"subscriptions,omitempty"`
+	Playlists       map[string]models.Playlist                     `json:"playlists,omitempty"`
+	PlaylistItems   map[string][]string                            `json:"playlistItems,omitempty"`
+	Dislikes        map[string]map[string]time.Time                `json:"dislikes,omitempty"`
+	CommentLikes    map[string]map[string]time.Time                `json:"commentLikes,omitempty"`
+	Notifications   map[string][]models.Notification               `json:"notifications,omitempty"`
+	SearchHistory   map[string][]models.SearchHistoryItem          `json:"searchHistory,omitempty"`
+	DeletedUsers    map[string]bool                                `json:"deletedUsers,omitempty"`
+	Downloads       map[string]map[string]models.DownloadRecord    `json:"downloads,omitempty"`
+	RecFeedback     map[string][]models.RecommendationFeedback     `json:"recFeedback,omitempty"`
+	ImportedHistory map[string]models.ImportedWatchHistoryRecord   `json:"importedHistory,omitempty"`
 }
 
 // EnableSnapshot loads persisted runtime state from disk (if present) and schedules
@@ -177,25 +177,25 @@ func (s *EphemeralStore) SaveSnapshot() error {
 		return nil
 	}
 	snap := storeSnapshot{
-		Users:         s.users,
-		UsersByEmail:  s.usersByEmail,
-		UsersBySub:    s.usersBySub,
-		UserPrefs:     s.userPrefs,
-		YTConnections: s.ytConnections,
-		Channels:      s.channels,
-		Videos:        s.videos,
-		Comments:      s.comments,
-		History:       s.history,
-		WatchLater:    s.watchLater,
-		Likes:         s.likes,
-		Subscriptions: s.subscriptions,
-		Playlists:     s.playlists,
-		PlaylistItems: s.playlistItems,
-		Dislikes:      s.dislikes,
-		CommentLikes:  s.commentLikes,
-		Notifications: s.notifications,
-		SearchHistory: s.searchHistory,
-		DeletedUsers:  s.deletedUsers,
+		Users:           s.users,
+		UsersByEmail:    s.usersByEmail,
+		UsersBySub:      s.usersBySub,
+		UserPrefs:       s.userPrefs,
+		YTConnections:   s.ytConnections,
+		Channels:        s.channels,
+		Videos:          s.videos,
+		Comments:        s.comments,
+		History:         s.history,
+		WatchLater:      s.watchLater,
+		Likes:           s.likes,
+		Subscriptions:   s.subscriptions,
+		Playlists:       s.playlists,
+		PlaylistItems:   s.playlistItems,
+		Dislikes:        s.dislikes,
+		CommentLikes:    s.commentLikes,
+		Notifications:   s.notifications,
+		SearchHistory:   s.searchHistory,
+		DeletedUsers:    s.deletedUsers,
 		Downloads:       s.downloads,
 		RecFeedback:     s.recFeedback,
 		ImportedHistory: s.importedHistory,

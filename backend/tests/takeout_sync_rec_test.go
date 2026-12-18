@@ -63,7 +63,7 @@ func TestTakeoutImportHTTPEndpointsAndSnapshotRoundTrip(t *testing.T) {
 	// Import Takeout JSON via HTTP
 	bodyBytes, _ := json.Marshal(map[string]string{
 		"filename": "watch-history.json",
-		"content": `[{"header":"YouTube","title":"Watched Systems Talk","titleUrl":"https://www.youtube.com/watch?v=sysVid12345","subtitles":[{"name":"Systems Channel","url":"https://www.youtube.com/channel/UC999999999"}],"time":"2026-12-12T08:00:00Z"}]`,
+		"content":  `[{"header":"YouTube","title":"Watched Systems Talk","titleUrl":"https://www.youtube.com/watch?v=sysVid12345","subtitles":[{"name":"Systems Channel","url":"https://www.youtube.com/channel/UC999999999"}],"time":"2026-12-12T08:00:00Z"}]`,
 	})
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/user/history/import-takeout", bytes.NewReader(bodyBytes))
 	req.Header.Set("Authorization", "Bearer "+jwtTok)

@@ -20,31 +20,31 @@ var (
 )
 
 type EphemeralStore struct {
-	mu             sync.RWMutex
-	users          map[string]models.UserProfile
-	usersByEmail   map[string]string
-	usersBySub     map[string]string
-	userPrefs      map[string]models.UserPreferences
-	ytConnections  map[string]models.YouTubeConnection
-	sourceHealth   map[models.SourceType]models.SourceHealth
-	categories     []models.Category
-	channels       map[string]models.Channel
-	videos         map[string]models.Video
-	comments       map[string][]models.Comment
-	history        map[string]map[string]models.WatchHistoryEntry
-	watchLater     map[string]map[string]time.Time
-	likes          map[string]map[string]time.Time
-	subscriptions  map[string]map[string]time.Time
-	playlists      map[string]models.Playlist
-	playlistItems  map[string][]string
-	watchSessions  map[string]models.WatchSyncState
-	dislikes       map[string]map[string]time.Time
-	commentLikes   map[string]map[string]time.Time
-	notifications  map[string][]models.Notification
-	searchHistory  map[string][]models.SearchHistoryItem
-	passwordResets map[string]passwordResetEntry
-	deletedUsers   map[string]bool
-	feedbacks      []models.FeedbackItem
+	mu              sync.RWMutex
+	users           map[string]models.UserProfile
+	usersByEmail    map[string]string
+	usersBySub      map[string]string
+	userPrefs       map[string]models.UserPreferences
+	ytConnections   map[string]models.YouTubeConnection
+	sourceHealth    map[models.SourceType]models.SourceHealth
+	categories      []models.Category
+	channels        map[string]models.Channel
+	videos          map[string]models.Video
+	comments        map[string][]models.Comment
+	history         map[string]map[string]models.WatchHistoryEntry
+	watchLater      map[string]map[string]time.Time
+	likes           map[string]map[string]time.Time
+	subscriptions   map[string]map[string]time.Time
+	playlists       map[string]models.Playlist
+	playlistItems   map[string][]string
+	watchSessions   map[string]models.WatchSyncState
+	dislikes        map[string]map[string]time.Time
+	commentLikes    map[string]map[string]time.Time
+	notifications   map[string][]models.Notification
+	searchHistory   map[string][]models.SearchHistoryItem
+	passwordResets  map[string]passwordResetEntry
+	deletedUsers    map[string]bool
+	feedbacks       []models.FeedbackItem
 	downloads       map[string]map[string]models.DownloadRecord
 	recFeedback     map[string][]models.RecommendationFeedback
 	importedHistory map[string]models.ImportedWatchHistoryRecord
@@ -62,28 +62,28 @@ type passwordResetEntry struct {
 
 func NewEphemeralStore() *EphemeralStore {
 	s := &EphemeralStore{
-		users:          make(map[string]models.UserProfile),
-		usersByEmail:   make(map[string]string),
-		usersBySub:     make(map[string]string),
-		userPrefs:      make(map[string]models.UserPreferences),
-		ytConnections:  make(map[string]models.YouTubeConnection),
-		sourceHealth:   make(map[models.SourceType]models.SourceHealth),
-		channels:       make(map[string]models.Channel),
-		videos:         make(map[string]models.Video),
-		comments:       make(map[string][]models.Comment),
-		history:        make(map[string]map[string]models.WatchHistoryEntry),
-		watchLater:     make(map[string]map[string]time.Time),
-		likes:          make(map[string]map[string]time.Time),
-		subscriptions:  make(map[string]map[string]time.Time),
-		playlists:      make(map[string]models.Playlist),
-		playlistItems:  make(map[string][]string),
-		watchSessions:  make(map[string]models.WatchSyncState),
-		dislikes:       make(map[string]map[string]time.Time),
-		commentLikes:   make(map[string]map[string]time.Time),
-		notifications:  make(map[string][]models.Notification),
-		searchHistory:  make(map[string][]models.SearchHistoryItem),
-		passwordResets: make(map[string]passwordResetEntry),
-		deletedUsers:   make(map[string]bool),
+		users:           make(map[string]models.UserProfile),
+		usersByEmail:    make(map[string]string),
+		usersBySub:      make(map[string]string),
+		userPrefs:       make(map[string]models.UserPreferences),
+		ytConnections:   make(map[string]models.YouTubeConnection),
+		sourceHealth:    make(map[models.SourceType]models.SourceHealth),
+		channels:        make(map[string]models.Channel),
+		videos:          make(map[string]models.Video),
+		comments:        make(map[string][]models.Comment),
+		history:         make(map[string]map[string]models.WatchHistoryEntry),
+		watchLater:      make(map[string]map[string]time.Time),
+		likes:           make(map[string]map[string]time.Time),
+		subscriptions:   make(map[string]map[string]time.Time),
+		playlists:       make(map[string]models.Playlist),
+		playlistItems:   make(map[string][]string),
+		watchSessions:   make(map[string]models.WatchSyncState),
+		dislikes:        make(map[string]map[string]time.Time),
+		commentLikes:    make(map[string]map[string]time.Time),
+		notifications:   make(map[string][]models.Notification),
+		searchHistory:   make(map[string][]models.SearchHistoryItem),
+		passwordResets:  make(map[string]passwordResetEntry),
+		deletedUsers:    make(map[string]bool),
 		downloads:       make(map[string]map[string]models.DownloadRecord),
 		recFeedback:     make(map[string][]models.RecommendationFeedback),
 		importedHistory: make(map[string]models.ImportedWatchHistoryRecord),
