@@ -140,7 +140,32 @@ export function HomePage({
     refetchOnMount: false,
   });
 
+  const interestProfile = useMemo(
+    () => buildUserInterestProfile(user?.id),
+    [user?.id, profileTick, hiddenVideoIds, hiddenChannelIds]
+  );
+
+  const localTopicHints = useMemo(() => {
+    if (!interestProfile.hasSignals) return undefined;
+    const picked: string[] = [];
+    const topCats = Array.from(interestProfile.categoryWeights.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([c]) => c);
+    const topTopics = Array.from(interestProfile.topicWeights.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([t]) => t);
+    for (const item of [...topCats, ...topTopics]) {
+      const clean = item.trim();
+      if (clean && !picked.includes(clean) && picked.length < 3) picked.push(clean);
+    }
+    return picked.length > 0 ? picked : undefined;
+  }, [interestProfile]);
+
   const cachedHomePage = useMemo(() => getCachedFeed(homeCacheKey), [homeCacheKey, profileTick]);
+
+  const [refreshError, setRefreshError] = useState<string | null>(null);
 
   const homeQuery = useInfiniteQuery({
     queryKey: ['home', userScope, apiCategory, homeLimit],
@@ -165,9 +190,11 @@ export function HomePage({
         pageToken: pageParam || undefined,
         limit: homeLimit,
         refresh: shouldForceRefresh,
+        topics: apiCategory === 'All' && !pageParam ? localTopicHints : undefined,
         signal,
       });
       if (!pageParam && res.items?.length) {
+        setRefreshError(null);
         setCachedFeed(homeCacheKey, {
           items: res.items,
           nextPageToken: res.nextPageToken,
@@ -236,11 +263,6 @@ export function HomePage({
     gcTime: 30 * 60_000,
     refetchOnWindowFocus: false,
   });
-
-  const interestProfile = useMemo(
-    () => buildUserInterestProfile(user?.id),
-    [user?.id, profileTick, hiddenVideoIds, hiddenChannelIds]
-  );
 
   const videos = useMemo(() => {
     const pages = homeQuery.data?.pages || [];
@@ -419,16 +441,27 @@ export function HomePage({
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
       try {
-        await Promise.all([
+        setRefreshError(null);
+        const [homeRes] = await Promise.all([
           homeQuery.refetch(),
           isMainFeedTab ? qc.invalidateQueries({ queryKey: ['home-shorts-shelf'] }) : Promise.resolve(),
         ]);
+        if (homeRes.isError) {
+          const msg =
+            homeRes.error instanceof Error ? homeRes.error.message : "Couldn't refresh feed. Check your connection.";
+          setRefreshError(msg);
+          showToast(msg);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Couldn't refresh feed.";
+        setRefreshError(msg);
+        showToast(msg);
       } finally {
         setIsRefreshing(false);
         setPullDistance(0);
       }
     },
-    [isRefreshing, homeQuery, isMainFeedTab, qc]
+    [isRefreshing, homeQuery, isMainFeedTab, qc, showToast]
   );
 
   useEffect(() => {
@@ -462,22 +495,22 @@ export function HomePage({
     slug: c.slug === 'All' ? '' : c.slug,
   }));
 
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (window.scrollY <= 2 && e.touches.length === 1) {
-      pullStartYRef.current = e.touches[0].clientY;
+  const startPullGesture = (clientY: number) => {
+    if (window.scrollY <= 2 && !isRefreshing) {
+      pullStartYRef.current = clientY;
     } else {
       pullStartYRef.current = null;
     }
   };
 
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (pullStartYRef.current === null || isRefreshing || e.touches.length !== 1) return;
+  const movePullGesture = (clientY: number) => {
+    if (pullStartYRef.current === null || isRefreshing) return;
     if (window.scrollY > 2) {
       pullStartYRef.current = null;
       if (pullDistance > 0) setPullDistance(0);
       return;
     }
-    const delta = e.touches[0].clientY - pullStartYRef.current;
+    const delta = clientY - pullStartYRef.current;
     if (delta > 8) {
       setPullDistance(Math.min(68, Math.round((delta - 8) * 0.5)));
     } else if (pullDistance > 0) {
@@ -485,7 +518,7 @@ export function HomePage({
     }
   };
 
-  const handleTouchEnd = () => {
+  const endPullGesture = () => {
     if (pullStartYRef.current === null) return;
     pullStartYRef.current = null;
     if (pullDistance >= 48) {
@@ -498,10 +531,22 @@ export function HomePage({
   return (
     <div
       className="pb-20 md:pb-12"
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={handleTouchEnd}
+      onTouchStart={(e) => {
+        if (e.touches.length === 1) startPullGesture(e.touches[0].clientY);
+      }}
+      onTouchMove={(e) => {
+        if (e.touches.length === 1) movePullGesture(e.touches[0].clientY);
+      }}
+      onTouchEnd={endPullGesture}
+      onTouchCancel={endPullGesture}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'mouse' && e.button === 0) startPullGesture(e.clientY);
+      }}
+      onPointerMove={(e) => {
+        if (e.pointerType === 'mouse' && (e.buttons & 1) === 1) movePullGesture(e.clientY);
+      }}
+      onPointerUp={endPullGesture}
+      onPointerCancel={endPullGesture}
     >
       <CategoryBar
         categories={categories}
@@ -519,6 +564,22 @@ export function HomePage({
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing || pullDistance >= 48 ? 'animate-spin' : ''}`} />
             <span>{isRefreshing ? 'Refreshing feed...' : pullDistance >= 48 ? 'Release to refresh' : 'Pull to refresh'}</span>
           </span>
+        </div>
+      )}
+
+      {refreshError && videos.length > 0 && (
+        <div
+          role="alert"
+          className="mx-3 sm:mx-6 mt-2 rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-2 text-xs text-red-600 dark:text-red-400 flex items-center justify-between gap-3"
+        >
+          <span className="truncate">{refreshError}</span>
+          <button
+            type="button"
+            onClick={() => void handleRefreshHome()}
+            className="px-3 py-1 rounded-full bg-red-500 text-white font-medium text-xs shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
 

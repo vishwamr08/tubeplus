@@ -395,6 +395,15 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	}
 
 	homeCatLower := strings.ToLower(category)
+	forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
+	var topicHints []string
+	if rawTopics := strings.TrimSpace(r.URL.Query().Get("topics")); rawTopics != "" {
+		for _, t := range strings.Split(rawTopics, ",") {
+			if clean := strings.TrimSpace(t); clean != "" && len(topicHints) < 4 {
+				topicHints = append(topicHints, clean)
+			}
+		}
+	}
 	if (homeCatLower == "subscriptions" || homeCatLower == "subs") && userID != "" {
 		if subFeed, ok := s.buildSubscriptionsHomeFeed(ctx, w, r, userID, page, limit); ok {
 			writeJSON(w, http.StatusOK, subFeed)
@@ -402,10 +411,9 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if userID != "" && !strings.HasPrefix(pageToken, "it:") && !strings.HasPrefix(pageToken, "ithome:") && !strings.HasPrefix(pageToken, "srch:") &&
+	if (userID != "" || len(topicHints) > 0) && !strings.HasPrefix(pageToken, "it:") && !strings.HasPrefix(pageToken, "ithome:") && !strings.HasPrefix(pageToken, "srch:") &&
 		(homeCatLower == "for you" || homeCatLower == "home" || ((category == "" || strings.EqualFold(category, "All")) && sortBy != "recent" && sortBy != "trending" && sortBy != "views")) {
-		forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
-		if pRes := s.buildPersonalizedHomeFeed(ctx, w, r, userID, pageToken, limit, forceRefresh); pRes != nil && (len(pRes.Items) > 0 || pRes.EndOfFeed) {
+		if pRes := s.buildPersonalizedHomeFeedWithTopics(ctx, w, r, userID, pageToken, limit, forceRefresh, topicHints); pRes != nil && (len(pRes.Items) > 0 || pRes.EndOfFeed) {
 			outItems := pRes.Items
 			if len(outItems) > limit {
 				outItems = outItems[:limit]
@@ -584,7 +592,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 				if catLower == "trending" {
 					popCategory = ""
 				}
-				ytRes, ytErr = s.YT.FetchPopularPaged(ctx, popCategory, pageToken, limit)
+				ytRes, ytErr = s.YT.FetchPopularPagedWithRegionFresh(ctx, popCategory, "US", pageToken, limit, forceRefresh)
 				if (ytErr != nil || ytRes == nil || len(ytRes.Videos) < 4) && popCategory != "" && !strings.EqualFold(popCategory, "All") {
 					// Some YouTube regions lack mostPopular charts for every category; fallback to embeddable keyword search
 					ytRes, ytErr = s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
@@ -596,6 +604,22 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 						MaxResults: limit,
 						Embeddable: true,
 					})
+				} else if forceRefresh && pageToken == "" && (popCategory == "" || strings.EqualFold(popCategory, "All")) && s.IT != nil && s.IT.Enabled() {
+					// Blend fresh InnerTube Home discovery items during explicit pull-to-refresh so the feed updates visibly
+					if itRes, itErr := s.IT.GetHomeFeed(ctx, "", ""); itErr == nil && itRes != nil && len(itRes.Videos) > 0 {
+						merged := make([]models.Video, 0, len(itRes.Videos)+len(ytResVideos(ytRes)))
+						merged = append(merged, itRes.Videos...)
+						if ytRes != nil {
+							merged = append(merged, ytRes.Videos...)
+						}
+						if ytRes == nil {
+							ytRes = &youtube.SearchResponse{}
+						}
+						ytRes.Videos = merged
+						if itRes.NextPageToken != "" {
+							ytRes.NextPageToken = "ithome:" + itRes.NextPageToken
+						}
+					}
 				} else if ytErr == nil && ytRes != nil && ytRes.NextPageToken == "" && len(ytRes.Videos) > 0 {
 					// Continue smoothly into embeddable search pagination once mostPopular chart ends
 					ytRes.NextPageToken = "srch:"

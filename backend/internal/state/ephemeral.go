@@ -94,14 +94,14 @@ func NewEphemeralStore() *EphemeralStore {
 
 func (s *EphemeralStore) seed() {
 	s.categories = []models.Category{
+		{ID: "cat-music", Name: "Music", Slug: "music"},
+		{ID: "cat-gaming", Name: "Gaming", Slug: "gaming"},
+		{ID: "cat-news", Name: "News", Slug: "news"},
+		{ID: "cat-sports", Name: "Sports", Slug: "sports"},
+		{ID: "cat-ent", Name: "Entertainment", Slug: "entertainment"},
 		{ID: "cat-tech", Name: "Technology", Slug: "technology"},
 		{ID: "cat-edu", Name: "Education", Slug: "education"},
-		{ID: "cat-gaming", Name: "Gaming", Slug: "gaming"},
-		{ID: "cat-music", Name: "Music", Slug: "music"},
-		{ID: "cat-ent", Name: "Entertainment", Slug: "entertainment"},
 		{ID: "cat-sci", Name: "Science", Slug: "science"},
-		{ID: "cat-sports", Name: "Sports", Slug: "sports"},
-		{ID: "cat-news", Name: "News", Slug: "news"},
 		{ID: "cat-prog", Name: "Programming", Slug: "programming"},
 	}
 }

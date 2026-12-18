@@ -53,6 +53,7 @@ export function WatchPage() {
   const downloads = useDownloads(user?.id);
   const listId = searchParams.get('list') || '';
   const offlineMode = searchParams.get('offline') === '1';
+  const offlineRecord = useMemo(() => getDownloadRecord(id), [id, downloads]);
   const [descExpanded, setDescExpanded] = useState(false);
   const [autoplay, setAutoplay] = useState(deviceSettings.autoplayEnabled);
   const [commentText, setCommentText] = useState('');
@@ -64,15 +65,16 @@ export function WatchPage() {
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const [offlineSrc, setOfflineSrc] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [offlineResolving, setOfflineResolving] = useState<boolean>(
+    () => Boolean(offlineRecord?.status === 'completed' && (offlineMode || (typeof navigator !== 'undefined' && !navigator.onLine)))
+  );
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
   const [mobileCommentsOpen, setMobileCommentsOpen] = useState(false);
   const [mobileRelatedExpanded, setMobileRelatedExpanded] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
   const [relatedFilter, setRelatedFilter] = useState<'all' | 'channel' | 'category' | 'related'>('all');
   const [isPipMode, setIsPipMode] = useState(false);
-  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
-
-  const offlineRecord = useMemo(() => getDownloadRecord(id), [id, downloads]);
 
   useEffect(() => {
     const onPip = (e: Event) => {
@@ -94,29 +96,38 @@ export function WatchPage() {
   const videoQuery = useQuery({
     queryKey: ['video', id],
     queryFn: ({ signal }) => api.getVideo(id, signal),
-    enabled: Boolean(id) && !(offlineMode && offlineRecord?.video),
+    enabled: Boolean(id) && !offlineMode && isOnline,
   });
+
+  const shouldUseOfflineSource =
+    offlineRecord?.status === 'completed' && (offlineMode || !isOnline || videoQuery.isError);
 
   useEffect(() => {
     let cancelled = false;
     let revokedUrl: string | null = null;
-    if (offlineRecord?.status === 'completed' && (offlineMode || !isOnline || videoQuery.isError)) {
-      void resolveOfflinePlayableUrl(id).then((url) => {
-        if (cancelled) {
-          if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
-          return;
-        }
-        if (url && url.startsWith('blob:')) revokedUrl = url;
-        setOfflineSrc(url);
-      });
+    if (shouldUseOfflineSource) {
+      setOfflineResolving(true);
+      void resolveOfflinePlayableUrl(id)
+        .then((url) => {
+          if (cancelled) {
+            if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
+            return;
+          }
+          if (url && url.startsWith('blob:')) revokedUrl = url;
+          setOfflineSrc(url);
+        })
+        .finally(() => {
+          if (!cancelled) setOfflineResolving(false);
+        });
     } else {
+      setOfflineResolving(false);
       setOfflineSrc(null);
     }
     return () => {
       cancelled = true;
       if (revokedUrl) URL.revokeObjectURL(revokedUrl);
     };
-  }, [id, offlineRecord?.status, offlineMode, isOnline, videoQuery.isError]);
+  }, [id, shouldUseOfflineSource]);
 
   const relatedQuery = useInfiniteQuery({
     queryKey: ['related', id],
@@ -124,13 +135,13 @@ export function WatchPage() {
     queryFn: ({ pageParam, signal }) => api.getRelatedVideos(id, pageParam || undefined, signal),
     getNextPageParam: (lastPage) =>
       lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,
-    enabled: Boolean(id) && !offlineMode,
+    enabled: Boolean(id) && !offlineMode && isOnline,
   });
 
   const playlistQuery = useQuery({
     queryKey: ['playlist', listId],
     queryFn: () => api.getPlaylist(listId),
-    enabled: Boolean(listId),
+    enabled: Boolean(listId) && isOnline,
   });
 
   const commentsQuery = useInfiniteQuery({
@@ -138,7 +149,7 @@ export function WatchPage() {
     initialPageParam: '',
     queryFn: ({ pageParam, signal }) => api.getComments(id, commentSort, pageParam || undefined, signal),
     getNextPageParam: (lastPage) => lastPage.nextPageToken || undefined,
-    enabled: Boolean(id) && !offlineMode,
+    enabled: Boolean(id) && !offlineMode && isOnline,
   });
 
   const video = videoQuery.data || (offlineRecord?.video ?? undefined);
@@ -418,7 +429,7 @@ export function WatchPage() {
     }
   }, [videoTitle, showToast]);
 
-  if (videoQuery.isLoading && !video) {
+  if (videoQuery.isLoading && isOnline && !offlineMode && !video) {
     return <WatchPageSkeleton />;
   }
 
@@ -441,15 +452,32 @@ export function WatchPage() {
   }
 
   if (!video) {
+    const isOfflineUnavailable = offlineMode || !isOnline;
     return (
       <div className="max-w-3xl mx-auto px-4 py-20 text-center">
-        <h1 className="text-xl font-bold mb-2">Video unavailable</h1>
+        <h1 className="text-xl font-bold mb-2">
+          {isOfflineUnavailable ? 'Offline file unavailable' : 'Video unavailable'}
+        </h1>
         <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mb-4">
-          This video may have been removed or its source could not be loaded.
+          {isOfflineUnavailable
+            ? 'This video has not been saved for offline playback on this device.'
+            : 'This video may have been removed or its source could not be loaded.'}
         </p>
-        <Link to="/" className="px-4 py-2 rounded-full bg-[#065fd4] text-white text-sm font-medium">
-          Back to Home
-        </Link>
+        <div className="flex items-center justify-center gap-2">
+          {isOfflineUnavailable && (
+            <Link to="/downloads" className="px-4 py-2 rounded-full bg-[#065fd4] text-white text-sm font-medium">
+              Go to Downloads
+            </Link>
+          )}
+          <Link
+            to="/"
+            className={`px-4 py-2 rounded-full text-sm font-medium ${
+              isOfflineUnavailable ? 'bg-[#f2f2f2] dark:bg-[#272727]' : 'bg-[#065fd4] text-white'
+            }`}
+          >
+            Back to Home
+          </Link>
+        </div>
       </div>
     );
   }
@@ -520,22 +548,28 @@ export function WatchPage() {
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <VideoPlayer
-            ref={playerRef}
-            video={video}
-            offlineSrc={offlineSrc}
-            initialTimeSeconds={video.watchProgressSeconds || 0}
-            hasNext={Boolean(nextVideo)}
-            hasPrevious={window.history.length > 1}
-            autoplayEnabled={autoplay}
-            onToggleAutoplay={handleToggleAutoplay}
-            onNext={nextTargetUrl ? handleNext : undefined}
-            onPrevious={handlePrevious}
-            onPlaybackStart={handlePlaybackStart}
-            onProgress={handleProgress}
-            onMinimize={handleMinimize}
-            onOpenDownload={() => setDownloadVideo(video)}
-          />
+          {offlineResolving && !offlineSrc ? (
+            <div className="w-full aspect-video bg-black flex items-center justify-center text-white text-sm">
+              <Loader2 className="w-7 h-7 animate-spin" />
+            </div>
+          ) : (
+            <VideoPlayer
+              ref={playerRef}
+              video={video}
+              offlineSrc={offlineSrc}
+              initialTimeSeconds={video.watchProgressSeconds || 0}
+              hasNext={Boolean(nextVideo)}
+              hasPrevious={window.history.length > 1}
+              autoplayEnabled={autoplay}
+              onToggleAutoplay={handleToggleAutoplay}
+              onNext={nextTargetUrl ? handleNext : undefined}
+              onPrevious={handlePrevious}
+              onPlaybackStart={handlePlaybackStart}
+              onProgress={handleProgress}
+              onMinimize={handleMinimize}
+              onOpenDownload={() => setDownloadVideo(video)}
+            />
+          )}
         </div>
       )}
 
@@ -784,18 +818,7 @@ export function WatchPage() {
                 return (
                   <div key={c.id} className="space-y-3">
                     <div className="flex gap-3 sm:gap-4">
-                      {c.authorAvatar ? (
-                        <img
-                          src={c.authorAvatar}
-                          alt={c.authorName}
-                          loading="lazy"
-                          className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover bg-[#272727] shrink-0"
-                        />
-                      ) : (
-                        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#3ea6ff] text-white flex items-center justify-center text-sm font-medium shrink-0">
-                          {c.authorName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                      <ChannelAvatar src={c.authorAvatar} name={c.authorName} size="sm" />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 text-[13px]">
                           <span className="font-medium truncate">{c.authorName}</span>
@@ -911,7 +934,13 @@ export function WatchPage() {
                               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[13px] font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] transition-colors"
                             >
                               <ChevronDown className={`w-4 h-4 transition-transform ${showReplies ? 'rotate-180' : ''}`} />
-                              <span>{showReplies ? `Hide ${replies.length} replies` : `${replies.length} replies`}</span>
+                              <span>
+                                {showReplies
+                                  ? `Hide ${replies.length === 1 ? 'reply' : `${replies.length} replies`}`
+                                  : replies.length === 1
+                                  ? '1 reply'
+                                  : `${replies.length} replies`}
+                              </span>
                             </button>
                           )}
                         </div>
@@ -951,18 +980,7 @@ export function WatchPage() {
                       <div className="pl-11 space-y-2.5 border-l border-[#e5e5e5] dark:border-[#303030] ml-4">
                         {replies.map((r) => (
                           <div key={r.id} className="flex gap-2.5 text-xs">
-                            {r.authorAvatar ? (
-                              <img
-                                src={r.authorAvatar}
-                                alt={r.authorName}
-                                loading="lazy"
-                                className="w-7 h-7 rounded-full object-cover shrink-0"
-                              />
-                            ) : (
-                              <div className="w-7 h-7 rounded-full bg-[#272727] text-white flex items-center justify-center shrink-0">
-                                {r.authorName.charAt(0).toUpperCase()}
-                              </div>
-                            )}
+                            <ChannelAvatar src={r.authorAvatar} name={r.authorName} size="xs" />
                             <div className="flex-1 min-w-0">
                               <span className="font-medium">{r.authorName}</span>{' '}
                               <span className="text-[#888]">{formatRelativeTime(r.createdAt)}</span>

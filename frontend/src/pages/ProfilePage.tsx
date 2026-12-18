@@ -330,6 +330,20 @@ export function ProfilePage({
           >
             Sign in
           </button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
+            <Link
+              to="/history"
+              className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium hover:opacity-90"
+            >
+              History & Takeout import
+            </Link>
+            <Link
+              to="/downloads"
+              className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium hover:opacity-90"
+            >
+              Downloads
+            </Link>
+          </div>
         </div>
 
         {isNativeApp() && (
@@ -1295,6 +1309,21 @@ export function ProfilePage({
                 )}
               </>
             )}
+          </div>
+
+          <div className="rounded-xl border border-[#e5e5e5] dark:border-[#2e2e2e] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div>
+              <div className="font-semibold">YouTube Watch History (Google Takeout)</div>
+              <div className="text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                Import official Google Takeout JSON or HTML watch history exports, kept separate from TubePlus playback history.
+              </div>
+            </div>
+            <Link
+              to="/history"
+              className="px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium hover:opacity-90"
+            >
+              Open History & Import
+            </Link>
           </div>
 
           {ytDetails?.permissionNotes && ytDetails.permissionNotes.length > 0 && (

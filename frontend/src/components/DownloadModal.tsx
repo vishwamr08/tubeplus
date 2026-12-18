@@ -272,8 +272,19 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                     <>
                       <span className="inline-flex items-center gap-1.5 text-xs text-emerald-500 font-medium">
                         <CheckCircle2 className="w-4 h-4" />
-                        <span>{existing.offlineCached === false ? `Downloaded (${existing.quality})` : `Saved offline (${existing.quality})`}</span>
+                        <span>{existing.offlineCached === false ? `Synced (${existing.quality})` : `Saved offline (${existing.quality})`}</span>
                       </span>
+                      {existing.offlineCached === false && canDownload && (
+                        <button
+                          type="button"
+                          disabled={starting}
+                          onClick={() => void handleStart()}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#065fd4] text-white text-xs font-medium disabled:opacity-60"
+                        >
+                          {starting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                          <span>{starting ? 'Downloading...' : 'Save for offline'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void saveOfflineDownloadToDevice(video.id).then((ok) => {

@@ -564,6 +564,10 @@ async function runAuthorizedDownload(
       let offlineCached = true;
       try {
         await putBlobIDB(video.id, finalBlob);
+        const savedBlob = await getBlobIDB(video.id);
+        if (!savedBlob || savedBlob.size <= 0) {
+          throw new Error('Offline media verification failed.');
+        }
       } catch {
         offlineCached = false;
         if (typeof indexedDB !== 'undefined') {
@@ -635,6 +639,10 @@ async function runAuthorizedDownload(
     let offlineCached = true;
     try {
       await putBlobIDB(video.id, finalBlob);
+      const savedBlob = await getBlobIDB(video.id);
+      if (!savedBlob || savedBlob.size <= 0) {
+        throw new Error('Offline media verification failed.');
+      }
     } catch {
       offlineCached = false;
       if (typeof indexedDB !== 'undefined') {

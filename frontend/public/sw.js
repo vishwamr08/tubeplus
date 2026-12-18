@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tubeplus-shell-v1';
+const CACHE_NAME = 'tubeplus-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -11,7 +11,23 @@ const SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting())
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      await Promise.all(SHELL_ASSETS.map((url) => cache.add(url).catch(() => {})));
+      try {
+        const htmlRes = await fetch('/index.html', { cache: 'no-store' });
+        if (htmlRes.ok) {
+          await cache.put('/index.html', htmlRes.clone());
+          const html = await htmlRes.text();
+          const matches = html.match(/\/assets\/[A-Za-z0-9_.-]+\.(?:js|css)/g) || [];
+          const uniqueAssets = Array.from(new Set(matches));
+          await Promise.all(uniqueAssets.map((assetUrl) => cache.add(assetUrl).catch(() => {})));
+        }
+      } catch {
+        // Ignore offline install fetch errors
+      }
+      await self.skipWaiting();
+    })()
   );
 });
 
@@ -33,12 +49,12 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api')) return;
 
-  // Navigation requests: network first with offline shell fallback
+  // Navigation requests: network first, falling back to cached SPA shell (/index.html) so Downloads/History work offline
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).catch(async () => {
         const cache = await caches.open(CACHE_NAME);
-        return (await cache.match('/offline.html')) || (await cache.match('/index.html')) || Response.error();
+        return (await cache.match('/index.html')) || (await cache.match('/')) || (await cache.match('/offline.html')) || Response.error();
       })
     );
     return;

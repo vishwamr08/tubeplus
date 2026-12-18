@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Component, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './context/AuthContext';
@@ -293,6 +293,48 @@ function AppShell() {
   );
 }
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class AppErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    return {
+      hasError: true,
+      message: error instanceof Error ? error.message : 'Something went wrong while rendering.',
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-white dark:bg-[#0f0f0f] text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center justify-center p-6 text-center">
+          <div className="max-w-md space-y-4">
+            <h1 className="text-lg font-bold">Unable to display this screen</h1>
+            <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">{this.state.message}</p>
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false, message: '' });
+                  window.location.href = '/';
+                }}
+                className="px-5 py-2 rounded-full bg-[#ff0033] text-white text-sm font-medium"
+              >
+                Back to Home
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -301,7 +343,9 @@ export function App() {
           <AuthProvider>
             <MiniPlayerProvider>
               <BrowserRouter>
-                <AppShell />
+                <AppErrorBoundary>
+                  <AppShell />
+                </AppErrorBoundary>
               </BrowserRouter>
             </MiniPlayerProvider>
           </AuthProvider>

@@ -422,15 +422,17 @@ type cachedHomePool struct {
 	DiscoveryCursor string
 }
 
-// buildPersonalizedHomeFeed combines official activities.list check, subscribed channel uploads,
-// liked videos channel/topic patterns, user preferences, TubePlus watch/search activity, and regional trending discovery.
 func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseWriter, r *http.Request, userID, pageToken string, limit int, forceRefresh bool) *personalizedFeedResult {
-	if userID == "" {
+	return s.buildPersonalizedHomeFeedWithTopics(ctx, w, r, userID, pageToken, limit, forceRefresh, nil)
+}
+
+func (s *Server) buildPersonalizedHomeFeedWithTopics(ctx context.Context, w http.ResponseWriter, r *http.Request, userID, pageToken string, limit int, forceRefresh bool, topicHints []string) *personalizedFeedResult {
+	if userID == "" && len(topicHints) == 0 {
 		return nil
 	}
 	var conn *models.YouTubeConnection
 	var accessTok string
-	if s.Google != nil {
+	if userID != "" && s.Google != nil {
 		if c, err := s.resolveYouTubeConnection(r, userID); err == nil && c != nil {
 			if tok, updatedConn, tokErr := s.Google.EnsureValidAccessToken(ctx, c); tokErr == nil {
 				accessTok = tok
@@ -454,6 +456,9 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 
 	blockedVideos, blockedChannels := s.recommendationFeedbackSets(ctx, userID)
 	poolCacheKey := "yt:homefy:" + userID
+	if userID == "" && len(topicHints) > 0 {
+		poolCacheKey = "yt:homefy:anon:" + strings.ToLower(strings.Join(topicHints, ","))
+	}
 	if pageToken == "" && !forceRefresh && s.Google != nil {
 		if pool, ok := s.getCachedHomePool(poolCacheKey); ok && len(pool.Items) > 0 {
 			filtered := filterAndDiversifyFeed(pool.Items, blockedVideos, blockedChannels)
@@ -601,18 +606,20 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 	var wg sync.WaitGroup
 
 	// Local store reads (fast, in-memory)
-	prefs, _ = s.Store.GetUserPreferences(ctx, userID)
-	hist, _ = s.Store.ListWatchHistory(ctx, userID)
-	importedHist, _ = s.Store.GetImportedHistory(ctx, userID, 250)
-	userPls, _ = s.Store.ListUserPlaylists(ctx, userID)
-	localLiked, _ = s.Store.ListLikedVideos(ctx, userID)
-	watchLater, _ = s.Store.ListWatchLater(ctx, userID)
-	searchHist, _ = s.Store.ListSearchHistory(ctx, userID, 10)
-	localChans, localSubVs, _ = s.Store.ListSubscriptions(ctx, userID)
+	if userID != "" {
+		prefs, _ = s.Store.GetUserPreferences(ctx, userID)
+		hist, _ = s.Store.ListWatchHistory(ctx, userID)
+		importedHist, _ = s.Store.GetImportedHistory(ctx, userID, 250)
+		userPls, _ = s.Store.ListUserPlaylists(ctx, userID)
+		localLiked, _ = s.Store.ListLikedVideos(ctx, userID)
+		watchLater, _ = s.Store.ListWatchLater(ctx, userID)
+		searchHist, _ = s.Store.ListSearchHistory(ctx, userID, 10)
+		localChans, localSubVs, _ = s.Store.ListSubscriptions(ctx, userID)
+	}
 
 	hasYouTubeOAuth := conn != nil && accessTok != "" && s.Google != nil
 	hasImported := importedHist != nil && importedHist.Count > 0
-	hasLocalSignals := len(hist) > 0 || hasImported || len(localLiked) > 0 || len(watchLater) > 0 || len(userPls) > 0 || len(searchHist) > 0 || len(localChans) > 0 || (prefs != nil && len(prefs.PreferredCategories) > 0)
+	hasLocalSignals := len(hist) > 0 || hasImported || len(localLiked) > 0 || len(watchLater) > 0 || len(userPls) > 0 || len(searchHist) > 0 || len(localChans) > 0 || (prefs != nil && len(prefs.PreferredCategories) > 0) || len(topicHints) > 0
 	if !hasYouTubeOAuth && !hasLocalSignals {
 		return nil
 	}
@@ -651,7 +658,7 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			popAll, popAllErr = s.YT.FetchPopularPagedWithRegion(ctx, "", "IN", "", 50)
+			popAll, popAllErr = s.YT.FetchPopularPagedWithRegionFresh(ctx, "", "IN", "", 50, forceRefresh)
 		}()
 	} else if s.IT != nil && s.IT.Enabled() {
 		wg.Add(1)
@@ -776,6 +783,12 @@ func (s *Server) buildPersonalizedHomeFeed(ctx context.Context, w http.ResponseW
 			interestSeedQuery = searchHist[0].Query
 		} else if importedHist != nil && len(importedHist.TopChannels) > 0 {
 			interestSeedQuery = importedHist.TopChannels[0]
+		} else if len(topicHints) > 0 {
+			topHints := topicHints
+			if len(topHints) > 2 {
+				topHints = topHints[:2]
+			}
+			interestSeedQuery = strings.Join(topHints, " ")
 		} else if len(hist) > 0 && hist[0].ChannelName != "" {
 			interestSeedQuery = hist[0].ChannelName
 		}

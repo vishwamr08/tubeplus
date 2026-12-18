@@ -458,6 +458,7 @@ func (c *Client) SearchWithOptions(ctx context.Context, opts SearchOptions) (*Se
 		if err != nil {
 			return nil, err
 		}
+		c.EnrichVideoChannels(ctx, videos)
 	}
 	if len(channels) > 0 {
 		chIDs := make([]string, 0, len(channels))
@@ -510,6 +511,10 @@ func (c *Client) FetchPopularPaged(ctx context.Context, categoryOrID, pageToken 
 }
 
 func (c *Client) FetchPopularPagedWithRegion(ctx context.Context, categoryOrID, regionCode, pageToken string, maxResults int) (*SearchResponse, error) {
+	return c.FetchPopularPagedWithRegionFresh(ctx, categoryOrID, regionCode, pageToken, maxResults, false)
+}
+
+func (c *Client) FetchPopularPagedWithRegionFresh(ctx context.Context, categoryOrID, regionCode, pageToken string, maxResults int, forceRefresh bool) (*SearchResponse, error) {
 	if !c.Enabled() {
 		return &SearchResponse{}, nil
 	}
@@ -522,7 +527,7 @@ func (c *Client) FetchPopularPagedWithRegion(ctx context.Context, categoryOrID, 
 	}
 	catID := MapCategoryToYouTubeID(categoryOrID)
 	cacheKey := fmt.Sprintf("yt:popular:v3:%s:%s:%s:%d", region, catID, pageToken, maxResults)
-	if c.cache != nil {
+	if !forceRefresh && c.cache != nil {
 		if cached, ok := c.cache.Get(cacheKey); ok {
 			res := cached.(SearchResponse)
 			return &res, nil

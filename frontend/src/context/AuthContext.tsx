@@ -29,6 +29,43 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+const CACHED_PROFILE_KEY = 'tubeplus_cached_profile_v1';
+
+function readCachedProfile(): UserProfile | null {
+  try {
+    const raw = localStorage.getItem(CACHED_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UserProfile;
+    if (!parsed?.id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedProfile(profile: UserProfile | null): void {
+  try {
+    if (!profile) {
+      localStorage.removeItem(CACHED_PROFILE_KEY);
+      return;
+    }
+    localStorage.setItem(
+      CACHED_PROFILE_KEY,
+      JSON.stringify({
+        id: profile.id,
+        username: profile.username,
+        email: profile.email,
+        displayName: profile.displayName,
+        avatarUrl: profile.avatarUrl,
+        role: profile.role,
+        googleSub: profile.googleSub,
+        createdAt: profile.createdAt,
+      }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
@@ -62,11 +99,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const profile = await api.getProfile();
       setUser(profile);
+      writeCachedProfile(profile);
       void syncUserPrefsToDevice();
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setStoredToken(null);
+        writeCachedProfile(null);
         setUser(null);
+      } else {
+        // Offline or transient startup error: preserve the signed-in user identity for offline Downloads & History
+        const cached = readCachedProfile();
+        if (cached) {
+          setUser((prev) => prev || cached);
+        }
       }
     } finally {
       setLoading(false);
@@ -76,6 +121,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const onAuthExpired = () => {
       setStoredToken(null);
+      writeCachedProfile(null);
       setUser(null);
     };
     window.addEventListener('tubeplus-auth-expired', onAuthExpired);
@@ -121,6 +167,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setStoredYouTubeSyncToken(null);
     }
     setUser(nextUser);
+    writeCachedProfile(nextUser);
     setGoogleAuthError(null);
     setSigningInWithGoogle(false);
     googleAuthLockRef.current = false;
@@ -179,6 +226,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void api.logout().catch(() => {});
     setStoredToken(null);
     setStoredYouTubeSyncToken(null);
+    writeCachedProfile(null);
     setUser(null);
     setGoogleAuthError(null);
     setYoutubePermissionNote(null);

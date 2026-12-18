@@ -14,9 +14,14 @@ async function bootstrap() {
   ]);
 
   if (import.meta.env.PROD && !isNativeApp() && 'serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
+    const registerSW = () => {
       void navigator.serviceWorker.register('/sw.js').catch(() => {});
-    });
+    };
+    if (document.readyState === 'complete') {
+      registerSW();
+    } else {
+      window.addEventListener('load', registerSW, { once: true });
+    }
   }
 
   createRoot(document.getElementById('root')!).render(

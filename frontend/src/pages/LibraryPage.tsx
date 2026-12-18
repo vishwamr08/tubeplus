@@ -27,13 +27,14 @@ import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
 import { CastSheet } from '../components/CastSheet';
 import { YouTubeCastIcon } from '../components/YouTubeIcons';
-import type { VideoItem } from '../types';
+import type { ImportedWatchHistorySummary, VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { useDeviceSettings } from '../utils/settings';
 import { formatBytes, formatDuration, formatViews, resolveMediaUrl } from '../utils/format';
-import { normalizeScope, setIDBValue } from '../utils/indexedDb';
+import { getIDBValue, HISTORY_CHANGED_EVENT, IDB_HYDRATED_EVENT, normalizeScope, setIDBValue } from '../utils/indexedDb';
+import { parseGoogleTakeoutFile } from '../utils/takeoutParser';
 import {
   deleteAuthorizedDownload,
   pauseAuthorizedDownload,
@@ -100,28 +101,55 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     enabled: section === 'library' || section === 'history',
   });
 
+  const takeoutScope = normalizeScope(user?.id);
+  const localTakeout = getIDBValue<ImportedWatchHistorySummary>(`takeout_history::${takeoutScope}`);
+
   const importedHistoryQ = useQuery({
     queryKey: ['imported-history', user?.id],
     queryFn: async () => {
-      const res = await api.getImportedHistory(200);
-      setIDBValue(`takeout_history::${normalizeScope(user?.id)}`, res);
-      return res;
+      const cached = getIDBValue<ImportedWatchHistorySummary>(`takeout_history::${takeoutScope}`);
+      if (!user) {
+        return cached || { source: 'google_takeout', count: 0, items: [] };
+      }
+      try {
+        const res = await api.getImportedHistory(200);
+        if (res.count > 0) {
+          setIDBValue(`takeout_history::${takeoutScope}`, res);
+          return res;
+        }
+        if (cached && cached.count > 0) {
+          return cached;
+        }
+        return res;
+      } catch {
+        return cached || { source: 'google_takeout', count: 0, items: [] };
+      }
     },
-    enabled: Boolean(user) && section === 'history',
+    initialData: localTakeout,
+    enabled: section === 'history',
   });
 
   const takeoutImportMutation = useMutation({
-    mutationFn: (file: File) => api.importTakeoutHistory({ file }),
+    mutationFn: async (file: File) => {
+      if (user) {
+        return api.importTakeoutHistory({ file });
+      }
+      return parseGoogleTakeoutFile(file);
+    },
     onSuccess: (summary) => {
-      setIDBValue(`takeout_history::${normalizeScope(user?.id)}`, summary);
+      setIDBValue(`takeout_history::${takeoutScope}`, summary);
       try {
         sessionStorage.setItem('tubeplus_home_force_refresh', '1');
       } catch {
         // ignore
       }
+      qc.setQueryData(['imported-history', user?.id], summary);
       void qc.invalidateQueries({ queryKey: ['imported-history'] });
       void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
       void qc.invalidateQueries({ queryKey: ['home'] });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(HISTORY_CHANGED_EVENT));
+      }
       showToast(`Imported ${summary.count.toLocaleString()} YouTube history items from Google Takeout`);
     },
     onError: (err) => {
@@ -130,16 +158,37 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   });
 
   const clearImportedHistoryMutation = useMutation({
-    mutationFn: api.clearImportedHistory,
+    mutationFn: async () => {
+      if (user) {
+        return api.clearImportedHistory();
+      }
+      return { ok: true };
+    },
     onSuccess: () => {
-      setIDBValue(`takeout_history::${normalizeScope(user?.id)}`, null);
+      const emptySummary: ImportedWatchHistorySummary = { source: 'google_takeout', count: 0, items: [] };
+      setIDBValue(`takeout_history::${takeoutScope}`, emptySummary);
+      qc.setQueryData(['imported-history', user?.id], emptySummary);
       void qc.invalidateQueries({ queryKey: ['imported-history'] });
       void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
       void qc.invalidateQueries({ queryKey: ['home'] });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(HISTORY_CHANGED_EVENT));
+      }
       showToast('Cleared imported YouTube Takeout history');
     },
     onError: () => showToast('Could not clear imported history'),
   });
+
+  useEffect(() => {
+    const syncTakeout = () => {
+      const next = getIDBValue<ImportedWatchHistorySummary>(`takeout_history::${takeoutScope}`);
+      if (next && next.count > 0) {
+        qc.setQueryData(['imported-history', user?.id], next);
+      }
+    };
+    window.addEventListener(IDB_HYDRATED_EVENT, syncTakeout);
+    return () => window.removeEventListener(IDB_HYDRATED_EVENT, syncTakeout);
+  }, [takeoutScope, user?.id, qc]);
 
   const watchLaterQ = useQuery({
     queryKey: ['watch-later', user?.id],
@@ -829,49 +878,98 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                   </div>
                 )}
 
-                {importedHistoryQ.data && importedHistoryQ.data.count > 0 && (
-                  <div className="pt-6 mt-6 border-t border-black/10 dark:border-white/10 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h2 className="text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                          Imported YouTube History
-                        </h2>
-                        <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                          Source: Google Takeout • Imported{' '}
-                          {importedHistoryQ.data.importedAt
-                            ? new Date(importedHistoryQ.data.importedAt).toLocaleDateString()
-                            : 'recently'}{' '}
-                          • {importedHistoryQ.data.count.toLocaleString()} entries
-                        </p>
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      {importedHistoryQ.data.items.slice(0, 20).map((entry) => (
-                        <Link
-                          key={entry.id}
-                          to={`/watch/${encodeURIComponent(entry.videoId)}`}
-                          className="flex items-center gap-3 p-2 rounded-xl hover:bg-[#f2f2f2] dark:hover:bg-[#1f1f1f] transition-colors"
+                {importedHistoryQ.data && importedHistoryQ.data.count > 0 && (() => {
+                  const qLower = historyFilter.trim().toLowerCase();
+                  const filteredImported = importedHistoryQ.data.items.filter((entry) => {
+                    const isShortEntry = Boolean(entry.videoUrl?.toLowerCase().includes('/shorts/'));
+                    if (historyTypeFilter === 'shorts' && !isShortEntry) return false;
+                    if (historyTypeFilter === 'videos' && isShortEntry) return false;
+                    if (qLower) {
+                      return (
+                        entry.title.toLowerCase().includes(qLower) ||
+                        (entry.channelName || '').toLowerCase().includes(qLower)
+                      );
+                    }
+                    return true;
+                  });
+                  return (
+                    <div className="pt-6 mt-6 border-t border-black/10 dark:border-white/10 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h2 className="text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                            Imported YouTube History
+                          </h2>
+                          <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                            Source: Google Takeout • Imported{' '}
+                            {importedHistoryQ.data.importedAt
+                              ? new Date(importedHistoryQ.data.importedAt).toLocaleDateString()
+                              : 'recently'}{' '}
+                            • {importedHistoryQ.data.count.toLocaleString()} entries
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => clearImportedHistoryMutation.mutate()}
+                          disabled={clearImportedHistoryMutation.isPending}
+                          className="px-3 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.1] text-xs font-medium text-[#606060] dark:text-[#aaaaaa] hover:text-red-500"
                         >
-                          <img
-                            src={`https://i.ytimg.com/vi/${entry.sourceId}/mqdefault.jpg`}
-                            alt={entry.title}
-                            loading="lazy"
-                            className="w-28 aspect-video rounded-lg object-cover bg-[#272727] shrink-0"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="text-sm font-medium line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]">
-                              {entry.title}
+                          Clear imported
+                        </button>
+                      </div>
+                      {filteredImported.length === 0 ? (
+                        <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">No imported entries match this filter.</div>
+                      ) : (
+                        <div className="space-y-2">
+                          {filteredImported.slice(0, visibleLimit).map((entry) => (
+                            <div
+                              key={entry.id}
+                              className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-[#f2f2f2] dark:hover:bg-[#1f1f1f] transition-colors"
+                            >
+                              <Link
+                                to={`/watch/${encodeURIComponent(entry.videoId)}`}
+                                className="flex items-center gap-3 flex-1 min-w-0"
+                              >
+                                <img
+                                  src={`https://i.ytimg.com/vi/${entry.sourceId}/mqdefault.jpg`}
+                                  alt={entry.title}
+                                  loading="lazy"
+                                  className="w-28 aspect-video rounded-lg object-cover bg-[#272727] shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-sm font-medium line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]">
+                                    {entry.title}
+                                  </div>
+                                  <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
+                                    {entry.channelName || 'YouTube'} • Watched{' '}
+                                    {new Date(entry.watchedAt).toLocaleDateString()}
+                                  </div>
+                                </div>
+                              </Link>
+                              <button
+                                type="button"
+                                aria-label="Remove imported entry"
+                                onClick={() => {
+                                  const nextItems = importedHistoryQ.data!.items.filter((i) => i.id !== entry.id);
+                                  const nextSummary: ImportedWatchHistorySummary = {
+                                    ...importedHistoryQ.data!,
+                                    count: Math.max(0, importedHistoryQ.data!.count - 1),
+                                    items: nextItems,
+                                  };
+                                  setIDBValue(`takeout_history::${takeoutScope}`, nextSummary);
+                                  qc.setQueryData(['imported-history', user?.id], nextSummary);
+                                  showToast('Removed from imported history');
+                                }}
+                                className="p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-[#888] hover:text-red-500 shrink-0"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
                             </div>
-                            <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
-                              {entry.channelName || 'YouTube'} • Watched{' '}
-                              {new Date(entry.watchedAt).toLocaleDateString()}
-                            </div>
-                          </div>
-                        </Link>
-                      ))}
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
 
               <aside className="order-1 lg:order-2 lg:sticky lg:top-20 space-y-3 bg-[#f9f9f9] dark:bg-[#181818] lg:bg-transparent lg:dark:bg-transparent p-3 lg:p-0 rounded-xl">
@@ -912,42 +1010,40 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                   <span>{deviceSettings.historyPaused ? 'Turn on watch history' : 'Pause watch history'}</span>
                 </button>
 
-                {user && (
-                  <div className="pt-3 border-t border-black/10 dark:border-white/10 space-y-2">
-                    <div className="text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                      Import YouTube History (Google Takeout)
-                    </div>
-                    <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-                      YouTube&apos;s API does not expose private watch history. Upload <code className="font-mono">watch-history.json</code> or <code className="font-mono">watch-history.html</code> from Google Takeout to improve recommendations.
-                    </p>
-                    <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer hover:opacity-90">
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
-                      <input
-                        type="file"
-                        accept=".json,.html,application/json,text/html"
-                        disabled={takeoutImportMutation.isPending}
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          e.target.value = '';
-                          if (file) takeoutImportMutation.mutate(file);
-                        }}
-                        className="sr-only"
-                      />
-                    </label>
-                    {importedHistoryQ.data && importedHistoryQ.data.count > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => clearImportedHistoryMutation.mutate()}
-                        disabled={clearImportedHistoryMutation.isPending}
-                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.1] text-xs font-medium text-[#606060] dark:text-[#aaaaaa] hover:text-red-500"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Clear imported Takeout ({importedHistoryQ.data.count.toLocaleString()})</span>
-                      </button>
-                    )}
+                <div className="pt-3 border-t border-black/10 dark:border-white/10 space-y-2">
+                  <div className="text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                    Import YouTube History (Google Takeout)
                   </div>
-                )}
+                  <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
+                    YouTube&apos;s API does not expose private watch history. Upload <code className="font-mono">watch-history.json</code> or <code className="font-mono">watch-history.html</code> from Google Takeout to display past history and improve recommendations.
+                  </p>
+                  <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer hover:opacity-90">
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
+                    <input
+                      type="file"
+                      accept=".json,.html,application/json,text/html"
+                      disabled={takeoutImportMutation.isPending}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (file) takeoutImportMutation.mutate(file);
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                  {importedHistoryQ.data && importedHistoryQ.data.count > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => clearImportedHistoryMutation.mutate()}
+                      disabled={clearImportedHistoryMutation.isPending}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.1] text-xs font-medium text-[#606060] dark:text-[#aaaaaa] hover:text-red-500"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear imported Takeout ({importedHistoryQ.data.count.toLocaleString()})</span>
+                    </button>
+                  )}
+                </div>
               </aside>
             </div>
           ) : (

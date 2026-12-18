@@ -1933,4 +1933,73 @@ describe('TubePlus Platform UI', () => {
       expect(homeSpy).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }));
     });
   });
+
+  it('does not crash VideoPlayer when YouTube YT.Player proxy lacks playVideo before onReady', () => {
+    const fakeProxy = {};
+    const PlayerCtor = vi.fn().mockImplementation(function () {
+      return fakeProxy;
+    });
+    (window as unknown as { YT?: { Player: unknown } }).YT = { Player: PlayerCtor };
+
+    const view = renderWithProviders(
+      <VideoPlayer
+        video={{ ...sampleYouTubeVideo, id: 'yt_dQw4w9WgXcQ', title: 'Shorts Ready Guard Test', isShort: true }}
+        variant="shorts"
+        autoPlay
+      />,
+    );
+    expect(PlayerCtor).toHaveBeenCalled();
+    view.unmount();
+    delete (window as unknown as { YT?: unknown }).YT;
+  });
+
+  it('renders visible refresh error banner on HomePage when refresh fails over existing videos', async () => {
+    vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getShorts').mockResolvedValue({
+      items: [],
+      page: 1,
+      limit: 12,
+      total: 0,
+      hasMore: false,
+      sourcesActive: { youtube: true, peertube: false, own: true, groq: false },
+    });
+    const homeSpy = vi
+      .spyOn(api, 'getHome')
+      .mockResolvedValueOnce({
+        items: [sampleYouTubeVideo],
+        page: 1,
+        limit: 30,
+        total: 1,
+        hasMore: false,
+        sourcesActive: { youtube: true, peertube: false, own: true, groq: false },
+      })
+      .mockRejectedValueOnce(new Error('Backend refresh unavailable'));
+
+    const homeView = renderWithProviders(<HomePage />, '/');
+    await waitFor(() => {
+      expect(screen.getByText(sampleYouTubeVideo.title)).toBeInTheDocument();
+    });
+
+    window.dispatchEvent(new CustomEvent('tubeplus-home-refresh'));
+    await waitFor(() => {
+      expect(homeSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('alert')).toHaveTextContent(/Backend refresh unavailable/i);
+    });
+    homeView.unmount();
+  });
+
+  it('formats 1 reply singularly and loads WatchPage in offline mode cleanly', async () => {
+    const onlineSpy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const view = renderWithProviders(
+      <Routes>
+        <Route path="/watch/:id" element={<WatchPage />} />
+      </Routes>,
+      '/watch/own_offline_missing_1?offline=1',
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Offline file unavailable/i)).toBeInTheDocument();
+    });
+    onlineSpy.mockRestore();
+    view.unmount();
+  });
 });

@@ -209,6 +209,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   const ytWrapperRef = useRef<HTMLDivElement>(null);
   const ytContainerRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
+  const ytReadyRef = useRef(false);
   const hlsRef = useRef<HlsType | null>(null);
   const suppressSyncEmitRef = useRef(false);
   const latestTimeRef = useRef(initialTimeSeconds || 0);
@@ -272,11 +273,15 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     if (videoRef.current) {
       videoRef.current.muted = propMuted;
     }
-    if (ytPlayerRef.current) {
-      if (propMuted) {
-        ytPlayerRef.current.mute?.();
-      } else {
-        ytPlayerRef.current.unMute?.();
+    if (ytReadyRef.current && ytPlayerRef.current) {
+      try {
+        if (propMuted) {
+          ytPlayerRef.current.mute?.();
+        } else {
+          ytPlayerRef.current.unMute?.();
+        }
+      } catch {
+        // ignore unready iframe player
       }
     }
   }, [propMuted]);
@@ -332,7 +337,9 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       suppressSyncEmitRef.current = true;
       if (isYouTube) {
         try {
-          ytPlayerRef.current?.pauseVideo();
+          if (ytReadyRef.current) {
+            ytPlayerRef.current?.pauseVideo?.();
+          }
         } catch {
           // ignore
         }
@@ -351,7 +358,13 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     play: () => {
       suppressSyncEmitRef.current = true;
       if (isYouTube) {
-        ytPlayerRef.current?.playVideo();
+        if (ytReadyRef.current) {
+          try {
+            ytPlayerRef.current?.playVideo?.();
+          } catch {
+            // ignore
+          }
+        }
       } else {
         void Promise.resolve(videoRef.current?.play()).catch(() => {});
       }
@@ -362,7 +375,13 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     pause: () => {
       suppressSyncEmitRef.current = true;
       if (isYouTube) {
-        ytPlayerRef.current?.pauseVideo();
+        if (ytReadyRef.current) {
+          try {
+            ytPlayerRef.current?.pauseVideo?.();
+          } catch {
+            // ignore
+          }
+        }
       } else {
         videoRef.current?.pause();
       }
@@ -373,7 +392,13 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     seekTo: (seconds: number) => {
       suppressSyncEmitRef.current = true;
       if (isYouTube) {
-        ytPlayerRef.current?.seekTo(seconds, true);
+        if (ytReadyRef.current) {
+          try {
+            ytPlayerRef.current?.seekTo?.(seconds, true);
+          } catch {
+            // ignore
+          }
+        }
       } else if (videoRef.current) {
         videoRef.current.currentTime = seconds;
       }
@@ -385,7 +410,13 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     setPlaybackRate: (rate: number) => {
       setPlaybackRateState(rate);
       if (isYouTube) {
-        ytPlayerRef.current?.setPlaybackRate(rate);
+        if (ytReadyRef.current) {
+          try {
+            ytPlayerRef.current?.setPlaybackRate?.(rate);
+          } catch {
+            // ignore
+          }
+        }
       } else if (videoRef.current) {
         videoRef.current.playbackRate = rate;
       }
@@ -393,22 +424,55 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     setMuted: (mute: boolean) => {
       setMuted(mute);
       if (isYouTube) {
-        if (mute) ytPlayerRef.current?.mute?.();
-        else ytPlayerRef.current?.unMute?.();
+        if (ytReadyRef.current) {
+          try {
+            if (mute) ytPlayerRef.current?.mute?.();
+            else ytPlayerRef.current?.unMute?.();
+          } catch {
+            // ignore
+          }
+        }
       } else if (videoRef.current) {
         videoRef.current.muted = mute;
       }
     },
     isMuted: () => {
-      if (isYouTube) return ytPlayerRef.current?.isMuted?.() ?? muted;
+      if (isYouTube) {
+        if (ytReadyRef.current) {
+          try {
+            return ytPlayerRef.current?.isMuted?.() ?? muted;
+          } catch {
+            return muted;
+          }
+        }
+        return muted;
+      }
       return videoRef.current?.muted ?? muted;
     },
     getCurrentTime: () => {
-      if (isYouTube) return ytPlayerRef.current?.getCurrentTime() || 0;
+      if (isYouTube) {
+        if (ytReadyRef.current) {
+          try {
+            return ytPlayerRef.current?.getCurrentTime?.() || 0;
+          } catch {
+            return 0;
+          }
+        }
+        return 0;
+      }
       return videoRef.current?.currentTime || 0;
     },
     isPaused: () => {
-      if (isYouTube) return (ytPlayerRef.current?.getPlayerState() ?? 2) !== 1;
+      if (isYouTube) {
+        if (ytReadyRef.current) {
+          try {
+            return (ytPlayerRef.current?.getPlayerState?.() ?? 2) !== 1;
+          } catch {
+            return true;
+          }
+        }
+        return true;
+      }
       return videoRef.current?.paused ?? true;
     },
   }));
@@ -532,6 +596,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         events: {
           onReady: (e) => {
             if (destroyed) return;
+            ytReadyRef.current = true;
             setYtLoading(false);
             const iframe = e.target.getIframe?.();
             if (iframe) {
@@ -668,6 +733,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
 
     return () => {
       destroyed = true;
+      ytReadyRef.current = false;
       window.removeEventListener('pagehide', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
@@ -675,7 +741,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       window.clearInterval(readyPoll);
       window.clearTimeout(loadTimeout);
       try {
-        ytPlayerRef.current?.destroy();
+        ytPlayerRef.current?.destroy?.();
       } catch {
         // ignore cleanup error
       }
@@ -687,10 +753,10 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   useEffect(() => {
     if (variant !== 'shorts') return;
     if (isYouTube) {
-      if (!ytPlayerRef.current) return;
+      if (!ytReadyRef.current || !ytPlayerRef.current) return;
       try {
-        if (autoPlay) ytPlayerRef.current.playVideo();
-        else ytPlayerRef.current.pauseVideo();
+        if (autoPlay) ytPlayerRef.current.playVideo?.();
+        else ytPlayerRef.current.pauseVideo?.();
       } catch {
         // ignore
       }
@@ -840,16 +906,16 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       if (isYouTube) {
-        const yt = ytPlayerRef.current;
+        const yt = ytReadyRef.current ? ytPlayerRef.current : null;
         if (!yt) return;
         if (e.key === ' ' || e.key.toLowerCase() === 'k') {
           e.preventDefault();
-          if (yt.getPlayerState() === 1) yt.pauseVideo();
-          else yt.playVideo();
+          if (yt.getPlayerState?.() === 1) yt.pauseVideo?.();
+          else yt.playVideo?.();
         } else if (e.key.toLowerCase() === 'j' || e.key === 'ArrowLeft') {
-          yt.seekTo(Math.max(0, yt.getCurrentTime() - 10), true);
+          yt.seekTo?.(Math.max(0, (yt.getCurrentTime?.() || 0) - 10), true);
         } else if (e.key.toLowerCase() === 'l' || e.key === 'ArrowRight') {
-          yt.seekTo(yt.getCurrentTime() + 10, true);
+          yt.seekTo?.((yt.getCurrentTime?.() || 0) + 10, true);
         } else if (e.key.toLowerCase() === 'm') {
           if (yt.isMuted?.()) {
             yt.unMute?.();
