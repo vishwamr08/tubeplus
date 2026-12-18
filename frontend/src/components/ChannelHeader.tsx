@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
 import type { ChannelDetail } from '../types';
-import { decodeHtmlEntities, formatSubscribers, formatViews, getSourceLabel, resolveMediaUrl } from '../utils/format';
+import { decodeHtmlEntities, formatCompactCount, formatSubscribers, formatViews, getSourceLabel, resolveMediaUrl } from '../utils/format';
 import { YouTubeShareIcon, YouTubeVerifiedIcon } from './YouTubeIcons';
 
 interface ChannelHeaderProps {
@@ -71,7 +71,7 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe, onOpenAbout
             <div className="text-[12px] sm:text-sm text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
               {channel.handle || channel.sourceId} •{' '}
               {formatSubscribers(channel.subscribersCount, channel.hiddenSubscriberCount)} •{' '}
-              {channel.videosCount.toLocaleString()} videos
+              {formatCompactCount(channel.videosCount)} videos
               {channel.viewCount ? ` • ${formatViews(channel.viewCount)}` : ''}
               {channel.sourceType === 'own' ? ` • ${getSourceLabel(channel.sourceType)}` : ''}
             </div>

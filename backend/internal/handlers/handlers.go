@@ -136,7 +136,10 @@ func (s *Server) Router() http.Handler {
 			authR.Delete("/user/history", s.ClearHistory)
 			authR.Post("/user/history/import-takeout", s.ImportTakeoutHistory)
 			authR.Get("/user/history/imports", s.GetImportedHistory)
+			authR.Delete("/user/history/imports/{videoId}", s.DeleteImportedHistoryItem)
 			authR.Delete("/user/history/imports", s.ClearImportedHistory)
+			authR.Get("/user/history/youtube-status", s.GetHistoryYouTubeStatus)
+			authR.Post("/user/history/refresh", s.RefreshHistorySync)
 
 			authR.Get("/user/downloads", s.ListDownloadsHandler)
 			authR.Post("/user/downloads", s.UpsertDownloadHandler)
@@ -1405,6 +1408,19 @@ func (s *Server) ToggleLike(w http.ResponseWriter, r *http.Request) {
 func (s *Server) GetPlaylist(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	pageToken := strings.TrimSpace(r.URL.Query().Get("pageToken"))
+	if strings.HasPrefix(id, "ytpl_") && s.Google != nil && s.Google.Enabled() && !strings.HasPrefix(pageToken, "it:") {
+		if claims, ok := middleware.ClaimsFromContext(r.Context()); ok && claims.UserID != "" {
+			if conn, _ := s.resolveYouTubeConnection(r, claims.UserID); conn != nil {
+				if pl, updatedConn, oErr := s.Google.FetchPlaylistPagedWithOAuth(r.Context(), conn, id, pageToken); oErr == nil && pl != nil {
+					if updatedConn != nil {
+						_ = s.Store.SaveYouTubeConnection(r.Context(), *updatedConn)
+					}
+					writeJSON(w, http.StatusOK, pl)
+					return
+				}
+			}
+		}
+	}
 	if strings.HasPrefix(id, "ytpl_") && s.YT != nil && s.YT.Enabled() && !strings.HasPrefix(pageToken, "it:") {
 		if pl, err := s.YT.FetchPlaylistPaged(r.Context(), id, pageToken); err == nil && pl != nil {
 			writeJSON(w, http.StatusOK, pl)

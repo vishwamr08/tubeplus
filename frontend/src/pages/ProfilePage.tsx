@@ -32,7 +32,6 @@ import { DownloadModal } from '../components/DownloadModal';
 import { VideoCard } from '../components/VideoCard';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import {
-  YouTubeCastIcon,
   YouTubeShortsIcon,
 } from '../components/YouTubeIcons';
 import { useDownloads } from '../utils/downloads';
@@ -396,7 +395,7 @@ export function ProfilePage({
 
   return (
     <div className="max-w-5xl mx-auto px-3.5 sm:px-6 pt-2 sm:py-6 pb-16 md:pb-12 space-y-5">
-      {/* Mobile YouTube "You" Top App Bar (matches Reference Screenshot 1) */}
+      {/* Mobile YouTube "You" Top App Bar (matches Recording 01:53 frame_00114s.png: Accounts v on left; Bell 9+, Search, Settings on right) */}
       <div className="md:hidden flex items-center justify-between gap-2 pt-0.5">
         <button
           type="button"
@@ -404,21 +403,13 @@ export function ProfilePage({
             setNotifOpen(false);
             setAccountMenuOpen((o) => !o);
           }}
-          className="inline-flex items-center gap-1.5 px-3.5 min-h-[36px] py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#222a35] text-[13px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1]"
+          className="inline-flex items-center gap-1.5 px-3.5 min-h-[34px] py-1 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[13px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1]"
         >
           <span>Accounts</span>
           <ChevronDown className="w-4 h-4" />
         </button>
 
         <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => setCastOpen(true)}
-            aria-label="Cast"
-            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
-          >
-            <YouTubeCastIcon className="w-[21px] h-[21px]" />
-          </button>
           <button
             type="button"
             onClick={() => {
@@ -430,7 +421,7 @@ export function ProfilePage({
           >
             <Bell className="w-[21px] h-[21px]" strokeWidth={1.9} />
             {unreadNotifications > 0 && (
-              <span className="absolute top-1.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#ff0000] text-white text-[10px] font-bold flex items-center justify-center leading-none">
+              <span className="absolute top-1.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#cc0000] text-white text-[10px] font-bold flex items-center justify-center leading-none">
                 {unreadNotifications > 9 ? '9+' : unreadNotifications}
               </span>
             )}
@@ -617,7 +608,7 @@ export function ProfilePage({
           </div>
         </div>
 
-        {/* Dual Action Pills (matching m.youtube.com You tab) */}
+        {/* Dual Action Pills (matching Recording 01:53 frame_00114s.png: white primary pill + dark secondary pill) */}
         <div className="grid grid-cols-2 gap-2.5 sm:max-w-md">
           <button
             type="button"
@@ -630,7 +621,7 @@ export function ProfilePage({
                 manageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }
             }}
-            className="min-h-[36px] py-2 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[13px] font-medium hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
+            className="min-h-[36px] py-2 px-4 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-[13px] font-semibold hover:opacity-90 transition-opacity"
           >
             View channel
           </button>

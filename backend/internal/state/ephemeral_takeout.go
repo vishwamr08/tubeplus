@@ -9,10 +9,14 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 )
 
-func (s *EphemeralStore) SaveImportedHistory(_ context.Context, userID, source string, entries []models.ImportedWatchHistoryEntry) error {
+func (s *EphemeralStore) SaveImportedHistory(ctx context.Context, userID, source string, entries []models.ImportedWatchHistoryEntry) error {
+	return s.SaveImportedHistoryWithMeta(ctx, userID, source, entries, len(entries))
+}
+
+func (s *EphemeralStore) SaveImportedHistoryWithMeta(_ context.Context, userID, source string, entries []models.ImportedWatchHistoryEntry, totalParsed int) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if userID == "" {
+		s.mu.Unlock()
 		return nil
 	}
 	if source == "" {
@@ -30,15 +34,25 @@ func (s *EphemeralStore) SaveImportedHistory(_ context.Context, userID, source s
 			copied[i].ImportedAt = now
 		}
 	}
-	s.importedHistory[userID] = models.ImportedWatchHistoryRecord{
-		Source:     source,
-		ImportedAt: now,
-		Entries:    copied,
+	if totalParsed < len(copied) {
+		totalParsed = len(copied)
 	}
+	s.importedHistory[userID] = models.ImportedWatchHistoryRecord{
+		Source:      source,
+		ImportedAt:  now,
+		TotalParsed: totalParsed,
+		Entries:     copied,
+	}
+	s.mu.Unlock()
+	s.triggerAsyncSnapshot()
 	return nil
 }
 
-func (s *EphemeralStore) GetImportedHistory(_ context.Context, userID string, limit int) (*models.ImportedWatchHistorySummary, error) {
+func (s *EphemeralStore) GetImportedHistory(ctx context.Context, userID string, limit int) (*models.ImportedWatchHistorySummary, error) {
+	return s.QueryImportedHistory(ctx, userID, "", "all", "all", 0, limit)
+}
+
+func (s *EphemeralStore) QueryImportedHistory(_ context.Context, userID, query, kind, dateGroup string, offset, limit int) (*models.ImportedWatchHistorySummary, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	rec, ok := s.importedHistory[userID]
@@ -50,16 +64,98 @@ func (s *EphemeralStore) GetImportedHistory(_ context.Context, userID string, li
 		}, nil
 	}
 	if limit <= 0 {
-		limit = 200
+		limit = 100
 	}
-	if limit > len(rec.Entries) {
-		limit = len(rec.Entries)
+	if limit > 500 {
+		limit = 500
 	}
-	items := make([]models.ImportedWatchHistoryEntry, limit)
-	copy(items, rec.Entries[:limit])
+	if offset < 0 {
+		offset = 0
+	}
 
+	q := strings.ToLower(strings.TrimSpace(query))
+	k := strings.ToLower(strings.TrimSpace(kind))
+	d := strings.ToLower(strings.TrimSpace(dateGroup))
+	now := time.Now()
+	startOfToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	startOfYesterday := startOfToday.AddDate(0, 0, -1)
+	startOfWeek := startOfToday.AddDate(0, 0, -7)
+	startOfMonth := startOfToday.AddDate(0, 0, -30)
+
+	isUnfiltered := q == "" && (k == "" || k == "all") && (d == "" || d == "all")
+	var items []models.ImportedWatchHistoryEntry
+	totalMatched := 0
+
+	if isUnfiltered {
+		totalMatched = len(rec.Entries)
+		if offset < totalMatched {
+			end := offset + limit
+			if end > totalMatched {
+				end = totalMatched
+			}
+			items = make([]models.ImportedWatchHistoryEntry, end-offset)
+			copy(items, rec.Entries[offset:end])
+		} else {
+			items = []models.ImportedWatchHistoryEntry{}
+		}
+	} else {
+		items = make([]models.ImportedWatchHistoryEntry, 0, limit)
+		for _, e := range rec.Entries {
+			if q != "" {
+				if !strings.Contains(strings.ToLower(e.Title), q) &&
+					!strings.Contains(strings.ToLower(e.ChannelName), q) &&
+					!strings.Contains(strings.ToLower(e.VideoID), q) {
+					continue
+				}
+			}
+			if k == "shorts" || k == "videos" {
+				isShort := strings.Contains(strings.ToLower(e.VideoURL), "/shorts/") || strings.Contains(strings.ToLower(e.Title), "#shorts")
+				if k == "shorts" && !isShort {
+					continue
+				}
+				if k == "videos" && isShort {
+					continue
+				}
+			}
+			if d != "" && d != "all" {
+				wt := e.WatchedAt.In(now.Location())
+				switch d {
+				case "today":
+					if wt.Before(startOfToday) {
+						continue
+					}
+				case "yesterday":
+					if wt.Before(startOfYesterday) || !wt.Before(startOfToday) {
+						continue
+					}
+				case "week":
+					if wt.Before(startOfWeek) {
+						continue
+					}
+				case "month":
+					if wt.Before(startOfMonth) {
+						continue
+					}
+				case "older":
+					if !wt.Before(startOfMonth) {
+						continue
+					}
+				}
+			}
+			if totalMatched >= offset && len(items) < limit {
+				items = append(items, e)
+			}
+			totalMatched++
+		}
+	}
+
+	// Compute top channels bounded across up to 15,000 most recent entries for O(1) snappy response
 	chFreq := make(map[string]int)
-	for _, e := range rec.Entries {
+	sampleLimit := len(rec.Entries)
+	if sampleLimit > 15000 {
+		sampleLimit = 15000
+	}
+	for _, e := range rec.Entries[:sampleLimit] {
 		if ch := strings.TrimSpace(e.ChannelName); ch != "" {
 			chFreq[ch]++
 		}
@@ -84,20 +180,53 @@ func (s *EphemeralStore) GetImportedHistory(_ context.Context, userID string, li
 	}
 
 	importedAt := rec.ImportedAt
+	nextOffset := offset + len(items)
+	hasMore := nextOffset < totalMatched
+	totalParsed := rec.TotalParsed
+	if totalParsed < len(rec.Entries) {
+		totalParsed = len(rec.Entries)
+	}
 	return &models.ImportedWatchHistorySummary{
-		Source:      rec.Source,
-		ImportedAt:  &importedAt,
-		Count:       len(rec.Entries),
-		Items:       items,
-		TopChannels: topChannels,
+		Source:       rec.Source,
+		ImportedAt:   &importedAt,
+		Count:        len(rec.Entries),
+		TotalParsed:  totalParsed,
+		TotalMatched: totalMatched,
+		Offset:       offset,
+		NextOffset:   nextOffset,
+		HasMore:      hasMore,
+		Items:        items,
+		TopChannels:  topChannels,
 	}, nil
+}
+
+func (s *EphemeralStore) DeleteImportedHistoryItem(_ context.Context, userID, videoID string) error {
+	s.mu.Lock()
+	if s.importedHistory != nil {
+		if rec, ok := s.importedHistory[userID]; ok {
+			trimmedID := strings.TrimSpace(videoID)
+			filtered := rec.Entries[:0]
+			for _, e := range rec.Entries {
+				if e.VideoID == trimmedID || e.ID == trimmedID || e.SourceID == strings.TrimPrefix(trimmedID, "yt_") {
+					continue
+				}
+				filtered = append(filtered, e)
+			}
+			rec.Entries = filtered
+			s.importedHistory[userID] = rec
+		}
+	}
+	s.mu.Unlock()
+	s.triggerAsyncSnapshot()
+	return nil
 }
 
 func (s *EphemeralStore) ClearImportedHistory(_ context.Context, userID string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.importedHistory != nil {
 		delete(s.importedHistory, userID)
 	}
+	s.mu.Unlock()
+	s.triggerAsyncSnapshot()
 	return nil
 }

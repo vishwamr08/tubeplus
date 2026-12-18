@@ -180,3 +180,54 @@ export function YouTubeLiveSignalIcon({ className = 'w-3.5 h-3.5' }: { className
     </svg>
   );
 }
+
+export function YouTubeCreateOutlineIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2Zm0 18.5c-4.69 0-8.5-3.81-8.5-8.5S7.31 3.5 12 3.5s8.5 3.81 8.5 8.5-3.81 8.5-8.5 8.5Zm.75-13.25h-1.5v4h-4v1.5h4v4h1.5v-4h4v-1.5h-4v-4Z" />
+    </svg>
+  );
+}
+
+export function YouTubeMoreHorizontalIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="5.5" cy="12" r="1.5" />
+      <circle cx="12" cy="12" r="1.5" />
+      <circle cx="18.5" cy="12" r="1.5" />
+    </svg>
+  );
+}
+
+export function YouTubePlayCountIcon({ className = 'w-3 h-3' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <path d="M5 3.2 12.5 8 5 12.8V3.2Z" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function YouTubeCommentIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9a2.5 2.5 0 0 1-2.5 2.5H9.4L4.8 20.6A.5.5 0 0 1 4 20.2V5.5Z" />
+      <path d="M8 8.5h8M8 12h5" />
+    </svg>
+  );
+}
+
+export function YouTubeBookmarkIcon({ className = 'w-5 h-5', filled = false }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6.5 3.5h11a1 1 0 0 1 1 1v16l-6.5-4.2-6.5 4.2v-16a1 1 0 0 1 1-1Z" />
+    </svg>
+  );
+}
+
+export function YouTubeHeartIcon({ className = 'w-6 h-6', filled = false }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 20.3s-7.5-4.7-9.4-9.1C1.3 8.1 3.3 4.8 6.8 4.5c2-.2 3.8.8 5.2 2.5 1.4-1.7 3.2-2.7 5.2-2.5 3.5.3 5.5 3.6 4.2 6.7-1.9 4.4-9.4 9.1-9.4 9.1Z" />
+    </svg>
+  );
+}

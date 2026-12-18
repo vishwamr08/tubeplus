@@ -11,12 +11,19 @@ import {
   Play,
   ThumbsDown,
   ThumbsUp,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { decodeHtmlEntities, formatViews, resolveMediaUrl } from '../utils/format';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoPlayer, type PlayerHandle } from './VideoPlayer';
-import { YouTubeShareIcon } from './YouTubeIcons';
+import {
+  YouTubeBookmarkIcon,
+  YouTubeCommentIcon,
+  YouTubeHeartIcon,
+  YouTubeShareIcon,
+} from './YouTubeIcons';
 
 interface ShortsPlayerProps {
   video: VideoItem;
@@ -63,6 +70,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   onPlaybackStart,
   onProgress,
   onTogglePause,
+  onToggleMute,
   onLike,
   onDislike,
   onSubscribe,
@@ -95,6 +103,14 @@ export const ShortsPlayer = memo(function ShortsPlayer({
       </button>
       <button
         type="button"
+        onClick={onToggleMute}
+        className="w-full text-left flex items-center gap-3 px-3.5 py-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+      >
+        {muted ? <Volume2 className="w-4 h-4 shrink-0" /> : <VolumeX className="w-4 h-4 shrink-0" />}
+        <span>{muted ? 'Unmute' : 'Mute'}</span>
+      </button>
+      <button
+        type="button"
         onClick={onSaveToPlaylist}
         className="w-full text-left flex items-center gap-3 px-3.5 py-2.5 hover:bg-black/5 dark:hover:bg-white/10"
       >
@@ -120,52 +136,61 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   ) : null;
 
   const circleCls =
-    'w-11 h-11 md:w-12 md:h-12 rounded-full bg-black/35 md:bg-[#f2f2f2] dark:md:bg-[#272727] md:hover:bg-[#e5e5e5] dark:md:hover:bg-[#3f3f3f] backdrop-blur-sm md:backdrop-blur-none text-white md:text-[#0f0f0f] dark:md:text-[#f1f1f1] flex items-center justify-center active:scale-95 transition-all';
+    'w-10 h-10 md:w-12 md:h-12 rounded-full bg-transparent md:bg-[#f2f2f2] dark:md:bg-[#272727] md:hover:bg-[#e5e5e5] dark:md:hover:bg-[#3f3f3f] text-white md:text-[#0f0f0f] dark:md:text-[#f1f1f1] drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)] md:drop-shadow-none flex items-center justify-center active:scale-95 transition-all';
   const labelCls =
-    'text-[12px] font-medium text-white md:text-[#0f0f0f] dark:md:text-[#f1f1f1] drop-shadow md:drop-shadow-none';
+    'text-[12px] font-medium text-white md:text-[#0f0f0f] dark:md:text-[#f1f1f1] drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] md:drop-shadow-none';
 
   const railButtons = (
     <>
-      <button type="button" onClick={onLike} aria-label="Like Short" className="flex flex-col items-center gap-1">
+      <button type="button" onClick={onLike} aria-label="Like Short" className="flex flex-col items-center gap-0.5">
         <div
           className={
             isLiked
-              ? 'w-11 h-11 md:w-12 md:h-12 rounded-full bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] flex items-center justify-center'
+              ? 'w-10 h-10 md:w-12 md:h-12 rounded-full md:bg-[#0f0f0f] dark:md:bg-[#f1f1f1] text-[#ff0033] md:text-white dark:md:text-[#0f0f0f] drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)] md:drop-shadow-none flex items-center justify-center'
               : circleCls
           }
         >
-          <ThumbsUp className="w-5 h-5" fill={isLiked ? 'currentColor' : 'none'} />
+          <YouTubeHeartIcon className="w-7 h-7 md:hidden" filled={isLiked} />
+          <ThumbsUp className="hidden md:block w-5 h-5" fill={isLiked ? 'currentColor' : 'none'} />
         </div>
         <span className={labelCls}>
           {video.likesCount > 0 ? formatViews(video.likesCount).replace(' views', '') : 'Like'}
         </span>
       </button>
 
-      <button type="button" onClick={onDislike} aria-label="Dislike Short" className="flex flex-col items-center gap-1">
+      <button type="button" onClick={onDislike} aria-label="Dislike Short" className="flex flex-col items-center gap-0.5">
         <div
           className={
             isDisliked
-              ? 'w-11 h-11 md:w-12 md:h-12 rounded-full bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] flex items-center justify-center'
+              ? 'w-10 h-10 md:w-12 md:h-12 rounded-full md:bg-[#0f0f0f] dark:md:bg-[#f1f1f1] text-[#3ea6ff] md:text-white dark:md:text-[#0f0f0f] drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)] md:drop-shadow-none flex items-center justify-center'
               : circleCls
           }
         >
-          <ThumbsDown className="w-5 h-5" fill={isDisliked ? 'currentColor' : 'none'} />
+          <ThumbsDown className="w-6 h-6 md:w-5 md:h-5" fill={isDisliked ? 'currentColor' : 'none'} />
         </div>
         <span className={labelCls}>Dislike</span>
       </button>
 
-      <button type="button" onClick={onOpenComments} aria-label="Comments" className="flex flex-col items-center gap-1">
+      <button type="button" onClick={onOpenComments} aria-label="Comments" className="flex flex-col items-center gap-0.5">
         <div className={circleCls}>
-          <MessageSquare className="w-5 h-5" />
+          <YouTubeCommentIcon className="w-7 h-7 md:hidden" />
+          <MessageSquare className="hidden md:block w-5 h-5" />
         </div>
         <span className={labelCls}>
           {video.commentsCount ? formatViews(video.commentsCount).replace(' views', '') : 'Comments'}
         </span>
       </button>
 
-      <button type="button" onClick={onShare} aria-label="Share Short" className="flex flex-col items-center gap-1">
+      <button type="button" onClick={onWatchLater} aria-label="Save Short" className="md:hidden flex flex-col items-center gap-0.5">
         <div className={circleCls}>
-          <YouTubeShareIcon className="w-5 h-5" />
+          <YouTubeBookmarkIcon className="w-7 h-7" filled={Boolean(video.inWatchLater)} />
+        </div>
+        <span className={labelCls}>Save</span>
+      </button>
+
+      <button type="button" onClick={onShare} aria-label="Share Short" className="flex flex-col items-center gap-0.5">
+        <div className={circleCls}>
+          <YouTubeShareIcon className="w-7 h-7 md:w-5 md:h-5" />
         </div>
         <span className={labelCls}>Share</span>
       </button>
@@ -178,7 +203,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
             onToggleMore();
           }}
           aria-label="More options"
-          className={circleCls}
+          className={`hidden md:flex ${circleCls}`}
         >
           <MoreVertical className="w-5 h-5" />
         </button>
@@ -287,7 +312,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
       <div
         className={`${
           hideMobileOverlay ? 'hidden md:flex' : 'flex'
-        } absolute md:static right-2.5 bottom-4 md:ml-4 md:self-end md:pb-1 z-30 [transform:translateZ(0)] flex-col items-center gap-3.5 md:gap-4`}
+        } absolute md:static right-2.5 bottom-3 md:ml-4 md:self-end md:pb-1 z-30 [transform:translateZ(0)] flex-col items-center gap-2.5 md:gap-4`}
       >
         {railButtons}
       </div>

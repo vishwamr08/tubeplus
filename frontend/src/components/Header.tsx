@@ -311,16 +311,16 @@ export function Header({
             />
           </div>
 
-          {/* Right: Cast + Notifications + Search + Profile / Sign in */}
+          {/* Right: Desktop Cast/Create + Notifications + Search (mobile matches Recording 00:00: Bell 9+ & Search only) */}
           <div className="flex items-center gap-0.5 sm:gap-2 shrink-0 h-12 md:h-14">
             <button
               type="button"
               onClick={() => setCastOpen(true)}
-              className="w-9 h-9 md:w-10 md:h-10 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+              className="hidden md:flex w-10 h-10 items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
               aria-label="Cast"
               title="Cast"
             >
-              <YouTubeCastIcon className="w-[21px] h-[21px] md:w-[22px] md:h-[22px]" />
+              <YouTubeCastIcon className="w-[22px] h-[22px]" />
             </button>
 
             {user ? (
@@ -664,9 +664,9 @@ export function Header({
                   type="button"
                   disabled={signingInWithGoogle}
                   onClick={openAuthModal}
-                  className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-full border border-black/15 dark:border-white/20 text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] text-[13px] sm:text-[14px] font-medium transition-colors whitespace-nowrap disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-full border border-black/15 dark:border-white/20 text-[#065fd4] dark:text-[#3ea6ff] hover:bg-[#def1ff] dark:hover:bg-[#263850] text-[12px] sm:text-[14px] font-medium transition-colors whitespace-nowrap disabled:opacity-60"
                 >
-                  <UserCircle className="w-5 h-5" />
+                  <UserCircle className="w-4 h-4 sm:w-5 sm:h-5" />
                   <span>Sign in</span>
                 </button>
               </div>

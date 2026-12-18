@@ -164,8 +164,8 @@ export function SettingsPage() {
 
   return (
     <div className="max-w-3xl mx-auto px-3 sm:px-6 pt-1 sm:py-6 pb-24 md:pb-12">
-      {/* Mobile YouTube Top App Bar (matches Reference 01:56) */}
-      <div className="md:hidden sticky top-0 pt-safe z-30 -mx-3 px-2 min-h-[48px] flex items-center gap-3 yt-frosted-header border-b border-black/[0.06] dark:border-white/[0.08]">
+      {/* Mobile YouTube Top App Bar (matches Recording 01:57 frame_00118s.png) */}
+      <div className="md:hidden sticky top-0 pt-safe z-30 -mx-3 px-2 h-12 flex items-center gap-3 yt-frosted-header">
         <button
           type="button"
           onClick={() => navigate(-1)}

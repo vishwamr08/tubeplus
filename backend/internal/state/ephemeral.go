@@ -50,6 +50,8 @@ type EphemeralStore struct {
 	importedHistory map[string]models.ImportedWatchHistoryRecord
 	snapshotPath    string
 	stopSnapshot    chan struct{}
+	triggerSnapCh   chan struct{}
+	snapWriteMu     sync.Mutex
 	lastSnapHash    [32]byte
 	hasSnapHash     bool
 	saveRemoteFn    func(string) error
@@ -87,6 +89,7 @@ func NewEphemeralStore() *EphemeralStore {
 		downloads:       make(map[string]map[string]models.DownloadRecord),
 		recFeedback:     make(map[string][]models.RecommendationFeedback),
 		importedHistory: make(map[string]models.ImportedWatchHistoryRecord),
+		triggerSnapCh:   make(chan struct{}, 1),
 	}
 	s.seed()
 	return s
@@ -661,6 +664,10 @@ func (s *EphemeralStore) RecordWatchHistoryWithStats(_ context.Context, userID, 
 		Completed:              isCompleted,
 		WatchedAt:              watchedAt,
 	}
+	shouldSnap := !exists || completed
+	if shouldSnap {
+		s.triggerAsyncSnapshot()
+	}
 	return nil
 }
 
@@ -697,8 +704,9 @@ func (s *EphemeralStore) ListWatchHistory(_ context.Context, userID string) ([]m
 
 func (s *EphemeralStore) ClearWatchHistory(_ context.Context, userID string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	delete(s.history, userID)
+	s.mu.Unlock()
+	s.triggerAsyncSnapshot()
 	return nil
 }
 

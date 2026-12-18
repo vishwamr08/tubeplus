@@ -580,7 +580,7 @@ export function SearchPage() {
               <Link
                 key={ch.id}
                 to={`/channel/${encodeURIComponent(ch.id)}`}
-                className="flex items-center gap-4 sm:gap-6 py-3 sm:py-4 border-y border-black/[0.06] dark:border-white/[0.08] hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] rounded-xl px-2 transition-colors"
+                className="flex items-center gap-4 sm:gap-6 py-3 sm:py-4 border-y border-black/[0.06] dark:border-white/[0.08] hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] -mx-3 px-3 sm:mx-0 sm:px-2 sm:rounded-xl transition-colors"
               >
                 <div className="w-20 sm:w-[300px] lg:w-[360px] flex justify-center shrink-0">
                   <ChannelAvatar src={ch.avatarUrl} name={decodeHtmlEntities(ch.name)} size="xl" />

@@ -31,7 +31,7 @@ export const SettingsNavRow = memo(function SettingsNavRow({
         <div className="min-w-0 flex-1">
           <div className={`text-[15px] font-normal leading-snug ${labelClassName}`}>{label}</div>
           {subtitle && (
-            <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5 leading-snug">{subtitle}</div>
+            <div className="hidden md:block text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5 leading-snug">{subtitle}</div>
           )}
         </div>
       </div>
@@ -77,7 +77,7 @@ export const SettingsToggleRow = memo(function SettingsToggleRow({
         <div className="min-w-0 flex-1">
           <div className="text-[15px] font-normal leading-snug text-[#0f0f0f] dark:text-[#f1f1f1]">{label}</div>
           {subtitle && (
-            <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5 leading-snug">{subtitle}</div>
+            <div className="hidden md:block text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5 leading-snug">{subtitle}</div>
           )}
         </div>
       </div>
@@ -122,7 +122,7 @@ export const SettingsSelectRow = memo(function SettingsSelectRow({
         <div className="min-w-0 flex-1">
           <div className="text-[15px] font-normal leading-snug text-[#0f0f0f] dark:text-[#f1f1f1]">{label}</div>
           {subtitle && (
-            <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5 leading-snug">{subtitle}</div>
+            <div className="hidden md:block text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5 leading-snug">{subtitle}</div>
           )}
         </div>
       </div>

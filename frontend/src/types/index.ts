@@ -243,9 +243,35 @@ export interface ImportedWatchHistorySummary {
   source: string;
   importedAt?: string;
   count: number;
+  totalParsed?: number;
+  totalMatched?: number;
+  offset?: number;
+  nextOffset?: number;
+  hasMore?: boolean;
   items: ImportedWatchHistoryEntry[];
   topChannels?: string[];
   topTopics?: string[];
+}
+
+export interface HistoryYouTubeSyncStatus {
+  connected: boolean;
+  channelTitle?: string;
+  channelHandle?: string;
+  reconnectNeeded?: boolean;
+  missingScope?: boolean;
+  apiWatchHistoryAvailable: boolean;
+  apiWatchHistoryStatus: string;
+  apiWatchHistoryReason: string;
+  apiWatchHistoryItems: VideoItem[];
+  apiWatchLaterAvailable: boolean;
+  apiWatchLaterStatus?: string;
+  apiWatchLaterReason?: string;
+  apiWatchLaterItems: VideoItem[];
+  playlistsCount?: number;
+  nativeCount: number;
+  takeoutCount: number;
+  takeoutImportedAt?: string;
+  checkedAt: string;
 }
 
 export interface UserProfile {

@@ -43,7 +43,7 @@ export function formatShortRelativeTime(isoDate: string): string {
 export function formatSubscribers(count: number, hidden?: boolean): string {
   if (hidden) return 'Hidden';
   if (!count || count <= 0) return '0 subscribers';
-  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(2).replace(/\.00$/, '')}M subscribers`;
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M subscribers`;
   if (count >= 1_000) return `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}K subscribers`;
   return `${count} subscriber${count === 1 ? '' : 's'}`;
 }

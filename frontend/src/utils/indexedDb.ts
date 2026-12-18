@@ -1,6 +1,7 @@
 import type {
   CategoryItem,
   ChannelDetail,
+  ImportedWatchHistoryEntry,
   RecommendationFeedbackItem,
   VideoItem,
 } from '../types';
@@ -576,4 +577,171 @@ export async function deleteOfflineMediaBlob(videoId: string): Promise<void> {
       // ignore
     }
   }
+}
+
+// Separate lazy IndexedDB archive for full Takeout watch history (supports 147,364+ entries without slowing startup)
+const TAKEOUT_ARCHIVE_DB = 'tubeplus_takeout_archive_v1';
+const TAKEOUT_ARCHIVE_STORE = 'archives';
+
+function openTakeoutArchiveDB(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(TAKEOUT_ARCHIVE_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(TAKEOUT_ARCHIVE_STORE)) {
+          db.createObjectStore(TAKEOUT_ARCHIVE_STORE, { keyPath: 'scope' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function saveTakeoutArchive(
+  scope: string,
+  entries: ImportedWatchHistoryEntry[],
+  importedAt: string,
+  totalParsed?: number,
+): Promise<void> {
+  const db = await openTakeoutArchiveDB();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(TAKEOUT_ARCHIVE_STORE, 'readwrite');
+      tx.objectStore(TAKEOUT_ARCHIVE_STORE).put({
+        scope: normalizeScope(scope),
+        importedAt,
+        totalParsed: totalParsed ?? entries.length,
+        entries,
+      });
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+export async function queryTakeoutArchive(
+  scope: string,
+  opts: { q?: string; type?: string; offset?: number; limit?: number } = {},
+): Promise<{ items: ImportedWatchHistoryEntry[]; totalMatched: number; totalCount: number; totalParsed: number; importedAt?: string; hasMore: boolean } | null> {
+  const db = await openTakeoutArchiveDB();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(TAKEOUT_ARCHIVE_STORE, 'readonly');
+      const req = tx.objectStore(TAKEOUT_ARCHIVE_STORE).get(normalizeScope(scope));
+      req.onsuccess = () => {
+        const rec = req.result as
+          | { entries?: ImportedWatchHistoryEntry[]; importedAt?: string; totalParsed?: number }
+          | undefined;
+        db.close();
+        if (!rec || !Array.isArray(rec.entries) || rec.entries.length === 0) {
+          resolve(null);
+          return;
+        }
+        const q = (opts.q || '').trim().toLowerCase();
+        const kind = opts.type || 'all';
+        const offset = Math.max(0, opts.offset || 0);
+        const limit = Math.max(1, Math.min(500, opts.limit || 100));
+
+        const matched: ImportedWatchHistoryEntry[] = [];
+        for (const e of rec.entries) {
+          if (kind === 'shorts' || kind === 'videos') {
+            const isShort = e.videoUrl?.toLowerCase().includes('/shorts/') || e.title?.toLowerCase().includes('#shorts');
+            if (kind === 'shorts' && !isShort) continue;
+            if (kind === 'videos' && isShort) continue;
+          }
+          if (q) {
+            const titleHit = e.title?.toLowerCase().includes(q);
+            const chHit = e.channelName?.toLowerCase().includes(q);
+            if (!titleHit && !chHit) continue;
+          }
+          matched.push(e);
+        }
+        const pageItems = matched.slice(offset, offset + limit);
+        resolve({
+          items: pageItems,
+          totalMatched: matched.length,
+          totalCount: rec.entries.length,
+          totalParsed: rec.totalParsed || rec.entries.length,
+          importedAt: rec.importedAt,
+          hasMore: offset + pageItems.length < matched.length,
+        });
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+}
+
+export async function deleteTakeoutArchiveItem(scope: string, videoId: string): Promise<void> {
+  const db = await openTakeoutArchiveDB();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const s = normalizeScope(scope);
+      const tx = db.transaction(TAKEOUT_ARCHIVE_STORE, 'readwrite');
+      const store = tx.objectStore(TAKEOUT_ARCHIVE_STORE);
+      const req = store.get(s);
+      req.onsuccess = () => {
+        const rec = req.result as { entries?: ImportedWatchHistoryEntry[]; importedAt?: string; totalParsed?: number } | undefined;
+        if (rec && Array.isArray(rec.entries)) {
+          rec.entries = rec.entries.filter((e) => e.videoId !== videoId && e.id !== videoId);
+          store.put({ ...rec, scope: s });
+        }
+      };
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+export async function clearTakeoutArchive(scope: string): Promise<void> {
+  const db = await openTakeoutArchiveDB();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(TAKEOUT_ARCHIVE_STORE, 'readwrite');
+      tx.objectStore(TAKEOUT_ARCHIVE_STORE).delete(normalizeScope(scope));
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
 }

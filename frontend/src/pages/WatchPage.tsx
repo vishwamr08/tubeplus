@@ -1117,12 +1117,13 @@ export function WatchPage() {
           </button>
         </div>
 
-        <div className="flex flex-col gap-2.5">
+        <div className="flex flex-col gap-0 lg:gap-2.5">
           {filteredRelatedList.map((rel, idx) => (
             <div key={rel.id} className={!mobileRelatedExpanded && idx >= 8 ? 'hidden lg:block' : ''}>
               <VideoCard
                 video={rel}
-                layout="compact"
+                layout="watch-related"
+                eager={idx < 2}
                 onSaveToPlaylist={setPlaylistVideo}
                 onDownload={setDownloadVideo}
               />

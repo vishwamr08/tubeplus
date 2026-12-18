@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Loader2, Search, Share2 } from 'lucide-react';
+import { ArrowLeft, Loader2, MoreVertical, Search } from 'lucide-react';
 import { api } from '../api/client';
 import { ChannelHeader } from '../components/ChannelHeader';
 import { VideoCard } from '../components/VideoCard';
@@ -15,7 +15,6 @@ import { DownloadModal } from '../components/DownloadModal';
 import { BottomSheet } from '../components/BottomSheet';
 import { CastSheet } from '../components/CastSheet';
 import { ShortsCard } from '../components/ShortsCard';
-import { YouTubeCastIcon } from '../components/YouTubeIcons';
 import type { Playlist, VideoItem } from '../types';
 import { decodeHtmlEntities, formatSubscribers, formatViews, getSourceLabel } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
@@ -182,8 +181,8 @@ export function ChannelPage() {
 
   return (
     <div className="max-w-[1284px] mx-auto px-3 sm:px-6 pb-20 md:pb-12">
-      {/* Mobile YouTube Channel Top Navigation Bar */}
-      <div className="md:hidden sticky top-0 pt-safe z-30 -mx-3 px-2 min-h-[48px] flex items-center justify-between gap-2 yt-frosted-header border-b border-black/[0.06] dark:border-white/[0.08]">
+      {/* Mobile YouTube Channel Top Navigation Bar (matches Recording 00:49) */}
+      <div className="md:hidden sticky top-0 pt-safe z-30 -mx-3 px-2 min-h-[48px] flex items-center justify-between gap-2 yt-frosted-header">
         <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
@@ -193,17 +192,8 @@ export function ChannelPage() {
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <span className="text-[17px] font-semibold truncate">{ch.name}</span>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setCastOpen(true)}
-            aria-label="Cast"
-            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
-          >
-            <YouTubeCastIcon className="w-5 h-5" />
-          </button>
           <Link
             to={`/search?q=${encodeURIComponent(ch.name)}`}
             aria-label="Search channel"
@@ -221,7 +211,7 @@ export function ChannelPage() {
             aria-label="Share channel"
             className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <Share2 className="w-5 h-5" />
+            <MoreVertical className="w-5 h-5" />
           </button>
         </div>
       </div>
@@ -266,7 +256,7 @@ export function ChannelPage() {
           {featured && (
             <section>
               <h2 className="text-[18px] sm:text-[20px] font-bold mb-3">For you</h2>
-              <div className="max-w-3xl">
+              <div className="max-w-3xl -mx-3 sm:mx-0">
                 <VideoCard
                   video={featured}
                   layout="row"
@@ -358,8 +348,8 @@ export function ChannelPage() {
                 : 'No videos found on this channel.'}
             </div>
           ) : tab === 'shorts' ? (
-            /* 3-column dense Shorts grid matching Reference 00:56-01:01 */
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-0.5 sm:gap-3 -mx-3 sm:mx-0">
+            /* 3-column dense Shorts grid matching Recording 00:56 (frame_00057s.png) */
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-[2px] sm:gap-3 -mx-3 sm:mx-0">
               {sortedTabVideos.map((v) => (
                 <ShortsCard key={v.id} video={v} compactGrid onDownload={setDownloadVideo} />
               ))}

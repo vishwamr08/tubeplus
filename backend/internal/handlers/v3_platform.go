@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -204,6 +205,7 @@ func (s *Server) serveYouTubeAccountDetails(w http.ResponseWriter, r *http.Reque
 		if details.SyncStatus == nil {
 			details.SyncStatus = make(map[string]models.AccountSyncCategoryStatus)
 		}
+		apiProbeStatus := details.SyncStatus["watchHistory"]
 		localHist, _ := s.Store.ListWatchHistory(r.Context(), claims.UserID)
 		impHist, _ := s.Store.GetImportedHistory(r.Context(), claims.UserID, 1)
 		localCount := len(localHist)
@@ -215,18 +217,26 @@ func (s *Server) serveYouTubeAccountDetails(w http.ResponseWriter, r *http.Reque
 				impDateStr = impHist.ImportedAt.Format("2006-01-02")
 			}
 		}
-		if impCount > 0 {
+		if len(details.WatchHistory) > 0 {
+			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+				Status:  "synced",
+				Count:   len(details.WatchHistory) + localCount + impCount,
+				Message: apiProbeStatus.Message,
+			}
+		} else if impCount > 0 {
 			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
 				Status:  "synced",
 				Count:   localCount + impCount,
-				Message: "TubePlus history + Google Takeout import (" + impDateStr + "); Google API does not expose live external watch history.",
+				Message: fmt.Sprintf("TubePlus (%d) + Google Takeout (%d, %s). %s", localCount, impCount, impDateStr, apiProbeStatus.Message),
 			}
-		} else {
+		} else if localCount > 0 {
 			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
 				Status:  "local_only",
 				Count:   localCount,
-				Message: "TubePlus records local watch history; import Google Takeout JSON/HTML for past YouTube history.",
+				Message: fmt.Sprintf("TubePlus history (%d). %s", localCount, apiProbeStatus.Message),
 			}
+		} else if apiProbeStatus.Message != "" {
+			details.SyncStatus["watchHistory"] = apiProbeStatus
 		}
 	}
 	writeJSON(w, http.StatusOK, details)
@@ -235,6 +245,94 @@ func (s *Server) serveYouTubeAccountDetails(w http.ResponseWriter, r *http.Reque
 // RefreshYouTubeAccount refreshes the stored OAuth token (if needed), clears user caches, and returns fresh channel/playlist/subscription data.
 func (s *Server) RefreshYouTubeAccount(w http.ResponseWriter, r *http.Request) {
 	s.serveYouTubeAccountDetails(w, r, true)
+}
+
+// GetHistoryYouTubeStatus returns real YouTube OAuth watch-history / Watch Later probe telemetry alongside TubePlus & Takeout counts.
+func (s *Server) GetHistoryYouTubeStatus(w http.ResponseWriter, r *http.Request) {
+	s.serveHistoryYouTubeStatus(w, r, false)
+}
+
+// RefreshHistorySync triggers a live OAuth refresh against YouTube Data API v3 and returns updated history sync status & accessible videos.
+func (s *Server) RefreshHistorySync(w http.ResponseWriter, r *http.Request) {
+	s.serveHistoryYouTubeStatus(w, r, true)
+}
+
+func (s *Server) serveHistoryYouTubeStatus(w http.ResponseWriter, r *http.Request, forceRefresh bool) {
+	claims, ok := middleware.ClaimsFromContext(r.Context())
+	if !ok || claims.UserID == "" {
+		writeErr(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	localHist, _ := s.Store.ListWatchHistory(r.Context(), claims.UserID)
+	impHist, _ := s.Store.GetImportedHistory(r.Context(), claims.UserID, 1)
+	impCount := 0
+	var impAt any
+	if impHist != nil {
+		impCount = impHist.Count
+		impAt = impHist.ImportedAt
+	}
+
+	conn, _ := s.resolveYouTubeConnection(r, claims.UserID)
+	if conn == nil || s.Google == nil || !s.Google.Enabled() {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"connected":                false,
+			"apiWatchHistoryAvailable": false,
+			"apiWatchHistoryStatus":    "disconnected",
+			"apiWatchHistoryReason":    "No connected Google/YouTube OAuth session. TubePlus records local playback and accepts Google Takeout imports.",
+			"apiWatchLaterAvailable":   false,
+			"apiWatchHistoryItems":     []models.Video{},
+			"apiWatchLaterItems":       []models.Video{},
+			"nativeCount":              len(localHist),
+			"takeoutCount":             impCount,
+			"takeoutImportedAt":        impAt,
+			"checkedAt":                time.Now().UTC(),
+		})
+		return
+	}
+
+	if forceRefresh {
+		s.Google.InvalidateUserCache(claims.UserID)
+	}
+	details, updatedConn, err := s.Google.FetchAuthorizedYouTubeDetailsWithRefresh(r.Context(), conn, forceRefresh)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "failed probing YouTube Data API v3")
+		return
+	}
+	if updatedConn != nil {
+		_ = s.Store.SaveYouTubeConnection(r.Context(), *updatedConn)
+		s.setYouTubeConnectionCookie(w, *updatedConn)
+	}
+	whStatus := details.SyncStatus["watchHistory"]
+	wlStatus := details.SyncStatus["savedVideos"]
+	plStatus := details.SyncStatus["playlists"]
+	apiWH := details.WatchHistory
+	if apiWH == nil {
+		apiWH = []models.Video{}
+	}
+	apiWL := details.WatchLater
+	if apiWL == nil {
+		apiWL = []models.Video{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"connected":                details.Connected,
+		"channelTitle":             conn.ChannelTitle,
+		"channelHandle":            conn.ChannelHandle,
+		"reconnectNeeded":          details.ReconnectNeeded,
+		"missingScope":             details.MissingScope,
+		"apiWatchHistoryAvailable": len(apiWH) > 0,
+		"apiWatchHistoryStatus":    whStatus.Status,
+		"apiWatchHistoryReason":    whStatus.Message,
+		"apiWatchHistoryItems":     apiWH,
+		"apiWatchLaterAvailable":   len(apiWL) > 0,
+		"apiWatchLaterStatus":      wlStatus.Status,
+		"apiWatchLaterReason":      wlStatus.Message,
+		"apiWatchLaterItems":       apiWL,
+		"playlistsCount":           plStatus.Count,
+		"nativeCount":              len(localHist),
+		"takeoutCount":             impCount,
+		"takeoutImportedAt":        impAt,
+		"checkedAt":                time.Now().UTC(),
+	})
 }
 
 // ToggleDislike toggles a TubePlus-native dislike reaction on a video.

@@ -62,6 +62,8 @@ func (s *EphemeralStore) EnableSnapshot(filePath string) error {
 			select {
 			case <-ticker.C:
 				_ = s.SaveSnapshot()
+			case <-s.triggerSnapCh:
+				_ = s.SaveSnapshot()
 			case <-s.stopSnapshot:
 				_ = s.SaveSnapshot()
 				return
@@ -70,6 +72,17 @@ func (s *EphemeralStore) EnableSnapshot(filePath string) error {
 	}()
 
 	return nil
+}
+
+// triggerAsyncSnapshot requests an out-of-band snapshot save without blocking HTTP handlers.
+func (s *EphemeralStore) triggerAsyncSnapshot() {
+	if s.triggerSnapCh == nil {
+		return
+	}
+	select {
+	case s.triggerSnapCh <- struct{}{}:
+	default:
+	}
 }
 
 // SetRemoteSnapshotSave registers an optional callback invoked after a changed snapshot is written locally.
@@ -167,6 +180,8 @@ func (s *EphemeralStore) LoadSnapshotBytes(raw []byte) error {
 
 // SaveSnapshot writes the current runtime state atomically to the configured snapshot file when changed.
 func (s *EphemeralStore) SaveSnapshot() error {
+	s.snapWriteMu.Lock()
+	defer s.snapWriteMu.Unlock()
 	s.mu.RLock()
 	path := s.snapshotPath
 	saveRemoteFn := s.saveRemoteFn

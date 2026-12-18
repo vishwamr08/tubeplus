@@ -1,10 +1,13 @@
 package tests
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -179,5 +182,170 @@ func TestYouTubeSyncHeaderTokenPersistence(t *testing.T) {
 	resp2.Body.Close()
 	if !acct.Connected || acct.Channel.ChannelID != "UC_HDR_TEST" {
 		t.Fatalf("expected X-TubePlus-YT-Token to recover connection after restart, got %+v", acct)
+	}
+}
+
+func TestTakeoutWrappedObjectZIPSearchPaginationAndDelete(t *testing.T) {
+	ts, _ := newFullTestServer(t, "test-yt-key")
+	jwtTok, _ := registerUser(t, ts.URL, "zip_takeout_user", "ziptakeout@example.com", "secret123")
+
+	wrappedJSON := `{
+		"source": "Google Takeout YouTube watch-history.html",
+		"formatVersion": 1,
+		"total": 3,
+		"items": [
+			{"videoId": "vidAAA11111", "title": "Go Concurrency Deep Dive", "channel": "Go Lab", "watchedAt": "2026-12-16T18:48:15+05:30", "url": "https://www.youtube.com/watch?v=vidAAA11111"},
+			{"videoId": "vidBBB22222", "title": "Funny Clip #shorts", "channel": "Shorts Maker", "watchedAt": "2026-12-15T12:00:00Z", "url": "https://www.youtube.com/shorts/vidBBB22222"},
+			{"videoId": "vidAAA11111", "title": "Go Concurrency Deep Dive", "channel": "Go Lab", "watchedAt": "2026-12-10T10:00:00Z", "url": "https://www.youtube.com/watch?v=vidAAA11111"}
+		]
+	}`
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	zf, err := zw.Create("tubeplus-watch-history.json")
+	if err != nil {
+		t.Fatalf("zip create failed: %v", err)
+	}
+	_, _ = zf.Write([]byte(wrappedJSON))
+	_ = zw.Close()
+
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	fw, err := mw.CreateFormFile("file", "tubeplus-watch-history-import.zip")
+	if err != nil {
+		t.Fatalf("multipart create failed: %v", err)
+	}
+	_, _ = fw.Write(zipBuf.Bytes())
+	_ = mw.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/user/history/import-takeout", &mpBuf)
+	req.Header.Set("Authorization", "Bearer "+jwtTok)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("zip upload failed: %v", err)
+	}
+	var sum models.ImportedWatchHistorySummary
+	_ = json.NewDecoder(resp.Body).Decode(&sum)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for zip upload, got %d", resp.StatusCode)
+	}
+	if sum.TotalParsed != 3 || sum.Count != 2 {
+		t.Fatalf("expected totalParsed=3 and deduped count=2, got totalParsed=%d count=%d", sum.TotalParsed, sum.Count)
+	}
+
+	// Search by query + pagination
+	qReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/user/history/imports?q=shorts&limit=10", nil)
+	qReq.Header.Set("Authorization", "Bearer "+jwtTok)
+	qResp, err := http.DefaultClient.Do(qReq)
+	if err != nil {
+		t.Fatalf("query failed: %v", err)
+	}
+	var qSum models.ImportedWatchHistorySummary
+	_ = json.NewDecoder(qResp.Body).Decode(&qSum)
+	qResp.Body.Close()
+	if qSum.TotalMatched != 1 || len(qSum.Items) != 1 || qSum.Items[0].VideoID != "yt_vidBBB22222" {
+		t.Fatalf("unexpected search filter result: %+v", qSum)
+	}
+
+	// Delete individual imported entry
+	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/user/history/imports/yt_vidBBB22222", nil)
+	delReq.Header.Set("Authorization", "Bearer "+jwtTok)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil {
+		t.Fatalf("delete failed: %v", err)
+	}
+	delResp.Body.Close()
+	if delResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 deleting item, got %d", delResp.StatusCode)
+	}
+
+	afterReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/user/history/imports?limit=10", nil)
+	afterReq.Header.Set("Authorization", "Bearer "+jwtTok)
+	afterResp, _ := http.DefaultClient.Do(afterReq)
+	var afterSum models.ImportedWatchHistorySummary
+	_ = json.NewDecoder(afterResp.Body).Decode(&afterSum)
+	afterResp.Body.Close()
+	if afterSum.Count != 1 || afterSum.Items[0].VideoID != "yt_vidAAA11111" {
+		t.Fatalf("expected 1 remaining entry after delete, got %+v", afterSum)
+	}
+}
+
+func TestYouTubeHistoryProbeReportsOfficialAPILimitsHonestly(t *testing.T) {
+	ts, srv := newFullTestServer(t, "test-yt-key")
+	fakeYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/channels":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"id": "UC_TEST_HIST",
+						"snippet": map[string]any{
+							"title":     "Test Connected Channel",
+							"customUrl": "@testconnected",
+						},
+						"contentDetails": map[string]any{
+							"relatedPlaylists": map[string]any{
+								"uploads": "UU_TEST_UPLOADS",
+								"likes":   "LL",
+							},
+						},
+					},
+				},
+			})
+		case "/playlistItems":
+			if r.URL.Query().Get("playlistId") == "WL" {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":{"code":403,"message":"playlistItemsNotAccessible"}}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		case "/playlists", "/subscriptions":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+		}
+	}))
+	defer fakeYT.Close()
+	srv.Google.YouTubeAPIBase = fakeYT.URL
+
+	jwtTok, userProfile := registerUser(t, ts.URL, "probe_user", "probe@example.com", "secret123")
+	if err := srv.Store.SaveYouTubeConnection(context.Background(), models.YouTubeConnection{
+		UserID:       userProfile.ID,
+		ChannelID:    "UC_TEST_HIST",
+		ChannelTitle: "Test Connected Channel",
+		Scope:        "https://www.googleapis.com/auth/youtube.readonly",
+		AccessToken:  "valid-oauth-token",
+		TokenExpiry:  time.Now().Add(time.Hour),
+		ConnectedAt:  time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("SaveYouTubeConnection failed: %v", err)
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/user/history/refresh", nil)
+	req.Header.Set("Authorization", "Bearer "+jwtTok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("RefreshHistorySync failed: %v", err)
+	}
+	var res struct {
+		Connected                bool   `json:"connected"`
+		APIWatchHistoryAvailable bool   `json:"apiWatchHistoryAvailable"`
+		APIWatchHistoryStatus    string `json:"apiWatchHistoryStatus"`
+		APIWatchHistoryReason    string `json:"apiWatchHistoryReason"`
+		APIWatchLaterStatus      string `json:"apiWatchLaterStatus"`
+		APIWatchLaterReason      string `json:"apiWatchLaterReason"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !res.Connected {
+		t.Fatalf("expected connected 200 status, got %d %+v", resp.StatusCode, res)
+	}
+	if res.APIWatchHistoryAvailable || res.APIWatchHistoryStatus != "unavailable" {
+		t.Fatalf("expected honest unavailable status when watchHistory playlist missing, got %+v", res)
+	}
+	if res.APIWatchLaterStatus != "unavailable" {
+		t.Fatalf("expected unavailable status when WL returns 403, got %+v", res)
 	}
 }

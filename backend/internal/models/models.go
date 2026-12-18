@@ -288,6 +288,8 @@ type YouTubeAccountDetails struct {
 	Channel         *YouTubeConnection                   `json:"channel,omitempty"`
 	Videos          []Video                              `json:"videos"`
 	LikedVideos     []Video                              `json:"likedVideos,omitempty"`
+	WatchHistory    []Video                              `json:"watchHistory,omitempty"`
+	WatchLater      []Video                              `json:"watchLater,omitempty"`
 	Playlists       []Playlist                           `json:"playlists"`
 	Subscriptions   []Channel                            `json:"subscriptions"`
 	ActivityCheck   *YouTubeActivityCheck                `json:"activityCheck,omitempty"`

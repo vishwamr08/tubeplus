@@ -25,6 +25,7 @@ import type {
   YouTubeLikedVideosResponse,
   YouTubeSubscriptionsFeedResponse,
   ImportedWatchHistorySummary,
+  HistoryYouTubeSyncStatus,
 } from '../types';
 
 import { getOAuthRedirectOrigin, isNativeApp } from '../native/capacitor';
@@ -839,11 +840,30 @@ export const api = {
     });
   },
 
-  getImportedHistory: (limit = 200) =>
-    request<ImportedWatchHistorySummary>(`/api/user/history/imports?limit=${encodeURIComponent(String(limit))}`),
+  getImportedHistory: (
+    opts: number | { limit?: number; offset?: number; q?: string; type?: string; date?: string } = 100,
+  ) => {
+    const params = typeof opts === 'number' ? { limit: opts } : opts;
+    const qs = new URLSearchParams();
+    qs.set('limit', String(params.limit ?? 100));
+    if (params.offset && params.offset > 0) qs.set('offset', String(params.offset));
+    if (params.q && params.q.trim()) qs.set('q', params.q.trim());
+    if (params.type && params.type !== 'all') qs.set('type', params.type);
+    if (params.date && params.date !== 'all') qs.set('date', params.date);
+    return request<ImportedWatchHistorySummary>(`/api/user/history/imports?${qs.toString()}`);
+  },
+
+  deleteImportedHistoryItem: (videoId: string) =>
+    request<{ ok: boolean }>(`/api/user/history/imports/${encodeURIComponent(videoId)}`, { method: 'DELETE' }),
 
   clearImportedHistory: () =>
     request<{ ok: boolean }>('/api/user/history/imports', { method: 'DELETE' }),
+
+  getHistoryYouTubeStatus: () =>
+    request<HistoryYouTubeSyncStatus>('/api/user/history/youtube-status'),
+
+  refreshHistorySync: () =>
+    request<HistoryYouTubeSyncStatus>('/api/user/history/refresh', { method: 'POST' }),
 
   getSearchHistory: async () => {
     const scope = getLocalUserScope();

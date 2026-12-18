@@ -215,9 +215,9 @@ export function SubscriptionsPage({ isTabActive = true }: { isTabActive?: boolea
 
   return (
     <div className="max-w-[2000px] mx-auto sm:px-6 pt-3 pb-20 md:pb-12 space-y-4 sm:space-y-6">
-      {/* Header + Controls */}
-      <div className="px-3 sm:px-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="hidden sm:block">
+      {/* Header + Controls (desktop full toolbar; mobile keeps clean chipbar + optional search toggle matching Recording 02:09) */}
+      <div className="px-3 sm:px-0 hidden sm:flex sm:items-center justify-between gap-2">
+        <div>
           <h1 className="text-[20px] sm:text-[24px] font-bold flex items-center gap-2 tracking-tight">
             <span>Subscriptions</span>
           </h1>
@@ -256,36 +256,37 @@ export function SubscriptionsPage({ isTabActive = true }: { isTabActive?: boolea
 
       {/* View Mode & Channel Sort Toolbar */}
       {ytConnected && (
-        <div className="px-3 sm:px-0 flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-full bg-[#f2f2f2] dark:bg-[#222222] p-1">
+        <div className="px-3 sm:px-0 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+          <div className="inline-flex rounded-full sm:bg-[#f2f2f2] sm:dark:bg-[#222222] sm:p-1 gap-1.5 sm:gap-0 shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab('videos')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 h-8 sm:h-auto sm:px-3.5 sm:py-1 rounded-[8px] sm:rounded-full text-[13px] sm:text-xs font-medium whitespace-nowrap transition-colors ${
                 activeTab === 'videos'
                   ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                  : 'text-[#606060] dark:text-[#aaaaaa]'
+                  : 'bg-[#f2f2f2] dark:bg-[#272727] sm:bg-transparent text-[#0f0f0f] dark:text-[#f1f1f1] sm:text-[#606060] sm:dark:text-[#aaaaaa]'
               }`}
             >
-              <VideoIcon className="w-3.5 h-3.5" />
-              <span>Latest from Subscriptions</span>
+              <VideoIcon className="hidden sm:block w-3.5 h-3.5" />
+              <span className="sm:hidden">All</span>
+              <span className="hidden sm:inline">Latest from Subscriptions</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('channels')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 h-8 sm:h-auto sm:px-3.5 sm:py-1 rounded-[8px] sm:rounded-full text-[13px] sm:text-xs font-medium whitespace-nowrap transition-colors ${
                 activeTab === 'channels'
                   ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                  : 'text-[#606060] dark:text-[#aaaaaa]'
+                  : 'bg-[#f2f2f2] dark:bg-[#272727] sm:bg-transparent text-[#0f0f0f] dark:text-[#f1f1f1] sm:text-[#606060] sm:dark:text-[#aaaaaa]'
               }`}
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
+              <LayoutGrid className="hidden sm:block w-3.5 h-3.5" />
               <span>All Channels ({totalYtChannels.toLocaleString()})</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 text-xs">
-            <span className="text-[#606060] dark:text-[#aaaaaa]">Sort channels:</span>
+          <div className={`${activeTab === 'channels' ? 'flex' : 'hidden sm:flex'} items-center gap-1.5 text-xs shrink-0`}>
+            <span className="hidden sm:inline text-[#606060] dark:text-[#aaaaaa]">Sort channels:</span>
             {([
               { id: 'relevance', label: 'Relevance' },
               { id: 'alphabetical', label: 'A-Z' },
@@ -295,7 +296,7 @@ export function SubscriptionsPage({ isTabActive = true }: { isTabActive?: boolea
                 key={opt.id}
                 type="button"
                 onClick={() => setSubSort(opt.id)}
-                className={`px-3 py-1 rounded-lg font-medium transition-colors ${
+                className={`px-3 h-8 sm:h-auto sm:py-1 rounded-[8px] text-[13px] sm:text-xs font-medium whitespace-nowrap transition-colors ${
                   subSort === opt.id
                     ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
                     : 'bg-[#f2f2f2] dark:bg-[#272727] text-[#404040] dark:text-[#cccccc]'

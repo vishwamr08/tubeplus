@@ -37,6 +37,7 @@ import {
 import { formatRelativeTime, formatShortRelativeTime, formatSubscribers, resolveMediaUrl } from './utils/format';
 import { classifyPlaybackStatus, compatibilityCategoryLabel } from './utils/playbackCompatibility';
 import { optimizeThumbnailUrl } from './utils/settings';
+import { parseGoogleTakeoutFile } from './utils/takeoutParser';
 import {
   LOCAL_STORE_SCHEMA_VERSION,
   LOCAL_STORE_STORAGE_KEY,
@@ -270,7 +271,7 @@ describe('TubePlus Platform UI', () => {
     });
     expect(screen.queryByText('Leaked Non-YouTube Clip')).not.toBeInTheDocument();
     expect(screen.queryByText('Creator Studio Sample Upload')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Entertainment' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sports' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'News' })).toBeInTheDocument();
@@ -451,13 +452,12 @@ describe('TubePlus Platform UI', () => {
     });
   });
 
-  it('renders MobileBottomNav with 5 m.youtube.com tabs and validates HTTPS backend overrides and Render media URLs', () => {
-    renderWithProviders(<MobileBottomNav onOpenCreate={() => {}} />, '/subscriptions');
+  it('renders MobileBottomNav with 4 recording-aligned icon tabs and validates HTTPS backend overrides and Render media URLs', () => {
+    renderWithProviders(<MobileBottomNav onOpenCreate={() => {}} />, '/shorts');
     expect(screen.getByRole('navigation', { name: /mobile bottom navigation/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
 
     expect(() => setCustomBackendUrl('http://insecure.example.com')).toThrow(/https/i);
@@ -1404,7 +1404,7 @@ describe('TubePlus Platform UI', () => {
     youView.unmount();
   });
 
-  it('renders 5-tab m.youtube.com MobileBottomNav, removes separate YouTube connect API, and supports HomePage next-page error recovery', async () => {
+  it('renders 4-tab recording-aligned MobileBottomNav, removes separate YouTube connect API, and supports HomePage next-page error recovery', async () => {
     expect((api as Record<string, unknown>).getYouTubeConnectUrl).toBeUndefined();
     expect((api as Record<string, unknown>).disconnectYouTube).toBeUndefined();
 
@@ -1412,7 +1412,6 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
     navRender.unmount();
 
@@ -2001,5 +2000,69 @@ describe('TubePlus Platform UI', () => {
     });
     onlineSpy.mockRestore();
     view.unmount();
+  });
+
+  it('parses wrapped {items:[...]} Takeout JSON format cleanly and renders YouTube sync status on HistoryPage', async () => {
+    const wrapped = JSON.stringify({
+      source: 'Google Takeout YouTube watch-history.html',
+      formatVersion: 1,
+      total: 2,
+      items: [
+        {
+          videoId: 'abcDEF12345',
+          title: 'First Watched Clip',
+          channel: 'Creator One',
+          watchedAt: '2026-12-16T18:48:15+05:30',
+          url: 'https://www.youtube.com/watch?v=abcDEF12345',
+        },
+        {
+          videoId: 'abcDEF12345',
+          title: 'First Watched Clip',
+          channel: 'Creator One',
+          watchedAt: '2026-12-14T10:00:00+05:30',
+          url: 'https://www.youtube.com/watch?v=abcDEF12345',
+        },
+      ],
+    });
+    const fakeFile = new File([wrapped], 'tubeplus-watch-history.json', { type: 'application/json' });
+    const parsed = await parseGoogleTakeoutFile(fakeFile);
+    expect(parsed.totalParsed).toBe(2);
+    expect(parsed.count).toBe(1);
+    expect(parsed.items[0].videoId).toBe('yt_abcDEF12345');
+
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-hist-sync-1');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'u-hist-sync-1',
+      username: 'sync_user',
+      email: 'sync@example.com',
+      displayName: 'Sync User',
+      avatarUrl: '',
+      role: 'user',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getImportedHistory').mockResolvedValue(parsed);
+    vi.spyOn(api, 'getHistoryYouTubeStatus').mockResolvedValue({
+      connected: true,
+      channelHandle: '@sync_user',
+      apiWatchHistoryAvailable: false,
+      apiWatchHistoryStatus: 'unavailable',
+      apiWatchHistoryReason: 'Official YouTube Data API v3 returned no relatedPlaylists.watchHistory ID for this account.',
+      apiWatchHistoryItems: [],
+      apiWatchLaterAvailable: false,
+      apiWatchLaterItems: [],
+      nativeCount: 0,
+      takeoutCount: 1,
+      checkedAt: '2026-12-18T00:00:00Z',
+    });
+
+    const histView = renderWithProviders(<LibraryPage section="history" />, '/history');
+    await waitFor(() => {
+      expect(screen.getByText(/YouTube Account \(@sync_user\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/returned no relatedPlaylists\.watchHistory ID/i)).toBeInTheDocument();
+      expect(screen.getByLabelText('Search watch history')).toBeInTheDocument();
+      expect(screen.getByText('First Watched Clip')).toBeInTheDocument();
+    });
+    histView.unmount();
   });
 });

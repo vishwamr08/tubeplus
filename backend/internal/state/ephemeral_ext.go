@@ -288,10 +288,11 @@ func (s *EphemeralStore) ReportComment(_ context.Context, commentID string) erro
 
 func (s *EphemeralStore) DeleteWatchHistoryItem(_ context.Context, userID, videoID string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if m, ok := s.history[userID]; ok {
 		delete(m, videoID)
 	}
+	s.mu.Unlock()
+	s.triggerAsyncSnapshot()
 	return nil
 }
 

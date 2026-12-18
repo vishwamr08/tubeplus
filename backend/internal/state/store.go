@@ -64,7 +64,10 @@ type Store interface {
 	DeleteWatchHistoryItem(ctx context.Context, userID, videoID string) error
 	ClearWatchHistory(ctx context.Context, userID string) error
 	SaveImportedHistory(ctx context.Context, userID, source string, entries []models.ImportedWatchHistoryEntry) error
+	SaveImportedHistoryWithMeta(ctx context.Context, userID, source string, entries []models.ImportedWatchHistoryEntry, totalParsed int) error
 	GetImportedHistory(ctx context.Context, userID string, limit int) (*models.ImportedWatchHistorySummary, error)
+	QueryImportedHistory(ctx context.Context, userID, query, kind, dateGroup string, offset, limit int) (*models.ImportedWatchHistorySummary, error)
+	DeleteImportedHistoryItem(ctx context.Context, userID, videoID string) error
 	ClearImportedHistory(ctx context.Context, userID string) error
 	ToggleWatchLater(ctx context.Context, userID, videoID string) (saved bool, err error)
 	ListWatchLater(ctx context.Context, userID string) ([]models.Video, error)

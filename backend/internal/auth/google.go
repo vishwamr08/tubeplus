@@ -888,9 +888,10 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 			} `json:"statistics"`
 			ContentDetails struct {
 				RelatedPlaylists struct {
-					Uploads    string `json:"uploads"`
-					Likes      string `json:"likes"`
-					WatchLater string `json:"watchLater"`
+					Uploads      string `json:"uploads"`
+					Likes        string `json:"likes"`
+					WatchLater   string `json:"watchLater"`
+					WatchHistory string `json:"watchHistory"`
 				} `json:"relatedPlaylists"`
 			} `json:"contentDetails"`
 		} `json:"items"`
@@ -902,6 +903,7 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 		return details, updatedConn, nil
 	}
 	uploadsPlaylistID := conn.UploadsPlaylistID
+	var watchHistoryPL, watchLaterPL string
 	if err == nil && len(chResp.Items) > 0 {
 		ch := chResp.Items[0]
 		for _, candidate := range chResp.Items {
@@ -939,6 +941,8 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 		if ch.ContentDetails.RelatedPlaylists.Likes != "" {
 			cpy.LikesPlaylistID = ch.ContentDetails.RelatedPlaylists.Likes
 		}
+		watchHistoryPL = strings.TrimSpace(ch.ContentDetails.RelatedPlaylists.WatchHistory)
+		watchLaterPL = strings.TrimSpace(ch.ContentDetails.RelatedPlaylists.WatchLater)
 		now := time.Now().UTC()
 		cpy.LastSyncedAt = &now
 		updatedConn = &cpy
@@ -948,12 +952,6 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 			Status:  "synced",
 			Count:   1,
 			Message: "Channel & profile metadata synced via YouTube Data API v3.",
-		}
-		if wl := strings.TrimSpace(ch.ContentDetails.RelatedPlaylists.WatchLater); wl != "" && wl != "WL" {
-			details.SyncStatus["savedVideos"] = models.AccountSyncCategoryStatus{
-				Status:  "synced",
-				Message: "Watch Later playlist synced.",
-			}
 		}
 	} else if err == nil && len(chResp.Items) == 0 {
 		details.PermissionNotes = append(details.PermissionNotes, "This Google account does not have an active channel.")
@@ -1172,8 +1170,209 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 
 	wg.Wait()
 
+	// 6. Probe official YouTube Data API v3 relatedPlaylists.watchHistory & watchLater (WL) honestly.
+	// Google deprecated watchHistory for general OAuth apps, so this returns real items only when Google exposes them.
+	if watchHistoryPL != "" {
+		whVids, _, whSt, whErr := g.fetchOAuthPlaylistItems(ctx, accessTok, watchHistoryPL, "", 2, "YouTube Watch History API")
+		if whErr == nil && len(whVids) > 0 {
+			details.WatchHistory = whVids
+			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+				Status:  "synced",
+				Count:   len(whVids),
+				Message: fmt.Sprintf("Synced %d videos from YouTube Data API relatedPlaylists.watchHistory (%s).", len(whVids), watchHistoryPL),
+			}
+		} else {
+			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+				Status:  "unavailable",
+				Message: fmt.Sprintf("YouTube Data API v3 playlistItems.list(watchHistory=%s) returned HTTP %d with 0 accessible items.", watchHistoryPL, whSt),
+			}
+		}
+	} else {
+		details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+			Status:  "unavailable",
+			Message: "Official YouTube Data API v3 returned no relatedPlaylists.watchHistory ID for this account (private YouTube watch history is not exposed via Data API v3).",
+		}
+	}
+
+	probeWL := watchLaterPL
+	if probeWL == "" {
+		probeWL = "WL"
+	}
+	wlVids, _, wlSt, wlErr := g.fetchOAuthPlaylistItems(ctx, accessTok, probeWL, "", 2, "YouTube Watch Later")
+	if wlErr == nil && len(wlVids) > 0 {
+		details.WatchLater = wlVids
+		details.SyncStatus["savedVideos"] = models.AccountSyncCategoryStatus{
+			Status:  "synced",
+			Count:   len(wlVids),
+			Message: fmt.Sprintf("Synced %d Watch Later items via YouTube Data API v3.", len(wlVids)),
+		}
+	} else {
+		details.SyncStatus["savedVideos"] = models.AccountSyncCategoryStatus{
+			Status:  "unavailable",
+			Message: fmt.Sprintf("YouTube Data API v3 restricts external reads of Watch Later (%s, HTTP %d); TubePlus maintains your Watch Later list across sessions.", probeWL, wlSt),
+		}
+	}
+
 	if g.cache != nil && conn.UserID != "" {
 		g.cache.Set(detailsCacheKey, *details, 3*time.Minute)
 	}
 	return details, updatedConn, nil
+}
+
+func (g *GoogleService) fetchOAuthPlaylistItems(
+	ctx context.Context,
+	accessTok string,
+	playlistID string,
+	startPageToken string,
+	maxPages int,
+	reason string,
+) ([]models.Video, string, int, error) {
+	base := strings.TrimRight(g.YouTubeAPIBase, "/")
+	if base == "" {
+		base = "https://www.googleapis.com/youtube/v3"
+	}
+	if maxPages <= 0 {
+		maxPages = 1
+	}
+	var allIDs []string
+	seenIDs := make(map[string]bool)
+	publishedOverrides := make(map[string]time.Time)
+	pageTok := strings.TrimSpace(startPageToken)
+	nextPageToken := ""
+	lastStatus := 0
+
+	for pg := 0; pg < maxPages; pg++ {
+		var piResp struct {
+			NextPageToken string `json:"nextPageToken"`
+			Items         []struct {
+				Snippet struct {
+					PublishedAt string `json:"publishedAt"`
+					ResourceID  struct {
+						VideoID string `json:"videoId"`
+					} `json:"resourceId"`
+				} `json:"snippet"`
+			} `json:"items"`
+		}
+		ep := base + "/playlistItems?part=snippet,contentDetails&maxResults=50&playlistId=" + url.QueryEscape(playlistID)
+		if pageTok != "" {
+			ep += "&pageToken=" + url.QueryEscape(pageTok)
+		}
+		st, err := g.ytGetJSON(ctx, accessTok, ep, &piResp)
+		lastStatus = st
+		if err != nil {
+			if len(allIDs) == 0 {
+				return nil, "", lastStatus, err
+			}
+			break
+		}
+		for _, it := range piResp.Items {
+			vid := strings.TrimSpace(it.Snippet.ResourceID.VideoID)
+			if vid == "" || seenIDs[vid] {
+				continue
+			}
+			seenIDs[vid] = true
+			allIDs = append(allIDs, vid)
+			if ts, pErr := time.Parse(time.RFC3339, it.Snippet.PublishedAt); pErr == nil {
+				publishedOverrides[vid] = ts
+			}
+		}
+		nextPageToken = piResp.NextPageToken
+		if nextPageToken == "" || nextPageToken == pageTok {
+			break
+		}
+		pageTok = nextPageToken
+	}
+
+	if len(allIDs) == 0 {
+		return nil, nextPageToken, lastStatus, nil
+	}
+	vids, err := g.enrichVideosInternal(ctx, accessTok, allIDs, nil, nil, reason, false, false)
+	if err != nil {
+		return nil, nextPageToken, lastStatus, err
+	}
+	for i := range vids {
+		if ts, ok := publishedOverrides[vids[i].SourceID]; ok {
+			wat := ts.UTC()
+			vids[i].WatchedAt = &wat
+		}
+	}
+	return vids, nextPageToken, lastStatus, nil
+}
+
+// FetchPlaylistPagedWithOAuth fetches a YouTube playlist using the authenticated user's OAuth token,
+// enabling playback and full metadata for private/unlisted user playlists as well as public playlists.
+func (g *GoogleService) FetchPlaylistPagedWithOAuth(
+	ctx context.Context,
+	conn *models.YouTubeConnection,
+	ytPlaylistID string,
+	pageToken string,
+) (*models.Playlist, *models.YouTubeConnection, error) {
+	if !g.Enabled() || conn == nil || strings.TrimSpace(conn.AccessToken) == "" {
+		return nil, conn, errors.New("youtube oauth unavailable")
+	}
+	accessTok, updatedConn, err := g.EnsureValidAccessToken(ctx, conn)
+	if err != nil {
+		return nil, conn, err
+	}
+	rawID := strings.TrimPrefix(strings.TrimSpace(ytPlaylistID), "ytpl_")
+	if rawID == "" {
+		return nil, updatedConn, errors.New("invalid playlist id")
+	}
+	base := strings.TrimRight(g.YouTubeAPIBase, "/")
+	if base == "" {
+		base = "https://www.googleapis.com/youtube/v3"
+	}
+	var plMeta struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Snippet struct {
+				Title       string `json:"title"`
+				Description string `json:"description"`
+				PublishedAt string `json:"publishedAt"`
+				Thumbnails  struct {
+					High   struct{ URL string } `json:"high"`
+					Medium struct{ URL string } `json:"medium"`
+				} `json:"thumbnails"`
+			} `json:"snippet"`
+			ContentDetails struct {
+				ItemCount int `json:"itemCount"`
+			} `json:"contentDetails"`
+		} `json:"items"`
+	}
+	st, metaErr := g.ytGetJSON(ctx, accessTok, base+"/playlists?part=snippet,contentDetails&id="+url.QueryEscape(rawID), &plMeta)
+	if st == 401 && updatedConn != nil && updatedConn.RefreshToken != "" {
+		// Force token refresh once on 401
+		expired := *updatedConn
+		expired.TokenExpiry = time.Now().Add(-time.Minute)
+		if tok2, conn2, rErr := g.EnsureValidAccessToken(ctx, &expired); rErr == nil {
+			accessTok = tok2
+			updatedConn = conn2
+			_, metaErr = g.ytGetJSON(ctx, accessTok, base+"/playlists?part=snippet,contentDetails&id="+url.QueryEscape(rawID), &plMeta)
+		}
+	}
+	if metaErr != nil || len(plMeta.Items) == 0 {
+		return nil, updatedConn, errors.New("playlist not accessible with oauth")
+	}
+	meta := plMeta.Items[0]
+	vids, nextTok, _, itemsErr := g.fetchOAuthPlaylistItems(ctx, accessTok, rawID, pageToken, 1, "Playlist item")
+	if itemsErr != nil {
+		return nil, updatedConn, itemsErr
+	}
+	thumb := meta.Snippet.Thumbnails.High.URL
+	if thumb == "" {
+		thumb = meta.Snippet.Thumbnails.Medium.URL
+	}
+	pub, _ := time.Parse(time.RFC3339, meta.Snippet.PublishedAt)
+	return &models.Playlist{
+		ID:            "ytpl_" + meta.ID,
+		Title:         meta.Snippet.Title,
+		Description:   meta.Snippet.Description,
+		IsPublic:      true,
+		ThumbnailURL:  thumb,
+		ItemCount:     meta.ContentDetails.ItemCount,
+		NextPageToken: nextTok,
+		Items:         vids,
+		CreatedAt:     pub,
+		UpdatedAt:     pub,
+	}, updatedConn, nil
 }

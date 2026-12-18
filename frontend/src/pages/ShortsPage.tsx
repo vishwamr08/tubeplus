@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ChevronDown, ChevronUp, Search, Send, SlidersHorizontal, ThumbsUp, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Search, Send, SlidersHorizontal, ThumbsUp } from 'lucide-react';
 import { api } from '../api/client';
 import type { PlayerHandle } from '../components/VideoPlayer';
 import { ShortsPlayer } from '../components/ShortsPlayer';
-import { YouTubeShortsIcon } from '../components/YouTubeIcons';
+import { YouTubeMoreHorizontalIcon, YouTubeShortsIcon } from '../components/YouTubeIcons';
 import { ShortsSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
@@ -441,9 +441,9 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
       )}
 
       <div className="relative flex items-center gap-3 sm:gap-4 w-full justify-center">
-        {/* Top Mobile Overlay Bar (Back, Sound, Search matching Reference 00:19-00:35) */}
+        {/* Top Mobile Overlay Bar (Back, Search, More matching Recording 00:20) */}
         <div
-          className="md:hidden fixed top-0 inset-x-0 pt-safe z-40 px-2 h-14 flex items-center justify-between pointer-events-none"
+          className="md:hidden fixed top-0 inset-x-0 pt-safe z-40 px-2 h-12 flex items-center justify-between pointer-events-none"
           aria-label="Shorts top bar"
         >
           <button
@@ -458,38 +458,38 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
               }
             }}
             aria-label="Back"
-            className="pointer-events-auto w-10 h-10 rounded-full flex items-center justify-center text-white bg-black/25 backdrop-blur-sm hover:bg-black/45"
+            className="pointer-events-auto w-10 h-10 rounded-full flex items-center justify-center text-white drop-shadow hover:bg-black/30"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-6 h-6" />
           </button>
 
           {!commentsOpen && (
-            <div className="pointer-events-auto flex items-center gap-1">
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                aria-label={muted ? 'Unmute Short' : 'Mute Short'}
-                className="w-10 h-10 rounded-full flex items-center justify-center text-white bg-black/25 backdrop-blur-sm hover:bg-black/45"
-              >
-                {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-              </button>
+            <div className="pointer-events-auto flex items-center gap-0.5">
               <Link
                 to="/search"
                 aria-label="Search Shorts"
-                className="w-10 h-10 rounded-full flex items-center justify-center text-white bg-black/25 backdrop-blur-sm hover:bg-black/45"
+                className="w-10 h-10 rounded-full flex items-center justify-center text-white drop-shadow hover:bg-black/30"
               >
-                <Search className="w-5 h-5" />
+                <Search className="w-6 h-6" />
               </Link>
+              <button
+                type="button"
+                onClick={() => setMoreOpen((p) => !p)}
+                aria-label="More Short actions"
+                className="w-10 h-10 rounded-full flex items-center justify-center text-white drop-shadow hover:bg-black/30"
+              >
+                <YouTubeMoreHorizontalIcon className="w-6 h-6" />
+              </button>
             </div>
           )}
         </div>
 
-        {/* Clipped 3-slot preloaded vertical Shorts carousel (shrinks smoothly to top ~34% when comments open on mobile matching 00:18-00:22) */}
+        {/* Clipped 3-slot preloaded vertical Shorts carousel (shrinks smoothly to top ~30% when comments open on mobile matching 00:23) */}
         <div
           className={`relative w-full md:h-[min(calc(100dvh-88px),860px)] md:w-[calc(min(calc(100dvh-88px),860px)*9/16+80px)] overflow-hidden transition-[height] duration-200 ${
             commentsOpen
-              ? 'h-[34dvh] md:h-[min(calc(100dvh-88px),860px)]'
-              : 'h-[calc(100dvh-50px-env(safe-area-inset-bottom))]'
+              ? 'h-[30dvh] md:h-[min(calc(100dvh-88px),860px)]'
+              : 'h-[calc(100dvh-48px-env(safe-area-inset-bottom))]'
           }`}
         >
           {(deviceSettings.dataSaverEnabled
@@ -652,7 +652,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
             ? formatCompactCount(Math.max(currentVideo.commentsCount || 0, commentsQuery.data?.items.length || 0))
             : undefined
         }
-        topOffsetClass="top-[34dvh] md:top-0"
+        topOffsetClass="top-[30dvh] md:top-0"
         zIndexClass="z-[60]"
         headerRight={
           <button

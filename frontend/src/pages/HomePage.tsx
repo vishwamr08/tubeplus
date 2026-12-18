@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Loader2, RefreshCw, X } from 'lucide-react';
+import { AlertCircle, ChevronRight, Loader2, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
 import { CategoryBar } from '../components/CategoryBar';
+import { ChannelAvatar } from '../components/ChannelAvatar';
 import { VideoGrid } from '../components/VideoGrid';
 import { ShortsShelf } from '../components/ShortsShelf';
 import { VideoGridSkeleton, ShortsGridSkeleton } from '../components/LoadingSkeleton';
@@ -230,7 +231,15 @@ export function HomePage({
   });
 
   const isMainFeedTab = apiCategory === 'All';
+  const isSubsChip = apiCategory === 'Subscriptions';
   const cachedShortsShelf = useMemo(() => getCachedFeed(shortsShelfCacheKey), [shortsShelfCacheKey, profileTick]);
+
+  const homeSubsChannelsQuery = useQuery({
+    queryKey: ['home-subs-channels', user?.id],
+    queryFn: () => api.getYouTubeSubscriptionsFeed({ page: 1, limit: 15 }),
+    enabled: Boolean(user) && isSubsChip,
+    staleTime: 3 * 60_000,
+  });
 
   const shortsShelfQuery = useQuery({
     queryKey: ['home-shorts-shelf', userScope],
@@ -625,6 +634,33 @@ export function HomePage({
           >
             Undo
           </button>
+        </div>
+      )}
+
+      {isSubsChip && homeSubsChannelsQuery.data?.channels && homeSubsChannelsQuery.data.channels.length > 0 && (
+        <div className="px-3 sm:px-6 pt-2 pb-1 flex items-center gap-3 overflow-x-auto no-scrollbar border-b border-black/[0.06] dark:border-white/[0.08]">
+          {homeSubsChannelsQuery.data.channels.slice(0, 12).map((ch) => (
+            <Link
+              key={`home-sub-${ch.id}`}
+              to={`/channel/${encodeURIComponent(ch.id)}`}
+              className="flex flex-col items-center gap-1.5 w-[60px] shrink-0 py-1"
+            >
+              <ChannelAvatar src={ch.avatarUrl} name={ch.name} size="md" />
+              <span className="text-[11px] leading-[14px] text-[#0f0f0f] dark:text-[#f1f1f1] truncate w-full text-center">
+                {ch.name}
+              </span>
+            </Link>
+          ))}
+          <Link
+            to="/subscriptions"
+            aria-label="All subscriptions"
+            className="flex flex-col items-center justify-center gap-1.5 w-[52px] shrink-0 py-1 text-[#065fd4] dark:text-[#3ea6ff]"
+          >
+            <span className="w-10 h-10 rounded-full bg-black/[0.06] dark:bg-white/[0.1] flex items-center justify-center">
+              <ChevronRight className="w-5 h-5" />
+            </span>
+            <span className="text-[11px] font-medium">All</span>
+          </Link>
         </div>
       )}
 
