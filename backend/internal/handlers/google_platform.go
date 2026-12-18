@@ -236,6 +236,9 @@ func (s *Server) ExchangeOAuthCode(w http.ResponseWriter, r *http.Request) {
 	}
 	if ytConn != nil {
 		resp["youtubeChannel"] = ytConn
+		if syncTok := s.encodeYouTubeConnectionToken(*ytConn); syncTok != "" {
+			resp["youtubeSyncToken"] = syncTok
+		}
 	}
 	if ytNote != "" {
 		resp["youtubePermissionNote"] = ytNote
@@ -320,7 +323,11 @@ func (s *Server) GoogleIDTokenLogin(w http.ResponseWriter, r *http.Request) {
 		"youtubeConnected": ytConn != nil,
 	}
 	if ytConn != nil {
+		s.setYouTubeConnectionCookie(w, *ytConn)
 		resp["youtubeChannel"] = ytConn
+		if syncTok := s.encodeYouTubeConnectionToken(*ytConn); syncTok != "" {
+			resp["youtubeSyncToken"] = syncTok
+		}
 	}
 	if ytNote != "" {
 		resp["youtubePermissionNote"] = ytNote
@@ -350,7 +357,13 @@ func (s *Server) RefreshSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setSessionCookie(w, jwtTok)
-	writeJSON(w, http.StatusOK, map[string]any{"token": jwtTok, "user": resolvedUser})
+	resp := map[string]any{"token": jwtTok, "user": resolvedUser}
+	if conn, cErr := s.resolveYouTubeConnection(r, resolvedUser.ID); cErr == nil && conn != nil {
+		s.setYouTubeConnectionCookie(w, *conn)
+		resp["youtubeConnected"] = true
+		resp["youtubeChannel"] = conn
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) YouTubeConnectURL(w http.ResponseWriter, r *http.Request) {
@@ -464,6 +477,7 @@ func (s *Server) GetYouTubeAccount(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.setYouTubeConnectionCookie(w, *conn)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"connected":    true,
 		"googleLinked": googleLinked,

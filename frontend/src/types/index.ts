@@ -33,6 +33,7 @@ export interface VideoItem {
   hiddenSubscriberCount?: boolean;
   category: string;
   isShort: boolean;
+  isLive?: boolean;
   isPublic?: boolean;
   hlsUrl?: string;
   mp4Url?: string;
@@ -213,13 +214,38 @@ export interface YouTubeAccountDetails {
   connected: boolean;
   channel?: YouTubeConnection;
   videos: VideoItem[];
+  likedVideos?: VideoItem[];
   playlists: Playlist[];
   subscriptions: ChannelDetail[];
   activityCheck?: YouTubeActivityCheck;
   permissionNotes?: string[];
   reconnectNeeded?: boolean;
   missingScope?: boolean;
+  lastSyncedAt?: string;
   syncStatus?: Record<string, AccountSyncCategoryStatus>;
+}
+
+export interface ImportedWatchHistoryEntry {
+  id: string;
+  videoId: string;
+  sourceId: string;
+  title: string;
+  videoUrl: string;
+  channelName: string;
+  channelUrl?: string;
+  channelId?: string;
+  watchedAt: string;
+  importedAt: string;
+  source: string;
+}
+
+export interface ImportedWatchHistorySummary {
+  source: string;
+  importedAt?: string;
+  count: number;
+  items: ImportedWatchHistoryEntry[];
+  topChannels?: string[];
+  topTopics?: string[];
 }
 
 export interface UserProfile {
@@ -280,6 +306,7 @@ export interface AuthResponse {
   youtubeConnected?: boolean;
   youtubeChannel?: YouTubeConnection;
   youtubePermissionNote?: string;
+  youtubeSyncToken?: string;
 }
 
 export interface SourcesStatus {

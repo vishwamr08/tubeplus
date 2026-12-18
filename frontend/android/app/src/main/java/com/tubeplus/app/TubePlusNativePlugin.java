@@ -287,6 +287,11 @@ public class TubePlusNativePlugin extends Plugin {
                     out.flush();
                 }
 
+                if (downloaded <= 0L) {
+                    if (partFile.exists()) partFile.delete();
+                    emitDownloadEvent(videoId, "failed", 0, 0L, totalBytes, 0L, quality, "", "Downloaded file was empty.");
+                    return;
+                }
                 if (target.exists()) {
                     target.delete();
                 }
@@ -365,13 +370,19 @@ public class TubePlusNativePlugin extends Plugin {
             cleanName = cleanName + ".mp4";
         }
         final String targetName = cleanName;
+        String lowerExportName = targetName.toLowerCase();
+        final String mimeType = lowerExportName.endsWith(".webm")
+                ? "video/webm"
+                : lowerExportName.endsWith(".mkv")
+                ? "video/x-matroska"
+                : "video/mp4";
         downloadExecutor.execute(() -> {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ContentResolver resolver = getContext().getContentResolver();
                     ContentValues values = new ContentValues();
                     values.put(MediaStore.Downloads.DISPLAY_NAME, targetName);
-                    values.put(MediaStore.Downloads.MIME_TYPE, "video/mp4");
+                    values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
                     values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TubePlus");
                     values.put(MediaStore.Downloads.IS_PENDING, 1);
                     Uri itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
@@ -399,6 +410,11 @@ public class TubePlusNativePlugin extends Plugin {
                     ret.put("exported", true);
                     ret.put("uri", itemUri.toString());
                     call.resolve(ret);
+                    return;
+                }
+                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                        getContext().checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                    call.reject("Storage write permission is required to save downloads on Android 9 and below.");
                     return;
                 }
                 File pubDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TubePlus");

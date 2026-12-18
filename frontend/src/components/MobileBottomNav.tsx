@@ -13,17 +13,18 @@ interface MobileBottomNavProps {
   onOpenCreate?: () => void;
 }
 
-const prefetchRoute = (key: 'shorts' | 'subs' | 'profile') => {
-  if (key === 'shorts') void import('../pages/ShortsPage');
-  else if (key === 'subs') void import('../pages/SubscriptionsPage');
-  else if (key === 'profile') void import('../pages/ProfilePage');
-};
-
 /* Matches YouTube Android 5-tab bottom navigation: Home, Shorts, Create (+), Subscriptions, You */
 export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
   const { user } = useAuth();
   const location = useLocation();
   const [avatarError, setAvatarError] = useState(false);
+
+  const handleHomeClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (location.pathname === '/') {
+      e.preventDefault();
+      window.dispatchEvent(new CustomEvent('tubeplus-home-refresh'));
+    }
+  };
 
   useEffect(() => {
     setAvatarError(false);
@@ -42,7 +43,7 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
     location.pathname === '/downloads';
 
   const tabClass = (isActive: boolean) =>
-    `flex flex-col items-center justify-center gap-0.5 flex-1 h-[52px] min-w-0 px-1 text-[10px] leading-[12px] tracking-tight transition-colors ${
+    `flex flex-col items-center justify-center gap-0.5 flex-1 h-[50px] min-w-0 px-1 text-[10px] leading-[12px] tracking-tight transition-colors select-none ${
       isShorts
         ? isActive
           ? 'text-white font-medium'
@@ -58,11 +59,11 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
       className={`md:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe border-t ${
         isShorts
           ? 'bg-[#0f0f0f] border-white/10 text-white'
-          : 'bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-xl border-black/[0.08] dark:border-white/[0.08] text-[#0f0f0f] dark:text-[#f1f1f1]'
+          : 'bg-white dark:bg-[#0f0f0f] border-black/[0.08] dark:border-white/[0.08] text-[#0f0f0f] dark:text-[#f1f1f1]'
       }`}
     >
-      <div className="flex items-center justify-around h-[52px]">
-        <NavLink to="/" end className={({ isActive }) => tabClass(isActive)}>
+      <div className="flex items-center justify-around h-[50px]">
+        <NavLink to="/" end onClick={handleHomeClick} className={({ isActive }) => tabClass(isActive)}>
           {({ isActive }) => (
             <>
               <YouTubeHomeIcon className="w-6 h-6 shrink-0" filled={isActive} />
@@ -73,7 +74,9 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
 
         <NavLink
           to="/shorts"
-          onPointerDown={() => prefetchRoute('shorts')}
+          onClick={(e) => {
+            if (isShorts) e.preventDefault();
+          }}
           className={({ isActive }) => tabClass(isActive)}
         >
           {({ isActive }) => (
@@ -103,7 +106,12 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
 
         <NavLink
           to="/subscriptions"
-          onPointerDown={() => prefetchRoute('subs')}
+          onClick={(e) => {
+            if (location.pathname === '/subscriptions') {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+          }}
           className={({ isActive }) => tabClass(isActive)}
         >
           {({ isActive }) => (
@@ -116,7 +124,12 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
 
         <NavLink
           to="/profile"
-          onPointerDown={() => prefetchRoute('profile')}
+          onClick={(e) => {
+            if (location.pathname === '/profile') {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+          }}
           className={() => tabClass(isYouActive)}
         >
           <>

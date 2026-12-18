@@ -38,7 +38,7 @@ export const VideoCard = memo(function VideoCard({
 
   const watchUrl = `/watch/${encodeURIComponent(video.id)}`;
   const channelUrl = `/channel/${encodeURIComponent(video.channelId)}`;
-  const isLive = video.status === 'live' || video.durationSeconds === 0;
+  const isLive = video.status === 'live' || Boolean(video.isLive);
   const progressPct =
     video.watchProgressSeconds && video.durationSeconds > 0
       ? Math.min(100, Math.round((video.watchProgressSeconds / video.durationSeconds) * 100))

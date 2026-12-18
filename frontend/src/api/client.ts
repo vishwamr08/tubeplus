@@ -24,6 +24,7 @@ import type {
   YouTubeConnection,
   YouTubeLikedVideosResponse,
   YouTubeSubscriptionsFeedResponse,
+  ImportedWatchHistorySummary,
 } from '../types';
 
 import { getOAuthRedirectOrigin, isNativeApp } from '../native/capacitor';
@@ -99,6 +100,7 @@ function mergeVideos(primary: VideoItem[], secondary: VideoItem[]): VideoItem[] 
 
 export const BACKEND_URL_STORAGE_KEY = 'tubeplus_backend_url';
 export const TOKEN_STORAGE_KEY = 'tubeplus_auth_token';
+export const YT_SYNC_TOKEN_STORAGE_KEY = 'tubeplus_yt_sync_token';
 export const PRODUCTION_BACKEND_URL = 'https://tubeplus-backend.onrender.com';
 
 function normalizeBuildBase(raw: string | undefined, defaultScheme: 'https' | 'wss'): string {
@@ -160,6 +162,26 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+export function getStoredYouTubeSyncToken(): string | null {
+  try {
+    return localStorage.getItem(YT_SYNC_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredYouTubeSyncToken(token: string | null): void {
+  try {
+    if (token && token !== 'clear') {
+      localStorage.setItem(YT_SYNC_TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(YT_SYNC_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const inflightGets = new Map<string, Promise<unknown>>();
 const inflightOAuthExchanges = new Map<string, Promise<AuthResponse>>();
 
@@ -206,6 +228,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
+    }
+    const ytSyncToken = getStoredYouTubeSyncToken();
+    if (ytSyncToken && !headers.has('X-TubePlus-YT-Token')) {
+      headers.set('X-TubePlus-YT-Token', ytSyncToken);
     }
 
     const maxAttempts = method === 'GET' ? 3 : 1;
@@ -273,10 +299,29 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
         throw new ApiError(message, res.status);
       }
 
+      const headerYtToken = res.headers?.get?.('X-TubePlus-YT-Token');
+      if (headerYtToken === 'clear') {
+        setStoredYouTubeSyncToken(null);
+      } else if (headerYtToken) {
+        setStoredYouTubeSyncToken(headerYtToken);
+      }
+
       if (res.status === 204) {
         return undefined as T;
       }
-      return (await res.json()) as T;
+      const parsed = (await res.json()) as T;
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        'youtubeSyncToken' in parsed &&
+        typeof (parsed as { youtubeSyncToken?: unknown }).youtubeSyncToken === 'string'
+      ) {
+        const bodyYtToken = (parsed as { youtubeSyncToken: string }).youtubeSyncToken;
+        if (bodyYtToken) {
+          setStoredYouTubeSyncToken(bodyYtToken);
+        }
+      }
+      return parsed;
     }
     throw lastErr || new ApiError('Request failed', 0);
   };
@@ -494,7 +539,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  logout: () => {
+    setStoredYouTubeSyncToken(null);
+    return request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+  },
 
   getGoogleAuthUrl: () =>
     request<{ enabled: boolean; authUrl?: string; error?: string }>(
@@ -774,6 +822,27 @@ export const api = {
       return { ok: true };
     }
   },
+
+  importTakeoutHistory: async (payload: { file?: File; content?: string; filename?: string }) => {
+    if (payload.file) {
+      const fd = new FormData();
+      fd.append('file', payload.file);
+      return request<ImportedWatchHistorySummary>('/api/user/history/import-takeout', {
+        method: 'POST',
+        body: fd,
+      });
+    }
+    return request<ImportedWatchHistorySummary>('/api/user/history/import-takeout', {
+      method: 'POST',
+      body: JSON.stringify({ content: payload.content || '', filename: payload.filename || 'watch-history.json' }),
+    });
+  },
+
+  getImportedHistory: (limit = 200) =>
+    request<ImportedWatchHistorySummary>(`/api/user/history/imports?limit=${encodeURIComponent(String(limit))}`),
+
+  clearImportedHistory: () =>
+    request<{ ok: boolean }>('/api/user/history/imports', { method: 'DELETE' }),
 
   getSearchHistory: async () => {
     const scope = getLocalUserScope();

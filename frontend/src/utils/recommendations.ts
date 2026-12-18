@@ -1,6 +1,7 @@
-import type { VideoItem } from '../types';
+import type { ImportedWatchHistorySummary, VideoItem } from '../types';
 import {
   getCachedSubscriptions,
+  getIDBValue,
   listLocalRecommendationFeedback,
   normalizeScope,
 } from './indexedDb';
@@ -62,6 +63,7 @@ export function buildUserInterestProfile(userId?: string | null): UserInterestPr
   const watchLater = localStore.listWatchLater(scope);
   const searches = localStore.listSearchHistory(scope);
   const subsCache = getCachedSubscriptions(scope);
+  const takeoutSummary = getIDBValue<ImportedWatchHistorySummary>(`takeout_history::${scope}`);
   const feedback = listLocalRecommendationFeedback(scope);
 
   for (const fb of feedback) {
@@ -120,6 +122,19 @@ export function buildUserInterestProfile(userId?: string | null): UserInterestPr
     }
   }
 
+  if (takeoutSummary?.items?.length) {
+    for (let i = 0; i < takeoutSummary.items.length && i < 120; i++) {
+      const th = takeoutSummary.items[i];
+      if (th.videoId) recentVideoIds.add(th.videoId);
+      const decay = Math.max(0.3, 1.3 - i * 0.01);
+      addWeight(channelWeights, th.channelId || th.channelName, decay * 1.3);
+      addWeight(channelWeights, th.channelName, decay * 1.1);
+      for (const tok of tokenizeTopic(th.title)) {
+        addWeight(topicWeights, tok, decay * 0.65);
+      }
+    }
+  }
+
   for (let i = 0; i < searches.length && i < 20; i++) {
     const s = searches[i];
     const searchRecency = Math.max(0.35, 1.5 - i * 0.08);
@@ -133,7 +148,8 @@ export function buildUserInterestProfile(userId?: string | null): UserInterestPr
     likes.length > 0 ||
     searches.length > 0 ||
     watchLater.length > 0 ||
-    Boolean(subsCache?.channels?.length);
+    Boolean(subsCache?.channels?.length) ||
+    Boolean(takeoutSummary?.items?.length);
 
   return {
     scope,

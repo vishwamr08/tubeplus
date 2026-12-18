@@ -279,6 +279,12 @@ export function Header({
 
             <Link
               to="/"
+              onClick={(e) => {
+                if (location.pathname === '/') {
+                  e.preventDefault();
+                  window.dispatchEvent(new CustomEvent('tubeplus-home-refresh'));
+                }
+              }}
               className="flex items-center px-1 sm:px-1.5 py-1 rounded-lg"
               aria-label="YouTube Home"
             >
@@ -422,8 +428,8 @@ export function Header({
                   <Search className="w-[21px] h-[21px]" />
                 </button>
 
-                {/* Signed-in Avatar Menu */}
-                <div ref={userMenuRef} className="relative">
+                {/* Signed-in Avatar Menu (Desktop only; mobile accesses account via You bottom tab matching Reference 00:00) */}
+                <div ref={userMenuRef} className="relative hidden md:block">
                   <button
                     type="button"
                     onClick={() => setUserMenuOpen((p) => !p)}

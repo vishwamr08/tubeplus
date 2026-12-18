@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './context/AuthContext';
@@ -12,13 +12,13 @@ import { MiniPlayerDock } from './components/MiniPlayerDock';
 import { CreateSheet } from './components/CreateSheet';
 import { useAuth } from './context/AuthContext';
 import { HomePage } from './pages/HomePage';
+import { ShortsPage } from './pages/ShortsPage';
+import { SubscriptionsPage } from './pages/SubscriptionsPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { initNativeShell } from './native/capacitor';
 import { localStore } from './utils/localStore';
 import { WifiOff } from 'lucide-react';
 
-const ShortsPage = lazy(() => import('./pages/ShortsPage').then((m) => ({ default: m.ShortsPage })));
-const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
-const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
 const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })));
 const ChannelPage = lazy(() => import('./pages/ChannelPage').then((m) => ({ default: m.ChannelPage })));
@@ -31,6 +31,15 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ de
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })));
 const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicyPage').then((m) => ({ default: m.PrivacyPolicyPage })));
 const TermsPage = lazy(() => import('./pages/TermsPage').then((m) => ({ default: m.TermsPage })));
+
+type PersistentTab = 'home' | 'shorts' | 'subscriptions' | 'profile';
+
+const TAB_ORDER: Record<PersistentTab, number> = {
+  home: 0,
+  shorts: 1,
+  subscriptions: 2,
+  profile: 3,
+};
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -123,15 +132,52 @@ function AppShell() {
     isChannelRoute ||
     isWatchRoute;
 
-  const routeGroupKey = isShortsRoute
-    ? 'shorts'
-    : isWatchRoute
-      ? 'watch'
-      : isChannelRoute
-        ? 'channel'
-        : isSearchRoute
-          ? 'search'
-          : location.pathname;
+  const activePersistentTab: PersistentTab | null =
+    location.pathname === '/'
+      ? 'home'
+      : isShortsRoute
+        ? 'shorts'
+        : location.pathname === '/subscriptions'
+          ? 'subscriptions'
+          : location.pathname === '/profile'
+            ? 'profile'
+            : null;
+
+  const [mountedTabs, setMountedTabs] = useState<Partial<Record<PersistentTab, boolean>>>(() =>
+    activePersistentTab ? { [activePersistentTab]: true } : {}
+  );
+  const [tabTransitionClass, setTabTransitionClass] = useState<string>('');
+  const prevTabRef = useRef<PersistentTab | null>(activePersistentTab);
+  const activeTabRef = useRef<PersistentTab | null>(activePersistentTab);
+  const scrollByTabRef = useRef<Partial<Record<PersistentTab, number>>>({});
+
+  useEffect(() => {
+    const onScroll = () => {
+      if (activeTabRef.current) {
+        scrollByTabRef.current[activeTabRef.current] = window.scrollY;
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useLayoutEffect(() => {
+    const prevTab = prevTabRef.current;
+    activeTabRef.current = activePersistentTab;
+    if (activePersistentTab) {
+      setMountedTabs((prev) => (prev[activePersistentTab] ? prev : { ...prev, [activePersistentTab]: true }));
+      if (prevTab && prevTab !== activePersistentTab) {
+        setTabTransitionClass(
+          TAB_ORDER[activePersistentTab] > TAB_ORDER[prevTab] ? 'yt-tab-enter-right' : 'yt-tab-enter-left'
+        );
+      } else {
+        setTabTransitionClass('');
+      }
+      prevTabRef.current = activePersistentTab;
+      const savedY = activePersistentTab === 'shorts' ? 0 : scrollByTabRef.current[activePersistentTab] ?? 0;
+      window.scrollTo({ top: savedY, behavior: 'auto' });
+    }
+  }, [activePersistentTab]);
 
   return (
     <div className="min-h-screen overflow-x-clip bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-[#f1f1f1] flex flex-col">
@@ -163,33 +209,66 @@ function AppShell() {
         )}
 
         <main className="flex-1 min-w-0 isolate">
-          <div key={routeGroupKey} className="yt-route-enter min-w-0">
-            <Suspense fallback={<PageFallback />}>
-              <Routes>
-              <Route path="/" element={<HomePage onOpenExplore={() => setMobileMenuOpen(true)} />} />
-              <Route path="/search" element={<SearchPage />} />
-              <Route path="/watch/:id" element={<WatchPage />} />
-              <Route path="/shorts" element={<ShortsPage />} />
-              <Route path="/shorts/:id" element={<ShortsPage />} />
-              <Route path="/channel/:id" element={<ChannelPage />} />
-              <Route path="/subscriptions" element={<SubscriptionsPage />} />
-              <Route path="/library" element={<LibraryPage section="library" />} />
-              <Route path="/history" element={<LibraryPage section="history" />} />
-              <Route path="/playlists" element={<LibraryPage section="playlists" />} />
-              <Route path="/playlists/:id" element={<LibraryPage section="playlist-detail" />} />
-              <Route path="/your-videos" element={<LibraryPage section="your-videos" />} />
-              <Route path="/watch-later" element={<LibraryPage section="watch-later" />} />
-              <Route path="/liked" element={<LikedVideosPage />} />
-              <Route path="/downloads" element={<LibraryPage section="downloads" />} />
-              <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/auth/callback" element={<AuthCallbackPage />} />
-              <Route path="/privacy" element={<PrivacyPolicyPage />} />
-              <Route path="/terms" element={<TermsPage />} />
-              <Route path="*" element={<HomePage onOpenExplore={() => setMobileMenuOpen(true)} />} />
-              </Routes>
-            </Suspense>
-          </div>
+          {mountedTabs.home && (
+            <div
+              className={activePersistentTab === 'home' ? `min-w-0 ${tabTransitionClass}` : 'hidden'}
+              aria-hidden={activePersistentTab !== 'home'}
+            >
+              <HomePage
+                isTabActive={activePersistentTab === 'home'}
+                onOpenExplore={() => setMobileMenuOpen(true)}
+              />
+            </div>
+          )}
+          {mountedTabs.shorts && (
+            <div
+              className={activePersistentTab === 'shorts' ? `min-w-0 ${tabTransitionClass}` : 'hidden'}
+              aria-hidden={activePersistentTab !== 'shorts'}
+            >
+              <ShortsPage isTabActive={activePersistentTab === 'shorts'} />
+            </div>
+          )}
+          {mountedTabs.subscriptions && (
+            <div
+              className={activePersistentTab === 'subscriptions' ? `min-w-0 ${tabTransitionClass}` : 'hidden'}
+              aria-hidden={activePersistentTab !== 'subscriptions'}
+            >
+              <SubscriptionsPage isTabActive={activePersistentTab === 'subscriptions'} />
+            </div>
+          )}
+          {mountedTabs.profile && (
+            <div
+              className={activePersistentTab === 'profile' ? `min-w-0 ${tabTransitionClass}` : 'hidden'}
+              aria-hidden={activePersistentTab !== 'profile'}
+            >
+              <ProfilePage isTabActive={activePersistentTab === 'profile'} />
+            </div>
+          )}
+
+          {activePersistentTab === null && (
+            <div key={location.pathname} className="yt-route-enter min-w-0">
+              <Suspense fallback={<PageFallback />}>
+                <Routes>
+                  <Route path="/search" element={<SearchPage />} />
+                  <Route path="/watch/:id" element={<WatchPage />} />
+                  <Route path="/channel/:id" element={<ChannelPage />} />
+                  <Route path="/library" element={<LibraryPage section="library" />} />
+                  <Route path="/history" element={<LibraryPage section="history" />} />
+                  <Route path="/playlists" element={<LibraryPage section="playlists" />} />
+                  <Route path="/playlists/:id" element={<LibraryPage section="playlist-detail" />} />
+                  <Route path="/your-videos" element={<LibraryPage section="your-videos" />} />
+                  <Route path="/watch-later" element={<LibraryPage section="watch-later" />} />
+                  <Route path="/liked" element={<LikedVideosPage />} />
+                  <Route path="/downloads" element={<LibraryPage section="downloads" />} />
+                  <Route path="/settings" element={<SettingsPage />} />
+                  <Route path="/auth/callback" element={<AuthCallbackPage />} />
+                  <Route path="/privacy" element={<PrivacyPolicyPage />} />
+                  <Route path="/terms" element={<TermsPage />} />
+                  <Route path="*" element={<HomePage onOpenExplore={() => setMobileMenuOpen(true)} />} />
+                </Routes>
+              </Suspense>
+            </div>
+          )}
         </main>
       </div>
 

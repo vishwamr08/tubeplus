@@ -127,6 +127,7 @@ type Video struct {
 	HiddenSubscriberCount bool           `json:"hiddenSubscriberCount,omitempty"`
 	Category              string         `json:"category"`
 	IsShort               bool           `json:"isShort"`
+	IsLive                bool           `json:"isLive,omitempty"`
 	IsPublic              bool           `json:"isPublic"`
 	HLSURL                string         `json:"hlsUrl,omitempty"`
 	MP4URL                string         `json:"mp4Url,omitempty"`
@@ -286,12 +287,14 @@ type YouTubeAccountDetails struct {
 	Connected       bool                                 `json:"connected"`
 	Channel         *YouTubeConnection                   `json:"channel,omitempty"`
 	Videos          []Video                              `json:"videos"`
+	LikedVideos     []Video                              `json:"likedVideos,omitempty"`
 	Playlists       []Playlist                           `json:"playlists"`
 	Subscriptions   []Channel                            `json:"subscriptions"`
 	ActivityCheck   *YouTubeActivityCheck                `json:"activityCheck,omitempty"`
 	PermissionNotes []string                             `json:"permissionNotes,omitempty"`
 	ReconnectNeeded bool                                 `json:"reconnectNeeded,omitempty"`
 	MissingScope    bool                                 `json:"missingScope,omitempty"`
+	LastSyncedAt    *time.Time                           `json:"lastSyncedAt,omitempty"`
 	SyncStatus      map[string]AccountSyncCategoryStatus `json:"syncStatus,omitempty"`
 }
 

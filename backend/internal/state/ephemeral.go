@@ -45,10 +45,14 @@ type EphemeralStore struct {
 	passwordResets map[string]passwordResetEntry
 	deletedUsers   map[string]bool
 	feedbacks      []models.FeedbackItem
-	downloads      map[string]map[string]models.DownloadRecord
-	recFeedback    map[string][]models.RecommendationFeedback
-	snapshotPath   string
-	stopSnapshot   chan struct{}
+	downloads       map[string]map[string]models.DownloadRecord
+	recFeedback     map[string][]models.RecommendationFeedback
+	importedHistory map[string]models.ImportedWatchHistoryRecord
+	snapshotPath    string
+	stopSnapshot    chan struct{}
+	lastSnapHash    [32]byte
+	hasSnapHash     bool
+	saveRemoteFn    func(string) error
 }
 
 type passwordResetEntry struct {
@@ -80,8 +84,9 @@ func NewEphemeralStore() *EphemeralStore {
 		searchHistory:  make(map[string][]models.SearchHistoryItem),
 		passwordResets: make(map[string]passwordResetEntry),
 		deletedUsers:   make(map[string]bool),
-		downloads:      make(map[string]map[string]models.DownloadRecord),
-		recFeedback:    make(map[string][]models.RecommendationFeedback),
+		downloads:       make(map[string]map[string]models.DownloadRecord),
+		recFeedback:     make(map[string][]models.RecommendationFeedback),
+		importedHistory: make(map[string]models.ImportedWatchHistoryRecord),
 	}
 	s.seed()
 	return s

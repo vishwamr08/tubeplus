@@ -17,6 +17,7 @@ import {
   deleteOfflineMediaBlob,
   getIDBValue,
   getOfflineMediaBlob,
+  IDB_HYDRATED_EVENT,
   putOfflineMediaBlob,
   setIDBValue,
 } from './indexedDb';
@@ -421,6 +422,16 @@ export async function startAuthorizedDownload(
   if ((!video.downloadable && video.sourceType !== 'own') || video.sourceType === 'youtube') {
     throw new Error('Offline download is only available for authorized TubePlus media.');
   }
+  const existing = getDownloadRecord(video.id);
+  if (existing?.status === 'completed' && !existing.error) {
+    if (isNativeApp() && existing.fileUri) {
+      return existing;
+    }
+    const cachedBlob = await getBlobIDB(video.id);
+    if (cachedBlob && cachedBlob.size > 0) {
+      return existing;
+    }
+  }
   const existingInflight = inflightDownloads.get(video.id);
   if (existingInflight) {
     return existingInflight;
@@ -444,9 +455,10 @@ async function runAuthorizedDownload(
 ): Promise<DownloadedVideoRecord> {
   ensureNativeListener();
 
+  const existing = getDownloadRecord(video.id);
   let effectiveUrl = downloadUrl ? withDownloadQuery(resolveMediaUrl(downloadUrl)) : '';
   let resolvedMime = 'video/mp4';
-  if (!effectiveUrl || effectiveUrl.includes('/stream')) {
+  if (!effectiveUrl || effectiveUrl.includes('/stream') || (existing?.status === 'paused' && effectiveUrl.includes('exp='))) {
     const fresh = await resolveFreshDownloadOption(video, quality);
     if (fresh?.url) {
       effectiveUrl = fresh.url;
@@ -457,7 +469,6 @@ async function runAuthorizedDownload(
     throw new Error('No authorized download URL is available for this video.');
   }
 
-  const existing = getDownloadRecord(video.id);
   const initialRecord: DownloadedVideoRecord = {
     videoId: video.id,
     userId,
@@ -555,6 +566,9 @@ async function runAuthorizedDownload(
         await putBlobIDB(video.id, finalBlob);
       } catch {
         offlineCached = false;
+        if (typeof indexedDB !== 'undefined') {
+          throw new Error('Browser storage could not save this video for offline playback.');
+        }
       }
       triggerBrowserFileDownload(finalBlob, filename);
       webPartialChunks.delete(video.id);
@@ -623,6 +637,9 @@ async function runAuthorizedDownload(
       await putBlobIDB(video.id, finalBlob);
     } catch {
       offlineCached = false;
+      if (typeof indexedDB !== 'undefined') {
+        throw new Error('Browser storage could not save this video for offline playback.');
+      }
     }
     triggerBrowserFileDownload(finalBlob, filename);
     webPartialChunks.delete(video.id);
@@ -778,7 +795,11 @@ export function useDownloads(userId?: string): DownloadedVideoRecord[] {
     }
     const onUpdate = () => setItems(listUserDownloadRecords(userId));
     window.addEventListener(DOWNLOADS_EVENT, onUpdate);
-    return () => window.removeEventListener(DOWNLOADS_EVENT, onUpdate);
+    window.addEventListener(IDB_HYDRATED_EVENT, onUpdate);
+    return () => {
+      window.removeEventListener(DOWNLOADS_EVENT, onUpdate);
+      window.removeEventListener(IDB_HYDRATED_EVENT, onUpdate);
+    };
   }, [userId]);
 
   return items;

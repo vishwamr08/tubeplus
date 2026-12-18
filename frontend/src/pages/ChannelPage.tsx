@@ -92,6 +92,10 @@ export function ChannelPage() {
     },
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['channel', id] });
+      void qc.invalidateQueries({ queryKey: ['subscriptions'] });
+      void qc.invalidateQueries({ queryKey: ['youtube-subscriptions-feed'] });
+      void qc.invalidateQueries({ queryKey: ['sidebar-yt-subs'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
       showToast(res.subscribed ? 'Subscribed' : 'Unsubscribed');
     },
   });
@@ -354,10 +358,10 @@ export function ChannelPage() {
                 : 'No videos found on this channel.'}
             </div>
           ) : tab === 'shorts' ? (
-            /* 3-column Shorts grid matching Reference 00:56-01:01 */
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1 sm:gap-3 -mx-3 sm:mx-0">
+            /* 3-column dense Shorts grid matching Reference 00:56-01:01 */
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-0.5 sm:gap-3 -mx-3 sm:mx-0">
               {sortedTabVideos.map((v) => (
-                <ShortsCard key={v.id} video={v} onDownload={setDownloadVideo} />
+                <ShortsCard key={v.id} video={v} compactGrid onDownload={setDownloadVideo} />
               ))}
             </div>
           ) : (

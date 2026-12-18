@@ -17,7 +17,7 @@ import { useToast } from '../context/ToastContext';
 type SubSortOption = 'relevance' | 'alphabetical' | 'recent';
 type SubTabOption = 'videos' | 'channels';
 
-export function SubscriptionsPage() {
+export function SubscriptionsPage({ isTabActive = true }: { isTabActive?: boolean } = {}) {
   const { user, openAuthModal, signInWithGoogle, signingInWithGoogle } = useAuth();
   const { showToast } = useToast();
   const qc = useQueryClient();
@@ -123,6 +123,17 @@ export function SubscriptionsPage() {
     observer.observe(node);
     return () => observer.disconnect();
   }, [activeTab, hasMoreChannels, loadingMoreChannels, nextSubPageToken]);
+
+  const wasTabActiveRef = useRef(isTabActive);
+
+  useEffect(() => {
+    const becameActive = isTabActive && !wasTabActiveRef.current;
+    wasTabActiveRef.current = isTabActive;
+    if (becameActive && user && ytSubFeedQuery.isStale) {
+      void ytSubFeedQuery.refetch();
+      void subsQuery.refetch();
+    }
+  }, [isTabActive, user, ytSubFeedQuery, subsQuery]);
 
   const ytVideos = useMemo(() => {
     const seen = new Set<string>();

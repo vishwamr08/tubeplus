@@ -38,7 +38,7 @@ function readShortsState(): { index: number; muted: boolean; paused: boolean } {
   }
 }
 
-export function ShortsPage() {
+export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {}) {
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
   const qc = useQueryClient();
@@ -100,13 +100,23 @@ export function ShortsPage() {
   }, [shortsQuery.data?.pages]);
 
   useEffect(() => {
-    if (!targetVideoId || appliedQueryVideoRef.current === targetVideoId || shorts.length === 0) return;
+    if (!isTabActive || !targetVideoId || appliedQueryVideoRef.current === targetVideoId || shorts.length === 0) return;
     const foundIdx = shorts.findIndex((s) => s.id === targetVideoId || s.sourceId === targetVideoId);
     if (foundIdx >= 0) {
       appliedQueryVideoRef.current = targetVideoId;
       setActiveIndex(foundIdx);
     }
-  }, [targetVideoId, shorts]);
+  }, [isTabActive, targetVideoId, shorts]);
+
+  useEffect(() => {
+    if (!isTabActive) {
+      playerRef.current?.pause();
+      setIsPaused(true);
+    } else if (!manualPausedRef.current) {
+      playerRef.current?.play();
+      setIsPaused(false);
+    }
+  }, [isTabActive]);
 
   const safeIndex = shorts.length > 0 ? Math.min(activeIndex, shorts.length - 1) : 0;
   const currentVideo = shorts[safeIndex];
@@ -171,6 +181,7 @@ export function ShortsPage() {
       setLikedIds((prev) => ({ ...prev, [video.id]: res.liked }));
       if (res.liked) setDislikedIds((prev) => ({ ...prev, [video.id]: false }));
       void qc.invalidateQueries({ queryKey: ['liked'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
       showToast(res.liked ? 'Liked Short' : 'Like removed');
     },
     onError: (_err, _v, ctx) => {
@@ -195,6 +206,7 @@ export function ShortsPage() {
     onSuccess: (res, videoId) => {
       setDislikedIds((prev) => ({ ...prev, [videoId]: res.disliked }));
       if (res.disliked) setLikedIds((prev) => ({ ...prev, [videoId]: false }));
+      void qc.invalidateQueries({ queryKey: ['home'] });
       showToast(res.disliked ? 'Disliked Short' : 'Dislike removed');
     },
     onError: (_err, _id, ctx) => {
@@ -221,6 +233,7 @@ export function ShortsPage() {
     onSuccess: (res, v) => {
       setSubIds((prev) => ({ ...prev, [v.channelId]: res.subscribed }));
       void qc.invalidateQueries({ queryKey: ['subscriptions'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
       showToast(res.subscribed ? `Subscribed to ${v.channelName}` : 'Unsubscribed');
     },
     onError: (_err, _v, ctx) => {
@@ -476,7 +489,7 @@ export function ShortsPage() {
           className={`relative w-full md:h-[min(calc(100dvh-88px),860px)] md:w-[calc(min(calc(100dvh-88px),860px)*9/16+80px)] overflow-hidden transition-[height] duration-200 ${
             commentsOpen
               ? 'h-[34dvh] md:h-[min(calc(100dvh-88px),860px)]'
-              : 'h-[calc(100dvh-56px-env(safe-area-inset-bottom))]'
+              : 'h-[calc(100dvh-50px-env(safe-area-inset-bottom))]'
           }`}
         >
           {(deviceSettings.dataSaverEnabled
@@ -510,9 +523,9 @@ export function ShortsPage() {
                 <ShortsPlayer
                   video={{ ...slotVideo, likesCount: optimisticLikes }}
                   playerRef={slotActive ? playerRef : undefined}
-                  isActive={slotActive}
+                  isActive={slotActive && isTabActive}
                   hideMobileOverlay={commentsOpen}
-                  isPaused={slotActive ? isPaused : true}
+                  isPaused={slotActive && isTabActive ? isPaused : true}
                   muted={muted}
                   isLiked={slotLiked}
                   isDisliked={slotDisliked}

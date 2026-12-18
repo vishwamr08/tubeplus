@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface BottomSheetProps {
@@ -93,7 +94,7 @@ export function BottomSheet({
       ? 'w-full md:max-w-lg md:rounded-2xl md:border md:border-black/10 md:dark:border-white/15'
       : 'w-full md:max-w-xl md:rounded-t-2xl';
 
-  return (
+  const sheet = (
     <div
       className={`fixed inset-x-0 bottom-0 ${topOffsetClass || 'top-0'} ${zIndexClass} flex items-end justify-center ${desktopAlign} bg-black/55 yt-backdrop-enter`}
       role="dialog"
@@ -160,4 +161,9 @@ export function BottomSheet({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(sheet, document.body);
+  }
+  return sheet;
 }

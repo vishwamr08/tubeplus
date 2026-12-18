@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight } from 'lucide-react';
+import { MoreVertical } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { ShortsCard } from './ShortsCard';
 import { YouTubeShortsIcon } from './YouTubeIcons';
@@ -31,9 +31,9 @@ export const ShortsShelf = memo(function ShortsShelf({
         <Link
           to="/shorts"
           aria-label="Open Shorts feed"
-          className="w-8 h-8 rounded-full flex items-center justify-center text-[#606060] dark:text-[#aaaaaa] hover:bg-black/5 dark:hover:bg-white/10"
+          className="w-8 h-8 rounded-full flex items-center justify-center text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
         >
-          <ChevronRight className="w-5 h-5" />
+          <MoreVertical className="w-5 h-5" />
         </Link>
       </div>
 
@@ -41,7 +41,7 @@ export const ShortsShelf = memo(function ShortsShelf({
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 sm:gap-4">
         {videos.slice(0, 5).map((s, idx) => (
           <div key={s.id} className={idx >= 4 ? 'hidden sm:block' : ''}>
-            <ShortsCard video={s} onDownload={onDownload} />
+            <ShortsCard video={s} onDownload={onDownload} hideViewsMobile />
           </div>
         ))}
       </div>

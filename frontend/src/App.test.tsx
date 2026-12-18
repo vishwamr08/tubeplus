@@ -1851,4 +1851,86 @@ describe('TubePlus Platform UI', () => {
       expect(screen.getByText('Older Watched Lecture')).toBeInTheDocument();
     });
   });
+
+  it('does not falsely label videos with durationSeconds 0 as LIVE unless status is live', () => {
+    const unknownDurVideo = { ...sampleYouTubeVideo, id: 'yt_no_dur', title: 'Regular Unknown Duration', durationSeconds: 0, status: 'ready' };
+    const r1 = renderWithProviders(<VideoCard video={unknownDurVideo} />);
+    expect(screen.queryByText('LIVE')).not.toBeInTheDocument();
+    r1.unmount();
+
+    const liveVideo = { ...sampleYouTubeVideo, id: 'yt_live_1', title: 'Live Stream Event', durationSeconds: 0, status: 'live', isLive: true };
+    const r2 = renderWithProviders(<VideoCard video={liveVideo} />);
+    expect(screen.getAllByText('LIVE').length).toBeGreaterThanOrEqual(1);
+    r2.unmount();
+  });
+
+  it('renders separate Imported YouTube History from Google Takeout without altering TubePlus history', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-takeout-1');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'u-takeout-1',
+      username: 'takeout_tester',
+      email: 't@example.com',
+      displayName: 'Takeout Tester',
+      avatarUrl: '',
+      role: 'user',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getImportedHistory').mockResolvedValue({
+      source: 'google_takeout',
+      importedAt: '2026-12-18T00:00:00Z',
+      count: 1,
+      items: [
+        {
+          id: 'takeout_abc123',
+          videoId: 'yt_abc123',
+          sourceId: 'abc123',
+          title: 'Takeout History Sample Video',
+          videoUrl: 'https://www.youtube.com/watch?v=abc123',
+          channelName: 'Archive Channel',
+          watchedAt: '2026-12-10T10:00:00Z',
+          importedAt: '2026-12-18T00:00:00Z',
+          source: 'google_takeout',
+        },
+      ],
+    });
+
+    const histView = renderWithProviders(<LibraryPage section="history" />, '/history');
+    await waitFor(() => {
+      expect(screen.getByText('Imported YouTube History')).toBeInTheDocument();
+      expect(screen.getByText('Takeout History Sample Video')).toBeInTheDocument();
+      expect(screen.getByText(/Source: Google Takeout/i)).toBeInTheDocument();
+    });
+    histView.unmount();
+  });
+
+  it('supports HomePage pull/event refresh passing refresh=true to backend', async () => {
+    vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
+    const homeSpy = vi.spyOn(api, 'getHome').mockResolvedValue({
+      items: [sampleYouTubeVideo],
+      page: 1,
+      limit: 30,
+      total: 1,
+      hasMore: false,
+      sourcesActive: { youtube: true, peertube: false, own: true, groq: false },
+    });
+    vi.spyOn(api, 'getShorts').mockResolvedValue({
+      items: [],
+      page: 1,
+      limit: 12,
+      total: 0,
+      hasMore: false,
+      sourcesActive: { youtube: true, peertube: false, own: true, groq: false },
+    });
+
+    renderWithProviders(<HomePage />, '/');
+    await waitFor(() => {
+      expect(homeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    window.dispatchEvent(new CustomEvent('tubeplus-home-refresh'));
+    await waitFor(() => {
+      expect(homeSpy).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }));
+    });
+  });
 });

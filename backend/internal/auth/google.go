@@ -852,15 +852,18 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 		base = "https://www.googleapis.com/youtube/v3"
 	}
 
+	nowSync := time.Now().UTC()
 	details := &models.YouTubeAccountDetails{
 		Connected:     true,
 		Channel:       conn,
 		Videos:        []models.Video{},
+		LikedVideos:   []models.Video{},
 		Playlists:     []models.Playlist{},
 		Subscriptions: []models.Channel{},
+		LastSyncedAt:  &nowSync,
 		SyncStatus: map[string]models.AccountSyncCategoryStatus{
-			"watchHistory": {Status: "local_only", Message: "External watch history is not exposed by Google's API; TubePlus tracks and preserves your watch history across sessions."},
-			"savedVideos":  {Status: "local_only", Message: "External Watch Later is restricted by Google's API; TubePlus saves and preserves your Watch Later list across sessions."},
+			"watchHistory": {Status: "local_only", Message: "YouTube Data API v3 does not expose private watch history. TubePlus records local playback and supports official Google Takeout imports."},
+			"savedVideos":  {Status: "unavailable", Message: "YouTube Data API v3 restricts external access to private Watch Later (WL); TubePlus maintains your Watch Later list across sessions."},
 		},
 	}
 
@@ -885,8 +888,9 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 			} `json:"statistics"`
 			ContentDetails struct {
 				RelatedPlaylists struct {
-					Uploads string `json:"uploads"`
-					Likes   string `json:"likes"`
+					Uploads    string `json:"uploads"`
+					Likes      string `json:"likes"`
+					WatchLater string `json:"watchLater"`
 				} `json:"relatedPlaylists"`
 			} `json:"contentDetails"`
 		} `json:"items"`
@@ -939,14 +943,30 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 		cpy.LastSyncedAt = &now
 		updatedConn = &cpy
 		details.Channel = &cpy
+		details.LastSyncedAt = &now
+		details.SyncStatus["profile"] = models.AccountSyncCategoryStatus{
+			Status:  "synced",
+			Count:   1,
+			Message: "Channel & profile metadata synced via YouTube Data API v3.",
+		}
+		if wl := strings.TrimSpace(ch.ContentDetails.RelatedPlaylists.WatchLater); wl != "" && wl != "WL" {
+			details.SyncStatus["savedVideos"] = models.AccountSyncCategoryStatus{
+				Status:  "synced",
+				Message: "Watch Later playlist synced.",
+			}
+		}
 	} else if err == nil && len(chResp.Items) == 0 {
 		details.PermissionNotes = append(details.PermissionNotes, "This Google account does not have an active channel.")
+		details.SyncStatus["profile"] = models.AccountSyncCategoryStatus{
+			Status:  "unavailable",
+			Message: "No active YouTube channel found on this Google account.",
+		}
 	}
 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
-	// 2. Fetch uploaded videos via playlistItems.list on uploads playlist (+ videos.list enrichment)
+	// 2. Fetch uploaded videos via playlistItems.list on uploads playlist (+ shared mapVideoItems enrichment)
 	if uploadsPlaylistID != "" {
 		wg.Add(1)
 		go func() {
@@ -960,7 +980,7 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 					} `json:"snippet"`
 				} `json:"items"`
 			}
-			if st, pErr := g.ytGetJSON(ctx, accessTok, base+"/playlistItems?part=snippet&maxResults=16&playlistId="+url.QueryEscape(uploadsPlaylistID), &piResp); pErr == nil {
+			if st, pErr := g.ytGetJSON(ctx, accessTok, base+"/playlistItems?part=snippet&maxResults=20&playlistId="+url.QueryEscape(uploadsPlaylistID), &piResp); pErr == nil {
 				ids := make([]string, 0, len(piResp.Items))
 				for _, it := range piResp.Items {
 					if it.Snippet.ResourceID.VideoID != "" {
@@ -968,67 +988,38 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 					}
 				}
 				if len(ids) > 0 {
-					var vResp struct {
-						Items []struct {
-							ID      string `json:"id"`
-							Snippet struct {
-								Title        string `json:"title"`
-								Description  string `json:"description"`
-								ChannelID    string `json:"channelId"`
-								ChannelTitle string `json:"channelTitle"`
-								PublishedAt  string `json:"publishedAt"`
-								Thumbnails   struct {
-									High   struct{ URL string } `json:"high"`
-									Medium struct{ URL string } `json:"medium"`
-								} `json:"thumbnails"`
-							} `json:"snippet"`
-							Statistics struct {
-								ViewCount string `json:"viewCount"`
-								LikeCount string `json:"likeCount"`
-							} `json:"statistics"`
-						} `json:"items"`
-					}
-					if _, vErr := g.ytGetJSON(ctx, accessTok, base+"/videos?part=snippet,contentDetails,statistics&id="+url.QueryEscape(strings.Join(ids, ",")), &vResp); vErr == nil && len(vResp.Items) > 0 {
-						vids := make([]models.Video, 0, len(vResp.Items))
-						for _, it := range vResp.Items {
-							thumb := it.Snippet.Thumbnails.High.URL
-							if thumb == "" {
-								thumb = it.Snippet.Thumbnails.Medium.URL
-							}
-							views, _ := strconv.ParseInt(it.Statistics.ViewCount, 10, 64)
-							likes, _ := strconv.ParseInt(it.Statistics.LikeCount, 10, 64)
-							pub, _ := time.Parse(time.RFC3339, it.Snippet.PublishedAt)
-							vids = append(vids, models.Video{
-								ID:                 "yt_" + it.ID,
-								SourceType:         models.SourceYouTube,
-								SourceID:           it.ID,
-								Title:              it.Snippet.Title,
-								Description:        it.Snippet.Description,
-								ThumbnailURL:       thumb,
-								ViewsCount:         views,
-								LikesCount:         likes,
-								PublishedAt:        pub,
-								ChannelID:          "yt_" + it.Snippet.ChannelID,
-								ChannelName:        it.Snippet.ChannelTitle,
-								EmbedURL:           "https://www.youtube.com/embed/" + it.ID,
-								SourceURL:          "https://www.youtube.com/watch?v=" + it.ID,
-								PlaybackMethod:     "youtube_iframe",
-								AvailabilityStatus: "available",
-								IsPublic:           true,
-								Status:             "ready",
-							})
-						}
+					if vids, vErr := g.enrichVideosInternal(ctx, accessTok, ids, nil, nil, "Your upload", false, false); vErr == nil && len(vids) > 0 {
 						mu.Lock()
 						details.Videos = vids
+						details.SyncStatus["uploads"] = models.AccountSyncCategoryStatus{
+							Status: "synced",
+							Count:  len(vids),
+						}
 						mu.Unlock()
+						return
 					}
 				}
+				mu.Lock()
+				details.SyncStatus["uploads"] = models.AccountSyncCategoryStatus{
+					Status: "synced",
+					Count:  0,
+				}
+				mu.Unlock()
 			} else if st == 403 {
 				mu.Lock()
 				details.PermissionNotes = append(details.PermissionNotes, "Permissions prevented reading uploaded videos.")
+				details.SyncStatus["uploads"] = models.AccountSyncCategoryStatus{
+					Status:  "missing_scope",
+					Message: "Permissions prevented reading uploaded videos.",
+				}
 				mu.Unlock()
 			}
 		}()
+	} else {
+		details.SyncStatus["uploads"] = models.AccountSyncCategoryStatus{
+			Status:  "unavailable",
+			Message: "No uploads playlist available for this channel.",
+		}
 	}
 
 	// 3. Fetch user's playlists via paginated playlists.list?mine=true (up to 5 pages x 50 = 250)
@@ -1140,6 +1131,40 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 			details.SyncStatus["subscriptions"] = models.AccountSyncCategoryStatus{
 				Status:  "error",
 				Message: "Unable to load subscriptions right now.",
+			}
+		}
+		mu.Unlock()
+	}()
+
+	// 5. Fetch initial page of liked videos so account details include liked videos & sync status
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		activeConn := conn
+		if updatedConn != nil {
+			activeConn = updatedConn
+		}
+		likedRes, lErr := g.FetchYouTubeLikedVideos(ctx, activeConn, accessTok, "", 16, forceRefresh)
+		mu.Lock()
+		if lErr == nil && likedRes != nil && likedRes.ScopeOK {
+			details.LikedVideos = likedRes.Items
+			cnt := int(likedRes.Total)
+			if cnt < len(likedRes.Items) {
+				cnt = len(likedRes.Items)
+			}
+			details.SyncStatus["likedVideos"] = models.AccountSyncCategoryStatus{
+				Status: "synced",
+				Count:  cnt,
+			}
+		} else if likedRes != nil && !likedRes.ScopeOK {
+			details.SyncStatus["likedVideos"] = models.AccountSyncCategoryStatus{
+				Status:  "missing_scope",
+				Message: likedRes.ErrorMessage,
+			}
+		} else if lErr != nil {
+			details.SyncStatus["likedVideos"] = models.AccountSyncCategoryStatus{
+				Status:  "error",
+				Message: "Unable to load liked videos right now.",
 			}
 		}
 		mu.Unlock()

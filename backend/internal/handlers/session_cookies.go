@@ -12,6 +12,79 @@ import (
 )
 
 const ytConnCookieName = "tubeplus_yt_conn"
+const ytSyncHeaderName = "X-TubePlus-YT-Token"
+
+func (s *Server) encodeYouTubeConnectionToken(conn models.YouTubeConnection) string {
+	if conn.UserID == "" || conn.ChannelID == "" {
+		return ""
+	}
+	payload := ytCookiePayload{
+		UserID:                conn.UserID,
+		ChannelID:             conn.ChannelID,
+		ChannelTitle:          conn.ChannelTitle,
+		ChannelHandle:         conn.ChannelHandle,
+		ThumbnailURL:          conn.ThumbnailURL,
+		SubscriberCount:       conn.SubscriberCount,
+		HiddenSubscriberCount: conn.HiddenSubscriberCount,
+		ViewCount:             conn.ViewCount,
+		VideoCount:            conn.VideoCount,
+		UploadsPlaylistID:     conn.UploadsPlaylistID,
+		LikesPlaylistID:       conn.LikesPlaylistID,
+		Scope:                 conn.Scope,
+		ConnectedAt:           conn.ConnectedAt,
+		LastSyncedAt:          conn.LastSyncedAt,
+		AccessToken:           conn.AccessToken,
+		RefreshToken:          conn.RefreshToken,
+		TokenExpiry:           conn.TokenExpiry,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	key := auth.DeriveTokenKey(s.tokenEncryptionSecret())
+	enc, err := auth.EncryptToken(key, string(raw))
+	if err != nil {
+		return ""
+	}
+	return enc
+}
+
+func (s *Server) decodeYouTubeConnectionToken(rawToken, expectedUserID string) (*models.YouTubeConnection, error) {
+	if strings.TrimSpace(rawToken) == "" {
+		return nil, auth.ErrNotFound
+	}
+	key := auth.DeriveTokenKey(s.tokenEncryptionSecret())
+	plain, err := auth.DecryptToken(key, rawToken)
+	if err != nil {
+		return nil, auth.ErrNotFound
+	}
+	var payload ytCookiePayload
+	if err := json.Unmarshal([]byte(plain), &payload); err != nil {
+		return nil, auth.ErrNotFound
+	}
+	if payload.UserID != expectedUserID || payload.ChannelID == "" {
+		return nil, auth.ErrNotFound
+	}
+	return &models.YouTubeConnection{
+		UserID:                payload.UserID,
+		ChannelID:             payload.ChannelID,
+		ChannelTitle:          payload.ChannelTitle,
+		ChannelHandle:         payload.ChannelHandle,
+		ThumbnailURL:          payload.ThumbnailURL,
+		SubscriberCount:       payload.SubscriberCount,
+		HiddenSubscriberCount: payload.HiddenSubscriberCount,
+		ViewCount:             payload.ViewCount,
+		VideoCount:            payload.VideoCount,
+		UploadsPlaylistID:     payload.UploadsPlaylistID,
+		LikesPlaylistID:       payload.LikesPlaylistID,
+		Scope:                 payload.Scope,
+		ConnectedAt:           payload.ConnectedAt,
+		LastSyncedAt:          payload.LastSyncedAt,
+		AccessToken:           payload.AccessToken,
+		RefreshToken:          payload.RefreshToken,
+		TokenExpiry:           payload.TokenExpiry,
+	}, nil
+}
 
 type ytCookiePayload struct {
 	UserID                string     `json:"u"`
@@ -93,34 +166,11 @@ func (s *Server) setYouTubeConnectionCookie(w http.ResponseWriter, conn models.Y
 	if w == nil || conn.UserID == "" || conn.ChannelID == "" {
 		return
 	}
-	payload := ytCookiePayload{
-		UserID:                conn.UserID,
-		ChannelID:             conn.ChannelID,
-		ChannelTitle:          conn.ChannelTitle,
-		ChannelHandle:         conn.ChannelHandle,
-		ThumbnailURL:          conn.ThumbnailURL,
-		SubscriberCount:       conn.SubscriberCount,
-		HiddenSubscriberCount: conn.HiddenSubscriberCount,
-		ViewCount:             conn.ViewCount,
-		VideoCount:            conn.VideoCount,
-		UploadsPlaylistID:     conn.UploadsPlaylistID,
-		LikesPlaylistID:       conn.LikesPlaylistID,
-		Scope:                 conn.Scope,
-		ConnectedAt:           conn.ConnectedAt,
-		LastSyncedAt:          conn.LastSyncedAt,
-		AccessToken:           conn.AccessToken,
-		RefreshToken:          conn.RefreshToken,
-		TokenExpiry:           conn.TokenExpiry,
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
+	enc := s.encodeYouTubeConnectionToken(conn)
+	if enc == "" {
 		return
 	}
-	key := auth.DeriveTokenKey(s.tokenEncryptionSecret())
-	enc, err := auth.EncryptToken(key, string(raw))
-	if err != nil {
-		return
-	}
+	w.Header().Set(ytSyncHeaderName, enc)
 	sameSite, secure := s.cookieSameSiteSecure()
 	http.SetCookie(w, &http.Cookie{
 		Name:     ytConnCookieName,
@@ -137,6 +187,7 @@ func (s *Server) clearYouTubeConnectionCookie(w http.ResponseWriter) {
 	if w == nil {
 		return
 	}
+	w.Header().Set(ytSyncHeaderName, "clear")
 	sameSite, secure := s.cookieSameSiteSecure()
 	http.SetCookie(w, &http.Cookie{
 		Name:     ytConnCookieName,
@@ -165,45 +216,26 @@ func (s *Server) resolveYouTubeConnection(r *http.Request, userID string) (*mode
 	if r == nil {
 		return nil, auth.ErrNotFound
 	}
+	if hdrTok := strings.TrimSpace(r.Header.Get(ytSyncHeaderName)); hdrTok != "" {
+		if conn, err := s.decodeYouTubeConnectionToken(hdrTok, userID); err == nil && conn != nil {
+			if s.Store != nil {
+				_ = s.Store.SaveYouTubeConnection(ctx, *conn)
+			}
+			return conn, nil
+		}
+	}
 	c, err := r.Cookie(ytConnCookieName)
 	if err != nil || strings.TrimSpace(c.Value) == "" {
 		return nil, auth.ErrNotFound
 	}
-	key := auth.DeriveTokenKey(s.tokenEncryptionSecret())
-	plain, err := auth.DecryptToken(key, c.Value)
-	if err != nil {
+	conn, err := s.decodeYouTubeConnectionToken(c.Value, userID)
+	if err != nil || conn == nil {
 		return nil, auth.ErrNotFound
-	}
-	var payload ytCookiePayload
-	if err := json.Unmarshal([]byte(plain), &payload); err != nil {
-		return nil, auth.ErrNotFound
-	}
-	if payload.UserID != userID || payload.ChannelID == "" {
-		return nil, auth.ErrNotFound
-	}
-	conn := models.YouTubeConnection{
-		UserID:                payload.UserID,
-		ChannelID:             payload.ChannelID,
-		ChannelTitle:          payload.ChannelTitle,
-		ChannelHandle:         payload.ChannelHandle,
-		ThumbnailURL:          payload.ThumbnailURL,
-		SubscriberCount:       payload.SubscriberCount,
-		HiddenSubscriberCount: payload.HiddenSubscriberCount,
-		ViewCount:             payload.ViewCount,
-		VideoCount:            payload.VideoCount,
-		UploadsPlaylistID:     payload.UploadsPlaylistID,
-		LikesPlaylistID:       payload.LikesPlaylistID,
-		Scope:                 payload.Scope,
-		ConnectedAt:           payload.ConnectedAt,
-		LastSyncedAt:          payload.LastSyncedAt,
-		AccessToken:           payload.AccessToken,
-		RefreshToken:          payload.RefreshToken,
-		TokenExpiry:           payload.TokenExpiry,
 	}
 	if s.Store != nil {
-		_ = s.Store.SaveYouTubeConnection(ctx, conn)
+		_ = s.Store.SaveYouTubeConnection(ctx, *conn)
 	}
-	return &conn, nil
+	return conn, nil
 }
 
 func (s *Server) persistYouTubeConnection(ctx context.Context, w http.ResponseWriter, conn models.YouTubeConnection) {

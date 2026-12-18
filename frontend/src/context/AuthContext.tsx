@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ApiError, api, getStoredToken, setStoredToken } from '../api/client';
+import { ApiError, api, getStoredToken, setStoredToken, setStoredYouTubeSyncToken } from '../api/client';
 import type { UserProfile, YouTubeConnection } from '../types';
 import { saveDeviceSettings, normalizeLanguage } from '../utils/settings';
 import { isNativeApp, openOAuthUrl } from '../native/capacitor';
@@ -114,8 +114,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setSession = (token: string, nextUser: UserProfile, opts?: SessionOptions) => {
+    const switchingUser = Boolean(user?.id && user.id !== nextUser.id);
     clearUserScopedCache();
     setStoredToken(token);
+    if (switchingUser && (!opts || opts.youtubeConnected === false)) {
+      setStoredYouTubeSyncToken(null);
+    }
     setUser(nextUser);
     setGoogleAuthError(null);
     setSigningInWithGoogle(false);
@@ -174,6 +178,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = () => {
     void api.logout().catch(() => {});
     setStoredToken(null);
+    setStoredYouTubeSyncToken(null);
     setUser(null);
     setGoogleAuthError(null);
     setYoutubePermissionNote(null);

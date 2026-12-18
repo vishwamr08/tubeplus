@@ -1,6 +1,7 @@
 package state
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -29,8 +30,9 @@ type storeSnapshot struct {
 	Notifications map[string][]models.Notification               `json:"notifications,omitempty"`
 	SearchHistory map[string][]models.SearchHistoryItem          `json:"searchHistory,omitempty"`
 	DeletedUsers  map[string]bool                                `json:"deletedUsers,omitempty"`
-	Downloads     map[string]map[string]models.DownloadRecord    `json:"downloads,omitempty"`
-	RecFeedback   map[string][]models.RecommendationFeedback     `json:"recFeedback,omitempty"`
+	Downloads       map[string]map[string]models.DownloadRecord      `json:"downloads,omitempty"`
+	RecFeedback     map[string][]models.RecommendationFeedback       `json:"recFeedback,omitempty"`
+	ImportedHistory map[string]models.ImportedWatchHistoryRecord     `json:"importedHistory,omitempty"`
 }
 
 // EnableSnapshot loads persisted runtime state from disk (if present) and schedules
@@ -48,69 +50,7 @@ func (s *EphemeralStore) EnableSnapshot(filePath string) error {
 		var snap storeSnapshot
 		if json.Unmarshal(raw, &snap) == nil {
 			s.mu.Lock()
-			if snap.Users != nil {
-				s.users = snap.Users
-			}
-			if snap.UsersByEmail != nil {
-				s.usersByEmail = snap.UsersByEmail
-			}
-			if snap.UsersBySub != nil {
-				s.usersBySub = snap.UsersBySub
-			}
-			if snap.UserPrefs != nil {
-				s.userPrefs = snap.UserPrefs
-			}
-			if snap.YTConnections != nil {
-				s.ytConnections = snap.YTConnections
-			}
-			if snap.Channels != nil {
-				s.channels = snap.Channels
-			}
-			if snap.Videos != nil {
-				s.videos = snap.Videos
-			}
-			if snap.Comments != nil {
-				s.comments = snap.Comments
-			}
-			if snap.History != nil {
-				s.history = snap.History
-			}
-			if snap.WatchLater != nil {
-				s.watchLater = snap.WatchLater
-			}
-			if snap.Likes != nil {
-				s.likes = snap.Likes
-			}
-			if snap.Subscriptions != nil {
-				s.subscriptions = snap.Subscriptions
-			}
-			if snap.Playlists != nil {
-				s.playlists = snap.Playlists
-			}
-			if snap.PlaylistItems != nil {
-				s.playlistItems = snap.PlaylistItems
-			}
-			if snap.Dislikes != nil {
-				s.dislikes = snap.Dislikes
-			}
-			if snap.CommentLikes != nil {
-				s.commentLikes = snap.CommentLikes
-			}
-			if snap.Notifications != nil {
-				s.notifications = snap.Notifications
-			}
-			if snap.SearchHistory != nil {
-				s.searchHistory = snap.SearchHistory
-			}
-			if snap.DeletedUsers != nil {
-				s.deletedUsers = snap.DeletedUsers
-			}
-			if snap.Downloads != nil {
-				s.downloads = snap.Downloads
-			}
-			if snap.RecFeedback != nil {
-				s.recFeedback = snap.RecFeedback
-			}
+			s.applySnapshotLocked(&snap)
 			s.mu.Unlock()
 		}
 	}
@@ -132,10 +72,106 @@ func (s *EphemeralStore) EnableSnapshot(filePath string) error {
 	return nil
 }
 
-// SaveSnapshot writes the current runtime state atomically to the configured snapshot file.
+// SetRemoteSnapshotSave registers an optional callback invoked after a changed snapshot is written locally.
+func (s *EphemeralStore) SetRemoteSnapshotSave(fn func(filePath string) error) {
+	s.mu.Lock()
+	s.saveRemoteFn = fn
+	s.mu.Unlock()
+}
+
+func (s *EphemeralStore) applySnapshotLocked(snap *storeSnapshot) {
+	if snap.Users != nil {
+		s.users = snap.Users
+	}
+	if snap.UsersByEmail != nil {
+		s.usersByEmail = snap.UsersByEmail
+	}
+	if snap.UsersBySub != nil {
+		s.usersBySub = snap.UsersBySub
+	}
+	if snap.UserPrefs != nil {
+		s.userPrefs = snap.UserPrefs
+	}
+	if snap.YTConnections != nil {
+		s.ytConnections = snap.YTConnections
+	}
+	if snap.Channels != nil {
+		s.channels = snap.Channels
+	}
+	if snap.Videos != nil {
+		s.videos = snap.Videos
+	}
+	if snap.Comments != nil {
+		s.comments = snap.Comments
+	}
+	if snap.History != nil {
+		s.history = snap.History
+	}
+	if snap.WatchLater != nil {
+		s.watchLater = snap.WatchLater
+	}
+	if snap.Likes != nil {
+		s.likes = snap.Likes
+	}
+	if snap.Subscriptions != nil {
+		s.subscriptions = snap.Subscriptions
+	}
+	if snap.Playlists != nil {
+		s.playlists = snap.Playlists
+	}
+	if snap.PlaylistItems != nil {
+		s.playlistItems = snap.PlaylistItems
+	}
+	if snap.Dislikes != nil {
+		s.dislikes = snap.Dislikes
+	}
+	if snap.CommentLikes != nil {
+		s.commentLikes = snap.CommentLikes
+	}
+	if snap.Notifications != nil {
+		s.notifications = snap.Notifications
+	}
+	if snap.SearchHistory != nil {
+		s.searchHistory = snap.SearchHistory
+	}
+	if snap.DeletedUsers != nil {
+		s.deletedUsers = snap.DeletedUsers
+	}
+	if snap.Downloads != nil {
+		s.downloads = snap.Downloads
+	}
+	if snap.RecFeedback != nil {
+		s.recFeedback = snap.RecFeedback
+	}
+	if snap.ImportedHistory != nil {
+		s.importedHistory = snap.ImportedHistory
+	}
+}
+
+// LoadSnapshotBytes hydrates runtime state from serialized snapshot JSON bytes.
+func (s *EphemeralStore) LoadSnapshotBytes(raw []byte) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var snap storeSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applySnapshotLocked(&snap)
+	s.lastSnapHash = sha256.Sum256(raw)
+	s.hasSnapHash = true
+	return nil
+}
+
+// SaveSnapshot writes the current runtime state atomically to the configured snapshot file when changed.
 func (s *EphemeralStore) SaveSnapshot() error {
 	s.mu.RLock()
 	path := s.snapshotPath
+	saveRemoteFn := s.saveRemoteFn
+	prevHash := s.lastSnapHash
+	hasHash := s.hasSnapHash
 	if path == "" {
 		s.mu.RUnlock()
 		return nil
@@ -160,13 +196,18 @@ func (s *EphemeralStore) SaveSnapshot() error {
 		Notifications: s.notifications,
 		SearchHistory: s.searchHistory,
 		DeletedUsers:  s.deletedUsers,
-		Downloads:     s.downloads,
-		RecFeedback:   s.recFeedback,
+		Downloads:       s.downloads,
+		RecFeedback:     s.recFeedback,
+		ImportedHistory: s.importedHistory,
 	}
 	raw, err := json.Marshal(snap)
 	s.mu.RUnlock()
 	if err != nil {
 		return err
+	}
+	hash := sha256.Sum256(raw)
+	if hasHash && hash == prevHash {
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -175,5 +216,15 @@ func (s *EphemeralStore) SaveSnapshot() error {
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.lastSnapHash = hash
+	s.hasSnapHash = true
+	s.mu.Unlock()
+	if saveRemoteFn != nil {
+		return saveRemoteFn(path)
+	}
+	return nil
 }

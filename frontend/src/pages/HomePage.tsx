@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Loader2, X } from 'lucide-react';
+import { AlertCircle, Loader2, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
 import { CategoryBar } from '../components/CategoryBar';
 import { VideoGrid } from '../components/VideoGrid';
@@ -31,7 +31,13 @@ const HOME_SCROLL_PREFIX = 'tubeplus_home_scroll:';
 const DEFAULT_HOME_LIMIT = 30;
 const SHORTS_SHELF_LIMIT = 12;
 
-export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {}) {
+export function HomePage({
+  onOpenExplore,
+  isTabActive = true,
+}: {
+  onOpenExplore?: () => void;
+  isTabActive?: boolean;
+} = {}) {
   const {
     user,
     loading: authLoading,
@@ -81,6 +87,11 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const restoredScrollRef = useRef<string>('');
+  const forceRefreshRef = useRef(false);
+  const pullStartYRef = useRef<number | null>(null);
+  const [pullDistance, setPullDistance] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const wasActiveRef = useRef(isTabActive);
 
   const handleSelectCategory = (slug: string) => {
     const normalized = slug === 'All' ? '' : slug;
@@ -135,11 +146,25 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
     queryKey: ['home', userScope, apiCategory, homeLimit],
     initialPageParam: '',
     queryFn: async ({ pageParam, signal }) => {
+      let shouldForceRefresh = false;
+      if (!pageParam) {
+        shouldForceRefresh = forceRefreshRef.current;
+        try {
+          if (sessionStorage.getItem('tubeplus_home_force_refresh') === '1') {
+            shouldForceRefresh = true;
+            sessionStorage.removeItem('tubeplus_home_force_refresh');
+          }
+        } catch {
+          // ignore storage errors
+        }
+        forceRefreshRef.current = false;
+      }
       const res = await api.getHome({
         category: apiCategory,
         sort: 'popular',
         pageToken: pageParam || undefined,
         limit: homeLimit,
+        refresh: shouldForceRefresh,
         signal,
       });
       if (!pageParam && res.items?.length) {
@@ -219,20 +244,37 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
 
   const videos = useMemo(() => {
     const pages = homeQuery.data?.pages || [];
-    const combined: VideoItem[] = [];
-    for (const p of pages) {
-      for (const v of p.items || []) {
+    if (pages.length === 0) return [];
+    const filterVisible = (items: VideoItem[] | undefined) => {
+      const out: VideoItem[] = [];
+      for (const v of items || []) {
         if (!v?.id || v.sourceType !== 'youtube') continue;
         if (hiddenVideoIds[v.id]) continue;
         if (v.channelId && hiddenChannelIds[v.channelId]) continue;
-        combined.push(v);
+        out.push(v);
       }
-    }
-    return rankAndDiversifyHomeFeed(combined, interestProfile, {
-      rerank: isMainFeedTab && pages.length <= 1,
+      return out;
+    };
+
+    const pageZeroRanked = rankAndDiversifyHomeFeed(filterVisible(pages[0]?.items), interestProfile, {
+      rerank: isMainFeedTab,
       maxConsecutiveCategory: 2,
       maxPerChannelWindow: 2,
     });
+    if (pages.length === 1) {
+      return pageZeroRanked;
+    }
+    const seen = new Set(pageZeroRanked.map((v) => v.id));
+    const merged = [...pageZeroRanked];
+    for (let i = 1; i < pages.length; i++) {
+      for (const v of filterVisible(pages[i]?.items)) {
+        if (!seen.has(v.id)) {
+          seen.add(v.id);
+          merged.push(v);
+        }
+      }
+    }
+    return merged;
   }, [homeQuery.data?.pages, hiddenVideoIds, hiddenChannelIds, interestProfile, isMainFeedTab]);
 
   const handleNotInterested = async (video: VideoItem) => {
@@ -363,23 +405,122 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
   const secondaryShorts = shorts.length >= 8 ? shorts.slice(4, 9) : [];
 
   const handleRetryHome = () => {
+    forceRefreshRef.current = true;
     void qc.invalidateQueries({ queryKey: ['home'] });
     void homeQuery.refetch();
   };
+
+  const handleRefreshHome = useCallback(
+    async (opts?: { scrollToTop?: boolean }) => {
+      if (isRefreshing) return;
+      setIsRefreshing(true);
+      forceRefreshRef.current = true;
+      if (opts?.scrollToTop) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      try {
+        await Promise.all([
+          homeQuery.refetch(),
+          isMainFeedTab ? qc.invalidateQueries({ queryKey: ['home-shorts-shelf'] }) : Promise.resolve(),
+        ]);
+      } finally {
+        setIsRefreshing(false);
+        setPullDistance(0);
+      }
+    },
+    [isRefreshing, homeQuery, isMainFeedTab, qc]
+  );
+
+  useEffect(() => {
+    const onRefreshEvt = () => {
+      void handleRefreshHome({ scrollToTop: true });
+    };
+    window.addEventListener('tubeplus-home-refresh', onRefreshEvt);
+    return () => window.removeEventListener('tubeplus-home-refresh', onRefreshEvt);
+  }, [handleRefreshHome]);
+
+  useEffect(() => {
+    const becameActive = isTabActive && !wasActiveRef.current;
+    wasActiveRef.current = isTabActive;
+    if (!becameActive) return;
+    let needsRefresh = false;
+    try {
+      needsRefresh = sessionStorage.getItem('tubeplus_home_force_refresh') === '1';
+    } catch {
+      needsRefresh = false;
+    }
+    if (needsRefresh || homeQuery.isStale) {
+      if (needsRefresh) {
+        forceRefreshRef.current = true;
+      }
+      void homeQuery.refetch();
+    }
+  }, [isTabActive, homeQuery]);
 
   const categories = (categoriesQuery.data?.items || []).map((c) => ({
     ...c,
     slug: c.slug === 'All' ? '' : c.slug,
   }));
 
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (window.scrollY <= 2 && e.touches.length === 1) {
+      pullStartYRef.current = e.touches[0].clientY;
+    } else {
+      pullStartYRef.current = null;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (pullStartYRef.current === null || isRefreshing || e.touches.length !== 1) return;
+    if (window.scrollY > 2) {
+      pullStartYRef.current = null;
+      if (pullDistance > 0) setPullDistance(0);
+      return;
+    }
+    const delta = e.touches[0].clientY - pullStartYRef.current;
+    if (delta > 8) {
+      setPullDistance(Math.min(68, Math.round((delta - 8) * 0.5)));
+    } else if (pullDistance > 0) {
+      setPullDistance(0);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (pullStartYRef.current === null) return;
+    pullStartYRef.current = null;
+    if (pullDistance >= 48) {
+      void handleRefreshHome();
+    } else {
+      setPullDistance(0);
+    }
+  };
+
   return (
-    <div className="pb-20 md:pb-12">
+    <div
+      className="pb-20 md:pb-12"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+    >
       <CategoryBar
         categories={categories}
         selected={selectedCategory}
         onSelect={handleSelectCategory}
         onOpenExplore={onOpenExplore}
       />
+
+      {(pullDistance > 12 || isRefreshing) && (
+        <div
+          aria-live="polite"
+          className="flex items-center justify-center py-2 transition-all duration-150"
+        >
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-xs font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing || pullDistance >= 48 ? 'animate-spin' : ''}`} />
+            <span>{isRefreshing ? 'Refreshing feed...' : pullDistance >= 48 ? 'Release to refresh' : 'Pull to refresh'}</span>
+          </span>
+        </div>
+      )}
 
       {youtubePermissionNote && (
         <div

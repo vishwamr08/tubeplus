@@ -33,11 +33,7 @@ import { VideoCard } from '../components/VideoCard';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import {
   YouTubeCastIcon,
-  YouTubeDownloadsIcon,
-  YouTubeLikedIcon,
   YouTubeShortsIcon,
-  YouTubeWatchLaterIcon,
-  YouTubeYourVideosIcon,
 } from '../components/YouTubeIcons';
 import { useDownloads } from '../utils/downloads';
 import { saveDeviceSettings } from '../utils/settings';
@@ -49,7 +45,13 @@ const ALL_SOURCES = [
   { id: 'own', label: 'TubePlus Creator Studio' },
 ];
 
-export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile' | 'youtube' | 'settings' }) {
+export function ProfilePage({
+  defaultTab = 'profile',
+  isTabActive = true,
+}: {
+  defaultTab?: 'profile' | 'youtube' | 'settings';
+  isTabActive?: boolean;
+}) {
   const { user, openAuthModal, signInWithGoogle, signingInWithGoogle, logout, refreshProfile } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { showToast } = useToast();
@@ -184,6 +186,18 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
     enabled: Boolean(user),
   });
 
+  const wasTabActiveRef = useRef(isTabActive);
+  useEffect(() => {
+    const becameActive = isTabActive && !wasTabActiveRef.current;
+    wasTabActiveRef.current = isTabActive;
+    if (becameActive && user) {
+      if (historySummaryQ.isStale) void historySummaryQ.refetch();
+      if (likedSummaryQ.isStale) void likedSummaryQ.refetch();
+      if (watchLaterSummaryQ.isStale) void watchLaterSummaryQ.refetch();
+      if (playlistsSummaryQ.isStale) void playlistsSummaryQ.refetch();
+    }
+  }, [isTabActive, user, historySummaryQ, likedSummaryQ, watchLaterSummaryQ, playlistsSummaryQ]);
+
   const selectChannelMutation = useMutation({
     mutationFn: (channelId: string) => api.selectYouTubeChannel(channelId),
     onSuccess: async () => {
@@ -242,6 +256,12 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         language: saved.language === 'en' ? 'en' : 'en',
       });
       void qc.invalidateQueries({ queryKey: ['user-preferences'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      try {
+        sessionStorage.setItem('tubeplus_home_force_refresh', '1');
+      } catch {
+        // ignore storage errors
+      }
       showToast('Settings & preferences saved');
     },
     onError: () => showToast('Failed saving preferences'),
@@ -250,6 +270,11 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const refreshYTMutation = useMutation({
     mutationFn: api.refreshYouTubeAccount,
     onSuccess: () => {
+      try {
+        sessionStorage.setItem('tubeplus_home_force_refresh', '1');
+      } catch {
+        // ignore storage errors
+      }
       for (const k of [
         'youtube-account',
         'youtube-account-status',
@@ -968,67 +993,27 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               ))
             )
           )}
+          {libraryFilter === 'recents' && (
+            <Link
+              to="/your-videos"
+              className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
+            >
+              <div className="w-[152px] shrink-0">
+                <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
+                  <YouTubeShortsIcon className="w-6 h-6 text-[#aaaaaa]" filled />
+                </div>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[15px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Your videos</div>
+                <div className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                  Creator Studio uploads
+                </div>
+              </div>
+              <ChevronRight className="w-5 h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+            </Link>
+          )}
         </div>
-      </section>
-
-      {/* YouTube "You" Quick Menu List (matches Reference 01:36-01:48) */}
-      <section className="md:hidden pt-2 border-t border-black/10 dark:border-white/10 divide-y divide-black/[0.04] dark:divide-white/[0.04]">
-        <Link
-          to="/your-videos"
-          className="flex items-center justify-between gap-4 py-3 px-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
-        >
-          <span className="flex items-center gap-4 text-[15px]">
-            <YouTubeYourVideosIcon className="w-6 h-6 shrink-0" />
-            <span>Your videos</span>
-          </span>
-          <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
-        </Link>
-        <Link
-          to="/downloads"
-          className="flex items-center justify-between gap-4 py-3 px-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
-        >
-          <span className="flex items-center gap-4 text-[15px]">
-            <YouTubeDownloadsIcon className="w-6 h-6 shrink-0" />
-            <span>Downloads</span>
-          </span>
-          <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-            {downloads.length > 0 ? `${downloads.length} saved` : ''}
-          </span>
-        </Link>
-        <Link
-          to="/shorts"
-          className="flex items-center justify-between gap-4 py-3 px-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
-        >
-          <span className="flex items-center gap-4 text-[15px]">
-            <YouTubeShortsIcon className="w-6 h-6 shrink-0" />
-            <span>Saved Shorts</span>
-          </span>
-          <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
-        </Link>
-        <Link
-          to="/watch-later"
-          className="flex items-center justify-between gap-4 py-3 px-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
-        >
-          <span className="flex items-center gap-4 text-[15px]">
-            <YouTubeWatchLaterIcon className="w-6 h-6 shrink-0" />
-            <span>Watch later</span>
-          </span>
-          <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-            {watchLaterItems.length > 0 ? watchLaterItems.length : ''}
-          </span>
-        </Link>
-        <Link
-          to="/liked"
-          className="flex items-center justify-between gap-4 py-3 px-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
-        >
-          <span className="flex items-center gap-4 text-[15px]">
-            <YouTubeLikedIcon className="w-6 h-6 shrink-0" />
-            <span>Liked videos</span>
-          </span>
-          <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-            {likedTotalCount > 0 ? likedTotalCount.toLocaleString() : ''}
-          </span>
-        </Link>
       </section>
 
       <CastSheet open={castOpen} onClose={() => setCastOpen(false)} />
@@ -1216,12 +1201,17 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-1 max-w-xl">
                 {user.googleSub
                   ? ytConn && !ytDetails?.missingScope
-                    ? 'Google authentication and read-only channel access are already connected and synchronized automatically.'
+                    ? 'Google authentication and read-only channel access are connected and synchronized automatically.'
                     : ytDetails?.missingScope
                     ? 'Google identity is signed in, but read-only channel permissions are required to sync subscriptions, playlists, and liked videos.'
                     : 'Google identity is signed in. Sync or grant read permissions below if channel data is unavailable.'
                   : 'Sign in with Google to connect your channel and sync subscriptions, playlists, and liked videos.'}
               </p>
+              {(ytDetails?.lastSyncedAt || ytConn?.lastSyncedAt) && (
+                <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] mt-1">
+                  Last successful sync: {new Date(ytDetails?.lastSyncedAt || ytConn?.lastSyncedAt || '').toLocaleString()}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-2">

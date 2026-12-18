@@ -134,6 +134,9 @@ func (s *Server) Router() http.Handler {
 			authR.Post("/user/history", s.RecordHistory)
 			authR.Delete("/user/history/{videoId}", s.DeleteHistoryItemHandler)
 			authR.Delete("/user/history", s.ClearHistory)
+			authR.Post("/user/history/import-takeout", s.ImportTakeoutHistory)
+			authR.Get("/user/history/imports", s.GetImportedHistory)
+			authR.Delete("/user/history/imports", s.ClearImportedHistory)
 
 			authR.Get("/user/downloads", s.ListDownloadsHandler)
 			authR.Post("/user/downloads", s.UpsertDownloadHandler)
@@ -392,7 +395,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	}
 
 	homeCatLower := strings.ToLower(category)
-	if homeCatLower == "subscriptions" && userID != "" {
+	if (homeCatLower == "subscriptions" || homeCatLower == "subs") && userID != "" {
 		if subFeed, ok := s.buildSubscriptionsHomeFeed(ctx, w, r, userID, page, limit); ok {
 			writeJSON(w, http.StatusOK, subFeed)
 			return
@@ -400,7 +403,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if userID != "" && !strings.HasPrefix(pageToken, "it:") && !strings.HasPrefix(pageToken, "ithome:") && !strings.HasPrefix(pageToken, "srch:") &&
-		(homeCatLower == "for you" || ((category == "" || strings.EqualFold(category, "All")) && sortBy != "recent" && sortBy != "trending" && sortBy != "views")) {
+		(homeCatLower == "for you" || homeCatLower == "home" || ((category == "" || strings.EqualFold(category, "All")) && sortBy != "recent" && sortBy != "trending" && sortBy != "views")) {
 		forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
 		if pRes := s.buildPersonalizedHomeFeed(ctx, w, r, userID, pageToken, limit, forceRefresh); pRes != nil && (len(pRes.Items) > 0 || pRes.EndOfFeed) {
 			outItems := pRes.Items

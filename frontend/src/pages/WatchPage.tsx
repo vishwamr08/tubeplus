@@ -209,13 +209,21 @@ export function WatchPage() {
 
   const likeMutation = useMutation({
     mutationFn: () => api.toggleLike(id, video || undefined),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['video', id] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['video', id] });
+      void qc.invalidateQueries({ queryKey: ['liked'] });
+      void qc.invalidateQueries({ queryKey: ['youtube-liked'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+    },
     onError: () => showToast('Sign in to like videos'),
   });
 
   const dislikeMutation = useMutation({
     mutationFn: () => api.toggleDislike(id),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['video', id] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['video', id] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+    },
     onError: () => showToast('Sign in to react to videos'),
   });
 
@@ -228,6 +236,10 @@ export function WatchPage() {
       }),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['video', id] });
+      void qc.invalidateQueries({ queryKey: ['subscriptions'] });
+      void qc.invalidateQueries({ queryKey: ['youtube-subscriptions-feed'] });
+      void qc.invalidateQueries({ queryKey: ['sidebar-yt-subs'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
       showToast(res.subscribed ? `Subscribed to ${video?.channelName}` : 'Unsubscribed');
     },
     onError: () => showToast('Could not update subscription'),
@@ -338,7 +350,10 @@ export function WatchPage() {
           completed: false,
           video,
         })
-        .then(() => qc.invalidateQueries({ queryKey: ['history'] }))
+        .then(() => {
+          void qc.invalidateQueries({ queryKey: ['history'] });
+          void qc.invalidateQueries({ queryKey: ['home'] });
+        })
         .catch(() => {});
     },
     [user?.id, video, videoId, qc]
@@ -366,6 +381,9 @@ export function WatchPage() {
         .then(() => {
           if (cleanDelta > 0 || isCompleted) {
             void qc.invalidateQueries({ queryKey: ['history'] });
+            if (isCompleted) {
+              void qc.invalidateQueries({ queryKey: ['home'] });
+            }
           }
         })
         .catch(() => {});

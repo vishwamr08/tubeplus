@@ -35,9 +35,31 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Stateless, database-free runtime store with optional local snapshot persistence across restarts
+	objStorage := storage.NewFromConfig(cfg)
+	snapshotPath := filepath.Join(cfg.MediaStorageDir, "runtime_state.json")
+
+	// Stateless, database-free runtime store with local + optional object-storage snapshot persistence across restarts
 	ephemeral := state.NewEphemeralStore()
-	if snapErr := ephemeral.EnableSnapshot(filepath.Join(cfg.MediaStorageDir, "runtime_state.json")); snapErr != nil {
+	if objStorage.Mode() != "local" {
+		const remoteSnapKey = "state/runtime_state.json"
+		if raw, getErr := objStorage.GetBytes(context.Background(), remoteSnapKey); getErr == nil && len(raw) > 0 {
+			if loadErr := ephemeral.LoadSnapshotBytes(raw); loadErr != nil {
+				logger.Warn("remote_snapshot_load_failed", "error", loadErr)
+			} else {
+				logger.Info("remote_snapshot_loaded", "bytes", len(raw))
+			}
+		}
+		ephemeral.SetRemoteSnapshotSave(func(filePath string) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if err := objStorage.PutFile(ctx, remoteSnapKey, filePath, "application/json"); err != nil {
+				logger.Warn("remote_snapshot_save_failed", "error", err)
+				return err
+			}
+			return nil
+		})
+	}
+	if snapErr := ephemeral.EnableSnapshot(snapshotPath); snapErr != nil {
 		logger.Warn("runtime_snapshot_enable_failed", "error", snapErr)
 	}
 	var store state.Store = ephemeral
@@ -59,7 +81,6 @@ func main() {
 	})
 	defer itClient.Close()
 
-	objStorage := storage.NewFromConfig(cfg)
 	streamSvc := streaming.NewService(cfg)
 	mediaPipeline := media.NewPipeline(cfg, store, logger, objStorage)
 	aiSvc := recommendations.NewService(cfg.GroqAPIKey, cfg.GroqModel, appCache)

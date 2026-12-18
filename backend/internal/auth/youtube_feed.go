@@ -1276,22 +1276,36 @@ func mapCategoryID(id string) string {
 	switch id {
 	case "1":
 		return "Movies and trailers"
+	case "2":
+		return "Autos & Vehicles"
 	case "10":
 		return "Music"
+	case "15":
+		return "Pets & Animals"
 	case "17":
 		return "Sports"
+	case "19":
+		return "Travel & Events"
 	case "20":
 		return "Gaming"
+	case "22":
+		return "People & Blogs"
+	case "23":
+		return "Comedy"
 	case "24":
 		return "Entertainment"
 	case "25":
 		return "News"
+	case "26":
+		return "Howto & Style"
 	case "27":
 		return "Education"
 	case "28":
-		return "Science"
-	default:
 		return "Technology"
+	case "29":
+		return "Nonprofits & Activism"
+	default:
+		return ""
 	}
 }
 

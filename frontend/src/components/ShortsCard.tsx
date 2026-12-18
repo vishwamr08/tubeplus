@@ -15,6 +15,8 @@ interface ShortsCardProps {
   onSelect?: () => void;
   onDownload?: (video: VideoItem) => void;
   fullWidth?: boolean;
+  hideViewsMobile?: boolean;
+  compactGrid?: boolean;
 }
 
 export const ShortsCard = memo(function ShortsCard({
@@ -22,6 +24,8 @@ export const ShortsCard = memo(function ShortsCard({
   onSelect,
   onDownload,
   fullWidth = true,
+  hideViewsMobile = false,
+  compactGrid = false,
 }: ShortsCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const qc = useQueryClient();
@@ -71,7 +75,7 @@ export const ShortsCard = memo(function ShortsCard({
       alt={decodeHtmlEntities(video.title)}
       aspectRatio="shorts"
       durationSeconds={0}
-      roundedClassName="rounded-[8px] sm:rounded-xl"
+      roundedClassName={compactGrid ? 'rounded-none sm:rounded-xl' : 'rounded-[8px] sm:rounded-xl'}
     />
   );
 
@@ -90,21 +94,21 @@ export const ShortsCard = memo(function ShortsCard({
 
         {/* Responsive Shorts metadata: gradient overlay on mobile (< sm), clean stack below poster on desktop (>= sm) */}
         <div className="sm:flex sm:items-start sm:justify-between sm:gap-1 sm:pt-2">
-          <div className="pointer-events-none sm:pointer-events-auto absolute sm:static inset-x-0 bottom-0 p-2.5 sm:p-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent sm:bg-none sm:from-transparent sm:via-transparent sm:to-transparent rounded-b-[8px] sm:rounded-none min-w-0 flex-1">
+          <div className={`pointer-events-none sm:pointer-events-auto absolute sm:static inset-x-0 bottom-0 p-2.5 sm:p-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent sm:bg-none sm:from-transparent sm:via-transparent sm:to-transparent ${compactGrid ? 'rounded-none' : 'rounded-b-[8px] sm:rounded-none'} min-w-0 flex-1`}>
             {onSelect ? (
-              <button type="button" onClick={onSelect} className="block text-left">
+              <button type="button" onClick={onSelect} className={`block text-left ${compactGrid ? 'sr-only sm:not-sr-only' : ''}`}>
                 <h3 className="text-[14px] font-medium leading-[18px] sm:leading-[20px] text-white sm:text-[#0f0f0f] dark:sm:text-[#f1f1f1] line-clamp-2 drop-shadow sm:drop-shadow-none">
                   {decodeHtmlEntities(video.title)}
                 </h3>
               </button>
             ) : (
-              <Link to={watchUrl} className="block">
+              <Link to={watchUrl} className={`block ${compactGrid ? 'sr-only sm:not-sr-only' : ''}`}>
                 <h3 className="text-[14px] font-medium leading-[18px] sm:leading-[20px] text-white sm:text-[#0f0f0f] dark:sm:text-[#f1f1f1] line-clamp-2 drop-shadow sm:drop-shadow-none">
                   {decodeHtmlEntities(video.title)}
                 </h3>
               </Link>
             )}
-            <div className="text-[12px] sm:text-[14px] leading-[18px] sm:leading-[20px] text-white/85 sm:text-[#606060] dark:sm:text-[#aaaaaa] mt-0.5 drop-shadow sm:drop-shadow-none">
+            <div className={`${hideViewsMobile ? 'hidden sm:block ' : ''}text-[12px] sm:text-[14px] leading-[18px] sm:leading-[20px] text-white/85 sm:text-[#606060] dark:sm:text-[#aaaaaa] mt-0.5 drop-shadow sm:drop-shadow-none`}>
               {formatViews(video.viewsCount)}
             </div>
           </div>

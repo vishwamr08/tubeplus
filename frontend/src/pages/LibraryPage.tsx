@@ -33,6 +33,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { useDeviceSettings } from '../utils/settings';
 import { formatBytes, formatDuration, formatViews, resolveMediaUrl } from '../utils/format';
+import { normalizeScope, setIDBValue } from '../utils/indexedDb';
 import {
   deleteAuthorizedDownload,
   pauseAuthorizedDownload,
@@ -97,6 +98,47 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     queryKey: ['history', user?.id],
     queryFn: api.getHistory,
     enabled: section === 'library' || section === 'history',
+  });
+
+  const importedHistoryQ = useQuery({
+    queryKey: ['imported-history', user?.id],
+    queryFn: async () => {
+      const res = await api.getImportedHistory(200);
+      setIDBValue(`takeout_history::${normalizeScope(user?.id)}`, res);
+      return res;
+    },
+    enabled: Boolean(user) && section === 'history',
+  });
+
+  const takeoutImportMutation = useMutation({
+    mutationFn: (file: File) => api.importTakeoutHistory({ file }),
+    onSuccess: (summary) => {
+      setIDBValue(`takeout_history::${normalizeScope(user?.id)}`, summary);
+      try {
+        sessionStorage.setItem('tubeplus_home_force_refresh', '1');
+      } catch {
+        // ignore
+      }
+      void qc.invalidateQueries({ queryKey: ['imported-history'] });
+      void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      showToast(`Imported ${summary.count.toLocaleString()} YouTube history items from Google Takeout`);
+    },
+    onError: (err) => {
+      showToast(err instanceof Error ? err.message : 'Unable to parse Google Takeout watch history');
+    },
+  });
+
+  const clearImportedHistoryMutation = useMutation({
+    mutationFn: api.clearImportedHistory,
+    onSuccess: () => {
+      setIDBValue(`takeout_history::${normalizeScope(user?.id)}`, null);
+      void qc.invalidateQueries({ queryKey: ['imported-history'] });
+      void qc.invalidateQueries({ queryKey: ['youtube-account-details'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      showToast('Cleared imported YouTube Takeout history');
+    },
+    onError: () => showToast('Could not clear imported history'),
   });
 
   const watchLaterQ = useQuery({
@@ -786,6 +828,50 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                     {filteredHistory.length > visibleLimit && <div ref={librarySentinelRef} className="h-4" />}
                   </div>
                 )}
+
+                {importedHistoryQ.data && importedHistoryQ.data.count > 0 && (
+                  <div className="pt-6 mt-6 border-t border-black/10 dark:border-white/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                          Imported YouTube History
+                        </h2>
+                        <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                          Source: Google Takeout • Imported{' '}
+                          {importedHistoryQ.data.importedAt
+                            ? new Date(importedHistoryQ.data.importedAt).toLocaleDateString()
+                            : 'recently'}{' '}
+                          • {importedHistoryQ.data.count.toLocaleString()} entries
+                        </p>
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      {importedHistoryQ.data.items.slice(0, 20).map((entry) => (
+                        <Link
+                          key={entry.id}
+                          to={`/watch/${encodeURIComponent(entry.videoId)}`}
+                          className="flex items-center gap-3 p-2 rounded-xl hover:bg-[#f2f2f2] dark:hover:bg-[#1f1f1f] transition-colors"
+                        >
+                          <img
+                            src={`https://i.ytimg.com/vi/${entry.sourceId}/mqdefault.jpg`}
+                            alt={entry.title}
+                            loading="lazy"
+                            className="w-28 aspect-video rounded-lg object-cover bg-[#272727] shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]">
+                              {entry.title}
+                            </div>
+                            <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
+                              {entry.channelName || 'YouTube'} • Watched{' '}
+                              {new Date(entry.watchedAt).toLocaleDateString()}
+                            </div>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <aside className="order-1 lg:order-2 lg:sticky lg:top-20 space-y-3 bg-[#f9f9f9] dark:bg-[#181818] lg:bg-transparent lg:dark:bg-transparent p-3 lg:p-0 rounded-xl">
@@ -825,6 +911,43 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                   {deviceSettings.historyPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
                   <span>{deviceSettings.historyPaused ? 'Turn on watch history' : 'Pause watch history'}</span>
                 </button>
+
+                {user && (
+                  <div className="pt-3 border-t border-black/10 dark:border-white/10 space-y-2">
+                    <div className="text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                      Import YouTube History (Google Takeout)
+                    </div>
+                    <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
+                      YouTube&apos;s API does not expose private watch history. Upload <code className="font-mono">watch-history.json</code> or <code className="font-mono">watch-history.html</code> from Google Takeout to improve recommendations.
+                    </p>
+                    <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer hover:opacity-90">
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
+                      <input
+                        type="file"
+                        accept=".json,.html,application/json,text/html"
+                        disabled={takeoutImportMutation.isPending}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (file) takeoutImportMutation.mutate(file);
+                        }}
+                        className="sr-only"
+                      />
+                    </label>
+                    {importedHistoryQ.data && importedHistoryQ.data.count > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => clearImportedHistoryMutation.mutate()}
+                        disabled={clearImportedHistoryMutation.isPending}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.1] text-xs font-medium text-[#606060] dark:text-[#aaaaaa] hover:text-red-500"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Clear imported Takeout ({importedHistoryQ.data.count.toLocaleString()})</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </aside>
             </div>
           ) : (

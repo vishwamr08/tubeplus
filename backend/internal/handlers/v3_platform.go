@@ -200,6 +200,35 @@ func (s *Server) serveYouTubeAccountDetails(w http.ResponseWriter, r *http.Reque
 		_ = s.Store.SaveYouTubeConnection(r.Context(), *updatedConn)
 		s.setYouTubeConnectionCookie(w, *updatedConn)
 	}
+	if s.Store != nil && details != nil {
+		if details.SyncStatus == nil {
+			details.SyncStatus = make(map[string]models.AccountSyncCategoryStatus)
+		}
+		localHist, _ := s.Store.ListWatchHistory(r.Context(), claims.UserID)
+		impHist, _ := s.Store.GetImportedHistory(r.Context(), claims.UserID, 1)
+		localCount := len(localHist)
+		impCount := 0
+		var impDateStr string
+		if impHist != nil && impHist.Count > 0 {
+			impCount = impHist.Count
+			if impHist.ImportedAt != nil {
+				impDateStr = impHist.ImportedAt.Format("2006-01-02")
+			}
+		}
+		if impCount > 0 {
+			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+				Status:  "synced",
+				Count:   localCount + impCount,
+				Message: "TubePlus history + Google Takeout import (" + impDateStr + "); Google API does not expose live external watch history.",
+			}
+		} else {
+			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+				Status:  "local_only",
+				Count:   localCount,
+				Message: "TubePlus records local watch history; import Google Takeout JSON/HTML for past YouTube history.",
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, details)
 }
 
@@ -223,6 +252,7 @@ func (s *Server) ToggleDislike(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "video not found")
 		return
 	}
+	s.invalidateUserHomeCache(claims.UserID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"disliked":      disliked,
 		"likesCount":    likes,
