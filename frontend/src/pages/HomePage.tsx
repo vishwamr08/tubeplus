@@ -14,7 +14,16 @@ import { DownloadModal } from '../components/DownloadModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useDeviceSettings } from '../utils/settings';
-import type { VideoItem } from '../types';
+import {
+  FEEDBACK_CHANGED_EVENT,
+  HISTORY_CHANGED_EVENT,
+  IDB_HYDRATED_EVENT,
+  getCachedCategories,
+  getCachedFeed,
+  setCachedFeed,
+} from '../utils/indexedDb';
+import { buildUserInterestProfile, rankAndDiversifyHomeFeed } from '../utils/recommendations';
+import type { PaginatedVideosResponse, VideoItem } from '../types';
 
 const HOME_CATEGORY_KEY = 'tubeplus_home_category';
 const HOME_SCROLL_PREFIX = 'tubeplus_home_scroll:';
@@ -35,6 +44,7 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
   const [deviceSettings] = useDeviceSettings();
   const [hiddenVideoIds, setHiddenVideoIds] = useState<Record<string, boolean>>({});
   const [hiddenChannelIds, setHiddenChannelIds] = useState<Record<string, boolean>>({});
+  const [profileTick, setProfileTick] = useState(0);
   const [undoBanner, setUndoBanner] = useState<{
     videoId?: string;
     channelId?: string;
@@ -86,60 +96,144 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
     setSearchParams(nextParams, { replace: true });
   };
 
+  useEffect(() => {
+    const bump = () => setProfileTick((n) => n + 1);
+    window.addEventListener(IDB_HYDRATED_EVENT, bump);
+    window.addEventListener(HISTORY_CHANGED_EVENT, bump);
+    window.addEventListener(FEEDBACK_CHANGED_EVENT, bump);
+    return () => {
+      window.removeEventListener(IDB_HYDRATED_EVENT, bump);
+      window.removeEventListener(HISTORY_CHANGED_EVENT, bump);
+      window.removeEventListener(FEEDBACK_CHANGED_EVENT, bump);
+    };
+  }, []);
+
   const homeLimit = deviceSettings.dataSaverEnabled ? 20 : DEFAULT_HOME_LIMIT;
   const apiCategory = selectedCategory || 'All';
+  const userScope = user?.id ?? 'anon';
+  const homeCacheKey = `home::${userScope}::${apiCategory}::${homeLimit}`;
+  const shortsShelfCacheKey = `home-shorts::${userScope}`;
+
+  const cachedCats = useMemo(() => {
+    const items = getCachedCategories();
+    return items && items.length > 0 ? { items } : undefined;
+  }, [profileTick]);
 
   const categoriesQuery = useQuery({
     queryKey: ['categories'],
-    queryFn: api.getCategories,
+    queryFn: ({ signal }) => api.getCategories(signal),
+    initialData: cachedCats,
+    initialDataUpdatedAt: cachedCats ? 0 : undefined,
     staleTime: 30 * 60_000,
     gcTime: 60 * 60_000,
     refetchOnMount: false,
   });
 
+  const cachedHomePage = useMemo(() => getCachedFeed(homeCacheKey), [homeCacheKey, profileTick]);
+
   const homeQuery = useInfiniteQuery({
-    queryKey: ['home', user?.id ?? 'anon', apiCategory, homeLimit],
+    queryKey: ['home', userScope, apiCategory, homeLimit],
     initialPageParam: '',
-    queryFn: ({ pageParam }) =>
-      api.getHome({
+    queryFn: async ({ pageParam, signal }) => {
+      const res = await api.getHome({
         category: apiCategory,
         sort: 'popular',
         pageToken: pageParam || undefined,
         limit: homeLimit,
-      }),
+        signal,
+      });
+      if (!pageParam && res.items?.length) {
+        setCachedFeed(homeCacheKey, {
+          items: res.items,
+          nextPageToken: res.nextPageToken,
+          hasMore: res.hasMore,
+          updatedAt: Date.now(),
+        });
+      }
+      return res;
+    },
+    initialData:
+      cachedHomePage && cachedHomePage.items.length > 0
+        ? {
+            pages: [
+              {
+                items: cachedHomePage.items,
+                page: 1,
+                limit: homeLimit,
+                total: cachedHomePage.items.length,
+                hasMore: Boolean(cachedHomePage.hasMore),
+                nextPageToken: cachedHomePage.nextPageToken,
+              } satisfies PaginatedVideosResponse,
+            ],
+            pageParams: [''],
+          }
+        : undefined,
+    initialDataUpdatedAt: cachedHomePage?.updatedAt,
     enabled: !authLoading,
     getNextPageParam: (lastPage) =>
       lastPage.hasMore && lastPage.nextPageToken ? lastPage.nextPageToken : undefined,
-    staleTime: 5 * 60_000,
+    staleTime: 3 * 60_000,
     gcTime: 30 * 60_000,
     refetchOnWindowFocus: false,
   });
 
   const isMainFeedTab = apiCategory === 'All';
+  const cachedShortsShelf = useMemo(() => getCachedFeed(shortsShelfCacheKey), [shortsShelfCacheKey, profileTick]);
+
   const shortsShelfQuery = useQuery({
-    queryKey: ['home-shorts-shelf', user?.id ?? 'anon'],
-    queryFn: () => api.getShorts({ limit: SHORTS_SHELF_LIMIT }),
+    queryKey: ['home-shorts-shelf', userScope],
+    queryFn: async ({ signal }) => {
+      const res = await api.getShorts({ limit: SHORTS_SHELF_LIMIT, signal });
+      if (res.items?.length) {
+        setCachedFeed(shortsShelfCacheKey, {
+          items: res.items,
+          nextPageToken: res.nextPageToken,
+          hasMore: res.hasMore,
+          updatedAt: Date.now(),
+        });
+      }
+      return res;
+    },
+    initialData:
+      cachedShortsShelf && cachedShortsShelf.items.length > 0
+        ? {
+            items: cachedShortsShelf.items,
+            page: 1,
+            limit: SHORTS_SHELF_LIMIT,
+            total: cachedShortsShelf.items.length,
+            hasMore: Boolean(cachedShortsShelf.hasMore),
+            nextPageToken: cachedShortsShelf.nextPageToken,
+          }
+        : undefined,
+    initialDataUpdatedAt: cachedShortsShelf?.updatedAt,
     enabled: !authLoading && isMainFeedTab,
     staleTime: 5 * 60_000,
     gcTime: 30 * 60_000,
     refetchOnWindowFocus: false,
   });
 
+  const interestProfile = useMemo(
+    () => buildUserInterestProfile(user?.id),
+    [user?.id, profileTick, hiddenVideoIds, hiddenChannelIds]
+  );
+
   const videos = useMemo(() => {
     const pages = homeQuery.data?.pages || [];
-    const seen = new Set<string>();
-    const out: VideoItem[] = [];
+    const combined: VideoItem[] = [];
     for (const p of pages) {
       for (const v of p.items || []) {
-        if (!v?.id || v.sourceType !== 'youtube' || seen.has(v.id)) continue;
+        if (!v?.id || v.sourceType !== 'youtube') continue;
         if (hiddenVideoIds[v.id]) continue;
         if (v.channelId && hiddenChannelIds[v.channelId]) continue;
-        seen.add(v.id);
-        out.push(v);
+        combined.push(v);
       }
     }
-    return out;
-  }, [homeQuery.data?.pages, hiddenVideoIds, hiddenChannelIds]);
+    return rankAndDiversifyHomeFeed(combined, interestProfile, {
+      rerank: isMainFeedTab && pages.length <= 1,
+      maxConsecutiveCategory: 2,
+      maxPerChannelWindow: 2,
+    });
+  }, [homeQuery.data?.pages, hiddenVideoIds, hiddenChannelIds, interestProfile, isMainFeedTab]);
 
   const handleNotInterested = async (video: VideoItem) => {
     setHiddenVideoIds((prev) => ({ ...prev, [video.id]: true }));
@@ -262,8 +356,11 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
     return list.slice(0, 8);
   }, [shortsShelfQuery.data?.items]);
 
-  const topVideos = isMainFeedTab && shorts.length > 0 ? videos.slice(0, 4) : videos;
-  const restVideos = isMainFeedTab && shorts.length > 0 ? videos.slice(4) : [];
+  const topVideos = isMainFeedTab && shorts.length > 0 ? videos.slice(0, 2) : videos;
+  const midVideos = isMainFeedTab && shorts.length > 0 ? videos.slice(2, 10) : [];
+  const bottomVideos = isMainFeedTab && shorts.length > 0 ? videos.slice(10) : [];
+  const primaryShorts = shorts.slice(0, 5);
+  const secondaryShorts = shorts.length >= 8 ? shorts.slice(4, 9) : [];
 
   const handleRetryHome = () => {
     void qc.invalidateQueries({ queryKey: ['home'] });
@@ -360,16 +457,33 @@ export function HomePage({ onOpenExplore }: { onOpenExplore?: () => void } = {})
               onDontRecommendChannel={(v) => void handleDontRecommendChannel(v)}
             />
 
-            {isMainFeedTab && shorts.length > 0 && (
+            {isMainFeedTab && primaryShorts.length > 0 && (
               <ShortsShelf
-                videos={shorts}
+                videos={primaryShorts}
                 onDownload={(v) => setDownloadVideo(v)}
               />
             )}
 
-            {restVideos.length > 0 && (
+            {midVideos.length > 0 && (
               <VideoGrid
-                videos={restVideos}
+                videos={midVideos}
+                onSaveToPlaylist={(v) => setPlaylistVideo(v)}
+                onDownload={(v) => setDownloadVideo(v)}
+                onNotInterested={(v) => void handleNotInterested(v)}
+                onDontRecommendChannel={(v) => void handleDontRecommendChannel(v)}
+              />
+            )}
+
+            {isMainFeedTab && midVideos.length >= 6 && secondaryShorts.length > 0 && (
+              <ShortsShelf
+                videos={secondaryShorts}
+                onDownload={(v) => setDownloadVideo(v)}
+              />
+            )}
+
+            {bottomVideos.length > 0 && (
+              <VideoGrid
+                videos={bottomVideos}
                 onSaveToPlaylist={(v) => setPlaylistVideo(v)}
                 onDownload={(v) => setDownloadVideo(v)}
                 onNotInterested={(v) => void handleNotInterested(v)}

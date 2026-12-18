@@ -27,7 +27,8 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { formatRelativeTime } from '../utils/format';
 import { SearchBar } from './SearchBar';
-import { YouTubeMenuIcon, YouTubeWordmark } from './YouTubeIcons';
+import { YouTubeCastIcon, YouTubeMenuIcon, YouTubeWordmark } from './YouTubeIcons';
+import { CastSheet } from './CastSheet';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -50,6 +51,7 @@ export function Header({
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [castOpen, setCastOpen] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
   const { user, openAuthModal, signInWithGoogle, signingInWithGoogle, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
@@ -264,12 +266,12 @@ export function Header({
         </div>
       ) : (
         <>
-          {/* Left: Menu (mobile drawer + desktop guide) + YouTube-style Brand Wordmark */}
+          {/* Left: Desktop Guide menu + YouTube-style Brand Wordmark (mobile hides hamburger to match YouTube Android) */}
           <div className="flex items-center gap-0.5 sm:gap-2 shrink-0 h-12 md:h-14">
             <button
               type="button"
               onClick={onToggleSidebar}
-              className="flex w-9 h-9 sm:w-10 sm:h-10 items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+              className="hidden md:flex w-10 h-10 items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
               aria-label="Guide menu"
             >
               <YouTubeMenuIcon className="w-6 h-6" />
@@ -303,18 +305,16 @@ export function Header({
             />
           </div>
 
-          {/* Right: Mobile Notifications/Search + Desktop Create/Notifications + Single Auth / User Menu */}
+          {/* Right: Cast + Notifications + Search + Profile / Sign in */}
           <div className="flex items-center gap-0.5 sm:gap-2 shrink-0 h-12 md:h-14">
             <button
               type="button"
-              onClick={() => {
-                setMobileSearchOpen(true);
-                setSearchFocused(true);
-              }}
-              className="md:hidden w-9 h-9 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
-              aria-label="Search"
+              onClick={() => setCastOpen(true)}
+              className="w-9 h-9 md:w-10 md:h-10 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+              aria-label="Cast"
+              title="Cast"
             >
-              <Search className="w-5 h-5" />
+              <YouTubeCastIcon className="w-[21px] h-[21px] md:w-[22px] md:h-[22px]" />
             </button>
 
             {user ? (
@@ -340,7 +340,7 @@ export function Header({
                   >
                     <Bell className="w-[21px] h-[21px] md:w-[22px] md:h-[22px]" />
                     {unreadCount > 0 && (
-                      <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#cc0000] text-white text-[11px] font-medium flex items-center justify-center border border-white dark:border-[#0f0f0f]">
+                      <span className="absolute top-1 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#cc0000] text-white text-[10px] font-bold flex items-center justify-center border border-white dark:border-[#0f0f0f] leading-none">
                         {unreadCount > 9 ? '9+' : unreadCount}
                       </span>
                     )}
@@ -410,12 +410,24 @@ export function Header({
                   )}
                 </div>
 
-                {/* Signed-in Avatar Menu (matches mobileTopbarRenderer multiPageMenuRenderer) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSearchOpen(true);
+                    setSearchFocused(true);
+                  }}
+                  className="md:hidden w-9 h-9 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+                  aria-label="Search"
+                >
+                  <Search className="w-[21px] h-[21px]" />
+                </button>
+
+                {/* Signed-in Avatar Menu */}
                 <div ref={userMenuRef} className="relative">
                   <button
                     type="button"
                     onClick={() => setUserMenuOpen((p) => !p)}
-                    className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+                    className="w-9 h-9 md:w-10 md:h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
                     aria-label="Account menu"
                   >
                     {user.avatarUrl && !avatarError ? (
@@ -576,8 +588,19 @@ export function Header({
                 </div>
               </>
             ) : (
-              /* Single Sign-In entry point + 3-dot theme/settings menu when signed out */
-              <div className="flex items-center gap-1 sm:gap-2">
+              /* Signed-out: Search + 3-dot theme/settings menu + Single Sign-In entry point */
+              <div className="flex items-center gap-0.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSearchOpen(true);
+                    setSearchFocused(true);
+                  }}
+                  className="md:hidden w-9 h-9 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+                  aria-label="Search"
+                >
+                  <Search className="w-[21px] h-[21px]" />
+                </button>
                 <div ref={userMenuRef} className="relative">
                   <button
                     type="button"
@@ -645,6 +668,7 @@ export function Header({
           </div>
         </>
       )}
+      <CastSheet open={castOpen} onClose={() => setCastOpen(false)} />
     </header>
   );
 }

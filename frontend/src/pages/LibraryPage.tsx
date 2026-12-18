@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Check,
   Download,
@@ -24,6 +25,8 @@ import { ShortsShelf } from '../components/ShortsShelf';
 import { PlaylistCard } from '../components/PlaylistCard';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
+import { CastSheet } from '../components/CastSheet';
+import { YouTubeCastIcon } from '../components/YouTubeIcons';
 import type { VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -66,6 +69,8 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const [newPlTitle, setNewPlTitle] = useState('');
   const [historyFilter, setHistoryFilter] = useState('');
+  const [historyTypeFilter, setHistoryTypeFilter] = useState<'all' | 'videos' | 'shorts'>('all');
+  const [castOpen, setCastOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(24);
   const librarySentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -533,13 +538,62 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     createPlaylistMutation.mutate(newPlTitle.trim());
   };
 
-  const filteredHistory = historyFilter.trim()
-    ? allHistory.filter(
-        (v) =>
-          v.title.toLowerCase().includes(historyFilter.toLowerCase()) ||
-          v.channelName.toLowerCase().includes(historyFilter.toLowerCase())
-      )
-    : allHistory;
+  const filteredHistory = useMemo(() => {
+    const q = historyFilter.trim().toLowerCase();
+    return allHistory.filter((v) => {
+      if (historyTypeFilter === 'shorts' && !v.isShort && !(v.durationSeconds > 0 && v.durationSeconds <= 65)) {
+        return false;
+      }
+      if (historyTypeFilter === 'videos' && (v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65))) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        v.title.toLowerCase().includes(q) ||
+        v.channelName.toLowerCase().includes(q)
+      );
+    });
+  }, [allHistory, historyFilter, historyTypeFilter]);
+
+  const groupedHistory = useMemo(() => {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const yesterdayStart = new Date(todayStart);
+    yesterdayStart.setDate(yesterdayStart.getDate() - 1);
+
+    const todayItems: VideoItem[] = [];
+    const yesterdayItems: VideoItem[] = [];
+    const olderItems: VideoItem[] = [];
+
+    for (const v of filteredHistory.slice(0, visibleLimit)) {
+      const ts = v.watchedAt ? Date.parse(v.watchedAt) : NaN;
+      if (!Number.isFinite(ts) || ts >= todayStart.getTime()) {
+        todayItems.push(v);
+      } else if (ts >= yesterdayStart.getTime()) {
+        yesterdayItems.push(v);
+      } else {
+        olderItems.push(v);
+      }
+    }
+    const groups: Array<{ label: string; items: VideoItem[] }> = [];
+    if (todayItems.length > 0) groups.push({ label: 'Today', items: todayItems });
+    if (yesterdayItems.length > 0) groups.push({ label: 'Yesterday', items: yesterdayItems });
+    if (olderItems.length > 0) groups.push({ label: 'Older', items: olderItems });
+    return groups;
+  }, [filteredHistory, visibleLimit]);
+
+  const sectionMobileTitle =
+    section === 'history'
+      ? 'History'
+      : section === 'downloads'
+      ? 'Downloads'
+      : section === 'playlists'
+      ? 'Playlists'
+      : section === 'watch-later'
+      ? 'Watch later'
+      : section === 'your-videos'
+      ? 'Your videos'
+      : 'Library';
 
   const continueWatching = allHistory.filter(
     (v) => (v.watchProgressSeconds || 0) > 0 && (v.durationSeconds === 0 || (v.watchProgressSeconds || 0) < v.durationSeconds - 5)
@@ -548,7 +602,39 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const creatorDash = creatorDashQ.data;
 
   return (
-    <div className="px-3 sm:px-6 pt-3 pb-20 md:pb-12 max-w-[1284px] mx-auto space-y-6">
+    <div className="px-3 sm:px-6 pt-0 sm:pt-3 pb-20 md:pb-12 max-w-[1284px] mx-auto space-y-6">
+      {/* Mobile YouTube Subpage Top Navigation Bar */}
+      <div className="md:hidden sticky top-0 pt-safe z-30 -mx-3 px-2 h-12 flex items-center justify-between gap-2 yt-frosted-header border-b border-black/[0.06] dark:border-white/[0.08]">
+        <div className="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/profile'))}
+            aria-label="Go back"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <span className="text-[19px] font-bold tracking-tight truncate">{sectionMobileTitle}</span>
+        </div>
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setCastOpen(true)}
+            aria-label="Cast"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <YouTubeCastIcon className="w-5 h-5" />
+          </button>
+          <Link
+            to="/search"
+            aria-label="Search"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <Search className="w-5 h-5" />
+          </Link>
+        </div>
+      </div>
+
       {section === 'library' && (
         <>
           {user ? (
@@ -631,9 +717,32 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
           {section === 'history' ? (
             <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start">
               <div className="space-y-4 min-w-0 order-2 lg:order-1">
-                <div className="flex items-center justify-between gap-2">
+                <div className="hidden md:flex items-center justify-between gap-2">
                   <h1 className="text-[20px] sm:text-2xl font-bold">Watch history</h1>
                 </div>
+
+                {/* History Filter Chips (matching Reference 01:28) */}
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                  {([
+                    { id: 'all', label: 'All' },
+                    { id: 'videos', label: 'Videos' },
+                    { id: 'shorts', label: 'Shorts' },
+                  ] as const).map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setHistoryTypeFilter(chip.id)}
+                      className={`px-3.5 h-8 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors ${
+                        historyTypeFilter === chip.id
+                          ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                          : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+
                 {historyQ.isError ? (
                   <div className="py-4 space-y-2">
                     <p className="text-sm text-[#606060] dark:text-[#aaaaaa]">Couldn&apos;t load watch history.</p>
@@ -650,21 +759,28 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                     {allHistory.length === 0 ? 'Videos you watch will appear here.' : 'No matching history items.'}
                   </div>
                 ) : (
-                  <div className="space-y-4">
-                    {filteredHistory.slice(0, visibleLimit).map((v) => (
-                      <div key={`hist-${v.id}`} className="flex items-start gap-2">
-                        <div className="flex-1 min-w-0">
-                          <VideoCard video={v} layout="row" onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
+                  <div className="space-y-6">
+                    {groupedHistory.map((group) => (
+                      <div key={group.label} className="space-y-3">
+                        <h2 className="text-[17px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">{group.label}</h2>
+                        <div className="space-y-3">
+                          {group.items.map((v) => (
+                            <div key={`hist-${v.id}`} className="flex items-start gap-2">
+                              <div className="flex-1 min-w-0">
+                                <VideoCard video={v} layout="responsive-compact" onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => deleteHistoryItemMutation.mutate(v.id)}
+                                className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#888] hover:text-red-500 shrink-0"
+                                title="Remove from history"
+                                aria-label="Remove from history"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          ))}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => deleteHistoryItemMutation.mutate(v.id)}
-                          className="p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#888] hover:text-red-500"
-                          title="Remove from history"
-                          aria-label="Remove from history"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       </div>
                     ))}
                     {filteredHistory.length > visibleLimit && <div ref={librarySentinelRef} className="h-4" />}
@@ -1170,6 +1286,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
         </section>
       )}
 
+      <CastSheet open={castOpen} onClose={() => setCastOpen(false)} />
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
       <DownloadModal
         video={downloadVideo}

@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import { Film } from 'lucide-react';
 import { formatDuration, resolveMediaUrl } from '../utils/format';
 import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
+import { YouTubeLiveSignalIcon } from './YouTubeIcons';
 
 interface VideoThumbnailProps {
   src?: string;
@@ -91,11 +92,12 @@ export const VideoThumbnail = memo(function VideoThumbnail({
       )}
 
       {isLive ? (
-        <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#cc0000]/95 text-white text-[12px] font-medium leading-4 tracking-wide uppercase">
-          LIVE
+        <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#cc0000]/95 text-white text-[11px] font-semibold leading-4 tracking-wide uppercase">
+          <YouTubeLiveSignalIcon className="w-3 h-3" />
+          <span>LIVE</span>
         </span>
       ) : showDuration && durationSeconds > 0 ? (
-        <span className="absolute bottom-2 right-2 px-1 py-[1px] rounded-[4px] bg-black/80 text-white text-[12px] font-medium leading-4 tabular-nums">
+        <span className="absolute bottom-2 right-2 px-1.5 py-[1px] rounded-[4px] bg-black/80 text-white text-[12px] font-medium leading-4 tabular-nums">
           {formatDuration(durationSeconds)}
         </span>
       ) : null}

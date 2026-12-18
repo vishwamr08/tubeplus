@@ -208,6 +208,7 @@ public class TubePlusNativePlugin extends Plugin {
 
                 URL url = new URL(urlStr);
                 conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(true);
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(30000);
                 if (authToken != null && !authToken.isEmpty()) {
@@ -223,6 +224,7 @@ public class TubePlusNativePlugin extends Plugin {
                     existingBytes = 0L;
                     conn.disconnect();
                     conn = (HttpURLConnection) url.openConnection();
+                    conn.setInstanceFollowRedirects(true);
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(30000);
                     if (authToken != null && !authToken.isEmpty()) {
@@ -233,6 +235,14 @@ public class TubePlusNativePlugin extends Plugin {
                 if (code >= 400) {
                     emitDownloadEvent(videoId, "failed", 0, existingBytes, 0, 0L, quality, "", "Server returned HTTP " + code);
                     return;
+                }
+                String contentType = conn.getContentType();
+                if (contentType != null) {
+                    String lowerCt = contentType.toLowerCase();
+                    if (lowerCt.contains("text/html") || lowerCt.contains("application/json") || lowerCt.contains("text/plain")) {
+                        emitDownloadEvent(videoId, "failed", 0, existingBytes, 0, 0L, quality, "", "Server returned an error page instead of a media stream.");
+                        return;
+                    }
                 }
 
                 boolean append = (code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0);

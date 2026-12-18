@@ -1,13 +1,26 @@
 import type { Playlist, VideoItem } from '../types';
+import {
+  clearHistoryTombstoneForVideo,
+  clearIDBWatchHistoryScope,
+  compactVideoForStorage,
+  getIDBValue,
+  listIDBWatchHistoryRecords,
+  normalizeScope,
+  removeIDBWatchHistoryRecord,
+  resetLocalFirstMemoryCache,
+  setIDBValue,
+  upsertIDBWatchHistoryRecord,
+  type StoredWatchHistoryRecord,
+} from './indexedDb';
 
 export const LOCAL_STORE_STORAGE_KEY = 'tubeplus.local.v1';
 export const LOCAL_STORE_SCHEMA_VERSION = 1;
 
-const MAX_WATCH_HISTORY = 100;
-const MAX_SEARCH_HISTORY = 30;
-const MAX_WATCH_LATER = 200;
+const MAX_WATCH_HISTORY = 200;
+const MAX_SEARCH_HISTORY = 40;
+const MAX_WATCH_LATER = 250;
 const MAX_LIKED_VIDEOS = 250;
-const MAX_LOCAL_PLAYLISTS = 30;
+const MAX_LOCAL_PLAYLISTS = 40;
 const MAX_PLAYLIST_VIDEOS = 200;
 
 export interface LocalSearchEntry {
@@ -54,6 +67,13 @@ export interface LocalStoreDocument {
   buckets: Record<string, LocalUserBucket>;
 }
 
+interface StoredCollections {
+  watchLater: VideoItem[];
+  likedVideos: VideoItem[];
+  playlists: LocalPlaylistRecord[];
+  searchHistory: LocalSearchEntry[];
+}
+
 const FORBIDDEN_TOKEN_KEYS = new Set([
   'accessToken',
   'refreshToken',
@@ -62,6 +82,8 @@ const FORBIDDEN_TOKEN_KEYS = new Set([
   'password',
   'secret',
 ]);
+
+let localStorageMarkerWritten = false;
 
 function emptyBucket(): LocalUserBucket {
   return {
@@ -73,11 +95,12 @@ function emptyBucket(): LocalUserBucket {
   };
 }
 
-function defaultDocument(): LocalStoreDocument {
+function emptyCollections(): StoredCollections {
   return {
-    version: LOCAL_STORE_SCHEMA_VERSION,
-    preferences: {},
-    buckets: { guest: emptyBucket() },
+    watchLater: [],
+    likedVideos: [],
+    playlists: [],
+    searchHistory: [],
   };
 }
 
@@ -96,15 +119,16 @@ function sanitizeVideo(v: Partial<VideoItem> | null | undefined): VideoItem | nu
   if (!v || typeof v !== 'object' || typeof v.id !== 'string' || !v.id.trim()) {
     return null;
   }
-  return {
+  return compactVideoForStorage({
     id: v.id.trim(),
     sourceType: v.sourceType || 'youtube',
     sourceId: typeof v.sourceId === 'string' ? v.sourceId : v.id.replace(/^yt_/, ''),
-    title: typeof v.title === 'string' ? v.title.slice(0, 200) : 'Untitled video',
-    description: typeof v.description === 'string' ? v.description.slice(0, 400) : '',
+    title: typeof v.title === 'string' ? v.title : 'Untitled video',
+    description: typeof v.description === 'string' ? v.description : '',
     channelId: typeof v.channelId === 'string' ? v.channelId : '',
     channelName: typeof v.channelName === 'string' ? v.channelName : 'YouTube',
     channelAvatar: typeof v.channelAvatar === 'string' ? v.channelAvatar : '',
+    channelHandle: typeof v.channelHandle === 'string' ? v.channelHandle : undefined,
     category: typeof v.category === 'string' ? v.category : '',
     tags: Array.isArray(v.tags) ? v.tags.filter((t): t is string => typeof t === 'string').slice(0, 8) : undefined,
     thumbnailUrl: typeof v.thumbnailUrl === 'string' ? v.thumbnailUrl : '',
@@ -114,13 +138,23 @@ function sanitizeVideo(v: Partial<VideoItem> | null | undefined): VideoItem | nu
     publishedAt: typeof v.publishedAt === 'string' ? v.publishedAt : new Date().toISOString(),
     playbackMethod: v.playbackMethod || 'youtube_iframe',
     embedUrl: typeof v.embedUrl === 'string' ? v.embedUrl : undefined,
+    streamUrl: typeof v.streamUrl === 'string' ? v.streamUrl : undefined,
+    mp4Url: typeof v.mp4Url === 'string' ? v.mp4Url : undefined,
+    hlsUrl: typeof v.hlsUrl === 'string' ? v.hlsUrl : undefined,
+    sourceUrl: typeof v.sourceUrl === 'string' ? v.sourceUrl : undefined,
     isShort: Boolean(v.isShort),
     downloadable: Boolean(v.downloadable),
     status: typeof v.status === 'string' && v.status ? v.status : 'ready',
     likedByMe: v.likedByMe,
     inWatchLater: v.inWatchLater,
+    subscribedToChannel: v.subscribedToChannel,
     watchProgressSeconds: typeof v.watchProgressSeconds === 'number' ? v.watchProgressSeconds : undefined,
-  };
+    watchDurationSeconds: typeof v.watchDurationSeconds === 'number' ? v.watchDurationSeconds : undefined,
+    completionPercent: typeof v.completionPercent === 'number' ? v.completionPercent : undefined,
+    watchedAt: typeof v.watchedAt === 'string' ? v.watchedAt : undefined,
+    completed: v.completed,
+    availabilityStatus: v.availabilityStatus,
+  });
 }
 
 function sanitizeBucket(raw: unknown): LocalUserBucket {
@@ -209,127 +243,229 @@ function stripSensitiveKeys(value: unknown): unknown {
   return value;
 }
 
-function migrateLegacyKeys(storage: Storage, doc: LocalStoreDocument): LocalStoreDocument {
-  // Migrate legacy search history if stored under older keys
-  try {
-    const legacySidebar = storage.getItem('tubeplus_sidebar_collapsed');
-    if (legacySidebar === '1' || legacySidebar === 'true') {
-      doc.preferences.sidebarCollapsed = true;
-    } else if (legacySidebar === '0' || legacySidebar === 'false') {
-      doc.preferences.sidebarCollapsed = false;
-    }
-    const legacySearches = storage.getItem('tubeplus_search_history');
-    if (legacySearches && doc.buckets.guest.searchHistory.length === 0) {
-      const parsed = JSON.parse(legacySearches);
-      if (Array.isArray(parsed)) {
-        doc.buckets.guest.searchHistory = parsed
-          .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
-          .slice(0, MAX_SEARCH_HISTORY)
-          .map((q, idx) => ({
-            id: `migrated_${idx}`,
-            query: q.trim(),
-            source: 'youtube',
-            createdAt: new Date().toISOString(),
-          }));
-      }
-      storage.removeItem('tubeplus_search_history');
-    }
-  } catch {
-    // Ignore corrupted legacy keys cleanly
-  }
-  doc.version = LOCAL_STORE_SCHEMA_VERSION;
-  doc.migratedAt = new Date().toISOString();
-  return doc;
+function collectionsKey(scope: string): string {
+  return `bucket::${normalizeScope(scope)}`;
 }
 
-export function loadLocalStore(): LocalStoreDocument {
+function getCollections(scope: string): StoredCollections {
+  const s = normalizeScope(scope);
+  const existing = getIDBValue<StoredCollections>(collectionsKey(s));
+  if (existing && typeof existing === 'object') {
+    return existing;
+  }
+  const empty = emptyCollections();
+  setIDBValue(collectionsKey(s), empty);
+  return empty;
+}
+
+function saveCollections(scope: string, cols: StoredCollections): void {
+  const s = normalizeScope(scope);
+  const cleaned = stripSensitiveKeys(cols) as StoredCollections;
+  setIDBValue(collectionsKey(s), cleaned);
+}
+
+function importBucketIntoIDB(scope: string, rawBucket: LocalUserBucket): void {
+  const s = normalizeScope(scope);
+  const b = sanitizeBucket(rawBucket);
+  if (b.watchHistory.length > 0) {
+    for (const entry of b.watchHistory) {
+      upsertIDBWatchHistoryRecord({
+        compoundKey: `${s}::${entry.video.id}`,
+        userScope: s,
+        videoId: entry.video.id,
+        title: entry.video.title,
+        thumbnailUrl: entry.video.thumbnailUrl,
+        channelId: entry.video.channelId,
+        channelName: entry.video.channelName,
+        channelAvatar: entry.video.channelAvatar,
+        durationSeconds: entry.durationSeconds || entry.video.durationSeconds || 0,
+        positionSeconds: entry.positionSeconds,
+        watchedDurationSeconds: entry.watchDurationSeconds || entry.positionSeconds,
+        completionPercent: entry.completionPercent || 0,
+        completed: Boolean(entry.completed),
+        watchedAt: entry.watchedAt,
+        video: entry.video,
+      });
+    }
+  }
+  const current = getCollections(s);
+  saveCollections(s, {
+    watchLater: b.watchLater.length > 0 ? b.watchLater : current.watchLater,
+    likedVideos: b.likedVideos.length > 0 ? b.likedVideos : current.likedVideos,
+    playlists: b.playlists.length > 0 ? b.playlists : current.playlists,
+    searchHistory: b.searchHistory.length > 0 ? b.searchHistory : current.searchHistory,
+  });
+}
+
+function ensureSessionConsistency(): Storage | null {
   const storage = getStorage();
-  if (!storage) return defaultDocument();
+  if (!storage) return null;
+  // In unit tests (where localStorage.clear() is called between tests and IDB isn't present),
+  // clear stale in-memory caches cleanly so each test starts isolated.
+  if (localStorageMarkerWritten && !storage.getItem(LOCAL_STORE_STORAGE_KEY) && typeof indexedDB === 'undefined') {
+    resetLocalFirstMemoryCache();
+    localStorageMarkerWritten = false;
+  }
+  return storage;
+}
+
+function readPreferencesOnly(storage: Storage | null): { version: number; migratedAt?: string; preferences: { sidebarCollapsed?: boolean } } {
+  const basePrefs = {
+    version: LOCAL_STORE_SCHEMA_VERSION,
+    migratedAt: undefined as string | undefined,
+    preferences: {} as { sidebarCollapsed?: boolean },
+  };
+  if (!storage) return basePrefs;
+
   try {
     const raw = storage.getItem(LOCAL_STORE_STORAGE_KEY);
+    let legacyMigrated = false;
+
     if (!raw) {
-      const migrated = migrateLegacyKeys(storage, defaultDocument());
-      saveLocalStore(migrated);
-      return migrated;
+      const legacySidebar = storage.getItem('tubeplus_sidebar_collapsed');
+      if (legacySidebar === '1' || legacySidebar === 'true') {
+        basePrefs.preferences.sidebarCollapsed = true;
+        legacyMigrated = true;
+      } else if (legacySidebar === '0' || legacySidebar === 'false') {
+        basePrefs.preferences.sidebarCollapsed = false;
+        legacyMigrated = true;
+      }
+      const legacySearches = storage.getItem('tubeplus_search_history');
+      if (legacySearches) {
+        const parsedSearches = JSON.parse(legacySearches);
+        if (Array.isArray(parsedSearches)) {
+          const cols = getCollections('guest');
+          if (cols.searchHistory.length === 0) {
+            cols.searchHistory = parsedSearches
+              .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+              .slice(0, MAX_SEARCH_HISTORY)
+              .map((q, idx) => ({
+                id: `migrated_${idx}`,
+                query: q.trim(),
+                source: 'youtube',
+                createdAt: new Date().toISOString(),
+              }));
+            saveCollections('guest', cols);
+          }
+        }
+        storage.removeItem('tubeplus_search_history');
+        legacyMigrated = true;
+      }
+      basePrefs.migratedAt = new Date().toISOString();
+      if (legacyMigrated || !storage.getItem(LOCAL_STORE_STORAGE_KEY)) {
+        storage.setItem(LOCAL_STORE_STORAGE_KEY, JSON.stringify(basePrefs));
+        localStorageMarkerWritten = true;
+      }
+      return basePrefs;
     }
-    const parsed = JSON.parse(raw);
+
+    const parsed = JSON.parse(raw) as Partial<LocalStoreDocument>;
     if (!parsed || typeof parsed !== 'object') {
       throw new Error('corrupted_local_store');
     }
-    const rawDoc = parsed as Partial<LocalStoreDocument>;
-    const buckets: Record<string, LocalUserBucket> = {};
-    if (rawDoc.buckets && typeof rawDoc.buckets === 'object') {
-      for (const [scope, bucket] of Object.entries(rawDoc.buckets)) {
-        if (typeof scope === 'string' && scope.trim()) {
-          buckets[scope] = sanitizeBucket(bucket);
+
+    // Migrate any oversized legacy buckets out of localStorage into IndexedDB immediately
+    if (parsed.buckets && typeof parsed.buckets === 'object' && Object.keys(parsed.buckets).length > 0) {
+      for (const [sc, bucket] of Object.entries(parsed.buckets)) {
+        if (typeof sc === 'string' && sc.trim()) {
+          importBucketIntoIDB(sc, bucket);
         }
       }
+      basePrefs.migratedAt = new Date().toISOString();
+      if (typeof parsed.preferences?.sidebarCollapsed === 'boolean') {
+        basePrefs.preferences.sidebarCollapsed = parsed.preferences.sidebarCollapsed;
+      }
+      storage.setItem(LOCAL_STORE_STORAGE_KEY, JSON.stringify(basePrefs));
+      localStorageMarkerWritten = true;
+      return basePrefs;
     }
-    if (!buckets.guest) buckets.guest = emptyBucket();
-    const normalized: LocalStoreDocument = {
-      version: typeof rawDoc.version === 'number' ? rawDoc.version : 0,
-      migratedAt: rawDoc.migratedAt,
-      preferences: {
-        sidebarCollapsed:
-          typeof rawDoc.preferences?.sidebarCollapsed === 'boolean'
-            ? rawDoc.preferences.sidebarCollapsed
-            : undefined,
-      },
-      buckets,
-    };
-    if (normalized.version < LOCAL_STORE_SCHEMA_VERSION) {
-      const migrated = migrateLegacyKeys(storage, normalized);
-      saveLocalStore(migrated);
-      return migrated;
+
+    basePrefs.version = typeof parsed.version === 'number' ? parsed.version : LOCAL_STORE_SCHEMA_VERSION;
+    basePrefs.migratedAt = parsed.migratedAt;
+    if (typeof parsed.preferences?.sidebarCollapsed === 'boolean') {
+      basePrefs.preferences.sidebarCollapsed = parsed.preferences.sidebarCollapsed;
     }
-    return normalized;
+    return basePrefs;
   } catch {
-    // Automatic corrupted-data recovery
-    const recovered = defaultDocument();
+    resetLocalFirstMemoryCache();
+    const recovered = {
+      version: LOCAL_STORE_SCHEMA_VERSION,
+      migratedAt: new Date().toISOString(),
+      preferences: {},
+    };
     try {
       storage.removeItem(LOCAL_STORE_STORAGE_KEY);
       storage.setItem(LOCAL_STORE_STORAGE_KEY, JSON.stringify(recovered));
+      localStorageMarkerWritten = true;
     } catch {
-      // Storage quota disabled
+      // ignore storage errors
     }
     return recovered;
   }
 }
 
-export function saveLocalStore(doc: LocalStoreDocument): boolean {
-  const storage = getStorage();
-  if (!storage) return false;
-  const safeDoc = stripSensitiveKeys({
-    ...doc,
-    version: LOCAL_STORE_SCHEMA_VERSION,
-  }) as LocalStoreDocument;
+export function loadLocalStore(): LocalStoreDocument {
+  const storage = ensureSessionConsistency();
+  const prefDoc = readPreferencesOnly(storage);
+  const guestCols = getCollections('guest');
+  const guestHist = listIDBWatchHistoryRecords('guest').map((r) => ({
+    video: r.video,
+    watchedAt: r.watchedAt,
+    positionSeconds: r.positionSeconds,
+    watchDurationSeconds: r.watchedDurationSeconds,
+    durationSeconds: r.durationSeconds,
+    completionPercent: r.completionPercent,
+    completed: r.completed,
+  }));
+  return {
+    version: prefDoc.version || LOCAL_STORE_SCHEMA_VERSION,
+    migratedAt: prefDoc.migratedAt,
+    preferences: prefDoc.preferences,
+    buckets: {
+      guest: {
+        watchHistory: guestHist,
+        watchLater: guestCols.watchLater,
+        likedVideos: guestCols.likedVideos,
+        playlists: guestCols.playlists,
+        searchHistory: guestCols.searchHistory,
+      },
+    },
+  };
+}
 
+export function saveLocalStore(doc: LocalStoreDocument): boolean {
+  const storage = ensureSessionConsistency();
+  if (doc.buckets) {
+    for (const [scope, bucket] of Object.entries(doc.buckets)) {
+      importBucketIntoIDB(scope, bucket);
+    }
+  }
+  const slimPrefs = stripSensitiveKeys({
+    version: LOCAL_STORE_SCHEMA_VERSION,
+    migratedAt: doc.migratedAt,
+    preferences: {
+      sidebarCollapsed: doc.preferences?.sidebarCollapsed,
+    },
+  });
+  if (!storage) return false;
   try {
-    storage.setItem(LOCAL_STORE_STORAGE_KEY, JSON.stringify(safeDoc));
+    storage.setItem(LOCAL_STORE_STORAGE_KEY, JSON.stringify(slimPrefs));
+    localStorageMarkerWritten = true;
     return true;
   } catch {
-    // Trim oldest history if localStorage quota exceeded
-    try {
-      for (const key of Object.keys(safeDoc.buckets)) {
-        safeDoc.buckets[key].watchHistory = safeDoc.buckets[key].watchHistory.slice(0, 25);
-        safeDoc.buckets[key].searchHistory = safeDoc.buckets[key].searchHistory.slice(0, 15);
-      }
-      storage.setItem(LOCAL_STORE_STORAGE_KEY, JSON.stringify(safeDoc));
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 }
 
-function scopeKey(userId?: string | null): string {
-  return userId && userId.trim() ? userId.trim() : 'guest';
-}
-
-function getBucket(doc: LocalStoreDocument, userId?: string | null): LocalUserBucket {
-  const k = scopeKey(userId);
-  if (!doc.buckets[k]) doc.buckets[k] = emptyBucket();
-  return doc.buckets[k];
+function recordToVideoItem(r: StoredWatchHistoryRecord): VideoItem {
+  return {
+    ...r.video,
+    watchProgressSeconds: r.positionSeconds,
+    watchDurationSeconds: r.watchedDurationSeconds,
+    completionPercent: r.completionPercent,
+    watchedAt: r.watchedAt,
+    completed: Boolean(r.completed),
+  };
 }
 
 export const localStore = {
@@ -338,28 +474,29 @@ export const localStore = {
   },
 
   getSidebarCollapsed(): boolean | undefined {
-    return loadLocalStore().preferences.sidebarCollapsed;
+    const storage = ensureSessionConsistency();
+    return readPreferencesOnly(storage).preferences.sidebarCollapsed;
   },
 
   setSidebarCollapsed(collapsed: boolean): void {
-    const doc = loadLocalStore();
-    doc.preferences.sidebarCollapsed = collapsed;
-    saveLocalStore(doc);
+    const storage = ensureSessionConsistency();
+    const cur = readPreferencesOnly(storage);
+    cur.preferences.sidebarCollapsed = collapsed;
+    if (storage) {
+      try {
+        storage.setItem(LOCAL_STORE_STORAGE_KEY, JSON.stringify(cur));
+        localStorageMarkerWritten = true;
+      } catch {
+        // ignore storage errors
+      }
+    }
   },
 
-  // Watch history
+  // Watch history (IndexedDB backed)
   listWatchHistory(userId?: string | null): VideoItem[] {
-    const doc = loadLocalStore();
-    return [...getBucket(doc, userId).watchHistory]
-      .sort((a, b) => Date.parse(b.watchedAt || '') - Date.parse(a.watchedAt || ''))
-      .map((e) => ({
-        ...e.video,
-        watchProgressSeconds: e.positionSeconds,
-        watchDurationSeconds: e.watchDurationSeconds,
-        completionPercent: e.completionPercent,
-        watchedAt: e.watchedAt,
-        completed: Boolean(e.completed),
-      }));
+    ensureSessionConsistency();
+    const s = normalizeScope(userId);
+    return listIDBWatchHistoryRecords(s).map(recordToVideoItem);
   },
 
   recordWatchHistory(
@@ -369,16 +506,18 @@ export const localStore = {
     userId?: string | null,
     stats?: { watchedDurationSeconds?: number; durationSeconds?: number }
   ): void {
+    ensureSessionConsistency();
     const safeVid = sanitizeVideo(video);
     if (!safeVid) return;
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const existing = bucket.watchHistory.find((item) => item.video.id === safeVid.id);
+    const s = normalizeScope(userId);
+    clearHistoryTombstoneForVideo(s, safeVid.id);
+
+    const existing = listIDBWatchHistoryRecords(s).find((r) => r.videoId === safeVid.id);
     const mergedVideo =
       safeVid.title === 'Saved video' && existing?.video && existing.video.title !== 'Saved video'
         ? existing.video
         : safeVid;
-    const prevWatched = existing?.watchDurationSeconds || 0;
+    const prevWatched = existing?.watchedDurationSeconds || 0;
     const deltaWatched = Math.max(0, Math.floor(stats?.watchedDurationSeconds || 0));
     const totalWatched = prevWatched + deltaWatched;
     const effDuration = Math.max(
@@ -393,113 +532,142 @@ export const localStore = {
       if (nextPct > completionPercent) completionPercent = nextPct;
     }
     const isCompleted = Boolean(completed || existing?.completed || completionPercent >= 90);
-    const filtered = bucket.watchHistory.filter((item) => item.video.id !== safeVid.id);
-    filtered.unshift({
-      video: mergedVideo,
-      watchedAt: new Date().toISOString(),
+    const prevMs = existing?.watchedAt ? Date.parse(existing.watchedAt) : 0;
+    const nowMs = Date.now();
+    const watchedAtIso = new Date(nowMs <= prevMs ? prevMs + 1 : nowMs).toISOString();
+
+    upsertIDBWatchHistoryRecord({
+      compoundKey: `${s}::${safeVid.id}`,
+      userScope: s,
+      videoId: safeVid.id,
+      title: mergedVideo.title,
+      thumbnailUrl: mergedVideo.thumbnailUrl,
+      channelId: mergedVideo.channelId,
+      channelName: mergedVideo.channelName,
+      channelAvatar: mergedVideo.channelAvatar,
+      durationSeconds: effDuration,
       positionSeconds: cleanPos,
-      watchDurationSeconds: Math.max(totalWatched, cleanPos),
-      durationSeconds: effDuration || undefined,
-      completionPercent: completionPercent > 0 ? Math.round(completionPercent * 10) / 10 : undefined,
+      watchedDurationSeconds: Math.max(totalWatched, cleanPos),
+      completionPercent: completionPercent > 0 ? Math.round(completionPercent * 10) / 10 : 0,
       completed: isCompleted,
+      watchedAt: watchedAtIso,
+      video: {
+        ...mergedVideo,
+        durationSeconds: effDuration || mergedVideo.durationSeconds,
+      },
     });
-    bucket.watchHistory = filtered.slice(0, MAX_WATCH_HISTORY);
-    saveLocalStore(doc);
   },
 
   replaceWatchHistory(items: VideoItem[], userId?: string | null): void {
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const entries: LocalWatchHistoryEntry[] = [];
-    const seen = new Set<string>();
+    ensureSessionConsistency();
+    const s = normalizeScope(userId);
+    const existingMap = new Map(listIDBWatchHistoryRecords(s).map((r) => [r.videoId, r]));
+    const incomingIds = new Set<string>();
     for (const raw of items || []) {
       const safe = sanitizeVideo(raw);
-      if (!safe || seen.has(safe.id)) continue;
-      seen.add(safe.id);
-      entries.push({
+      if (!safe) continue;
+      incomingIds.add(safe.id);
+      const prev = existingMap.get(safe.id);
+      const watchedAt = raw.watchedAt || prev?.watchedAt || safe.publishedAt || new Date().toISOString();
+      const pos = Math.max(prev?.positionSeconds || 0, Math.floor(raw.watchProgressSeconds || 0));
+      const dur = Math.max(prev?.durationSeconds || 0, safe.durationSeconds || 0);
+      const watchedDur = Math.max(
+        prev?.watchedDurationSeconds || 0,
+        typeof raw.watchDurationSeconds === 'number' ? Math.max(0, Math.floor(raw.watchDurationSeconds)) : 0
+      );
+      const pct = Math.max(prev?.completionPercent || 0, typeof raw.completionPercent === 'number' ? raw.completionPercent : 0);
+      upsertIDBWatchHistoryRecord({
+        compoundKey: `${s}::${safe.id}`,
+        userScope: s,
+        videoId: safe.id,
+        title: safe.title,
+        thumbnailUrl: safe.thumbnailUrl,
+        channelId: safe.channelId,
+        channelName: safe.channelName,
+        channelAvatar: safe.channelAvatar,
+        durationSeconds: dur,
+        positionSeconds: pos,
+        watchedDurationSeconds: watchedDur,
+        completionPercent: pct,
+        completed: Boolean(raw.completed || prev?.completed),
+        watchedAt,
         video: safe,
-        watchedAt: raw.watchedAt || safe.publishedAt || new Date().toISOString(),
-        positionSeconds: Math.max(0, Math.floor(raw.watchProgressSeconds || 0)),
-        watchDurationSeconds:
-          typeof raw.watchDurationSeconds === 'number' ? Math.max(0, Math.floor(raw.watchDurationSeconds)) : undefined,
-        durationSeconds: safe.durationSeconds > 0 ? safe.durationSeconds : undefined,
-        completionPercent: typeof raw.completionPercent === 'number' ? raw.completionPercent : undefined,
-        completed: Boolean(raw.completed),
       });
-      if (entries.length >= MAX_WATCH_HISTORY) break;
     }
-    bucket.watchHistory = entries;
-    saveLocalStore(doc);
+    for (const prev of existingMap.values()) {
+      if (!incomingIds.has(prev.videoId)) {
+        removeIDBWatchHistoryRecord(s, prev.videoId);
+      }
+    }
   },
 
   removeWatchHistoryItem(videoId: string, userId?: string | null): void {
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    bucket.watchHistory = bucket.watchHistory.filter((e) => e.video.id !== videoId);
-    saveLocalStore(doc);
+    ensureSessionConsistency();
+    removeIDBWatchHistoryRecord(normalizeScope(userId), videoId);
   },
 
   clearWatchHistory(userId?: string | null): void {
-    const doc = loadLocalStore();
-    getBucket(doc, userId).watchHistory = [];
-    saveLocalStore(doc);
+    ensureSessionConsistency();
+    clearIDBWatchHistoryScope(normalizeScope(userId));
   },
 
   // Watch later
   listWatchLater(userId?: string | null): VideoItem[] {
-    const doc = loadLocalStore();
-    return getBucket(doc, userId).watchLater.map((v) => ({ ...v, inWatchLater: true }));
+    ensureSessionConsistency();
+    return getCollections(normalizeScope(userId)).watchLater.map((v) => ({ ...v, inWatchLater: true }));
   },
 
   toggleWatchLater(video: VideoItem, userId?: string | null): boolean {
+    ensureSessionConsistency();
     const safeVid = sanitizeVideo(video);
     if (!safeVid) return false;
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const idx = bucket.watchLater.findIndex((v) => v.id === safeVid.id);
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    const idx = cols.watchLater.findIndex((v) => v.id === safeVid.id);
     let saved: boolean;
     if (idx >= 0) {
-      bucket.watchLater.splice(idx, 1);
+      cols.watchLater.splice(idx, 1);
       saved = false;
     } else {
-      bucket.watchLater.unshift({ ...safeVid, inWatchLater: true });
-      bucket.watchLater = bucket.watchLater.slice(0, MAX_WATCH_LATER);
+      cols.watchLater.unshift({ ...safeVid, inWatchLater: true });
+      cols.watchLater = cols.watchLater.slice(0, MAX_WATCH_LATER);
       saved = true;
     }
-    saveLocalStore(doc);
+    saveCollections(s, cols);
     return saved;
   },
 
-  // Local liked videos fallback
+  // Local liked videos
   listLikedVideos(userId?: string | null): VideoItem[] {
-    const doc = loadLocalStore();
-    return getBucket(doc, userId).likedVideos.map((v) => ({ ...v, likedByMe: true }));
+    ensureSessionConsistency();
+    return getCollections(normalizeScope(userId)).likedVideos.map((v) => ({ ...v, likedByMe: true }));
   },
 
   toggleLikedVideo(video: VideoItem, userId?: string | null): boolean {
+    ensureSessionConsistency();
     const safeVid = sanitizeVideo(video);
     if (!safeVid) return false;
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const idx = bucket.likedVideos.findIndex((v) => v.id === safeVid.id);
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    const idx = cols.likedVideos.findIndex((v) => v.id === safeVid.id);
     let liked: boolean;
     if (idx >= 0) {
-      bucket.likedVideos.splice(idx, 1);
+      cols.likedVideos.splice(idx, 1);
       liked = false;
     } else {
-      bucket.likedVideos.unshift({ ...safeVid, likedByMe: true });
-      bucket.likedVideos = bucket.likedVideos.slice(0, MAX_LIKED_VIDEOS);
+      cols.likedVideos.unshift({ ...safeVid, likedByMe: true });
+      cols.likedVideos = cols.likedVideos.slice(0, MAX_LIKED_VIDEOS);
       liked = true;
     }
-    saveLocalStore(doc);
+    saveCollections(s, cols);
     return liked;
   },
 
   // Local playlists
   listPlaylists(userId?: string | null): Playlist[] {
-    const doc = loadLocalStore();
-    const uid = scopeKey(userId);
-    return getBucket(doc, userId).playlists.map((pl) => ({
+    ensureSessionConsistency();
+    const uid = normalizeScope(userId);
+    return getCollections(uid).playlists.map((pl) => ({
       id: pl.id,
       userId: uid,
       title: pl.title,
@@ -514,13 +682,13 @@ export const localStore = {
   },
 
   getPlaylist(playlistId: string, userId?: string | null): Playlist | null {
-    const all = this.listPlaylists(userId);
-    return all.find((p) => p.id === playlistId) || null;
+    return this.listPlaylists(userId).find((p) => p.id === playlistId) || null;
   },
 
   createPlaylist(title: string, description = '', isPublic = false, userId?: string | null): Playlist {
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
+    ensureSessionConsistency();
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
     const now = new Date().toISOString();
     const rec: LocalPlaylistRecord = {
       id: `localpl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
@@ -531,12 +699,12 @@ export const localStore = {
       updatedAt: now,
       videos: [],
     };
-    bucket.playlists.unshift(rec);
-    bucket.playlists = bucket.playlists.slice(0, MAX_LOCAL_PLAYLISTS);
-    saveLocalStore(doc);
+    cols.playlists.unshift(rec);
+    cols.playlists = cols.playlists.slice(0, MAX_LOCAL_PLAYLISTS);
+    saveCollections(s, cols);
     return {
       id: rec.id,
-      userId: scopeKey(userId),
+      userId: s,
       title: rec.title,
       description: rec.description,
       isPublic: rec.isPublic,
@@ -548,18 +716,19 @@ export const localStore = {
   },
 
   updatePlaylist(playlistId: string, patch: { title?: string; description?: string; isPublic?: boolean }, userId?: string | null): Playlist | null {
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const pl = bucket.playlists.find((p) => p.id === playlistId);
+    ensureSessionConsistency();
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    const pl = cols.playlists.find((p) => p.id === playlistId);
     if (!pl) return null;
     if (typeof patch.title === 'string' && patch.title.trim()) pl.title = patch.title.trim().slice(0, 120);
     if (typeof patch.description === 'string') pl.description = patch.description.trim().slice(0, 300);
     if (typeof patch.isPublic === 'boolean') pl.isPublic = patch.isPublic;
     pl.updatedAt = new Date().toISOString();
-    saveLocalStore(doc);
+    saveCollections(s, cols);
     return {
       id: pl.id,
-      userId: scopeKey(userId),
+      userId: s,
       title: pl.title,
       description: pl.description,
       isPublic: pl.isPublic,
@@ -572,45 +741,49 @@ export const localStore = {
   },
 
   deletePlaylist(playlistId: string, userId?: string | null): boolean {
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const before = bucket.playlists.length;
-    bucket.playlists = bucket.playlists.filter((p) => p.id !== playlistId);
-    if (bucket.playlists.length === before) return false;
-    saveLocalStore(doc);
+    ensureSessionConsistency();
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    const before = cols.playlists.length;
+    cols.playlists = cols.playlists.filter((p) => p.id !== playlistId);
+    if (cols.playlists.length === before) return false;
+    saveCollections(s, cols);
     return true;
   },
 
   addVideoToPlaylist(playlistId: string, video: VideoItem, userId?: string | null): boolean {
+    ensureSessionConsistency();
     const safeVid = sanitizeVideo(video);
     if (!safeVid) return false;
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const pl = bucket.playlists.find((p) => p.id === playlistId);
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    const pl = cols.playlists.find((p) => p.id === playlistId);
     if (!pl) return false;
     if (!pl.videos.some((v) => v.id === safeVid.id)) {
       pl.videos.push(safeVid);
       pl.videos = pl.videos.slice(0, MAX_PLAYLIST_VIDEOS);
       pl.updatedAt = new Date().toISOString();
-      saveLocalStore(doc);
+      saveCollections(s, cols);
     }
     return true;
   },
 
   removeVideoFromPlaylist(playlistId: string, videoId: string, userId?: string | null): void {
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const pl = bucket.playlists.find((p) => p.id === playlistId);
+    ensureSessionConsistency();
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    const pl = cols.playlists.find((p) => p.id === playlistId);
     if (!pl) return;
     pl.videos = pl.videos.filter((v) => v.id !== videoId);
     pl.updatedAt = new Date().toISOString();
-    saveLocalStore(doc);
+    saveCollections(s, cols);
   },
 
   reorderPlaylist(playlistId: string, videoIds: string[], userId?: string | null): void {
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const pl = bucket.playlists.find((p) => p.id === playlistId);
+    ensureSessionConsistency();
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    const pl = cols.playlists.find((p) => p.id === playlistId);
     if (!pl) return;
     const map = new Map(pl.videos.map((v) => [v.id, v]));
     const reordered: VideoItem[] = [];
@@ -624,55 +797,61 @@ export const localStore = {
     for (const rem of map.values()) reordered.push(rem);
     pl.videos = reordered;
     pl.updatedAt = new Date().toISOString();
-    saveLocalStore(doc);
+    saveCollections(s, cols);
   },
 
   // Search history
   listSearchHistory(userId?: string | null): LocalSearchEntry[] {
-    return loadLocalStore().buckets[scopeKey(userId)]?.searchHistory || [];
+    ensureSessionConsistency();
+    return [...getCollections(normalizeScope(userId)).searchHistory];
   },
 
   recordSearchQuery(query: string, source = 'youtube', userId?: string | null): void {
+    ensureSessionConsistency();
     const q = query.trim();
     if (!q) return;
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const filtered = bucket.searchHistory.filter((item) => item.query.toLowerCase() !== q.toLowerCase());
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    const filtered = cols.searchHistory.filter((item) => item.query.toLowerCase() !== q.toLowerCase());
     filtered.unshift({
       id: `sh_${Date.now().toString(36)}`,
       query: q.slice(0, 140),
       source,
       createdAt: new Date().toISOString(),
     });
-    bucket.searchHistory = filtered.slice(0, MAX_SEARCH_HISTORY);
-    saveLocalStore(doc);
+    cols.searchHistory = filtered.slice(0, MAX_SEARCH_HISTORY);
+    saveCollections(s, cols);
   },
 
   clearSearchHistory(userId?: string | null): void {
-    const doc = loadLocalStore();
-    getBucket(doc, userId).searchHistory = [];
-    saveLocalStore(doc);
+    ensureSessionConsistency();
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    cols.searchHistory = [];
+    saveCollections(s, cols);
   },
 
   removeSearchHistoryItem(idOrQuery: string, userId?: string | null): void {
+    ensureSessionConsistency();
     const target = idOrQuery.trim().toLowerCase();
     if (!target) return;
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    bucket.searchHistory = bucket.searchHistory.filter(
-      (s) => s.id.toLowerCase() !== target && s.query.trim().toLowerCase() !== target
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    cols.searchHistory = cols.searchHistory.filter(
+      (item) => item.id.toLowerCase() !== target && item.query.trim().toLowerCase() !== target
     );
-    saveLocalStore(doc);
+    saveCollections(s, cols);
   },
 
   upsertRemotePlaylist(playlist: Playlist, userId?: string | null): void {
+    ensureSessionConsistency();
     if (!playlist?.id) return;
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
     const vids = Array.isArray(playlist.items)
       ? playlist.items.map((v) => sanitizeVideo(v)).filter((v): v is VideoItem => Boolean(v)).slice(0, MAX_PLAYLIST_VIDEOS)
       : [];
-    const idx = bucket.playlists.findIndex((p) => p.id === playlist.id);
+    const idx = cols.playlists.findIndex((p) => p.id === playlist.id);
     const rec: LocalPlaylistRecord = {
       id: playlist.id,
       title: playlist.title || 'Untitled playlist',
@@ -680,44 +859,61 @@ export const localStore = {
       isPublic: Boolean(playlist.isPublic),
       createdAt: playlist.createdAt || new Date().toISOString(),
       updatedAt: playlist.updatedAt || new Date().toISOString(),
-      videos: vids.length > 0 ? vids : idx >= 0 ? bucket.playlists[idx].videos : [],
+      videos: vids.length > 0 ? vids : idx >= 0 ? cols.playlists[idx].videos : [],
     };
     if (idx >= 0) {
-      bucket.playlists[idx] = rec;
+      cols.playlists[idx] = rec;
     } else {
-      bucket.playlists.unshift(rec);
+      cols.playlists.unshift(rec);
     }
-    bucket.playlists = bucket.playlists.slice(0, MAX_LOCAL_PLAYLISTS);
-    saveLocalStore(doc);
+    cols.playlists = cols.playlists.slice(0, MAX_LOCAL_PLAYLISTS);
+    saveCollections(s, cols);
   },
 
   mergeRemoteWatchHistory(items: VideoItem[], userId?: string | null): void {
+    ensureSessionConsistency();
     if (!items?.length) return;
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const map = new Map(bucket.watchHistory.map((e) => [e.video.id, e]));
+    const s = normalizeScope(userId);
+    const map = new Map(listIDBWatchHistoryRecords(s).map((e) => [e.videoId, e]));
     for (const raw of items) {
       const safe = sanitizeVideo(raw);
       if (!safe) continue;
       const existing = map.get(safe.id);
       if (!existing || existing.video.title === 'Saved video') {
-        map.set(safe.id, {
+        const pos = Math.max(existing?.positionSeconds || 0, Math.floor(raw.watchProgressSeconds || 0));
+        const dur = Math.max(existing?.durationSeconds || 0, safe.durationSeconds || 0);
+        const wDur = Math.max(
+          existing?.watchedDurationSeconds || 0,
+          typeof raw.watchDurationSeconds === 'number' ? raw.watchDurationSeconds : pos
+        );
+        const pct = Math.max(existing?.completionPercent || 0, typeof raw.completionPercent === 'number' ? raw.completionPercent : 0);
+        upsertIDBWatchHistoryRecord({
+          compoundKey: `${s}::${safe.id}`,
+          userScope: s,
+          videoId: safe.id,
+          title: safe.title,
+          thumbnailUrl: safe.thumbnailUrl,
+          channelId: safe.channelId,
+          channelName: safe.channelName,
+          channelAvatar: safe.channelAvatar,
+          durationSeconds: dur,
+          positionSeconds: pos,
+          watchedDurationSeconds: wDur,
+          completionPercent: pct,
+          completed: Boolean(existing?.completed || raw.completed),
+          watchedAt: raw.watchedAt || existing?.watchedAt || safe.publishedAt || new Date().toISOString(),
           video: safe,
-          watchedAt: existing?.watchedAt || safe.publishedAt || new Date().toISOString(),
-          positionSeconds: Math.max(existing?.positionSeconds || 0, raw.watchProgressSeconds || 0),
-          completed: existing?.completed,
         });
       }
     }
-    bucket.watchHistory = Array.from(map.values()).slice(0, MAX_WATCH_HISTORY);
-    saveLocalStore(doc);
   },
 
   mergeRemoteWatchLater(items: VideoItem[], userId?: string | null): void {
+    ensureSessionConsistency();
     if (!items?.length) return;
-    const doc = loadLocalStore();
-    const bucket = getBucket(doc, userId);
-    const map = new Map(bucket.watchLater.map((v) => [v.id, v]));
+    const s = normalizeScope(userId);
+    const cols = getCollections(s);
+    const map = new Map(cols.watchLater.map((v) => [v.id, v]));
     for (const raw of items) {
       const safe = sanitizeVideo(raw);
       if (!safe) continue;
@@ -726,7 +922,7 @@ export const localStore = {
         map.set(safe.id, { ...safe, inWatchLater: true });
       }
     }
-    bucket.watchLater = Array.from(map.values()).slice(0, MAX_WATCH_LATER);
-    saveLocalStore(doc);
+    cols.watchLater = Array.from(map.values()).slice(0, MAX_WATCH_LATER);
+    saveCollections(s, cols);
   },
 };

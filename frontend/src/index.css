@@ -168,3 +168,90 @@ html.dark .ytm-frosted-pivot {
     max-width: 484px;
   }
 }
+
+/* Smooth GPU-composited mobile tab, sheet & route transitions (170-220ms, no flash) */
+@keyframes ytTabEnterRight {
+  from {
+    opacity: 0.72;
+    transform: translate3d(14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ytTabEnterLeft {
+  from {
+    opacity: 0.72;
+    transform: translate3d(-14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ytTabEnterFade {
+  from {
+    opacity: 0.65;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ytSheetEnter {
+  from {
+    opacity: 0.85;
+    transform: translate3d(0, 28px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ytBackdropEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.yt-tab-enter-right {
+  animation: ytTabEnterRight 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.yt-tab-enter-left {
+  animation: ytTabEnterLeft 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.yt-tab-enter-fade,
+.yt-route-enter {
+  animation: ytTabEnterFade 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.yt-sheet-enter {
+  animation: ytSheetEnter 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.yt-backdrop-enter {
+  animation: ytBackdropEnter 160ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yt-tab-enter-right,
+  .yt-tab-enter-left,
+  .yt-tab-enter-fade,
+  .yt-route-enter,
+  .yt-sheet-enter,
+  .yt-backdrop-enter {
+    animation: none !important;
+  }
+}

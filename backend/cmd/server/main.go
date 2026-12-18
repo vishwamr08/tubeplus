@@ -24,7 +24,6 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/streaming"
 	"github.com/vishwamr08/tubeplus/backend/internal/websocket"
 	"github.com/vishwamr08/tubeplus/backend/internal/youtube"
-	"github.com/vishwamr08/tubeplus/backend/migrations"
 )
 
 func main() {
@@ -36,41 +35,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	var store state.Store
-	storeMode := "ephemeral_snapshot"
-	if cfg.DatabaseURL != "" {
-		pgStore, pgErr := state.NewPostgresStore(context.Background(), cfg.DatabaseURL)
-		if pgErr != nil {
-			if cfg.Env == "production" {
-				logger.Error("postgres_connect_failed_in_production", "error", pgErr)
-				os.Exit(1)
-			}
-			logger.Warn("postgres_connect_failed_falling_back_to_ephemeral", "error", pgErr)
-		} else {
-			if migErr := pgStore.EnsureSchemaFS(context.Background(), migrations.Files); migErr != nil {
-				pgStore.Close()
-				if cfg.Env == "production" {
-					logger.Error("postgres_migration_failed", "error", migErr)
-					os.Exit(1)
-				}
-				logger.Warn("postgres_migration_warning", "error", migErr)
-			} else {
-				logger.Info("database_connected", "driver", "supabase_postgres")
-				store = pgStore
-				storeMode = "supabase_postgres"
-			}
-		}
+	// Stateless, database-free runtime store with optional local snapshot persistence across restarts
+	ephemeral := state.NewEphemeralStore()
+	if snapErr := ephemeral.EnableSnapshot(filepath.Join(cfg.MediaStorageDir, "runtime_state.json")); snapErr != nil {
+		logger.Warn("runtime_snapshot_enable_failed", "error", snapErr)
 	}
-	if store == nil {
-		if cfg.DatabaseURL == "" {
-			logger.Warn("database_url_unset_using_ephemeral_snapshot_fallback")
-		}
-		ephemeral := state.NewEphemeralStore()
-		if snapErr := ephemeral.EnableSnapshot(filepath.Join(cfg.MediaStorageDir, "runtime_state.json")); snapErr != nil {
-			logger.Warn("runtime_snapshot_enable_failed", "error", snapErr)
-		}
-		store = ephemeral
-	}
+	var store state.Store = ephemeral
 	defer store.Close()
 
 	appCache := cache.New(cfg.CacheTTL)
@@ -128,7 +98,7 @@ func main() {
 			"host", cfg.Host,
 			"port", cfg.Port,
 			"addr", httpServer.Addr,
-			"mode", storeMode,
+			"mode", "stateless",
 			"youtube_enabled", ytClient.Enabled(),
 			"innertube_enabled", itClient.Enabled(),
 			"groq_enabled", aiSvc.Enabled(),

@@ -164,3 +164,19 @@ export function YouTubeLikedIcon({ className = 'w-6 h-6' }: { className?: string
     </svg>
   );
 }
+
+export function YouTubeCastIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M1 18v3h3c0-1.66-1.34-3-3-3Zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7Zm0-4v2a9 9 0 0 1 9 9h2c0-6.08-4.93-11-11-11Zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2Z" />
+    </svg>
+  );
+}
+
+export function YouTubeLiveSignalIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M7.76 16.24C6.67 15.16 6 13.66 6 12s.67-3.16 1.76-4.24l1.42 1.42C8.45 9.9 8 10.9 8 12s.45 2.1 1.17 2.83l-1.41 1.41Zm8.48 0 1.41-1.41C18.55 14.1 19 13.1 19 12s-.45-2.1-1.17-2.83l-1.41-1.42C17.33 8.84 18 10.34 18 12s-.67 3.16-1.76 4.24ZM12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm7.07 7.07-1.41-1.41A7.96 7.96 0 0 0 20 12c0-2.21-.9-4.21-2.34-5.66l1.41-1.41A9.97 9.97 0 0 1 22 12c0 2.76-1.12 5.26-2.93 7.07ZM6.34 17.66l-1.41 1.41A9.97 9.97 0 0 1 2 12c0-2.76 1.12-5.26 2.93-7.07l1.41 1.41A7.96 7.96 0 0 0 4 12c0 2.21.9 4.21 2.34 5.66Z" />
+    </svg>
+  );
+}

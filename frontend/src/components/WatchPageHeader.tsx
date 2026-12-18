@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { decodeHtmlEntities, formatRelativeTime, formatSubscribers, formatViews } from '../utils/format';
+import { decodeHtmlEntities, formatRelativeTime, formatShortRelativeTime, formatSubscribers, formatViews } from '../utils/format';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoActions } from './VideoActions';
 import { YouTubeVerifiedIcon } from './YouTubeIcons';
@@ -46,18 +46,25 @@ export const WatchPageHeader = memo(function WatchPageHeader({
     <div className="space-y-3">
       {/* Title + mobile views line */}
       <div>
-        <h1 className="text-[18px] sm:text-[20px] font-bold leading-[24px] sm:leading-[28px] text-[#0f0f0f] dark:text-[#f1f1f1]">
+        <h1
+          onClick={() => {
+            if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+              onExpandDescription?.();
+            }
+          }}
+          className="text-[18px] sm:text-[20px] font-bold leading-[24px] sm:leading-[28px] text-[#0f0f0f] dark:text-[#f1f1f1] lg:cursor-default cursor-pointer"
+        >
           {decodeHtmlEntities(video.title)}
         </h1>
         <div className="sm:hidden mt-1 text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1.5 flex-wrap">
           <span>{formatViews(video.viewsCount)}</span>
           <span>•</span>
-          <span>{formatRelativeTime(video.publishedAt)}</span>
+          <span>{formatShortRelativeTime(video.publishedAt) || formatRelativeTime(video.publishedAt)}</span>
           {onExpandDescription && (
             <button
               type="button"
               onClick={onExpandDescription}
-              className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1] ml-0.5"
+              className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] ml-0.5"
             >
               ...more
             </button>

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Clock, MoreVertical } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { decodeHtmlEntities, formatRelativeTime, formatViews } from '../utils/format';
+import { decodeHtmlEntities, formatRelativeTime, formatShortRelativeTime, formatViews } from '../utils/format';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -14,7 +14,7 @@ import { YouTubeVerifiedIcon } from './YouTubeIcons';
 
 interface VideoCardProps {
   video: VideoItem;
-  layout?: 'grid' | 'row' | 'compact' | 'channel-row';
+  layout?: 'grid' | 'row' | 'compact' | 'channel-row' | 'responsive-compact';
   eager?: boolean;
   onSaveToPlaylist?: (video: VideoItem) => void;
   onDownload?: (video: VideoItem) => void;
@@ -115,6 +115,85 @@ export const VideoCard = memo(function VideoCard({
       }
     : undefined;
 
+  /* Responsive compact-on-mobile / rich-grid-on-desktop (single DOM node) */
+  if (layout === 'responsive-compact') {
+    return (
+      <article className="group flex flex-row sm:flex-col gap-2.5 sm:gap-0 relative">
+        <Link to={watchUrl} className="w-[160px] sm:w-full shrink-0 block relative">
+          <VideoThumbnail
+            src={video.thumbnailUrl}
+            alt={decodeHtmlEntities(video.title)}
+            durationSeconds={video.durationSeconds}
+            isLive={isLive}
+            progressPct={progressPct}
+            eager={eager}
+            roundedClassName="rounded-lg sm:rounded-xl"
+          >
+            <button
+              type="button"
+              onClick={handleWatchLater}
+              title={video.inWatchLater ? 'Saved in Watch later' : 'Watch later'}
+              aria-label="Watch later"
+              className="hidden sm:group-hover:flex items-center justify-center absolute top-2 right-2 w-7 h-7 rounded bg-black/80 hover:bg-black text-white transition-opacity"
+            >
+              <Clock className="w-4 h-4" />
+            </button>
+          </VideoThumbnail>
+        </Link>
+
+        <div className="flex flex-1 gap-0 sm:gap-3 pt-0 sm:pt-3 min-w-0 relative">
+          <Link to={channelUrl} className="hidden sm:block shrink-0 mt-0.5" aria-label={`Go to ${decodeHtmlEntities(video.channelName)}`}>
+            <ChannelAvatar src={video.channelAvatar} name={decodeHtmlEntities(video.channelName)} size="sm" isLive={isLive} />
+          </Link>
+
+          <div className="flex-1 min-w-0 pr-7">
+            <Link to={watchUrl} className="block">
+              <h3 className="text-[14px] sm:text-[16px] font-medium leading-[20px] sm:leading-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] line-clamp-2">
+                {decodeHtmlEntities(video.title)}
+              </h3>
+            </Link>
+            <Link
+              to={channelUrl}
+              className="text-[12px] sm:text-[14px] leading-[18px] sm:leading-[20px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] flex items-center gap-1 min-w-0 mt-0.5 sm:mt-1"
+            >
+              <span className="truncate">{decodeHtmlEntities(video.channelName)}</span>
+              {video.sourceType === 'youtube' && <YouTubeVerifiedIcon className="hidden sm:block w-3.5 h-3.5 shrink-0" />}
+            </Link>
+            <div className="text-[12px] sm:text-[14px] leading-[18px] sm:leading-[20px] text-[#606060] dark:text-[#aaaaaa] truncate">
+              {formatViews(video.viewsCount)} • {formatShortRelativeTime(video.publishedAt)}
+            </div>
+          </div>
+
+          <div className="absolute top-0 right-0 sm:top-2.5">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setMenuOpen((p) => !p);
+              }}
+              className="w-8 h-8 flex items-center justify-center rounded-full text-[#606060] dark:text-[#aaaaaa] hover:bg-black/5 dark:hover:bg-white/10"
+              aria-label="More actions"
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+            <VideoActionMenu
+              video={video}
+              open={menuOpen}
+              onClose={() => setMenuOpen(false)}
+              onWatchLater={handleWatchLater}
+              onSaveToPlaylist={handleMenuSavePlaylist}
+              onDownload={handleMenuDownload}
+              onNotInterested={handleMenuNotInterested}
+              onDontRecommendChannel={handleMenuDontRecommendChannel}
+              onShare={handleShare}
+            />
+          </div>
+        </div>
+      </article>
+    );
+  }
+
   /* Watch Page Up-Next & Mobile Recommendations Compact Item (168x94 desktop / 160x90 mobile) */
   if (layout === 'compact') {
     return (
@@ -143,7 +222,7 @@ export const VideoCard = memo(function VideoCard({
             {video.channelName}
           </Link>
           <div className="text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] truncate">
-            {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
+            {formatViews(video.viewsCount)} • {formatShortRelativeTime(video.publishedAt)}
           </div>
         </div>
         <div className="absolute top-0 right-0">
@@ -207,7 +286,7 @@ export const VideoCard = memo(function VideoCard({
               </h3>
             </Link>
             <div className="sm:hidden text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
-              {decodeHtmlEntities(video.channelName)} • {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
+              {decodeHtmlEntities(video.channelName)} • {formatViews(video.viewsCount)} • {formatShortRelativeTime(video.publishedAt)}
             </div>
             <div className="hidden sm:block text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-1">
               {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
@@ -293,9 +372,9 @@ export const VideoCard = memo(function VideoCard({
             </h3>
           </Link>
 
-          {/* Mobile single-line metadata matching lockupMetadataViewModel ("Channel • 70M views • 2 years ago") */}
+          {/* Mobile single-line metadata matching lockupMetadataViewModel ("Channel • 122K views • 7d ago") */}
           <div className="sm:hidden text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
-            {decodeHtmlEntities(video.channelName)} • {formatViews(video.viewsCount)} • {formatRelativeTime(video.publishedAt)}
+            {decodeHtmlEntities(video.channelName)} • {formatViews(video.viewsCount)} • {formatShortRelativeTime(video.publishedAt)}
           </div>
 
           {/* Desktop 2-line metadata */}

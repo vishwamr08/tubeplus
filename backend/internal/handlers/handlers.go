@@ -194,12 +194,8 @@ func (s *Server) Health(w http.ResponseWriter, _ *http.Request) {
 	if s.ObjStorage != nil && s.ObjStorage.Mode() != "local" {
 		storageMode = s.ObjStorage.Mode()
 	}
-	dbMode := "ephemeral"
+	dbMode := "none"
 	serverMode := "stateless"
-	if _, isPG := s.Store.(*state.PostgresStore); isPG {
-		dbMode = "supabase_postgres"
-		serverMode = "persistent"
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":   "ok",
 		"version":  "2.0.0",

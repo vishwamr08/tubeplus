@@ -262,7 +262,7 @@ export function Sidebar({
   const miniRail = (
     <nav
       aria-label="Mini sidebar navigation"
-      className="hidden md:flex flex-col items-center w-[72px] shrink-0 py-1 sticky top-14 h-[calc(100vh-56px)] bg-white dark:bg-[#0f0f0f] z-30"
+      className="hidden md:flex flex-col items-center w-[72px] shrink-0 py-1 h-full overflow-y-auto bg-white dark:bg-[#0f0f0f] z-30"
     >
       {primaryItems.map((item) => {
         const IconComp = item.icon;
@@ -316,7 +316,7 @@ export function Sidebar({
         ) : (
           <aside
             aria-label="Sidebar navigation"
-            className="hidden md:block w-[240px] shrink-0 sticky top-14 h-[calc(100vh-56px)] overflow-y-auto bg-white dark:bg-[#0f0f0f] z-30"
+            className="hidden md:block w-[240px] shrink-0 h-full overflow-y-auto bg-white dark:bg-[#0f0f0f] z-30"
           >
             {renderExpandedSections(false)}
           </aside>

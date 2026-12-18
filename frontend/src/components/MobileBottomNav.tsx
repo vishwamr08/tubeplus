@@ -13,9 +13,15 @@ interface MobileBottomNavProps {
   onOpenCreate?: () => void;
 }
 
-/* Matches YouTube mobile 5-tab pivot bar: Home, Shorts, Create, Subscriptions, You */
+const prefetchRoute = (key: 'shorts' | 'subs' | 'profile') => {
+  if (key === 'shorts') void import('../pages/ShortsPage');
+  else if (key === 'subs') void import('../pages/SubscriptionsPage');
+  else if (key === 'profile') void import('../pages/ProfilePage');
+};
+
+/* Matches YouTube Android 5-tab bottom navigation: Home, Shorts, Create (+), Subscriptions, You */
 export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
-  const { user, openAuthModal } = useAuth();
+  const { user } = useAuth();
   const location = useLocation();
   const [avatarError, setAvatarError] = useState(false);
 
@@ -25,6 +31,7 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
 
   const isShorts = location.pathname === '/shorts' || location.pathname.startsWith('/shorts/');
   const isYouActive =
+    location.pathname === '/profile' ||
     location.pathname === '/library' ||
     location.pathname === '/history' ||
     location.pathname === '/playlists' ||
@@ -32,38 +39,29 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
     location.pathname === '/your-videos' ||
     location.pathname === '/watch-later' ||
     location.pathname === '/liked' ||
-    location.pathname === '/downloads' ||
-    location.pathname === '/profile';
+    location.pathname === '/downloads';
 
   const tabClass = (isActive: boolean) =>
-    `flex flex-col items-center justify-center gap-0.5 flex-1 h-14 min-w-0 px-1 text-[11px] leading-[13px] transition-colors ${
+    `flex flex-col items-center justify-center gap-0.5 flex-1 h-[52px] min-w-0 px-1 text-[10px] leading-[12px] tracking-tight transition-colors ${
       isShorts
         ? isActive
           ? 'text-white font-medium'
-          : 'text-white/80 font-normal'
+          : 'text-white/75 font-normal'
         : isActive
           ? 'text-[#0f0f0f] dark:text-[#f1f1f1] font-medium'
-          : 'text-[#0f0f0f]/80 dark:text-[#f1f1f1]/85 font-normal'
+          : 'text-[#0f0f0f]/80 dark:text-[#f1f1f1]/80 font-normal'
     }`;
-
-  const handleCreateClick = () => {
-    if (!user) {
-      openAuthModal();
-      return;
-    }
-    onOpenCreate?.();
-  };
 
   return (
     <nav
       aria-label="Mobile bottom navigation"
       className={`md:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe border-t ${
         isShorts
-          ? 'bg-[#0f0f0f]/95 border-white/15 text-white backdrop-blur-xl'
-          : 'ytm-frosted-pivot border-black/10 dark:border-white/15 text-[#0f0f0f] dark:text-[#f1f1f1]'
+          ? 'bg-[#0f0f0f] border-white/10 text-white'
+          : 'bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-xl border-black/[0.08] dark:border-white/[0.08] text-[#0f0f0f] dark:text-[#f1f1f1]'
       }`}
     >
-      <div className="flex items-center justify-around h-14">
+      <div className="flex items-center justify-around h-[52px]">
         <NavLink to="/" end className={({ isActive }) => tabClass(isActive)}>
           {({ isActive }) => (
             <>
@@ -73,7 +71,11 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
           )}
         </NavLink>
 
-        <NavLink to="/shorts" className={({ isActive }) => tabClass(isActive)}>
+        <NavLink
+          to="/shorts"
+          onPointerDown={() => prefetchRoute('shorts')}
+          className={({ isActive }) => tabClass(isActive)}
+        >
           {({ isActive }) => (
             <>
               <YouTubeShortsIcon className="w-6 h-6 shrink-0" filled={isActive} />
@@ -84,24 +86,26 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
 
         <button
           type="button"
-          onClick={handleCreateClick}
+          onClick={() => onOpenCreate?.()}
           aria-label="Create"
-          className={`flex flex-col items-center justify-center flex-1 h-14 min-w-0 px-1 transition-transform active:scale-95 ${
+          className={`flex flex-col items-center justify-center flex-1 h-[52px] min-w-0 px-1 transition-transform active:scale-95 ${
             isShorts ? 'text-white' : 'text-[#0f0f0f] dark:text-[#f1f1f1]'
           }`}
         >
           <span
             className={`w-9 h-9 rounded-full flex items-center justify-center ${
-              isShorts
-                ? 'bg-white/15'
-                : 'bg-black/[0.06] dark:bg-white/[0.12]'
+              isShorts ? 'bg-white/15' : 'bg-black/[0.06] dark:bg-white/[0.12]'
             }`}
           >
             <YouTubeCreateCircleIcon className="w-6 h-6" />
           </span>
         </button>
 
-        <NavLink to="/subscriptions" className={({ isActive }) => tabClass(isActive)}>
+        <NavLink
+          to="/subscriptions"
+          onPointerDown={() => prefetchRoute('subs')}
+          className={({ isActive }) => tabClass(isActive)}
+        >
           {({ isActive }) => (
             <>
               <YouTubeSubscriptionsIcon className="w-6 h-6 shrink-0" filled={isActive} />
@@ -110,7 +114,11 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
           )}
         </NavLink>
 
-        <NavLink to="/library" className={() => tabClass(isYouActive)}>
+        <NavLink
+          to="/profile"
+          onPointerDown={() => prefetchRoute('profile')}
+          className={() => tabClass(isYouActive)}
+        >
           <>
             {user?.avatarUrl && !avatarError ? (
               <img

@@ -14,7 +14,7 @@ import (
 )
 
 // ensureAuthenticatedUserProfile guarantees that a valid JWT identity has a corresponding
-// profiles row in PostgreSQL / state.Store before FK-constrained mutations execute.
+// profile record in state.Store before user-scoped mutations execute.
 func (s *Server) ensureAuthenticatedUserProfile(ctx context.Context, claims *auth.Claims) {
 	if s == nil || s.Store == nil || claims == nil || strings.TrimSpace(claims.UserID) == "" {
 		return

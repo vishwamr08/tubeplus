@@ -205,8 +205,8 @@ export function SubscriptionsPage() {
   return (
     <div className="max-w-[2000px] mx-auto sm:px-6 pt-3 pb-20 md:pb-12 space-y-4 sm:space-y-6">
       {/* Header + Controls */}
-      <div className="px-3 sm:px-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div>
+      <div className="px-3 sm:px-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="hidden sm:block">
           <h1 className="text-[20px] sm:text-[24px] font-bold flex items-center gap-2 tracking-tight">
             <span>Subscriptions</span>
           </h1>

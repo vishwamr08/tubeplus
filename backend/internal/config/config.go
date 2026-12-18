@@ -18,9 +18,6 @@ type Config struct {
 	MediaSigningSecret    string
 	TokenEncryptionKey    string
 	JWTTTL                time.Duration
-	DatabaseURL           string
-	SupabaseURL           string
-	SupabaseAnonKey       string
 	GoogleClientID        string
 	GoogleClientSecret    string
 	GoogleAndroidClientID string
@@ -175,9 +172,6 @@ func Load() (*Config, error) {
 		MediaSigningSecret:    mediaSecret,
 		TokenEncryptionKey:    firstNonEmpty(os.Getenv("TOKEN_ENCRYPTION_KEY"), jwtSecret),
 		JWTTTL:                time.Duration(jwtHours) * time.Hour,
-		DatabaseURL:           firstNonEmpty(os.Getenv("DATABASE_URL"), os.Getenv("SUPABASE_DB_URL"), os.Getenv("POSTGRES_URL")),
-		SupabaseURL:           strings.TrimSpace(os.Getenv("SUPABASE_URL")),
-		SupabaseAnonKey:       strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
 		GoogleClientID:        strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
 		GoogleClientSecret:    strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
 		GoogleAndroidClientID: strings.TrimSpace(os.Getenv("GOOGLE_ANDROID_CLIENT_ID")),

@@ -27,10 +27,18 @@ import { useToast } from '../context/ToastContext';
 import { formatSubscribers, formatViews, resolveMediaUrl } from '../utils/format';
 import { isNativeApp } from '../native/capacitor';
 import { ChannelAvatar } from '../components/ChannelAvatar';
+import { CastSheet } from '../components/CastSheet';
 import { DownloadModal } from '../components/DownloadModal';
 import { VideoCard } from '../components/VideoCard';
 import { VideoThumbnail } from '../components/VideoThumbnail';
-import { YouTubeShortsIcon } from '../components/YouTubeIcons';
+import {
+  YouTubeCastIcon,
+  YouTubeDownloadsIcon,
+  YouTubeLikedIcon,
+  YouTubeShortsIcon,
+  YouTubeWatchLaterIcon,
+  YouTubeYourVideosIcon,
+} from '../components/YouTubeIcons';
 import { useDownloads } from '../utils/downloads';
 import { saveDeviceSettings } from '../utils/settings';
 import type { UserPreferences, VideoItem } from '../types';
@@ -71,6 +79,7 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
   const [libraryFilter, setLibraryFilter] = useState<'recents' | 'downloaded' | 'playlists' | 'courses' | 'watch-later'>('recents');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [castOpen, setCastOpen] = useState(false);
   const [mobileManageOpen, setMobileManageOpen] = useState(() => Boolean(searchParams.get('tab')));
   const manageSectionRef = useRef<HTMLDivElement>(null);
   const downloads = useDownloads(user?.id);
@@ -365,6 +374,14 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
         <div className="flex items-center gap-0.5">
           <button
             type="button"
+            onClick={() => setCastOpen(true)}
+            aria-label="Cast"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <YouTubeCastIcon className="w-[21px] h-[21px]" />
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setAccountMenuOpen(false);
               setNotifOpen((o) => !o);
@@ -600,60 +617,64 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           </Link>
           <Link
             to="/history"
-            className="hidden sm:inline-flex px-3.5 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+            className="inline-flex px-3.5 py-1.5 rounded-full border border-black/15 dark:border-white/20 text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10"
           >
             View all
           </Link>
         </div>
 
         <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar items-start">
-          {videoHistory.slice(0, 8).map((v) => (
-            <Link
-              key={`you-hist-${v.id}`}
-              to={`/watch/${encodeURIComponent(v.id)}`}
-              className="w-[152px] shrink-0 group"
-            >
-              <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] mb-1.5">
-                <VideoThumbnail
-                  src={v.thumbnailUrl}
-                  alt={v.title}
-                  durationSeconds={v.durationSeconds}
-                  showDuration={false}
-                />
-                {v.isShort && (
-                  <span className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 flex items-center justify-center">
-                    <YouTubeShortsIcon className="w-3.5 h-3.5 text-white" filled />
-                  </span>
-                )}
-                <div className="absolute bottom-0 inset-x-0 h-[3px] bg-white/30">
-                  <div className="h-full w-2/3 yt-progress-gradient" />
+          {videoHistory.slice(0, 8).map((v) => {
+            const pct =
+              v.watchProgressSeconds && v.durationSeconds > 0
+                ? Math.min(100, Math.round((v.watchProgressSeconds / v.durationSeconds) * 100))
+                : 0;
+            return (
+              <Link
+                key={`you-hist-${v.id}`}
+                to={`/watch/${encodeURIComponent(v.id)}`}
+                className="w-[152px] shrink-0 group"
+              >
+                <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] mb-1.5">
+                  <VideoThumbnail
+                    src={v.thumbnailUrl}
+                    alt={v.title}
+                    durationSeconds={v.durationSeconds}
+                    progressPct={pct}
+                    showDuration={true}
+                  />
+                  {v.isShort && (
+                    <span className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 flex items-center justify-center">
+                      <YouTubeShortsIcon className="w-3.5 h-3.5 text-white" filled />
+                    </span>
+                  )}
                 </div>
-              </div>
-              <div className="flex items-start justify-between gap-1">
-                <div className="text-[13px] font-medium line-clamp-2 leading-snug text-[#0f0f0f] dark:text-[#f1f1f1] flex-1">
-                  {v.title}
+                <div className="flex items-start justify-between gap-1">
+                  <div className="text-[13px] font-medium line-clamp-2 leading-snug text-[#0f0f0f] dark:text-[#f1f1f1] flex-1">
+                    {v.title}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Remove from history"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void api.deleteHistoryItem(v.id).then(() => {
+                        void qc.invalidateQueries({ queryKey: ['history'] });
+                        showToast('Removed from watch history');
+                      });
+                    }}
+                    className="p-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-[#606060] dark:text-[#aaaaaa] shrink-0"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  aria-label="Remove from history"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    void api.deleteHistoryItem(v.id).then(() => {
-                      void qc.invalidateQueries({ queryKey: ['history'] });
-                      showToast('Removed from watch history');
-                    });
-                  }}
-                  className="p-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-[#606060] dark:text-[#aaaaaa] shrink-0"
-                >
-                  <MoreHorizontal className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
-                {v.channelName}
-              </div>
-            </Link>
-          ))}
+                <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
+                  {v.channelName}
+                </div>
+              </Link>
+            );
+          })}
 
           {shortsHistory.length > 0 && (
             <Link to="/shorts" className="w-[152px] shrink-0 group">
@@ -949,6 +970,68 @@ export function ProfilePage({ defaultTab = 'profile' }: { defaultTab?: 'profile'
           )}
         </div>
       </section>
+
+      {/* YouTube "You" Quick Menu List (matches Reference 01:36-01:48) */}
+      <section className="md:hidden pt-2 border-t border-black/10 dark:border-white/10 divide-y divide-black/[0.04] dark:divide-white/[0.04]">
+        <Link
+          to="/your-videos"
+          className="flex items-center justify-between gap-4 py-3 px-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
+        >
+          <span className="flex items-center gap-4 text-[15px]">
+            <YouTubeYourVideosIcon className="w-6 h-6 shrink-0" />
+            <span>Your videos</span>
+          </span>
+          <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
+        </Link>
+        <Link
+          to="/downloads"
+          className="flex items-center justify-between gap-4 py-3 px-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
+        >
+          <span className="flex items-center gap-4 text-[15px]">
+            <YouTubeDownloadsIcon className="w-6 h-6 shrink-0" />
+            <span>Downloads</span>
+          </span>
+          <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+            {downloads.length > 0 ? `${downloads.length} saved` : ''}
+          </span>
+        </Link>
+        <Link
+          to="/shorts"
+          className="flex items-center justify-between gap-4 py-3 px-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
+        >
+          <span className="flex items-center gap-4 text-[15px]">
+            <YouTubeShortsIcon className="w-6 h-6 shrink-0" />
+            <span>Saved Shorts</span>
+          </span>
+          <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa]" />
+        </Link>
+        <Link
+          to="/watch-later"
+          className="flex items-center justify-between gap-4 py-3 px-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
+        >
+          <span className="flex items-center gap-4 text-[15px]">
+            <YouTubeWatchLaterIcon className="w-6 h-6 shrink-0" />
+            <span>Watch later</span>
+          </span>
+          <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+            {watchLaterItems.length > 0 ? watchLaterItems.length : ''}
+          </span>
+        </Link>
+        <Link
+          to="/liked"
+          className="flex items-center justify-between gap-4 py-3 px-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl"
+        >
+          <span className="flex items-center gap-4 text-[15px]">
+            <YouTubeLikedIcon className="w-6 h-6 shrink-0" />
+            <span>Liked videos</span>
+          </span>
+          <span className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+            {likedTotalCount > 0 ? likedTotalCount.toLocaleString() : ''}
+          </span>
+        </Link>
+      </section>
+
+      <CastSheet open={castOpen} onClose={() => setCastOpen(false)} />
 
       {/* Account Management Tabs (desktop always visible; mobile only when explicitly opened) */}
       <div className={mobileManageOpen ? 'space-y-4' : 'hidden md:block space-y-4'}>

@@ -9,19 +9,21 @@ import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { MiniPlayerDock } from './components/MiniPlayerDock';
+import { CreateSheet } from './components/CreateSheet';
+import { useAuth } from './context/AuthContext';
 import { HomePage } from './pages/HomePage';
-import { ShortsPage } from './pages/ShortsPage';
-import { SubscriptionsPage } from './pages/SubscriptionsPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { WatchPage } from './pages/WatchPage';
-import { SearchPage } from './pages/SearchPage';
-import { ChannelPage } from './pages/ChannelPage';
-import { LibraryPage } from './pages/LibraryPage';
-import { LikedVideosPage } from './pages/LikedVideosPage';
 import { initNativeShell } from './native/capacitor';
 import { localStore } from './utils/localStore';
 import { WifiOff } from 'lucide-react';
 
+const ShortsPage = lazy(() => import('./pages/ShortsPage').then((m) => ({ default: m.ShortsPage })));
+const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
+const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })));
+const ChannelPage = lazy(() => import('./pages/ChannelPage').then((m) => ({ default: m.ChannelPage })));
+const LibraryPage = lazy(() => import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })));
+const LikedVideosPage = lazy(() => import('./pages/LikedVideosPage').then((m) => ({ default: m.LikedVideosPage })));
 const AuthModal = lazy(() => import('./components/AuthModal').then((m) => ({ default: m.AuthModal })));
 const UploadModal = lazy(() => import('./components/UploadModal').then((m) => ({ default: m.UploadModal })));
 
@@ -63,7 +65,9 @@ function AppShell() {
     return typeof window !== 'undefined' ? window.innerWidth < 1312 : false;
   });
   const [userToggledSidebar, setUserToggledSidebar] = useState(false);
+  const { user, openAuthModal } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [inPip, setInPip] = useState(false);
@@ -107,10 +111,27 @@ function AppShell() {
   const hideMobileHeader =
     location.pathname === '/settings' ||
     location.pathname === '/profile' ||
+    location.pathname === '/history' ||
+    location.pathname === '/liked' ||
+    location.pathname === '/downloads' ||
+    location.pathname === '/watch-later' ||
+    location.pathname === '/playlists' ||
+    location.pathname.startsWith('/playlists/') ||
+    location.pathname === '/your-videos' ||
     isSearchRoute ||
     isShortsRoute ||
     isChannelRoute ||
     isWatchRoute;
+
+  const routeGroupKey = isShortsRoute
+    ? 'shorts'
+    : isWatchRoute
+      ? 'watch'
+      : isChannelRoute
+        ? 'channel'
+        : isSearchRoute
+          ? 'search'
+          : location.pathname;
 
   return (
     <div className="min-h-screen overflow-x-clip bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-[#f1f1f1] flex flex-col">
@@ -142,8 +163,9 @@ function AppShell() {
         )}
 
         <main className="flex-1 min-w-0 isolate">
-          <Suspense fallback={<PageFallback />}>
-            <Routes>
+          <div key={routeGroupKey} className="yt-route-enter min-w-0">
+            <Suspense fallback={<PageFallback />}>
+              <Routes>
               <Route path="/" element={<HomePage onOpenExplore={() => setMobileMenuOpen(true)} />} />
               <Route path="/search" element={<SearchPage />} />
               <Route path="/watch/:id" element={<WatchPage />} />
@@ -165,12 +187,24 @@ function AppShell() {
               <Route path="/privacy" element={<PrivacyPolicyPage />} />
               <Route path="/terms" element={<TermsPage />} />
               <Route path="*" element={<HomePage onOpenExplore={() => setMobileMenuOpen(true)} />} />
-            </Routes>
-          </Suspense>
+              </Routes>
+            </Suspense>
+          </div>
         </main>
       </div>
 
-      {!inPip && !isWatchRoute && <MobileBottomNav onOpenCreate={() => setUploadOpen(true)} />}
+      {!inPip && !isWatchRoute && <MobileBottomNav onOpenCreate={() => setCreateSheetOpen(true)} />}
+      <CreateSheet
+        open={createSheetOpen}
+        onClose={() => setCreateSheetOpen(false)}
+        onUploadVideo={() => {
+          if (!user) {
+            openAuthModal();
+            return;
+          }
+          setUploadOpen(true);
+        }}
+      />
       <Suspense fallback={null}>
         <AuthModal />
         {uploadOpen && <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} />}

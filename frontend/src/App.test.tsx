@@ -43,6 +43,7 @@ import {
   loadLocalStore,
   localStore,
 } from './utils/localStore';
+import { resetLocalFirstMemoryCache } from './utils/indexedDb';
 import type { VideoItem } from './types';
 
 function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
@@ -138,6 +139,7 @@ function AuthModalHarness() {
 describe('TubePlus Platform UI', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    resetLocalFirstMemoryCache();
     localStorage.clear();
     sessionStorage.clear();
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Network disabled in unit tests'));
@@ -1774,6 +1776,79 @@ describe('TubePlus Platform UI', () => {
     await waitFor(() => {
       expect(delFbSpy).toHaveBeenCalled();
       expect(screen.getByText(sampleYouTubeVideo.title)).toBeInTheDocument();
+    });
+  });
+
+  it('renders YouTube mobile CastSheet, CreateSheet, PlaybackSettingsSheet, and History date grouping', async () => {
+    const { CastSheet } = await import('./components/CastSheet');
+    const { CreateSheet } = await import('./components/CreateSheet');
+    const { PlaybackSettingsSheet } = await import('./components/PlaybackSettingsSheet');
+
+    const onUpload = vi.fn();
+    const createRender = renderWithProviders(
+      <CreateSheet open={true} onClose={() => {}} onUploadVideo={onUpload} />
+    );
+    expect(screen.getByText('Upload a video')).toBeInTheDocument();
+    expect(screen.getByText('Create a playlist')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Upload a video'));
+    expect(onUpload).toHaveBeenCalled();
+    createRender.unmount();
+
+    const castRender = renderWithProviders(<CastSheet open={true} onClose={() => {}} />);
+    expect(screen.getByText('Connect to a device')).toBeInTheDocument();
+    expect(screen.getByText('Link with TV code')).toBeInTheDocument();
+    castRender.unmount();
+
+    const onSelectRate = vi.fn();
+    const onSelectQuality = vi.fn();
+    const onToggleLock = vi.fn();
+    const psRender = renderWithProviders(
+      <PlaybackSettingsSheet
+        open={true}
+        onClose={() => {}}
+        playbackRate={1}
+        onSelectRate={onSelectRate}
+        qualityLabel="Auto (720p)"
+        qualityOptions={[
+          { id: 'auto', label: 'Auto' },
+          { id: 'hd720', label: '720p HD' },
+        ]}
+        selectedQualityId="auto"
+        onSelectQuality={onSelectQuality}
+        captionsAvailable={true}
+        captionsOn={false}
+        onToggleCaptions={() => {}}
+        locked={false}
+        onToggleLock={onToggleLock}
+        loopEnabled={false}
+        onToggleLoop={() => {}}
+        pipSupported={true}
+        onTriggerPiP={() => {}}
+      />
+    );
+    expect(screen.getByText('Quality')).toBeInTheDocument();
+    expect(screen.getByText('Playback speed')).toBeInTheDocument();
+    expect(screen.getByText('Lock screen')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Playback speed'));
+    expect(screen.getByText('1.5x')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('1.5x'));
+    expect(onSelectRate).toHaveBeenCalledWith(1.5);
+    psRender.unmount();
+
+    const nowIso = new Date().toISOString();
+    const oldIso = new Date(Date.now() - 5 * 86_400_000).toISOString();
+    vi.spyOn(api, 'getHistory').mockResolvedValue({
+      items: [
+        { ...sampleYouTubeVideo, id: 'yt_today1', title: 'Today Watched Tutorial', watchedAt: nowIso },
+        { ...sampleYouTubeVideo, id: 'yt_old1', title: 'Older Watched Lecture', watchedAt: oldIso },
+      ],
+    });
+    renderWithProviders(<LibraryPage section="history" />, '/history');
+    await waitFor(() => {
+      expect(screen.getByText('Today')).toBeInTheDocument();
+      expect(screen.getByText('Older')).toBeInTheDocument();
+      expect(screen.getByText('Today Watched Tutorial')).toBeInTheDocument();
+      expect(screen.getByText('Older Watched Lecture')).toBeInTheDocument();
     });
   });
 });

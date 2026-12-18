@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeft,
   ChevronDown,
   Edit3,
   Flag,
   ListVideo,
   Loader2,
   MessageSquare,
+  Send,
   ThumbsUp,
   Trash2,
 } from 'lucide-react';
@@ -19,10 +21,16 @@ import { WatchPageSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
+import { BottomSheet } from '../components/BottomSheet';
+import { ChannelAvatar } from '../components/ChannelAvatar';
 import { YouTubeSortIcon } from '../components/YouTubeIcons';
 import type { CommentItem, VideoItem } from '../types';
 import {
+  decodeHtmlEntities,
+  formatCompactCount,
   formatRelativeTime,
+  formatShortRelativeTime,
+  formatSubscribers,
   formatViews,
 } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
@@ -62,6 +70,7 @@ export function WatchPage() {
   const [theaterMode, setTheaterMode] = useState(false);
   const [relatedFilter, setRelatedFilter] = useState<'all' | 'channel' | 'category' | 'related'>('all');
   const [isPipMode, setIsPipMode] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
 
   const offlineRecord = useMemo(() => getDownloadRecord(id), [id, downloads]);
 
@@ -70,20 +79,28 @@ export function WatchPage() {
       const custom = e as CustomEvent<{ active?: boolean }>;
       setIsPipMode(Boolean(custom.detail?.active));
     };
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
     window.addEventListener('tubeplus-pip-change', onPip);
-    return () => window.removeEventListener('tubeplus-pip-change', onPip);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('tubeplus-pip-change', onPip);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, []);
 
   const videoQuery = useQuery({
     queryKey: ['video', id],
-    queryFn: () => api.getVideo(id),
+    queryFn: ({ signal }) => api.getVideo(id, signal),
     enabled: Boolean(id) && !(offlineMode && offlineRecord?.video),
   });
 
   useEffect(() => {
     let cancelled = false;
     let revokedUrl: string | null = null;
-    if (offlineRecord?.status === 'completed' && (offlineMode || !navigator.onLine || videoQuery.isError)) {
+    if (offlineRecord?.status === 'completed' && (offlineMode || !isOnline || videoQuery.isError)) {
       void resolveOfflinePlayableUrl(id).then((url) => {
         if (cancelled) {
           if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
@@ -99,12 +116,12 @@ export function WatchPage() {
       cancelled = true;
       if (revokedUrl) URL.revokeObjectURL(revokedUrl);
     };
-  }, [id, offlineRecord?.status, offlineMode, videoQuery.isError]);
+  }, [id, offlineRecord?.status, offlineMode, isOnline, videoQuery.isError]);
 
   const relatedQuery = useInfiniteQuery({
     queryKey: ['related', id],
     initialPageParam: '',
-    queryFn: ({ pageParam }) => api.getRelatedVideos(id, pageParam || undefined),
+    queryFn: ({ pageParam, signal }) => api.getRelatedVideos(id, pageParam || undefined, signal),
     getNextPageParam: (lastPage) =>
       lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,
     enabled: Boolean(id) && !offlineMode,
@@ -119,7 +136,7 @@ export function WatchPage() {
   const commentsQuery = useInfiniteQuery({
     queryKey: ['comments', id, commentSort],
     initialPageParam: '',
-    queryFn: ({ pageParam }) => api.getComments(id, commentSort, pageParam || undefined),
+    queryFn: ({ pageParam, signal }) => api.getComments(id, commentSort, pageParam || undefined, signal),
     getNextPageParam: (lastPage) => lastPage.nextPageToken || undefined,
     enabled: Boolean(id) && !offlineMode,
   });
@@ -321,9 +338,10 @@ export function WatchPage() {
           completed: false,
           video,
         })
+        .then(() => qc.invalidateQueries({ queryKey: ['history'] }))
         .catch(() => {});
     },
-    [user?.id, video, videoId]
+    [user?.id, video, videoId, qc]
   );
 
   const handleProgress = useCallback(
@@ -345,9 +363,14 @@ export function WatchPage() {
           completed: isCompleted || completedHistoryRef.current === key,
           video,
         })
+        .then(() => {
+          if (cleanDelta > 0 || isCompleted) {
+            void qc.invalidateQueries({ queryKey: ['history'] });
+          }
+        })
         .catch(() => {});
     },
-    [user?.id, video, videoId]
+    [user?.id, video, videoId, qc]
   );
 
   const handleMinimize = useCallback(
@@ -468,6 +491,17 @@ export function WatchPage() {
       <div className={theaterMode ? 'max-w-[1754px] mx-auto px-3 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_auto_1fr] gap-3.5 sm:gap-5 lg:gap-6' : 'contents'}>
       {!theaterMode && (
         <div className="sticky top-0 pt-safe lg:pt-0 z-30 bg-black lg:static lg:col-start-1 lg:row-start-1 order-1 lg:order-none -mx-3 sm:mx-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (window.history.length > 1) navigate(-1);
+              else navigate('/');
+            }}
+            aria-label="Go back"
+            className="lg:hidden absolute top-2.5 left-2.5 z-20 w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-sm"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
           <VideoPlayer
             ref={playerRef}
             video={video}
@@ -535,11 +569,9 @@ export function WatchPage() {
           onExpandDescription={() => setDescExpanded(true)}
         />
 
-        {/* YouTube-style rounded Description Box (teaser on desktop, full when expanded on any width) */}
+        {/* YouTube-style rounded Description Box (inline on desktop; mobile uses Description BottomSheet below player) */}
         <div
-          className={`mt-3 rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3 text-sm space-y-2 ${
-            descExpanded ? 'block' : 'hidden lg:block cursor-pointer hover:bg-[#e8e8e8] dark:hover:bg-[#323232]'
-          }`}
+          className="hidden lg:block mt-3 rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3 text-sm space-y-2 cursor-pointer hover:bg-[#e8e8e8] dark:hover:bg-[#323232]"
           onClick={() => {
             if (!descExpanded) setDescExpanded(true);
           }}
@@ -637,10 +669,10 @@ export function WatchPage() {
           />
         </button>
 
-        {/* Comments (desktop always visible, mobile expandable via teaser card above) */}
+        {/* Comments (desktop inline; mobile uses Comments BottomSheet below sticky player) */}
         <section
           id="comments"
-          className={`mt-3 lg:mt-0 ${mobileCommentsOpen ? 'block' : 'hidden lg:block'}`}
+          className="hidden lg:block mt-0"
         >
           <div className="flex items-center gap-6 mb-5 flex-wrap">
             <h2 className="text-[20px] font-bold">
@@ -1083,6 +1115,191 @@ export function WatchPage() {
           )}
         </div>
       </aside>
+      </div>
+
+      {/* Mobile Description Bottom Sheet (sits cleanly below sticky 16:9 player) */}
+      <div className="lg:hidden">
+        <BottomSheet
+          open={descExpanded}
+          onClose={() => setDescExpanded(false)}
+          title="Description"
+          topOffsetClass="top-[calc(56.25vw+env(safe-area-inset-top))] lg:top-0"
+          zIndexClass="z-[55]"
+        >
+          <div className="p-4 space-y-4 text-sm">
+            <h3 className="text-[16px] font-bold leading-snug text-[#0f0f0f] dark:text-[#f1f1f1]">
+              {decodeHtmlEntities(video.title)}
+            </h3>
+
+            <Link
+              to={`/channel/${encodeURIComponent(video.channelId)}`}
+              onClick={() => setDescExpanded(false)}
+              className="flex items-center gap-3 py-1"
+            >
+              <ChannelAvatar src={video.channelAvatar} name={video.channelName} size="sm" />
+              <div className="min-w-0">
+                <div className="font-semibold text-[14px] truncate">{decodeHtmlEntities(video.channelName)}</div>
+                <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa]">
+                  {formatSubscribers(video.subscribersCount || 0, video.hiddenSubscriberCount)}
+                </div>
+              </div>
+            </Link>
+
+            <div className="grid grid-cols-3 gap-2 text-center rounded-xl bg-[#f2f2f2] dark:bg-[#2a2a2a] p-3">
+              <div>
+                <div className="text-[15px] font-bold tabular-nums">{formatCompactCount(video.likesCount || 0)}</div>
+                <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">Likes</div>
+              </div>
+              <div>
+                <div className="text-[15px] font-bold tabular-nums">{formatCompactCount(video.viewsCount || 0)}</div>
+                <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">Views</div>
+              </div>
+              <div>
+                <div className="text-[15px] font-bold">
+                  {video.publishedAt ? new Date(video.publishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}
+                </div>
+                <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">Published</div>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#f2f2f2] dark:bg-[#2a2a2a] p-3.5 text-[13px] leading-relaxed whitespace-pre-line break-words text-[#0f0f0f] dark:text-[#f1f1f1]">
+              {video.description?.replace(/\n{2,}/g, '\n').trim() || 'No description provided.'}
+            </div>
+          </div>
+        </BottomSheet>
+
+        {/* Mobile Comments Bottom Sheet (sits cleanly below sticky 16:9 player matching Reference 02:55-02:57) */}
+        <BottomSheet
+          open={mobileCommentsOpen}
+          onClose={() => setMobileCommentsOpen(false)}
+          title="Comments"
+          subtitle={allComments.length > 0 ? formatCompactCount(allComments.length) : undefined}
+          topOffsetClass="top-[calc(56.25vw+env(safe-area-inset-top))] lg:top-0"
+          zIndexClass="z-[55]"
+          footer={
+            video.sourceType !== 'youtube' ? (
+              <form onSubmit={handleCommentSubmit} className="px-4 py-2.5 flex items-center gap-2">
+                <input
+                  type="text"
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder={user ? 'Add a comment...' : 'Sign in to add a comment...'}
+                  className="flex-1 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#2b2b2b] text-xs outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!commentText.trim() || commentMutation.isPending}
+                  aria-label="Post comment"
+                  className="w-8 h-8 rounded-full bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] disabled:opacity-40 flex items-center justify-center shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            ) : undefined
+          }
+        >
+          <div className="px-4 pt-3 pb-5 space-y-4">
+            <div className="flex items-center gap-2">
+              {(['top', 'newest'] as const).map((sortOpt) => (
+                <button
+                  key={sortOpt}
+                  type="button"
+                  onClick={() => setCommentSort(sortOpt)}
+                  className={`px-3.5 h-8 rounded-lg text-[13px] font-medium capitalize transition-colors ${
+                    commentSort === sortOpt
+                      ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                      : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#2a2a2a] dark:text-[#f1f1f1]'
+                  }`}
+                >
+                  {sortOpt === 'top' ? 'Top' : 'Newest'}
+                </button>
+              ))}
+            </div>
+
+            {commentsQuery.isLoading ? (
+              <div className="py-8 flex justify-center">
+                <Loader2 className="w-6 h-6 animate-spin text-[#3ea6ff]" />
+              </div>
+            ) : firstCommentPage?.disabled || (firstCommentPage?.reason && topLevelComments.length === 0) ? (
+              <div className="text-xs text-[#606060] dark:text-[#aaaaaa] py-4">
+                {firstCommentPage.reason || 'Comments are turned off for this video.'}
+              </div>
+            ) : topLevelComments.length === 0 ? (
+              <div className="text-xs text-[#606060] dark:text-[#aaaaaa] py-4">No comments yet.</div>
+            ) : (
+              <div className="space-y-4">
+                {topLevelComments.map((c) => {
+                  const replies = repliesByParent.get(c.id) || [];
+                  const expanded = Boolean(expandedReplies[c.id]);
+                  return (
+                    <div key={`mob-c-${c.id}`} className="space-y-2.5">
+                      <div className="flex gap-3">
+                        {c.authorAvatar ? (
+                          <img src={c.authorAvatar} alt={c.authorName} className="w-7 h-7 rounded-full object-cover shrink-0" />
+                        ) : (
+                          <div className="w-7 h-7 rounded-full bg-[#3ea6ff] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                            {c.authorName.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa] truncate">
+                            <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">{c.authorName}</span>
+                            {' • '}
+                            <span>{formatShortRelativeTime(c.createdAt)}</span>
+                          </div>
+                          <p className="mt-1 text-[13px] leading-snug whitespace-pre-line break-words text-[#0f0f0f] dark:text-[#f1f1f1]">
+                            {c.content}
+                          </p>
+                          <div className="mt-1.5 flex items-center gap-4 text-[11px] text-[#606060] dark:text-[#aaaaaa]">
+                            <span className="inline-flex items-center gap-1">
+                              <ThumbsUp className="w-3.5 h-3.5" />
+                              {c.likesCount > 0 ? formatCompactCount(c.likesCount) : ''}
+                            </span>
+                            {replies.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedReplies((prev) => ({ ...prev, [c.id]: !prev[c.id] }))}
+                                className="text-[12px] font-medium text-[#065fd4] dark:text-[#3ea6ff]"
+                              >
+                                {expanded ? `Hide ${replies.length} replies` : `${replies.length} replies`}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      {expanded && replies.length > 0 && (
+                        <div className="pl-9 space-y-2 border-l border-black/10 dark:border-white/10 ml-3">
+                          {replies.map((r) => (
+                            <div key={`mob-r-${r.id}`} className="flex gap-2 text-xs">
+                              <div className="w-6 h-6 rounded-full bg-[#272727] text-white text-[10px] flex items-center justify-center shrink-0">
+                                {r.authorName.charAt(0).toUpperCase()}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <span className="font-medium">{r.authorName}</span>{' '}
+                                <span className="text-[#888]">{formatShortRelativeTime(r.createdAt)}</span>
+                                <p className="text-[12px] mt-0.5 break-words">{r.content}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {commentsQuery.hasNextPage && (
+                  <button
+                    type="button"
+                    disabled={commentsQuery.isFetchingNextPage}
+                    onClick={() => void commentsQuery.fetchNextPage()}
+                    className="w-full py-2 rounded-full bg-[#f2f2f2] dark:bg-[#2a2a2a] text-xs font-medium"
+                  >
+                    {commentsQuery.isFetchingNextPage ? 'Loading more...' : 'Load more comments'}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </BottomSheet>
       </div>
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />

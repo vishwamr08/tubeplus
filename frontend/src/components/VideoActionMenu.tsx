@@ -47,7 +47,7 @@ export const VideoActionMenu = memo(function VideoActionMenu({
     <>
       {/* Mobile Bottom Sheet backdrop */}
       <div
-        className="sm:hidden fixed inset-0 z-[65] bg-black/50"
+        className="sm:hidden fixed inset-0 z-[65] bg-black/55 yt-backdrop-enter"
         aria-hidden="true"
         onClick={(e) => {
           e.stopPropagation();
@@ -56,7 +56,7 @@ export const VideoActionMenu = memo(function VideoActionMenu({
       />
       <div
         role="menu"
-        className={`fixed inset-x-0 bottom-0 z-[70] rounded-t-2xl bg-white dark:bg-[#212121] pb-safe sm:pb-2 sm:absolute sm:inset-auto ${posClass} sm:w-60 sm:rounded-xl sm:bg-white dark:sm:bg-[#282828] border-t sm:border border-black/10 dark:border-white/15 shadow-2xl py-2 text-[15px] sm:text-[14px] text-[#0f0f0f] dark:text-[#f1f1f1]`}
+        className={`fixed inset-x-0 bottom-0 z-[70] rounded-t-[16px] bg-white dark:bg-[#212121] pb-safe sm:pb-2 sm:absolute sm:inset-auto ${posClass} sm:w-60 sm:rounded-xl sm:bg-white dark:sm:bg-[#282828] border-t sm:border border-black/10 dark:border-white/15 shadow-2xl py-2 text-[15px] sm:text-[14px] text-[#0f0f0f] dark:text-[#f1f1f1] yt-sheet-enter sm:animate-none`}
         onClick={(e) => e.stopPropagation()}
       >
         <div

@@ -7,12 +7,10 @@ import {
   ListPlus,
   MessageSquare,
   MoreVertical,
-  Pause,
+  Music2,
   Play,
   ThumbsDown,
   ThumbsUp,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { decodeHtmlEntities, formatViews, resolveMediaUrl } from '../utils/format';
@@ -65,7 +63,6 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   onPlaybackStart,
   onProgress,
   onTogglePause,
-  onToggleMute,
   onLike,
   onDislike,
   onSubscribe,
@@ -246,47 +243,17 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           </div>
         )}
 
-        {/* Top-left Play/Pause & Mute Controls inside frame */}
-        <div
-          className={`absolute ${
-            hideMobileOverlay ? 'top-14 md:top-3' : 'top-3'
-          } left-3 z-30 [transform:translateZ(0)] flex items-center gap-2`}
-        >
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onTogglePause();
-            }}
-            aria-label={isPaused ? 'Play' : 'Pause'}
-            className="w-10 h-10 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-sm text-white flex items-center justify-center"
-          >
-            {isPaused ? <Play className="w-5 h-5 fill-white ml-0.5" /> : <Pause className="w-5 h-5 fill-white" />}
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleMute();
-            }}
-            aria-label={muted ? 'Unmute' : 'Mute'}
-            className="w-10 h-10 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-sm text-white flex items-center justify-center"
-          >
-            {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-          </button>
-        </div>
-
-        {/* Bottom-left Reel Metadata Overlay (reelChannelBarViewModel + shortsVideoTitleViewModel) */}
+        {/* Bottom-left Reel Metadata Overlay (matching YouTube Android Shorts 00:19-00:31) */}
         <div
           className={`${
             hideMobileOverlay ? 'hidden md:block' : ''
-          } absolute inset-x-0 bottom-0 z-30 [transform:translateZ(0)] bg-gradient-to-t from-black/85 via-black/40 to-transparent pt-16 pb-4 pl-3 pr-16 md:pr-4 pointer-events-none`}
+          } absolute inset-x-0 bottom-0 z-30 [transform:translateZ(0)] bg-gradient-to-t from-black/85 via-black/35 to-transparent pt-20 pb-4 pl-3.5 pr-16 md:pr-4 pointer-events-none`}
         >
-          <div className="flex items-center gap-2.5 mb-2 pointer-events-auto">
+          <div className="flex items-center gap-2 mb-2 pointer-events-auto">
             <Link to={channelUrl} className="shrink-0">
               <ChannelAvatar src={video.channelAvatar} name={channelName} size="sm" />
             </Link>
-            <Link to={channelUrl} className="text-[14px] font-medium text-white truncate hover:underline drop-shadow">
+            <Link to={channelUrl} className="text-[14px] font-semibold text-white truncate hover:underline drop-shadow">
               {handle}
             </Link>
             <button
@@ -308,6 +275,10 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           <p className="text-[14px] leading-[20px] text-white line-clamp-2 drop-shadow pointer-events-auto">
             {titleText}
           </p>
+          <div className="mt-1.5 flex items-center gap-1.5 text-[12px] text-white/85 drop-shadow">
+            <Music2 className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Original sound • {channelName}</span>
+          </div>
         </div>
 
       </div>

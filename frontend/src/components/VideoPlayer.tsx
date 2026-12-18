@@ -4,7 +4,6 @@ import {
   AlertCircle,
   Captions,
   ExternalLink,
-  Gauge,
   Loader2,
   Maximize,
   Minimize2,
@@ -15,10 +14,12 @@ import {
   Settings,
   SkipBack,
   SkipForward,
+  Unlock,
   Volume2,
   VolumeX,
   WifiOff,
 } from 'lucide-react';
+import { PlaybackSettingsSheet, type QualityOption } from './PlaybackSettingsSheet';
 import type { VideoItem } from '../types';
 import { formatDuration, resolveMediaUrl } from '../utils/format';
 import { classifyPlaybackStatus, compatibilityCategoryLabel } from '../utils/playbackCompatibility';
@@ -286,7 +287,10 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   const [captionsOn, setCaptionsOn] = useState(false);
   const [qualities, setQualities] = useState<Array<{ index: number; label: string }>>([]);
   const [selectedQuality, setSelectedQuality] = useState<number>(-1);
+  const [ytQualityId, setYtQualityId] = useState<string>('auto');
   const [showSettings, setShowSettings] = useState(false);
+  const [screenLocked, setScreenLocked] = useState(false);
+  const [loopEnabled, setLoopEnabled] = useState(false);
 
   const [ytErrorMsg, setYtErrorMsg] = useState<string | null>(null);
   const [ytErrorCode, setYtErrorCode] = useState<number | undefined>(undefined);
@@ -654,11 +658,18 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     const handlePageHide = () => {
       accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
     };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
+      }
+    };
     window.addEventListener('pagehide', handlePageHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       destroyed = true;
       window.removeEventListener('pagehide', handlePageHide);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
       window.clearInterval(progressTimer);
       window.clearInterval(readyPoll);
@@ -804,11 +815,18 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     const handlePageHide = () => {
       accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
     };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
+      }
+    };
     window.addEventListener('pagehide', handlePageHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       cancelled = true;
       window.removeEventListener('pagehide', handlePageHide);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
       hlsRef.current?.destroy();
       hlsRef.current = null;
@@ -894,8 +912,11 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
 
   const handleRateChange = (rate: number) => {
     setPlaybackRateState(rate);
-    if (videoRef.current) videoRef.current.playbackRate = rate;
-    setShowSettings(false);
+    if (isYouTube) {
+      ytPlayerRef.current?.setPlaybackRate?.(rate);
+    } else if (videoRef.current) {
+      videoRef.current.playbackRate = rate;
+    }
   };
 
   const handleQualityChange = (idx: number) => {
@@ -903,8 +924,57 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     if (hlsRef.current) {
       hlsRef.current.currentLevel = idx;
     }
-    setShowSettings(false);
   };
+
+  const handleYouTubeQualityChange = (qId: string) => {
+    setYtQualityId(qId);
+    try {
+      ytPlayerRef.current?.setPlaybackQuality?.(qId === 'auto' ? 'default' : qId);
+    } catch {
+      // ignore if unsupported
+    }
+  };
+
+  const handleToggleCaptions = () => {
+    const next = !captionsOn;
+    setCaptionsOn(next);
+    if (isYouTube) {
+      try {
+        if (next) {
+          ytPlayerRef.current?.loadModule?.('captions');
+          ytPlayerRef.current?.setOption?.('captions', 'reload', true);
+        } else {
+          ytPlayerRef.current?.unloadModule?.('captions');
+        }
+      } catch {
+        // ignore if unsupported
+      }
+      return;
+    }
+    const tracks = videoRef.current?.textTracks;
+    if (tracks && tracks.length > 0) {
+      tracks[0].mode = next ? 'showing' : 'hidden';
+    }
+  };
+
+  const ytQualityOptions: QualityOption[] = [
+    { id: 'auto', label: 'Auto' },
+    { id: 'hd1080', label: '1080p HD' },
+    { id: 'hd720', label: '720p HD' },
+    { id: 'large', label: '480p' },
+    { id: 'medium', label: '360p' },
+  ];
+
+  const htmlQualityOptions: QualityOption[] = [
+    { id: '-1', label: 'Auto' },
+    ...qualities.map((q) => ({ id: String(q.index), label: q.label })),
+  ];
+
+  const activeQualityLabel = isYouTube
+    ? ytQualityOptions.find((q) => q.id === ytQualityId)?.label || 'Auto'
+    : selectedQuality === -1
+      ? 'Auto'
+      : qualities.find((q) => q.index === selectedQuality)?.label || 'Auto';
 
   const handlePiP = async () => {
     if (!deviceSettings.pipEnabled) {
@@ -1083,16 +1153,31 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
               </div>
             </div>
           ) : ytFallbackIframe && ytVideoId ? (
-            <iframe
-              src={`https://www.youtube.com/embed/${encodeURIComponent(ytVideoId)}?autoplay=${autoPlay ? 1 : 0}&playsinline=1&rel=0&enablejsapi=1${
-                isShortsVariant ? `&controls=0&loop=1&playlist=${encodeURIComponent(ytVideoId)}` : ''
-              }`}
-              title={video.title}
-              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-              referrerPolicy="strict-origin-when-cross-origin"
-              allowFullScreen
-              className="w-full h-full border-0"
-            />
+            <>
+              <iframe
+                src={`https://www.youtube.com/embed/${encodeURIComponent(ytVideoId)}?autoplay=${autoPlay ? 1 : 0}&playsinline=1&rel=0&enablejsapi=1${
+                  isShortsVariant ? `&controls=0&loop=1&playlist=${encodeURIComponent(ytVideoId)}` : ''
+                }`}
+                title={video.title}
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                referrerPolicy="strict-origin-when-cross-origin"
+                allowFullScreen
+                className="w-full h-full border-0"
+              />
+              {!isShortsVariant && (
+                <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowSettings(true)}
+                    aria-label="Playback settings"
+                    title="Playback settings"
+                    className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-sm transition-colors"
+                  >
+                    <Settings className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </>
           ) : (
             <>
               {ytLoading && (
@@ -1113,9 +1198,55 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                 </div>
               )}
               <div ref={ytContainerRef} className="relative z-0 w-full h-full [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:relative [&>iframe]:z-0" />
+              {!isShortsVariant && !ytErrorMsg && (
+                <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowSettings(true)}
+                    aria-label="Playback settings"
+                    title="Playback settings"
+                    className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-sm transition-colors"
+                  >
+                    <Settings className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+              {!isShortsVariant && screenLocked && (
+                <div className="absolute inset-0 z-30 bg-black/15 flex items-end justify-center pb-4">
+                  <button
+                    type="button"
+                    onClick={() => setScreenLocked(false)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 text-white text-xs font-semibold border border-white/20 shadow-lg"
+                  >
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span>Screen locked • Tap to unlock</span>
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>
+        {!isShortsVariant && (
+          <PlaybackSettingsSheet
+            open={showSettings}
+            onClose={() => setShowSettings(false)}
+            playbackRate={playbackRate}
+            onSelectRate={handleRateChange}
+            qualityLabel={activeQualityLabel}
+            qualityOptions={ytQualityOptions}
+            selectedQualityId={ytQualityId}
+            onSelectQuality={handleYouTubeQualityChange}
+            captionsAvailable={true}
+            captionsOn={captionsOn}
+            onToggleCaptions={handleToggleCaptions}
+            locked={screenLocked}
+            onToggleLock={() => setScreenLocked((p) => !p)}
+            loopEnabled={loopEnabled}
+            onToggleLoop={() => setLoopEnabled((p) => !p)}
+            pipSupported={false}
+            onTriggerPiP={() => {}}
+          />
+        )}
         {!isShortsVariant && isOffline && !ytErrorMsg && (
           <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-500/15 px-3 py-1.5 rounded-lg">
             <WifiOff className="w-3.5 h-3.5 shrink-0" />
@@ -1136,11 +1267,12 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       }
     >
       <video
-        key={`${video.id}-${forceNoCors ? 'nocors' : 'cors'}`}
+        key={`${video.id}-${offlineSrc ? 'offline' : forceNoCors ? 'nocors' : 'cors'}`}
         ref={videoRef}
         poster={optimizeThumbnailUrl(resolveMediaUrl(video.thumbnailUrl), deviceSettings.dataSaverEnabled)}
         preload={deviceSettings.dataSaverEnabled ? 'metadata' : 'auto'}
         playsInline
+        loop={loopEnabled}
         crossOrigin={useCorsAnonymous ? 'anonymous' : undefined}
         onClick={handleTogglePlay}
         onLoadStart={() => {
@@ -1414,82 +1546,47 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
             </button>
 
             {showSettings && (
-              <div className="absolute right-0 bottom-10 w-52 rounded-xl bg-[#1f1f1f] border border-white/10 shadow-xl p-2 text-xs z-30">
-                <div className="px-2 py-1 text-white/60 flex items-center gap-1.5">
-                  <Gauge className="w-3.5 h-3.5" />
-                  <span>Playback speed</span>
-                </div>
-                <div className="grid grid-cols-5 gap-1 px-1 pb-2">
-                  {[0.5, 1, 1.25, 1.5, 2].map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => handleRateChange(r)}
-                      className={`py-1 rounded ${
-                        playbackRate === r ? 'bg-white text-black font-medium' : 'hover:bg-white/10'
-                      }`}
-                    >
-                      {r}x
-                    </button>
-                  ))}
-                </div>
-
-                {qualities.length > 0 && (
-                  <>
-                    <div className="px-2 py-1 border-t border-white/10 text-white/60">Quality</div>
-                    <div className="flex flex-col gap-0.5 px-1">
-                      <button
-                        type="button"
-                        onClick={() => handleQualityChange(-1)}
-                        className={`text-left px-2 py-1 rounded ${
-                          selectedQuality === -1 ? 'bg-white text-black font-medium' : 'hover:bg-white/10'
-                        }`}
-                      >
-                        Auto
-                      </button>
-                      {qualities.map((q) => (
-                        <button
-                          key={q.index}
-                          type="button"
-                          onClick={() => handleQualityChange(q.index)}
-                          className={`text-left px-2 py-1 rounded ${
-                            selectedQuality === q.index ? 'bg-white text-black font-medium' : 'hover:bg-white/10'
-                          }`}
-                        >
-                          {q.label}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-                {audioTracks.length > 1 && (
-                  <>
-                    <div className="px-2 py-1 border-t border-white/10 text-white/60">Audio Track</div>
-                    <div className="flex flex-col gap-0.5 px-1">
-                      {audioTracks.map((tr) => (
-                        <button
-                          key={tr.index}
-                          type="button"
-                          onClick={() => {
-                            setSelectedAudioTrack(tr.index);
-                            if (hlsRef.current) hlsRef.current.audioTrack = tr.index;
-                            setShowSettings(false);
-                          }}
-                          className={`text-left px-2 py-1 rounded ${
-                            selectedAudioTrack === tr.index ? 'bg-white text-black font-medium' : 'hover:bg-white/10'
-                          }`}
-                        >
-                          {tr.label}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
+              <PlaybackSettingsSheet
+                open={showSettings}
+                onClose={() => setShowSettings(false)}
+                playbackRate={playbackRate}
+                onSelectRate={handleRateChange}
+                qualityLabel={activeQualityLabel}
+                qualityOptions={htmlQualityOptions}
+                selectedQualityId={String(selectedQuality)}
+                onSelectQuality={(idStr) => handleQualityChange(Number(idStr))}
+                captionsAvailable={Boolean(captionsSrc)}
+                captionsOn={captionsOn}
+                onToggleCaptions={handleToggleCaptions}
+                locked={screenLocked}
+                onToggleLock={() => setScreenLocked((p) => !p)}
+                loopEnabled={loopEnabled}
+                onToggleLoop={() => setLoopEnabled((p) => !p)}
+                pipSupported={deviceSettings.pipEnabled}
+                onTriggerPiP={() => void handlePiP()}
+                audioTracks={audioTracks}
+                selectedAudioTrack={selectedAudioTrack}
+                onSelectAudioTrack={(idx) => {
+                  setSelectedAudioTrack(idx);
+                  if (hlsRef.current) hlsRef.current.audioTrack = idx;
+                }}
+              />
             )}
           </div>
         </div>
       </div>
+      {screenLocked && (
+        <div className="absolute inset-0 z-30 bg-black/15 flex items-end justify-center pb-4">
+          <button
+            type="button"
+            onClick={() => setScreenLocked(false)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 text-white text-xs font-semibold border border-white/20 shadow-lg"
+          >
+            <Unlock className="w-3.5 h-3.5" />
+            <span>Screen locked • Tap to unlock</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }));

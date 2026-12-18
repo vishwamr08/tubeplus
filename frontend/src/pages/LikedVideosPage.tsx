@@ -1,19 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { RefreshCw, ShieldCheck, ThumbsUp } from 'lucide-react';
+import { ArrowLeft, Play, RefreshCw, Search, ShieldCheck, Shuffle, ThumbsUp } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { VideoGrid } from '../components/VideoGrid';
+import { VideoCard } from '../components/VideoCard';
 import { VideoGridSkeleton } from '../components/LoadingSkeleton';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
+import { CastSheet } from '../components/CastSheet';
+import { YouTubeCastIcon } from '../components/YouTubeIcons';
+import { resolveMediaUrl } from '../utils/format';
 import type { VideoItem } from '../types';
 
 export function LikedVideosPage() {
+  const navigate = useNavigate();
   const { user, openAuthModal, signInWithGoogle, signingInWithGoogle } = useAuth();
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [typeFilter, setTypeFilter] = useState<'all' | 'videos' | 'shorts'>('all');
+  const [castOpen, setCastOpen] = useState(false);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -75,6 +82,17 @@ export function LikedVideosPage() {
 
   const localItems = localLikedQ.data?.items || [];
 
+  const filteredYtItems = useMemo(() => {
+    if (typeFilter === 'all') return ytItems;
+    return ytItems.filter((v) => {
+      const isShort = v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65);
+      return typeFilter === 'shorts' ? isShort : !isShort;
+    });
+  }, [ytItems, typeFilter]);
+
+  const leadThumb = filteredYtItems[0]?.thumbnailUrl || ytItems[0]?.thumbnailUrl || localItems[0]?.thumbnailUrl;
+  const playTarget = filteredYtItems[0] || ytItems[0] || localItems[0];
+
   if (!user) {
     return (
       <div className="max-w-lg mx-auto py-16 px-4 text-center pb-24 md:pb-12">
@@ -95,43 +113,125 @@ export function LikedVideosPage() {
   }
 
   return (
-    <div className="max-w-[2000px] mx-auto px-3 sm:px-6 py-4 pb-24 md:pb-10 space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-full bg-[#ff0000]/10 text-[#ff0000] flex items-center justify-center shrink-0">
-            <ThumbsUp className="w-5 h-5" />
+    <div className="max-w-[2000px] mx-auto px-3 sm:px-6 pt-0 sm:py-4 pb-24 md:pb-10 space-y-6 sm:space-y-8">
+      {/* Mobile YouTube Top Navigation Bar */}
+      <div className="md:hidden sticky top-0 pt-safe z-30 -mx-3 px-2 h-12 flex items-center justify-between gap-2 yt-frosted-header border-b border-black/[0.06] dark:border-white/[0.08]">
+        <div className="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/profile'))}
+            aria-label="Go back"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <span className="text-[19px] font-bold tracking-tight truncate">Liked videos</span>
+        </div>
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setCastOpen(true)}
+            aria-label="Cast"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <YouTubeCastIcon className="w-5 h-5" />
+          </button>
+          <Link
+            to="/search"
+            aria-label="Search"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <Search className="w-5 h-5" />
+          </Link>
+        </div>
+      </div>
+
+      {/* Rich YouTube Playlist Header Card (matching Reference 01:38) */}
+      <div className="rounded-2xl bg-gradient-to-b from-black/[0.08] to-black/[0.02] dark:from-white/[0.1] dark:to-white/[0.02] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
+            {leadThumb && (
+              <div className="w-full sm:w-52 aspect-video rounded-xl overflow-hidden bg-[#272727] shrink-0">
+                <img src={resolveMediaUrl(leadThumb)} alt="Liked videos" className="w-full h-full object-cover" />
+              </div>
+            )}
+            <div className="min-w-0 space-y-1">
+              <h1 className="text-[22px] sm:text-2xl font-bold flex items-center gap-2 flex-wrap">
+                <span>Liked videos</span>
+                {firstPage?.connected && firstPage.channel && (
+                  <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-black/[0.06] dark:bg-white/[0.12] text-[#606060] dark:text-[#aaaaaa]">
+                    {firstPage.channel.channelTitle}
+                  </span>
+                )}
+              </h1>
+              <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                by {user.displayName || user.username} •{' '}
+                {firstPage?.connected
+                  ? firstPage.errorCode
+                    ? 'Additional read permission required to sync your liked library'
+                    : `Private • ${(firstPage.total || ytItems.length).toLocaleString()} videos`
+                  : 'Sign in with Google to sync your liked videos'}
+              </div>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold flex items-center gap-2 flex-wrap">
-              <span>Liked videos</span>
-              {firstPage?.connected && firstPage.channel && (
-                <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa]">
-                  {firstPage.channel.channelTitle}
-                </span>
-              )}
-            </h1>
-            <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-              {firstPage?.connected
-                ? firstPage.errorCode
-                  ? 'Additional read permission required to sync your liked library'
-                  : 'Private • Synced'
-                : 'Sign in with Google to sync your liked videos'}
-            </p>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {playTarget && (
+              <Link
+                to={`/watch/${encodeURIComponent(playTarget.id)}`}
+                className="inline-flex items-center gap-1.5 px-5 h-9 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-[13px] font-semibold"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>Play all</span>
+              </Link>
+            )}
+            {filteredYtItems.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const pick = filteredYtItems[Math.floor(Math.random() * filteredYtItems.length)];
+                  if (pick) navigate(`/watch/${encodeURIComponent(pick.id)}`);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 h-9 rounded-full bg-black/[0.06] dark:bg-white/[0.12] text-[13px] font-medium"
+              >
+                <Shuffle className="w-4 h-4" />
+                <span>Shuffle</span>
+              </button>
+            )}
+            {firstPage?.connected && (
+              <button
+                type="button"
+                onClick={() => setRefreshNonce((n) => n + 1)}
+                disabled={ytLikedQ.isFetching}
+                className="flex items-center gap-1.5 px-3.5 h-9 rounded-full text-xs font-medium bg-black/[0.06] dark:bg-white/[0.12] hover:bg-black/10 dark:hover:bg-white/20"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${ytLikedQ.isFetching ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {firstPage?.connected && (
+        {/* All / Videos / Shorts chips (matching Reference 01:38) */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+          {([
+            { id: 'all', label: 'All' },
+            { id: 'videos', label: 'Videos' },
+            { id: 'shorts', label: 'Shorts' },
+          ] as const).map((chip) => (
             <button
+              key={chip.id}
               type="button"
-              onClick={() => setRefreshNonce((n) => n + 1)}
-              disabled={ytLikedQ.isFetching}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+              onClick={() => setTypeFilter(chip.id)}
+              className={`px-3.5 h-8 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors ${
+                typeFilter === chip.id
+                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                  : 'bg-black/[0.06] text-[#0f0f0f] dark:bg-white/[0.12] dark:text-[#f1f1f1]'
+              }`}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${ytLikedQ.isFetching ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
+              {chip.label}
             </button>
-          )}
+          ))}
         </div>
       </div>
 
@@ -212,7 +312,18 @@ export function LikedVideosPage() {
           />
         ) : (
           <>
-            <VideoGrid videos={ytItems} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-x-4 sm:gap-y-8">
+              {filteredYtItems.map((v, idx) => (
+                <VideoCard
+                  key={`like-${v.id}`}
+                  video={v}
+                  layout="responsive-compact"
+                  eager={idx < 4}
+                  onSaveToPlaylist={setPlaylistVideo}
+                  onDownload={setDownloadVideo}
+                />
+              ))}
+            </div>
             <div ref={sentinelRef} className="h-4" />
             {ytLikedQ.isFetchNextPageError && (
               <div className="flex flex-col items-center gap-2 pt-2">
@@ -258,10 +369,21 @@ export function LikedVideosPage() {
         ) : localItems.length === 0 ? (
           <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">No TubePlus likes yet.</p>
         ) : (
-          <VideoGrid videos={localItems} onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-x-4 sm:gap-y-8">
+            {localItems.map((v) => (
+              <VideoCard
+                key={`local-like-${v.id}`}
+                video={v}
+                layout="responsive-compact"
+                onSaveToPlaylist={setPlaylistVideo}
+                onDownload={setDownloadVideo}
+              />
+            ))}
+          </div>
         )}
       </section>
 
+      <CastSheet open={castOpen} onClose={() => setCastOpen(false)} />
       {playlistVideo && <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />}
       <DownloadModal
         video={downloadVideo}

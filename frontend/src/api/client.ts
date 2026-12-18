@@ -29,8 +29,16 @@ import type {
 import { getOAuthRedirectOrigin, isNativeApp } from '../native/capacitor';
 import { loadDeviceSettings, saveDeviceSettings } from '../utils/settings';
 import { localStore } from '../utils/localStore';
+import {
+  addLocalRecommendationFeedback,
+  getHistoryTombstones,
+  listLocalRecommendationFeedback,
+  removeLocalRecommendationFeedback,
+  replaceLocalRecommendationFeedback,
+  setCachedCategories,
+} from '../utils/indexedDb';
 
-function getLocalUserScope(): string {
+export function getLocalUserScope(): string {
   try {
     const tok = getStoredToken();
     if (!tok) return 'guest';
@@ -186,7 +194,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     );
   }
 
-  const dedupeKey = method === 'GET' ? `${apiBase}${path}::${token || ''}` : '';
+  const dedupeKey = method === 'GET' && !init.signal ? `${apiBase}${path}::${token || ''}` : '';
   if (dedupeKey && inflightGets.has(dedupeKey)) {
     return inflightGets.get(dedupeKey) as Promise<T>;
   }
@@ -285,7 +293,7 @@ export const api = {
   health: () => request<{ status: string; version: string; storage?: string; sources?: SourcesStatus }>('/api/health'),
 
   getHome: (
-    params: { category?: string; sort?: string; shorts?: boolean; page?: number; pageToken?: string; limit?: number; refresh?: boolean } = {}
+    params: { category?: string; sort?: string; shorts?: boolean; page?: number; pageToken?: string; limit?: number; refresh?: boolean; signal?: AbortSignal } = {}
   ) => {
     const qs = new URLSearchParams();
     if (params.category && params.category !== 'All') qs.set('category', params.category);
@@ -296,18 +304,22 @@ export const api = {
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.refresh) qs.set('refresh', 'true');
     const q = qs.toString();
-    return request<PaginatedVideosResponse>(`/api/home${q ? `?${q}` : ''}`);
+    return request<PaginatedVideosResponse>(`/api/home${q ? `?${q}` : ''}`, { signal: params.signal });
   },
 
-  getShorts: (params: { category?: string; pageToken?: string; limit?: number } = {}) => {
+  getShorts: (params: { category?: string; pageToken?: string; limit?: number; signal?: AbortSignal } = {}) => {
     const qs = new URLSearchParams({ shorts: 'true' });
     if (params.category && params.category !== 'All') qs.set('category', params.category);
     if (params.pageToken) qs.set('pageToken', params.pageToken);
     if (params.limit) qs.set('limit', String(params.limit));
-    return request<PaginatedVideosResponse>(`/api/home?${qs.toString()}`);
+    return request<PaginatedVideosResponse>(`/api/home?${qs.toString()}`, { signal: params.signal });
   },
 
-  getCategories: () => request<{ items: CategoryItem[] }>('/api/categories'),
+  getCategories: async (signal?: AbortSignal) => {
+    const res = await request<{ items: CategoryItem[] }>('/api/categories', { signal });
+    if (res.items?.length) setCachedCategories(res.items);
+    return res;
+  },
 
   search: (params: {
     q: string;
@@ -320,6 +332,7 @@ export const api = {
     embeddable?: boolean;
     ai?: boolean;
     maxResults?: number;
+    signal?: AbortSignal;
   }) => {
     const qs = new URLSearchParams({ q: params.q });
     if (params.category && params.category !== 'All') qs.set('category', params.category);
@@ -334,7 +347,7 @@ export const api = {
     if (params.q.trim()) {
       localStore.recordSearchQuery(params.q, 'youtube', getLocalUserScope());
     }
-    return request<SearchResponse>(`/api/search?${qs.toString()}`);
+    return request<SearchResponse>(`/api/search?${qs.toString()}`, { signal: params.signal });
   },
 
   searchYouTube: (params: {
@@ -348,6 +361,7 @@ export const api = {
     embeddable?: boolean;
     ai?: boolean;
     maxResults?: number;
+    signal?: AbortSignal;
   }) => {
     const qs = new URLSearchParams({ q: params.q });
     if (params.pageToken) qs.set('pageToken', params.pageToken);
@@ -362,24 +376,26 @@ export const api = {
     if (params.q.trim()) {
       localStore.recordSearchQuery(params.q, 'youtube', getLocalUserScope());
     }
-    return request<SearchResponse>(`/api/youtube/search?${qs.toString()}`);
+    return request<SearchResponse>(`/api/youtube/search?${qs.toString()}`, { signal: params.signal });
   },
 
-  getVideo: (id: string) => request<VideoItem>(`/api/videos/${encodeURIComponent(id)}`),
+  getVideo: (id: string, signal?: AbortSignal) =>
+    request<VideoItem>(`/api/videos/${encodeURIComponent(id)}`, { signal }),
 
-  getRelatedVideos: (id: string, pageToken?: string) => {
+  getRelatedVideos: (id: string, pageToken?: string, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     if (pageToken) qs.set('pageToken', pageToken);
     const q = qs.toString();
     return request<{ items: VideoItem[]; nextPageToken?: string; hasMore?: boolean }>(
-      `/api/videos/${encodeURIComponent(id)}/related${q ? `?${q}` : ''}`
+      `/api/videos/${encodeURIComponent(id)}/related${q ? `?${q}` : ''}`,
+      { signal }
     );
   },
 
-  getComments: (id: string, sort: 'newest' | 'top' = 'newest', pageToken?: string) => {
+  getComments: (id: string, sort: 'newest' | 'top' = 'newest', pageToken?: string, signal?: AbortSignal) => {
     const qs = new URLSearchParams({ sort });
     if (pageToken) qs.set('pageToken', pageToken);
-    return request<CommentsResponse>(`/api/videos/${encodeURIComponent(id)}/comments?${qs.toString()}`);
+    return request<CommentsResponse>(`/api/videos/${encodeURIComponent(id)}/comments?${qs.toString()}`, { signal });
   },
 
   addComment: (id: string, content: string, parentId?: string) =>
@@ -627,9 +643,35 @@ export const api = {
     if (!getStoredToken()) return { items: localItems };
     try {
       const remote = await request<{ items: VideoItem[] }>('/api/user/history');
-      const items = remote.items || [];
-      localStore.replaceWatchHistory(items, scope);
-      return { items };
+      const tomb = getHistoryTombstones(scope);
+      const clearedAtMs = tomb.clearedAt ? Date.parse(tomb.clearedAt) : 0;
+      const remoteFiltered = (remote.items || []).filter((item) => {
+        if (!item?.id) return false;
+        const itemMs = item.watchedAt ? Date.parse(item.watchedAt) : 0;
+        if (clearedAtMs > 0 && itemMs > 0 && itemMs <= clearedAtMs) return false;
+        const remAt = tomb.removedIds[item.id];
+        if (remAt && (!itemMs || itemMs <= Date.parse(remAt))) return false;
+        return true;
+      });
+      // Merge safely without wiping IndexedDB history when stateless backend restarts
+      if (remoteFiltered.length > 0) {
+        localStore.mergeRemoteWatchHistory(remoteFiltered, scope);
+      }
+      const byId = new Map<string, VideoItem>();
+      for (const item of [...localStore.listWatchHistory(scope), ...remoteFiltered]) {
+        const cur = byId.get(item.id);
+        if (!cur) {
+          byId.set(item.id, item);
+        } else {
+          const curTs = cur.watchedAt ? Date.parse(cur.watchedAt) : 0;
+          const nextTs = item.watchedAt ? Date.parse(item.watchedAt) : 0;
+          byId.set(item.id, nextTs > curTs ? { ...cur, ...item } : { ...item, ...cur });
+        }
+      }
+      const merged = Array.from(byId.values()).sort(
+        (a, b) => Date.parse(b.watchedAt || '') - Date.parse(a.watchedAt || '')
+      );
+      return { items: merged };
     } catch {
       return { items: localItems };
     }
@@ -705,28 +747,32 @@ export const api = {
 
   clearHistory: async () => {
     const scope = getLocalUserScope();
+    localStore.clearWatchHistory(scope);
     if (!getStoredToken()) {
-      localStore.clearWatchHistory(scope);
       return { ok: true };
     }
-    const res = await request<{ ok: boolean }>('/api/user/history', {
-      method: 'DELETE',
-    });
-    localStore.clearWatchHistory(scope);
-    return res;
+    try {
+      return await request<{ ok: boolean }>('/api/user/history', {
+        method: 'DELETE',
+      });
+    } catch {
+      return { ok: true };
+    }
   },
 
   deleteHistoryItem: async (videoId: string) => {
     const scope = getLocalUserScope();
+    localStore.removeWatchHistoryItem(videoId, scope);
     if (!getStoredToken()) {
-      localStore.removeWatchHistoryItem(videoId, scope);
       return { ok: true };
     }
-    const res = await request<{ ok: boolean }>(`/api/user/history/${encodeURIComponent(videoId)}`, {
-      method: 'DELETE',
-    });
-    localStore.removeWatchHistoryItem(videoId, scope);
-    return res;
+    try {
+      return await request<{ ok: boolean }>(`/api/user/history/${encodeURIComponent(videoId)}`, {
+        method: 'DELETE',
+      });
+    } catch {
+      return { ok: true };
+    }
   },
 
   getSearchHistory: async () => {
@@ -812,8 +858,18 @@ export const api = {
   },
 
   getRecommendationFeedback: async () => {
-    if (!getStoredToken()) return { items: [] as RecommendationFeedbackItem[] };
-    return request<{ items: RecommendationFeedbackItem[] }>('/api/recommendations/feedback');
+    const scope = getLocalUserScope();
+    const localItems = listLocalRecommendationFeedback(scope);
+    if (!getStoredToken()) return { items: localItems };
+    try {
+      const remote = await request<{ items: RecommendationFeedbackItem[] }>('/api/recommendations/feedback');
+      if (remote.items?.length) {
+        replaceLocalRecommendationFeedback(scope, remote.items);
+      }
+      return { items: listLocalRecommendationFeedback(scope) };
+    } catch {
+      return { items: localItems };
+    }
   },
 
   saveRecommendationFeedback: async (payload: {
@@ -822,11 +878,17 @@ export const api = {
     feedbackType: 'not_interested' | 'dont_recommend_channel';
     reason?: string;
   }) => {
-    if (!getStoredToken()) return { ok: true };
-    return request<{ ok: boolean; feedback: RecommendationFeedbackItem }>('/api/recommendations/feedback', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    const scope = getLocalUserScope();
+    const localSaved = addLocalRecommendationFeedback(scope, payload);
+    if (!getStoredToken()) return { ok: true, feedback: localSaved };
+    try {
+      return await request<{ ok: boolean; feedback: RecommendationFeedbackItem }>('/api/recommendations/feedback', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      return { ok: true, feedback: localSaved };
+    }
   },
 
   deleteRecommendationFeedback: async (params: {
@@ -834,18 +896,24 @@ export const api = {
     channelId?: string;
     feedbackType?: string;
   }) => {
+    const scope = getLocalUserScope();
+    removeLocalRecommendationFeedback(scope, params);
     if (!getStoredToken()) return { ok: true };
     const qs = new URLSearchParams();
     if (params.videoId) qs.set('videoId', params.videoId);
     if (params.channelId) qs.set('channelId', params.channelId);
     if (params.feedbackType) qs.set('feedbackType', params.feedbackType);
-    return request<{ ok: boolean }>(`/api/recommendations/feedback?${qs.toString()}`, {
-      method: 'DELETE',
-    });
+    try {
+      return await request<{ ok: boolean }>(`/api/recommendations/feedback?${qs.toString()}`, {
+        method: 'DELETE',
+      });
+    } catch {
+      return { ok: true };
+    }
   },
 
-  getSearchSuggestions: (q: string) =>
-    request<{ items: string[] }>(`/api/search/suggestions?q=${encodeURIComponent(q)}`),
+  getSearchSuggestions: (q: string, signal?: AbortSignal) =>
+    request<{ items: string[] }>(`/api/search/suggestions?q=${encodeURIComponent(q)}`, { signal }),
 
   getPlaylists: async () => {
     const scope = getLocalUserScope();

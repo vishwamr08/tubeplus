@@ -13,6 +13,13 @@ import {
 } from '../native/capacitor';
 import type { VideoItem } from '../types';
 import { resolveMediaUrl } from './format';
+import {
+  deleteOfflineMediaBlob,
+  getIDBValue,
+  getOfflineMediaBlob,
+  putOfflineMediaBlob,
+  setIDBValue,
+} from './indexedDb';
 
 export type DownloadStatus = 'downloading' | 'paused' | 'completed' | 'failed';
 
@@ -41,9 +48,10 @@ export interface DownloadedVideoRecord {
 }
 
 const DOWNLOADS_META_KEY = 'tubeplus_downloads_v1';
+const DOWNLOADS_IDB_KEY = 'downloads::all';
 const DOWNLOADS_EVENT = 'tubeplus-downloads-changed';
-const DB_NAME = 'tubeplus_offline_media';
-const STORE_NAME = 'videos';
+
+let legacyDownloadsMigrated = false;
 
 // In-memory Web pause/abort controllers, concurrent deduplication & partial chunk buffers for pause/resume
 const activeWebControllers = new Map<string, AbortController>();
@@ -245,10 +253,19 @@ function emitChanged() {
 
 export function listAllDownloadRecords(): DownloadedVideoRecord[] {
   try {
-    const raw = localStorage.getItem(DOWNLOADS_META_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as DownloadedVideoRecord[];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!legacyDownloadsMigrated && typeof localStorage !== 'undefined') {
+      legacyDownloadsMigrated = true;
+      const legacyRaw = localStorage.getItem(DOWNLOADS_META_KEY);
+      if (legacyRaw) {
+        const parsed = JSON.parse(legacyRaw) as DownloadedVideoRecord[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setIDBValue(DOWNLOADS_IDB_KEY, parsed);
+        }
+        localStorage.removeItem(DOWNLOADS_META_KEY);
+      }
+    }
+    const items = getIDBValue<DownloadedVideoRecord[]>(DOWNLOADS_IDB_KEY);
+    return Array.isArray(items) ? items : [];
   } catch {
     return [];
   }
@@ -261,16 +278,12 @@ export function listUserDownloadRecords(userId?: string): DownloadedVideoRecord[
 }
 
 function saveAllRecords(records: DownloadedVideoRecord[]) {
-  try {
-    localStorage.setItem(DOWNLOADS_META_KEY, JSON.stringify(records));
-  } catch {
-    // ignore storage errors
-  }
+  setIDBValue(DOWNLOADS_IDB_KEY, records);
   emitChanged();
 }
 
 function upsertRecord(record: DownloadedVideoRecord) {
-  const all = listAllDownloadRecords();
+  const all = [...listAllDownloadRecords()];
   const idx = all.findIndex((r) => r.videoId === record.videoId);
   if (idx >= 0) {
     all[idx] = record;
@@ -284,64 +297,16 @@ export function getDownloadRecord(videoId: string): DownloadedVideoRecord | unde
   return listAllDownloadRecords().find((r) => r.videoId === videoId);
 }
 
-function openIDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB unavailable in this environment'));
-      return;
-    }
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Failed opening offline media store'));
-  });
-}
-
 async function putBlobIDB(videoId: string, blob: Blob): Promise<void> {
-  const db = await openIDB();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(blob, videoId);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('Failed saving offline video'));
-  });
-  db.close();
+  await putOfflineMediaBlob(videoId, blob);
 }
 
 async function getBlobIDB(videoId: string): Promise<Blob | null> {
-  try {
-    const db = await openIDB();
-    const blob = await new Promise<Blob | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).get(videoId);
-      req.onsuccess = () => resolve((req.result as Blob) || null);
-      req.onerror = () => reject(req.error);
-    });
-    db.close();
-    return blob;
-  } catch {
-    return null;
-  }
+  return getOfflineMediaBlob(videoId);
 }
 
 async function deleteBlobIDB(videoId: string): Promise<void> {
-  try {
-    const db = await openIDB();
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(videoId);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-    db.close();
-  } catch {
-    // ignore
-  }
+  await deleteOfflineMediaBlob(videoId);
 }
 
 let nativeListenerAttached = false;
@@ -648,8 +613,8 @@ async function runAuthorizedDownload(
       throw new Error('Downloaded file was empty.');
     }
 
-    const blobParts = chunks.map((c) => new Uint8Array(c).buffer);
-    const finalBlob = new Blob(blobParts, { type: contentType });
+    const finalBlob = new Blob(chunks as BlobPart[], { type: contentType });
+    chunks.length = 0;
     if (finalBlob.size <= 0) {
       throw new Error('Download failed: received an empty file.');
     }

@@ -12,8 +12,12 @@ import { VideoGridSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
+import { BottomSheet } from '../components/BottomSheet';
+import { CastSheet } from '../components/CastSheet';
+import { ShortsCard } from '../components/ShortsCard';
+import { YouTubeCastIcon } from '../components/YouTubeIcons';
 import type { Playlist, VideoItem } from '../types';
-import { getSourceLabel } from '../utils/format';
+import { decodeHtmlEntities, formatSubscribers, formatViews, getSourceLabel } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
@@ -27,6 +31,8 @@ export function ChannelPage() {
   const [videoSort, setVideoSort] = useState<'latest' | 'popular' | 'oldest'>('latest');
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [castOpen, setCastOpen] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const apiTab =
@@ -186,6 +192,14 @@ export function ChannelPage() {
           <span className="text-[17px] font-semibold truncate">{ch.name}</span>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setCastOpen(true)}
+            aria-label="Cast"
+            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <YouTubeCastIcon className="w-5 h-5" />
+          </button>
           <Link
             to={`/search?q=${encodeURIComponent(ch.name)}`}
             aria-label="Search channel"
@@ -210,6 +224,7 @@ export function ChannelPage() {
 
       <ChannelHeader
         channel={ch}
+        onOpenAbout={() => setAboutOpen(true)}
         onShare={() => {
           void navigator.clipboard.writeText(window.location.href).then(() => {
             showToast('Channel link copied');
@@ -338,13 +353,20 @@ export function ChannelPage() {
                 ? 'No recent live streams found for this channel.'
                 : 'No videos found on this channel.'}
             </div>
+          ) : tab === 'shorts' ? (
+            /* 3-column Shorts grid matching Reference 00:56-01:01 */
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1 sm:gap-3 -mx-3 sm:mx-0">
+              {sortedTabVideos.map((v) => (
+                <ShortsCard key={v.id} video={v} onDownload={setDownloadVideo} />
+              ))}
+            </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 min-[1440px]:grid-cols-4 gap-0 sm:gap-x-4 sm:gap-y-8">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 min-[1440px]:grid-cols-4 gap-3 sm:gap-x-4 sm:gap-y-8">
               {sortedTabVideos.map((v, idx) => (
                 <VideoCard
                   key={v.id}
                   video={v}
-                  layout="grid"
+                  layout="responsive-compact"
                   eager={idx < 4}
                   onSaveToPlaylist={setPlaylistVideo}
                   onDownload={setDownloadVideo}
@@ -431,6 +453,29 @@ export function ChannelPage() {
         </div>
       )}
 
+      <BottomSheet
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
+        title={decodeHtmlEntities(ch.name)}
+      >
+        <div className="p-4 space-y-4 text-sm">
+          <div>
+            <h3 className="font-bold text-[15px] mb-1.5">Description</h3>
+            <p className="whitespace-pre-line text-[13px] leading-relaxed text-[#0f0f0f] dark:text-[#f1f1f1]">
+              {decodeHtmlEntities(ch.description) || 'No channel description provided.'}
+            </p>
+          </div>
+          <div className="pt-3 border-t border-black/10 dark:border-white/10 space-y-2 text-[13px] text-[#606060] dark:text-[#aaaaaa]">
+            <h3 className="font-bold text-[15px] text-[#0f0f0f] dark:text-[#f1f1f1]">More info</h3>
+            <div>Handle: {ch.handle || ch.sourceId || ch.id}</div>
+            <div>{formatSubscribers(ch.subscribersCount, ch.hiddenSubscriberCount)}</div>
+            <div>{ch.videosCount.toLocaleString()} videos</div>
+            {ch.viewCount ? <div>{formatViews(ch.viewCount)}</div> : null}
+            <div>Platform: {getSourceLabel(ch.sourceType)}</div>
+          </div>
+        </div>
+      </BottomSheet>
+      <CastSheet open={castOpen} onClose={() => setCastOpen(false)} />
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
       <DownloadModal video={downloadVideo} onClose={() => setDownloadVideo(null)} />
     </div>
