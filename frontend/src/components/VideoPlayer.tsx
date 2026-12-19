@@ -173,6 +173,7 @@ interface YTPlayerInstance {
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
+  stopVideo?: () => void;
   getIframe?: () => HTMLIFrameElement;
   getAvailableQualityLevels?: () => string[];
   getPlaybackQuality?: () => string;
@@ -571,6 +572,8 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     let progressTimer: number | undefined;
     let readyPoll: number | undefined;
     let loadTimeout: number | undefined;
+    let prevReadyCallback: (() => void) | undefined;
+    let ownReadyCallback: (() => void) | undefined;
 
     const initPlayer = () => {
       if (destroyed || !ytContainerRef.current || !window.YT?.Player || ytPlayerRef.current) return;
@@ -709,11 +712,12 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         };
         document.head.appendChild(tag);
       }
-      const prevCallback = window.onYouTubeIframeAPIReady;
-      window.onYouTubeIframeAPIReady = () => {
-        prevCallback?.();
-        initPlayer();
+      prevReadyCallback = window.onYouTubeIframeAPIReady;
+      ownReadyCallback = () => {
+        prevReadyCallback?.();
+        if (!destroyed) initPlayer();
       };
+      window.onYouTubeIframeAPIReady = ownReadyCallback;
       readyPoll = window.setInterval(() => {
         if (window.YT?.Player) initPlayer();
       }, 250);
@@ -746,12 +750,24 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       window.clearInterval(progressTimer);
       window.clearInterval(readyPoll);
       window.clearTimeout(loadTimeout);
+      if (ownReadyCallback && window.onYouTubeIframeAPIReady === ownReadyCallback) {
+        window.onYouTubeIframeAPIReady = prevReadyCallback;
+      }
+      try {
+        ytPlayerRef.current?.pauseVideo?.();
+        ytPlayerRef.current?.stopVideo?.();
+      } catch {
+        // ignore stop error
+      }
       try {
         ytPlayerRef.current?.destroy?.();
       } catch {
         // ignore cleanup error
       }
       ytPlayerRef.current = null;
+      if (ytContainerRef.current) {
+        ytContainerRef.current.innerHTML = '';
+      }
     };
   }, [isYouTube, ytVideoId, ytRetryKey, video.availabilityStatus]);
 

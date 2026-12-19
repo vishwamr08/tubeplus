@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { resolveMediaUrl } from '../utils/format';
 
 interface ChannelAvatarProps {
@@ -26,6 +26,10 @@ export const ChannelAvatar = memo(function ChannelAvatar({
 }: ChannelAvatarProps) {
   const [failed, setFailed] = useState(false);
   const resolved = resolveMediaUrl(src);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [resolved]);
   const initial = (name || 'T').trim().charAt(0).toUpperCase();
   const sizeCls = SIZE_CLASSES[size];
 

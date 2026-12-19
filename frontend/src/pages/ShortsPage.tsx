@@ -148,7 +148,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
 
   // Preload the next 2 upcoming Shorts thumbnails & next Short video metadata/buffer (skipped when Data Saver is active)
   useEffect(() => {
-    if (deviceSettings.dataSaverEnabled) return;
+    if (!isTabActive || deviceSettings.dataSaverEnabled) return;
     const upcoming = [shorts[safeIndex + 1], shorts[safeIndex + 2]].filter(Boolean) as VideoItem[];
     for (const item of upcoming) {
       if (item.thumbnailUrl) {
@@ -160,15 +160,15 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
         }
       }
     }
-  }, [safeIndex, shorts, deviceSettings.dataSaverEnabled]);
+  }, [isTabActive, safeIndex, shorts, deviceSettings.dataSaverEnabled]);
 
   // Pre-fetch next batch automatically before user reaches the end of the current batch (respecting Data Saver)
   useEffect(() => {
-    if (deviceSettings.dataSaverEnabled) return;
+    if (!isTabActive || deviceSettings.dataSaverEnabled) return;
     if (shorts.length > 0 && safeIndex >= shorts.length - 5 && shortsQuery.hasNextPage && !shortsQuery.isFetchingNextPage) {
       void shortsQuery.fetchNextPage();
     }
-  }, [safeIndex, shorts.length, shortsQuery.hasNextPage, shortsQuery.isFetchingNextPage, shortsQuery.fetchNextPage, deviceSettings.dataSaverEnabled]);
+  }, [isTabActive, safeIndex, shorts.length, shortsQuery.hasNextPage, shortsQuery.isFetchingNextPage, shortsQuery.fetchNextPage, deviceSettings.dataSaverEnabled]);
 
   const commentsQuery = useQuery({
     queryKey: ['short-comments', currentVideo?.id, commentSort],
@@ -446,7 +446,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
       }}
     >
       {/* Hidden preloader for upcoming uploaded/HLS Short media */}
-      {nextShort && !nextShort.id.startsWith('yt_') && (nextShort.streamUrl || nextShort.mp4Url || nextShort.hlsUrl) && (
+      {isTabActive && nextShort && !nextShort.id.startsWith('yt_') && (nextShort.streamUrl || nextShort.mp4Url || nextShort.hlsUrl) && (
         <div className="sr-only pointer-events-none" aria-hidden="true">
           <video
             key={`preload-${nextShort.id}`}
