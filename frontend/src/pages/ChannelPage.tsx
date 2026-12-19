@@ -128,7 +128,7 @@ export function ChannelPage() {
   }, [channelQuery.data?.pages]);
 
   const sortedTabVideos = useMemo(() => {
-    if (tab !== 'videos' || videoSort === 'latest') return allVideos;
+    if ((tab !== 'videos' && tab !== 'shorts') || videoSort === 'latest') return allVideos;
     const copy = [...allVideos];
     if (videoSort === 'popular') {
       copy.sort((a, b) => (b.viewsCount || 0) - (a.viewsCount || 0));
@@ -285,11 +285,13 @@ export function ChannelPage() {
             {allVideos.length === 0 ? (
               <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">No videos available for this channel yet.</div>
             ) : (
-              <VideoGrid
-                videos={allVideos.slice(0, 12)}
-                onSaveToPlaylist={setPlaylistVideo}
-                onDownload={setDownloadVideo}
-              />
+              <div className="-mx-3 sm:mx-0">
+                <VideoGrid
+                  videos={allVideos.slice(0, 12)}
+                  onSaveToPlaylist={setPlaylistVideo}
+                  onDownload={setDownloadVideo}
+                />
+              </div>
             )}
           </section>
           {allPlaylists.length > 0 && (
@@ -316,13 +318,19 @@ export function ChannelPage() {
 
       {(tab === 'videos' || tab === 'shorts' || tab === 'live') && (
         <div className="space-y-4">
-          {tab === 'videos' && (
+          {(tab === 'videos' || tab === 'shorts') && (
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-              {([
-                { id: 'latest', label: 'Latest' },
-                { id: 'popular', label: 'Popular' },
-                { id: 'oldest', label: 'Oldest' },
-              ] as const).map((opt) => (
+              {(tab === 'shorts'
+                ? ([
+                    { id: 'latest', label: 'Latest' },
+                    { id: 'popular', label: 'Popular' },
+                  ] as const)
+                : ([
+                    { id: 'latest', label: 'Latest' },
+                    { id: 'popular', label: 'Popular' },
+                    { id: 'oldest', label: 'Oldest' },
+                  ] as const)
+              ).map((opt) => (
                 <button
                   key={opt.id}
                   type="button"

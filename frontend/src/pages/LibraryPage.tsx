@@ -55,6 +55,8 @@ import {
   useDownloads,
 } from '../utils/downloads';
 
+const TAKEOUT_IMPORT_DEFERRED = true;
+
 interface LibraryPageProps {
   section: 'library' | 'history' | 'playlists' | 'playlist-detail' | 'your-videos' | 'watch-later' | 'liked' | 'downloads';
 }
@@ -192,29 +194,28 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     enabled: section === 'history',
   });
 
+  // TODO(deferred-watch-history-import): YouTube watch-history import / API retrieval is
+  // temporarily bypassed for this UI replication phase. Keep existing Takeout parser,
+  // backend endpoints, and stored user data intact for a future dedicated fix.
   const historyYouTubeSyncQ = useQuery({
     queryKey: ['history-youtube-status', user?.id],
     queryFn: api.getHistoryYouTubeStatus,
-    enabled: Boolean(user) && section === 'history',
-    staleTime: 60_000,
+    enabled: false,
+    staleTime: Infinity,
   });
 
   const refreshHistorySyncMutation = useMutation({
     mutationFn: async () => {
-      const [ytStatus] = await Promise.all([
-        user ? api.refreshHistorySync() : Promise.resolve(null),
+      await Promise.all([
         historyQ.refetch(),
         importedHistoryQ.refetch(),
       ]);
-      return ytStatus;
+      return null;
     },
-    onSuccess: (ytStatus) => {
-      if (ytStatus) {
-        qc.setQueryData(['history-youtube-status', user?.id], ytStatus);
-      }
-      showToast('Watch history synced');
+    onSuccess: () => {
+      showToast('Watch history updated');
     },
-    onError: (err) => showToast(err instanceof Error ? err.message : 'Unable to refresh YouTube history sync'),
+    onError: (err) => showToast(err instanceof Error ? err.message : 'Unable to refresh watch history'),
   });
 
   const takeoutImportMutation = useMutation({
@@ -961,7 +962,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium hover:opacity-90 disabled:opacity-60"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${refreshHistorySyncMutation.isPending ? 'animate-spin' : ''}`} />
-                      <span>{refreshHistorySyncMutation.isPending ? 'Syncing...' : 'Refresh'}</span>
+                      <span>{refreshHistorySyncMutation.isPending ? 'Refreshing...' : 'Refresh'}</span>
                     </button>
                   </div>
                 </div>
@@ -1366,28 +1367,15 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                   <span>{deviceSettings.historyPaused ? 'Turn on watch history' : 'Pause watch history'}</span>
                 </button>
 
+                {/* TODO(deferred-watch-history-import): Takeout import UI is preserved in code and
+                    temporarily deferred while TubePlus-native watch history stays fully functional. */}
                 <div className="pt-3 border-t border-black/10 dark:border-white/10 space-y-2">
                   <div className="text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                    Import YouTube History (Google Takeout)
+                    YouTube watch-history import
                   </div>
                   <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-                    YouTube&apos;s API does not expose private watch history. Upload <code className="font-mono">watch-history.json</code>, <code className="font-mono">watch-history.html</code>, or a Takeout <code className="font-mono">.zip</code> to import full watch history and improve recommendations.
+                    Temporarily deferred in this update. TubePlus watch history continues to record videos you play here.
                   </p>
-                  <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer hover:opacity-90">
-                    <Download className="w-3.5 h-3.5" />
-                    <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
-                    <input
-                      type="file"
-                      accept=".json,.html,.htm,.zip,application/json,text/html,application/zip"
-                      disabled={takeoutImportMutation.isPending}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = '';
-                        if (file) takeoutImportMutation.mutate(file);
-                      }}
-                      className="sr-only"
-                    />
-                  </label>
                   {importedHistoryQ.data && importedHistoryQ.data.count > 0 && (
                     <button
                       type="button"
@@ -1396,7 +1384,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                       className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.1] text-xs font-medium text-[#606060] dark:text-[#aaaaaa] hover:text-red-500"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>Clear imported Takeout ({importedHistoryQ.data.count.toLocaleString()})</span>
+                      <span>Clear saved import ({importedHistoryQ.data.count.toLocaleString()})</span>
                     </button>
                   )}
                 </div>
@@ -1900,28 +1888,34 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
             className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-left"
           >
             <RefreshCw className="w-5 h-5" />
-            <span>Sync watch history</span>
+            <span>Refresh watch history</span>
           </button>
-          <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-2">
-            <div className="text-xs font-semibold">Import YouTube History (Google Takeout)</div>
-            <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer">
-              <Download className="w-3.5 h-3.5" />
-              <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
-              <input
-                type="file"
-                accept=".json,.html,.htm,.zip,application/json,text/html,application/zip"
-                disabled={takeoutImportMutation.isPending}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) {
-                    takeoutImportMutation.mutate(file);
-                    setHistoryControlsOpen(false);
-                  }
-                }}
-                className="sr-only"
-              />
-            </label>
+          {/* TODO(deferred-watch-history-import): Re-enable Takeout import trigger after dedicated fix. */}
+          {!TAKEOUT_IMPORT_DEFERRED && (
+            <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-2">
+              <div className="text-xs font-semibold">Import YouTube History (Google Takeout)</div>
+              <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer">
+                <Download className="w-3.5 h-3.5" />
+                <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
+                <input
+                  type="file"
+                  accept=".json,.html,.htm,.zip,application/json,text/html,application/zip"
+                  disabled={takeoutImportMutation.isPending}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) {
+                      takeoutImportMutation.mutate(file);
+                      setHistoryControlsOpen(false);
+                    }
+                  }}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+          )}
+          <div className="pt-2 border-t border-black/10 dark:border-white/10 text-xs text-[#606060] dark:text-[#aaaaaa] px-3 py-1">
+            YouTube watch-history import is temporarily deferred. TubePlus watch history stays active.
           </div>
         </div>
       </BottomSheet>

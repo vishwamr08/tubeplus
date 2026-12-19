@@ -304,13 +304,29 @@ export function rankAndDiversifyHomeFeed(
     if (chKey) windowChannelCount.set(chKey, chCount + 1);
   }
 
-  // Re-insert deferred items cleanly spaced at end
+  // Re-insert deferred items at the earliest position without adjacent same-channel cards
   for (const v of deferred) {
-    const lastCh = result.length > 0 ? (result[result.length - 1].channelId || result[result.length - 1].channelName || '').toLowerCase() : '';
     const chKey = (v.channelId || v.channelName || '').toLowerCase();
-    if (chKey && lastCh === chKey && result.length < candidates.length - 1) {
+    if (!chKey || result.length < 2) {
       result.push(v);
-    } else {
+      continue;
+    }
+    const lastCh = (result[result.length - 1].channelId || result[result.length - 1].channelName || '').toLowerCase();
+    if (lastCh !== chKey) {
+      result.push(v);
+      continue;
+    }
+    let inserted = false;
+    for (let i = result.length - 1; i >= 1; i--) {
+      const prevCh = (result[i - 1].channelId || result[i - 1].channelName || '').toLowerCase();
+      const nextCh = (result[i].channelId || result[i].channelName || '').toLowerCase();
+      if (prevCh !== chKey && nextCh !== chKey) {
+        result.splice(i, 0, v);
+        inserted = true;
+        break;
+      }
+    }
+    if (!inserted) {
       result.push(v);
     }
   }

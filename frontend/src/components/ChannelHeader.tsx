@@ -68,7 +68,12 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe, onOpenAbout
                 <YouTubeVerifiedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
               )}
             </h1>
-            <div className="text-[12px] sm:text-sm text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
+            <div className="sm:hidden text-[12px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
+              {channel.handle || channel.sourceId} •{' '}
+              {channel.hiddenSubscriberCount ? 'Hidden' : formatCompactCount(channel.subscribersCount)} •{' '}
+              {formatCompactCount(channel.videosCount)}
+            </div>
+            <div className="hidden sm:block text-sm text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
               {channel.handle || channel.sourceId} •{' '}
               {formatSubscribers(channel.subscribersCount, channel.hiddenSubscriberCount)} •{' '}
               {formatCompactCount(channel.videosCount)} videos

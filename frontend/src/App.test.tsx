@@ -2042,7 +2042,7 @@ describe('TubePlus Platform UI', () => {
     });
     vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [] });
     vi.spyOn(api, 'getImportedHistory').mockResolvedValue(parsed);
-    vi.spyOn(api, 'getHistoryYouTubeStatus').mockResolvedValue({
+    const statusSpy = vi.spyOn(api, 'getHistoryYouTubeStatus').mockResolvedValue({
       connected: true,
       channelHandle: '@sync_user',
       apiWatchHistoryAvailable: false,
@@ -2058,11 +2058,11 @@ describe('TubePlus Platform UI', () => {
 
     const histView = renderWithProviders(<LibraryPage section="history" />, '/history');
     await waitFor(() => {
-      expect(screen.getByText(/YouTube Account \(@sync_user\)/i)).toBeInTheDocument();
-      expect(screen.getByText(/returned no relatedPlaylists\.watchHistory ID/i)).toBeInTheDocument();
+      expect(screen.getByText(/temporarily deferred/i)).toBeInTheDocument();
       expect(screen.getByLabelText('Search watch history')).toBeInTheDocument();
       expect(screen.getByText('First Watched Clip')).toBeInTheDocument();
     });
+    expect(statusSpy).not.toHaveBeenCalled();
     histView.unmount();
   });
 });

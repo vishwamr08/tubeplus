@@ -334,7 +334,7 @@ export function ProfilePage({
               to="/history"
               className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium hover:opacity-90"
             >
-              History & Takeout import
+              History &amp; Watch activity
             </Link>
             <Link
               to="/downloads"

@@ -64,7 +64,15 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
   const playerRef = useRef<PlayerHandle | null>(null);
   const manualPausedRef = useRef(initialState.paused);
   const touchStartYRef = useRef<number | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingDragYRef = useRef(0);
   const wheelLockRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+    };
+  }, []);
   const preloadedThumbsRef = useRef<Set<string>>(new Set());
   const appliedQueryVideoRef = useRef<string>('');
 
@@ -403,13 +411,23 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
         if (touchStartYRef.current === null || commentsOpen || playlistVideo) return;
         const curY = e.touches[0]?.clientY ?? touchStartYRef.current;
         const dy = curY - touchStartYRef.current;
-        setDragOffsetY(Math.max(-96, Math.min(96, Math.round(dy * 0.35))));
+        pendingDragYRef.current = Math.max(-96, Math.min(96, Math.round(dy * 0.35)));
+        if (dragRafRef.current !== null) return;
+        dragRafRef.current = requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          setDragOffsetY(pendingDragYRef.current);
+        });
       }}
       onTouchEnd={(e) => {
         if (touchStartYRef.current === null) return;
+        if (dragRafRef.current !== null) {
+          cancelAnimationFrame(dragRafRef.current);
+          dragRafRef.current = null;
+        }
         const endY = e.changedTouches[0]?.clientY ?? touchStartYRef.current;
         const delta = touchStartYRef.current - endY;
         touchStartYRef.current = null;
+        pendingDragYRef.current = 0;
         setDragOffsetY(0);
         if (Math.abs(delta) > 45) {
           if (delta > 0) goToIndex(safeIndex + 1);

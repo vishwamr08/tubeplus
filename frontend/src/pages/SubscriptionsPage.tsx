@@ -481,13 +481,15 @@ export function SubscriptionsPage({ isTabActive = true }: { isTabActive?: boolea
                 <button
                   type="button"
                   onClick={() => setSelectedChannelId('')}
-                  className={`flex flex-col items-center gap-1.5 w-16 shrink-0 p-1 rounded-xl transition-colors ${
-                    selectedChannelId === ''
-                      ? 'bg-[#f2f2f2] dark:bg-[#272727]'
-                      : 'hover:bg-[#f8f8f8] dark:hover:bg-[#1a1a1a]'
-                  }`}
+                  className="flex flex-col items-center gap-1.5 w-16 shrink-0 p-1 rounded-xl transition-colors hover:bg-[#f8f8f8] dark:hover:bg-[#1a1a1a]"
                 >
-                  <div className="w-12 h-12 rounded-full bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] text-xs font-bold flex items-center justify-center">
+                  <div
+                    className={`w-12 h-12 rounded-full text-xs font-bold flex items-center justify-center transition-all ${
+                      selectedChannelId === ''
+                        ? 'bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] ring-2 ring-[#0f0f0f] dark:ring-[#f1f1f1] ring-offset-2 ring-offset-white dark:ring-offset-[#0f0f0f]'
+                        : 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
+                    }`}
+                  >
                     All
                   </div>
                   <span className="text-[11px] font-medium truncate w-full text-center">All</span>

@@ -23,7 +23,7 @@ import {
   getCachedFeed,
   setCachedFeed,
 } from '../utils/indexedDb';
-import { buildUserInterestProfile, rankAndDiversifyHomeFeed } from '../utils/recommendations';
+import { buildUserInterestProfile, normalizeThumbFingerprint, rankAndDiversifyHomeFeed } from '../utils/recommendations';
 import type { PaginatedVideosResponse, VideoItem } from '../types';
 
 const HOME_CATEGORY_KEY = 'tubeplus_home_category';
@@ -90,11 +90,19 @@ export function HomePage({
   const restoredScrollRef = useRef<string>('');
   const forceRefreshRef = useRef(false);
   const pullStartYRef = useRef<number | null>(null);
+  const pullDistanceRef = useRef(0);
+  const pullRafRef = useRef<number | null>(null);
   const [pullDistance, setPullDistance] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const wasActiveRef = useRef(isTabActive);
 
-  const handleSelectCategory = (slug: string) => {
+  useEffect(() => {
+    return () => {
+      if (pullRafRef.current !== null) cancelAnimationFrame(pullRafRef.current);
+    };
+  }, []);
+
+  const handleSelectCategory = useCallback((slug: string) => {
     const normalized = slug === 'All' ? '' : slug;
     setSelectedCategory(normalized);
     try {
@@ -106,7 +114,16 @@ export function HomePage({
     if (!normalized) nextParams.delete('category');
     else nextParams.set('category', normalized);
     setSearchParams(nextParams, { replace: true });
-  };
+    let savedY = 0;
+    try {
+      const raw = sessionStorage.getItem(`${HOME_SCROLL_PREFIX}${normalized || 'All'}`);
+      const parsed = raw ? Number(raw) : 0;
+      if (Number.isFinite(parsed) && parsed > 0) savedY = parsed;
+    } catch {
+      savedY = 0;
+    }
+    window.scrollTo({ top: savedY, behavior: 'auto' });
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     const bump = () => setProfileTick((n) => n + 1);
@@ -295,20 +312,46 @@ export function HomePage({
     if (pages.length === 1) {
       return pageZeroRanked;
     }
-    const seen = new Set(pageZeroRanked.map((v) => v.id));
+    const seenIds = new Set<string>();
+    const seenSourceIds = new Set<string>();
+    const seenThumbs = new Set<string>();
+    const seenTitles = new Set<string>();
+    const track = (v: VideoItem) => {
+      seenIds.add(v.id);
+      const srcKey = v.sourceId ? v.sourceId.trim() : '';
+      if (srcKey) seenSourceIds.add(srcKey);
+      const thumbKey = normalizeThumbFingerprint(v.thumbnailUrl);
+      const ytThumbMatch = thumbKey.startsWith('yt:') ? thumbKey.slice(3) : '';
+      if (thumbKey && (!ytThumbMatch || !srcKey || ytThumbMatch === srcKey)) {
+        seenThumbs.add(thumbKey);
+      }
+      const titleKey = (v.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (titleKey) seenTitles.add(titleKey);
+    };
+    for (const v of pageZeroRanked) track(v);
     const merged = [...pageZeroRanked];
     for (let i = 1; i < pages.length; i++) {
       for (const v of filterVisible(pages[i]?.items)) {
-        if (!seen.has(v.id)) {
-          seen.add(v.id);
-          merged.push(v);
-        }
+        const srcKey = v.sourceId ? v.sourceId.trim() : '';
+        const thumbKey = normalizeThumbFingerprint(v.thumbnailUrl);
+        const ytThumbMatch = thumbKey.startsWith('yt:') ? thumbKey.slice(3) : '';
+        const checkThumb = Boolean(thumbKey && (!ytThumbMatch || !srcKey || ytThumbMatch === srcKey));
+        const titleKey = (v.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        if (seenIds.has(v.id)) continue;
+        if (srcKey && seenSourceIds.has(srcKey)) continue;
+        if (checkThumb && seenThumbs.has(thumbKey)) continue;
+        if (titleKey && seenTitles.has(titleKey)) continue;
+        track(v);
+        merged.push(v);
       }
     }
     return merged;
   }, [homeQuery.data?.pages, hiddenVideoIds, hiddenChannelIds, interestProfile, isMainFeedTab]);
 
-  const handleNotInterested = async (video: VideoItem) => {
+  const handleSaveToPlaylist = useCallback((v: VideoItem) => setPlaylistVideo(v), []);
+  const handleOpenDownload = useCallback((v: VideoItem) => setDownloadVideo(v), []);
+
+  const handleNotInterested = useCallback(async (video: VideoItem) => {
     setHiddenVideoIds((prev) => ({ ...prev, [video.id]: true }));
     setUndoBanner({
       videoId: video.id,
@@ -323,9 +366,9 @@ export function HomePage({
     } catch {
       showToast('Could not save feedback right now');
     }
-  };
+  }, [showToast]);
 
-  const handleDontRecommendChannel = async (video: VideoItem) => {
+  const handleDontRecommendChannel = useCallback(async (video: VideoItem) => {
     const chId = video.channelId || video.channelName;
     if (!chId) return;
     setHiddenChannelIds((prev) => ({ ...prev, [chId]: true }));
@@ -342,7 +385,7 @@ export function HomePage({
     } catch {
       showToast('Could not save channel preference right now');
     }
-  };
+  }, [showToast]);
 
   const handleUndoFeedback = async () => {
     if (!undoBanner) return;
@@ -435,11 +478,10 @@ export function HomePage({
   const primaryShorts = shorts.slice(0, 5);
   const secondaryShorts = shorts.length >= 8 ? shorts.slice(4, 9) : [];
 
-  const handleRetryHome = () => {
+  const handleRetryHome = useCallback(() => {
     forceRefreshRef.current = true;
-    void qc.invalidateQueries({ queryKey: ['home'] });
     void homeQuery.refetch();
-  };
+  }, [homeQuery]);
 
   const handleRefreshHome = useCallback(
     async (opts?: { scrollToTop?: boolean }) => {
@@ -447,6 +489,11 @@ export function HomePage({
       setIsRefreshing(true);
       forceRefreshRef.current = true;
       if (opts?.scrollToTop) {
+        try {
+          sessionStorage.setItem(scrollKey, '0');
+        } catch {
+          // ignore
+        }
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
       try {
@@ -466,11 +513,12 @@ export function HomePage({
         setRefreshError(msg);
         showToast(msg);
       } finally {
+        pullDistanceRef.current = 0;
         setIsRefreshing(false);
         setPullDistance(0);
       }
     },
-    [isRefreshing, homeQuery, isMainFeedTab, qc, showToast]
+    [isRefreshing, homeQuery, isMainFeedTab, qc, showToast, scrollKey]
   );
 
   useEffect(() => {
@@ -512,27 +560,40 @@ export function HomePage({
     }
   };
 
+  const schedulePullDistance = (next: number) => {
+    const quantized = Math.round(next / 4) * 4;
+    if (quantized === pullDistanceRef.current) return;
+    pullDistanceRef.current = quantized;
+    if (pullRafRef.current !== null) return;
+    pullRafRef.current = requestAnimationFrame(() => {
+      pullRafRef.current = null;
+      setPullDistance(pullDistanceRef.current);
+    });
+  };
+
   const movePullGesture = (clientY: number) => {
     if (pullStartYRef.current === null || isRefreshing) return;
     if (window.scrollY > 2) {
       pullStartYRef.current = null;
-      if (pullDistance > 0) setPullDistance(0);
+      if (pullDistanceRef.current > 0) schedulePullDistance(0);
       return;
     }
     const delta = clientY - pullStartYRef.current;
     if (delta > 8) {
-      setPullDistance(Math.min(68, Math.round((delta - 8) * 0.5)));
-    } else if (pullDistance > 0) {
-      setPullDistance(0);
+      schedulePullDistance(Math.min(68, (delta - 8) * 0.5));
+    } else if (pullDistanceRef.current > 0) {
+      schedulePullDistance(0);
     }
   };
 
   const endPullGesture = () => {
     if (pullStartYRef.current === null) return;
     pullStartYRef.current = null;
-    if (pullDistance >= 48) {
+    const dist = pullDistanceRef.current;
+    if (dist >= 48) {
       void handleRefreshHome();
-    } else {
+    } else if (dist > 0) {
+      pullDistanceRef.current = 0;
       setPullDistance(0);
     }
   };
@@ -689,43 +750,43 @@ export function HomePage({
           <>
             <VideoGrid
               videos={topVideos}
-              onSaveToPlaylist={(v) => setPlaylistVideo(v)}
-              onDownload={(v) => setDownloadVideo(v)}
-              onNotInterested={(v) => void handleNotInterested(v)}
-              onDontRecommendChannel={(v) => void handleDontRecommendChannel(v)}
+              onSaveToPlaylist={handleSaveToPlaylist}
+              onDownload={handleOpenDownload}
+              onNotInterested={handleNotInterested}
+              onDontRecommendChannel={handleDontRecommendChannel}
             />
 
             {isMainFeedTab && primaryShorts.length > 0 && (
               <ShortsShelf
                 videos={primaryShorts}
-                onDownload={(v) => setDownloadVideo(v)}
+                onDownload={handleOpenDownload}
               />
             )}
 
             {midVideos.length > 0 && (
               <VideoGrid
                 videos={midVideos}
-                onSaveToPlaylist={(v) => setPlaylistVideo(v)}
-                onDownload={(v) => setDownloadVideo(v)}
-                onNotInterested={(v) => void handleNotInterested(v)}
-                onDontRecommendChannel={(v) => void handleDontRecommendChannel(v)}
+                onSaveToPlaylist={handleSaveToPlaylist}
+                onDownload={handleOpenDownload}
+                onNotInterested={handleNotInterested}
+                onDontRecommendChannel={handleDontRecommendChannel}
               />
             )}
 
             {isMainFeedTab && midVideos.length >= 6 && secondaryShorts.length > 0 && (
               <ShortsShelf
                 videos={secondaryShorts}
-                onDownload={(v) => setDownloadVideo(v)}
+                onDownload={handleOpenDownload}
               />
             )}
 
             {bottomVideos.length > 0 && (
               <VideoGrid
                 videos={bottomVideos}
-                onSaveToPlaylist={(v) => setPlaylistVideo(v)}
-                onDownload={(v) => setDownloadVideo(v)}
-                onNotInterested={(v) => void handleNotInterested(v)}
-                onDontRecommendChannel={(v) => void handleDontRecommendChannel(v)}
+                onSaveToPlaylist={handleSaveToPlaylist}
+                onDownload={handleOpenDownload}
+                onNotInterested={handleNotInterested}
+                onDontRecommendChannel={handleDontRecommendChannel}
               />
             )}
           </>

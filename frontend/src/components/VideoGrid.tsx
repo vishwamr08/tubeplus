@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { VideoItem } from '../types';
 import { VideoCard } from './VideoCard';
 
@@ -9,7 +10,7 @@ interface VideoGridProps {
   onDontRecommendChannel?: (video: VideoItem) => void;
 }
 
-export function VideoGrid({
+export const VideoGrid = memo(function VideoGrid({
   videos,
   onSaveToPlaylist,
   onDownload,
@@ -31,4 +32,4 @@ export function VideoGrid({
       ))}
     </div>
   );
-}
+});
