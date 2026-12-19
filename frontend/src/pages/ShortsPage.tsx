@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ChevronDown, ChevronUp, Search, Send, SlidersHorizontal, ThumbsUp } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, MessageSquare, Search, Send, SlidersHorizontal, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api } from '../api/client';
 import type { PlayerHandle } from '../components/VideoPlayer';
 import { ShortsPlayer } from '../components/ShortsPlayer';
@@ -502,12 +502,12 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
           )}
         </div>
 
-        {/* Clipped 3-slot preloaded vertical Shorts carousel (shrinks smoothly to top ~30% when comments open on mobile matching 00:23) */}
+        {/* Clipped 3-slot preloaded vertical Shorts carousel (shrinks to centered 9:16 preview inside top 30dvh black band when comments open on mobile matching Recording 00:14) */}
         <div
-          className={`relative w-full md:h-[min(calc(100dvh-88px),860px)] md:w-[calc(min(calc(100dvh-88px),860px)*9/16+80px)] overflow-hidden transition-[height] duration-200 ${
+          className={`relative md:h-[min(calc(100dvh-88px),860px)] md:w-[calc(min(calc(100dvh-88px),860px)*9/16+80px)] overflow-hidden transition-all duration-200 bg-black md:bg-transparent ${
             commentsOpen
-              ? 'h-[30dvh] md:h-[min(calc(100dvh-88px),860px)]'
-              : 'h-[calc(100dvh-48px-env(safe-area-inset-bottom))]'
+              ? 'h-[30dvh] w-[calc(30dvh*9/16)] mx-auto md:mx-0 md:h-[min(calc(100dvh-88px),860px)]'
+              : 'w-full h-[calc(100dvh-48px-env(safe-area-inset-bottom))]'
           }`}
         >
           {(deviceSettings.dataSaverEnabled
@@ -678,10 +678,10 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
             onClick={() => setCommentSort((s) => (s === 'top' ? 'newest' : 'top'))}
             aria-label={`Sort comments (${commentSort === 'top' ? 'Top' : 'Newest'})`}
             title={`Sort: ${commentSort === 'top' ? 'Top' : 'Newest'}`}
-            className="px-2.5 py-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 flex items-center gap-1 text-[12px] font-medium text-[#606060] dark:text-[#cccccc]"
+            className="w-9 h-9 md:w-auto md:px-2.5 md:py-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center gap-1 text-[12px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1] md:text-[#606060] md:dark:text-[#cccccc]"
           >
-            <SlidersHorizontal className="w-4 h-4" />
-            <span>{commentSort === 'top' ? 'Top' : 'Newest'}</span>
+            <SlidersHorizontal className="w-5 h-5 md:w-4 md:h-4" />
+            <span className="hidden md:inline">{commentSort === 'top' ? 'Top' : 'Newest'}</span>
           </button>
         }
         footer={
@@ -746,11 +746,13 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                   <p className="mt-1 text-[13px] leading-snug break-words text-[#0f0f0f] dark:text-[#f1f1f1]">
                     {c.content}
                   </p>
-                  <div className="mt-1.5 flex items-center gap-3 text-[11px] text-[#606060] dark:text-[#aaaaaa]">
-                    <span className="inline-flex items-center gap-1">
+                  <div className="mt-2 flex items-center gap-5 text-[11px] text-[#606060] dark:text-[#aaaaaa]">
+                    <span className="inline-flex items-center gap-1.5">
                       <ThumbsUp className="w-3.5 h-3.5" />
                       {c.likesCount > 0 ? formatCompactCount(c.likesCount) : ''}
                     </span>
+                    <ThumbsDown className="w-3.5 h-3.5" />
+                    <MessageSquare className="w-3.5 h-3.5" />
                   </div>
                 </div>
               </div>

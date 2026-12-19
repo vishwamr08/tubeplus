@@ -36,6 +36,10 @@ export const ShortsCard = memo(function ShortsCard({
   const { showToast } = useToast();
 
   const watchUrl = `/shorts/${encodeURIComponent(video.id)}`;
+  const isNew = (() => {
+    const ts = video.publishedAt ? Date.parse(video.publishedAt) : NaN;
+    return Number.isFinite(ts) && Date.now() - ts >= 0 && Date.now() - ts <= 72 * 3600 * 1000;
+  })();
 
   const handleWatchLater = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -93,6 +97,12 @@ export const ShortsCard = memo(function ShortsCard({
           <Link to={watchUrl} className="block">
             {thumb}
           </Link>
+        )}
+
+        {isNew && !compactGrid && (
+          <span className="sm:hidden pointer-events-none absolute top-2 left-2 px-1.5 py-[1px] rounded-full bg-white text-[#0f0f0f] text-[10px] font-semibold leading-4 shadow">
+            New
+          </span>
         )}
 
         {/* Responsive Shorts metadata: gradient overlay on mobile (< sm), clean stack below poster on desktop (>= sm) */}

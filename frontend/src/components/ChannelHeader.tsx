@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Bell } from 'lucide-react';
+import { Bell, Share2, Users } from 'lucide-react';
 import type { ChannelDetail } from '../types';
 import { decodeHtmlEntities, formatCompactCount, formatSubscribers, formatViews, getSourceLabel, resolveMediaUrl } from '../utils/format';
-import { YouTubeShareIcon, YouTubeVerifiedIcon } from './YouTubeIcons';
+import { YouTubePlayCountIcon, YouTubeShareIcon, YouTubeVerifiedIcon } from './YouTubeIcons';
 
 interface ChannelHeaderProps {
   channel: ChannelDetail;
@@ -68,10 +68,16 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe, onOpenAbout
                 <YouTubeVerifiedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
               )}
             </h1>
-            <div className="sm:hidden text-[12px] text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
-              {channel.handle || channel.sourceId} •{' '}
-              {channel.hiddenSubscriberCount ? 'Hidden' : formatCompactCount(channel.subscribersCount)} •{' '}
-              {formatCompactCount(channel.videosCount)}
+            <div className="sm:hidden text-[12px] text-[#606060] dark:text-[#aaaaaa] mt-1 flex items-center gap-2 truncate">
+              <span className="truncate">{channel.handle || channel.sourceId}</span>
+              <span className="inline-flex items-center gap-1 shrink-0">
+                <Users className="w-3.5 h-3.5 opacity-80" />
+                <span>{channel.hiddenSubscriberCount ? 'Hidden' : formatCompactCount(channel.subscribersCount)}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 shrink-0">
+                <YouTubePlayCountIcon className="w-3 h-3 opacity-80" />
+                <span>{formatCompactCount(channel.videosCount)}</span>
+              </span>
             </div>
             <div className="hidden sm:block text-sm text-[#606060] dark:text-[#aaaaaa] mt-0.5 truncate">
               {channel.handle || channel.sourceId} •{' '}
@@ -111,7 +117,7 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe, onOpenAbout
           </div>
         )}
 
-        <div className="flex items-center gap-2 w-full sm:w-auto self-stretch sm:self-center">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto self-stretch sm:self-center">
           <button
             type="button"
             onClick={onShare}
@@ -124,7 +130,7 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe, onOpenAbout
           <button
             type="button"
             onClick={onToggleSubscribe}
-            className={`flex-1 sm:flex-initial px-5 h-9 sm:min-h-[44px] sm:py-2.5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+            className={`px-4 h-9 sm:min-h-[44px] sm:py-2.5 sm:px-5 rounded-full text-[13px] sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
               channel.subscribedByMe
                 ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
                 : 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
@@ -132,6 +138,14 @@ export function ChannelHeader({ channel, onShare, onToggleSubscribe, onOpenAbout
           >
             {channel.subscribedByMe && <Bell className="w-4 h-4" />}
             <span>{channel.subscribedByMe ? 'Subscribed' : 'Subscribe'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onShare}
+            className="sm:hidden px-4 h-9 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[13px] font-medium inline-flex items-center justify-center gap-1.5"
+          >
+            <Share2 className="w-4 h-4" />
+            <span>Share</span>
           </button>
         </div>
       </div>

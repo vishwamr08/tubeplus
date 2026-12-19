@@ -36,12 +36,12 @@ export const SettingsNavRow = memo(function SettingsNavRow({
         </div>
       </div>
       {trailing}
-      {!trailing && showChevron && <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />}
+      {!trailing && showChevron && <ChevronRight className="hidden md:block w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />}
     </>
   );
 
   const cls =
-    'w-full min-h-[52px] px-1.5 py-2.5 flex items-center justify-between gap-3 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left transition-colors';
+    'w-full min-h-[48px] md:min-h-[52px] px-1.5 py-2 md:py-2.5 flex items-center justify-between gap-3 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] text-left transition-colors';
 
   if (to) {
     return (
@@ -71,7 +71,7 @@ export const SettingsToggleRow = memo(function SettingsToggleRow({
   ariaLabel?: string;
 }) {
   return (
-    <label className="w-full min-h-[54px] px-1.5 py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] cursor-pointer transition-colors">
+    <label className="w-full min-h-[48px] md:min-h-[54px] px-1.5 py-2 md:py-2.5 flex items-center justify-between gap-4 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] cursor-pointer transition-colors">
       <div className="flex items-center gap-5 min-w-0 flex-1">
         <span className="shrink-0 text-[#0f0f0f] dark:text-[#f1f1f1]">{icon}</span>
         <div className="min-w-0 flex-1">
@@ -116,7 +116,7 @@ export const SettingsSelectRow = memo(function SettingsSelectRow({
   ariaLabel: string;
 }) {
   return (
-    <div className="w-full min-h-[54px] px-1.5 py-2.5 flex items-center justify-between gap-3 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors">
+    <div className="w-full min-h-[48px] md:min-h-[54px] px-1.5 py-2 md:py-2.5 flex items-center justify-between gap-3 rounded-xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors">
       <div className="flex items-center gap-5 min-w-0 flex-1">
         <span className="shrink-0 text-[#0f0f0f] dark:text-[#f1f1f1]">{icon}</span>
         <div className="min-w-0 flex-1">
@@ -131,7 +131,7 @@ export const SettingsSelectRow = memo(function SettingsSelectRow({
           aria-label={ariaLabel}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="appearance-none bg-transparent pr-5 py-1 text-[13px] font-medium text-[#606060] dark:text-[#aaaaaa] text-right outline-none cursor-pointer"
+          className="appearance-none bg-transparent pr-1 md:pr-5 py-1 text-[13px] font-medium text-[#606060] dark:text-[#aaaaaa] text-right outline-none cursor-pointer"
         >
           {options.map((opt) => (
             <option key={opt.value} value={opt.value} className="bg-white dark:bg-[#212121] text-[#0f0f0f] dark:text-[#f1f1f1]">
@@ -139,7 +139,7 @@ export const SettingsSelectRow = memo(function SettingsSelectRow({
             </option>
           ))}
         </select>
-        <ChevronRight className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] pointer-events-none absolute right-0" />
+        <ChevronRight className="hidden md:block w-4 h-4 text-[#606060] dark:text-[#aaaaaa] pointer-events-none absolute right-0" />
       </div>
     </div>
   );

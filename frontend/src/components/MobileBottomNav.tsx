@@ -56,8 +56,8 @@ export function MobileBottomNav({ onOpenCreate }: MobileBottomNavProps) {
       aria-label="Mobile bottom navigation"
       className={`md:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe border-t ${
         isShorts
-          ? 'bg-[#0f0f0f] border-white/[0.08] text-white'
-          : 'bg-white dark:bg-[#0f0f0f] border-black/[0.08] dark:border-white/[0.08] text-[#0f0f0f] dark:text-[#f1f1f1]'
+          ? 'bg-[#0f0f0f] border-white/[0.06] text-white'
+          : 'bg-white dark:bg-[#0f0f0f] border-black/[0.06] dark:border-white/[0.06] text-[#0f0f0f] dark:text-[#f1f1f1]'
       }`}
     >
       <div className="flex items-center justify-around h-[48px]">

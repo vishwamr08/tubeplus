@@ -184,9 +184,9 @@ export function SettingsPage() {
         </p>
       </div>
 
-      {/* SECTION 1: ACCOUNT (grouped list matching Reference Screenshot 3) */}
-      <section className="py-2 border-b border-[#e5e5e5] dark:border-[#272727]">
-        <h2 className="px-1.5 py-2 text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+      {/* SECTION 1: ACCOUNT (grouped flat list matching Recording 00:32) */}
+      <section className="pt-1 pb-2 border-b border-black/[0.06] dark:border-white/[0.08]">
+        <h2 className="px-1.5 pt-2 pb-1.5 text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
           Account
         </h2>
 

@@ -782,7 +782,7 @@ export function ProfilePage({
               className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
             >
               <div className="w-[152px] shrink-0">
-                <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                <div className="mx-2.5 h-[3px] rounded-t-md bg-black/20 dark:bg-white/25" />
                 <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
                   {likedItems[0]?.thumbnailUrl ? (
                     <VideoThumbnail src={likedItems[0].thumbnailUrl} alt="Liked videos" showDuration={false} />
@@ -808,7 +808,7 @@ export function ProfilePage({
               className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
             >
               <div className="w-[152px] shrink-0">
-                <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                <div className="mx-2.5 h-[3px] rounded-t-md bg-black/20 dark:bg-white/25" />
                 <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
                   {downloads[0]?.thumbnailUrl ? (
                     <img
@@ -840,7 +840,7 @@ export function ProfilePage({
               className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
             >
               <div className="w-[152px] shrink-0">
-                <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                <div className="mx-2.5 h-[3px] rounded-t-md bg-black/20 dark:bg-white/25" />
                 <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
                   {watchLaterItems[0]?.thumbnailUrl ? (
                     <VideoThumbnail src={watchLaterItems[0].thumbnailUrl} alt="Watch later" showDuration={false} />
@@ -867,7 +867,7 @@ export function ProfilePage({
                 className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
               >
                 <div className="w-[152px] shrink-0">
-                  <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                  <div className="mx-2.5 h-[3px] rounded-t-md bg-black/20 dark:bg-white/25" />
                   <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
                     {mergedPlaylists[0]?.thumbnailUrl ? (
                       <VideoThumbnail src={mergedPlaylists[0].thumbnailUrl} alt="Playlists" showDuration={false} />

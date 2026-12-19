@@ -1702,7 +1702,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
               {(section === 'library' ? downloads.slice(0, 4) : downloads).map((dl) => (
                 <div
                   key={dl.videoId}
-                  className="p-3 rounded-xl border border-[#e5e5e5] dark:border-[#303030] bg-white dark:bg-[#181818] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-2.5 sm:p-3 rounded-xl sm:border sm:border-[#e5e5e5] sm:dark:border-[#303030] bg-[#f7f7f7] dark:bg-[#181818] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <Link

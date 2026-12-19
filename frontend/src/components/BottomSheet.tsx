@@ -96,7 +96,7 @@ export function BottomSheet({
 
   const sheet = (
     <div
-      className={`fixed inset-x-0 bottom-0 ${topOffsetClass || 'top-0'} ${zIndexClass} flex items-end justify-center ${desktopAlign} bg-black/55 yt-backdrop-enter`}
+      className={`fixed inset-x-0 bottom-0 ${topOffsetClass || 'top-0'} ${zIndexClass} flex items-end justify-center ${desktopAlign} bg-black/65 yt-backdrop-enter`}
       role="dialog"
       aria-modal="true"
       aria-label={title || 'Sheet'}
@@ -109,7 +109,7 @@ export function BottomSheet({
         }}
         className={`${sheetWidth} ${
           topOffsetClass ? 'h-full md:h-auto' : maxHeightClass
-        } rounded-t-[16px] bg-white dark:bg-[#212121] text-[#0f0f0f] dark:text-[#f1f1f1] border-t border-black/10 dark:border-white/10 shadow-2xl flex flex-col overflow-hidden pb-safe yt-sheet-enter`}
+        } rounded-t-[18px] bg-white dark:bg-[#1a1a1a] text-[#0f0f0f] dark:text-[#f1f1f1] border-t border-black/10 dark:border-white/[0.08] shadow-2xl flex flex-col overflow-hidden pb-safe yt-sheet-enter`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drag handle & Header */}

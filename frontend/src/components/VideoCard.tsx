@@ -28,6 +28,7 @@ interface VideoCardProps {
   video: VideoItem;
   layout?: 'grid' | 'row' | 'compact' | 'watch-related' | 'channel-row' | 'responsive-compact';
   eager?: boolean;
+  hideChannelName?: boolean;
   onSaveToPlaylist?: (video: VideoItem) => void;
   onDownload?: (video: VideoItem) => void;
   onNotInterested?: (video: VideoItem) => void;
@@ -38,6 +39,7 @@ export const VideoCard = memo(function VideoCard({
   video,
   layout = 'grid',
   eager = false,
+  hideChannelName = false,
   onSaveToPlaylist,
   onDownload,
   onNotInterested,
@@ -193,20 +195,26 @@ export const VideoCard = memo(function VideoCard({
 
           <div className="flex-1 min-w-0 pr-7">
             <Link to={watchUrl} className="block">
-              <h3 className="text-[14px] sm:text-[16px] font-medium leading-[19px] sm:leading-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] line-clamp-2">
+              <h3
+                className={`text-[14px] sm:text-[16px] font-normal sm:font-medium leading-[18px] sm:leading-[22px] text-[#0f0f0f] dark:text-[#f1f1f1] ${
+                  hideChannelName ? 'line-clamp-3 sm:line-clamp-2' : 'line-clamp-2'
+                }`}
+              >
                 {decodeHtmlEntities(video.title)}
               </h3>
             </Link>
-            <Link
-              to={channelUrl}
-              className="text-[12px] sm:text-[14px] leading-[17px] sm:leading-[20px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] flex items-center gap-1 min-w-0 mt-1"
-            >
-              <span className="truncate">{decodeHtmlEntities(video.channelName)}</span>
-              {video.sourceType === 'youtube' && <YouTubeVerifiedIcon className="hidden sm:block w-3.5 h-3.5 shrink-0" />}
-            </Link>
-            <div className="text-[12px] sm:text-[14px] leading-[17px] sm:leading-[20px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1 truncate mt-0.5">
+            {!hideChannelName && (
+              <Link
+                to={channelUrl}
+                className="text-[12px] sm:text-[14px] leading-[17px] sm:leading-[20px] text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1] flex items-center gap-1 min-w-0 mt-1"
+              >
+                <span className="truncate">{decodeHtmlEntities(video.channelName)}</span>
+                {video.sourceType === 'youtube' && <YouTubeVerifiedIcon className="hidden sm:block w-3.5 h-3.5 shrink-0" />}
+              </Link>
+            )}
+            <div className="text-[12px] sm:text-[14px] leading-[17px] sm:leading-[20px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1 truncate mt-1">
               <YouTubePlayCountIcon className="sm:hidden w-3 h-3 shrink-0" />
-              <span className="sm:hidden truncate">{compactViews}  {shortAge}</span>
+              <span className="sm:hidden truncate">{compactViews}&nbsp;&nbsp;{shortAge}</span>
               <span className="hidden sm:inline truncate">{formatViews(video.viewsCount)} • {shortAge}</span>
             </div>
           </div>
@@ -222,7 +230,11 @@ export const VideoCard = memo(function VideoCard({
               className="w-8 h-8 flex items-center justify-center rounded-full text-[#606060] dark:text-[#aaaaaa] hover:bg-black/5 dark:hover:bg-white/10"
               aria-label="More actions"
             >
-              <MoreVertical className="w-4 h-4 sm:hidden" />
+              {hideChannelName ? (
+                <YouTubeMoreHorizontalIcon className="w-4 h-4 sm:hidden" />
+              ) : (
+                <MoreVertical className="w-4 h-4 sm:hidden" />
+              )}
               <MoreVertical className="hidden sm:block w-4 h-4" />
             </button>
             <VideoActionMenu
@@ -511,7 +523,7 @@ export const VideoCard = memo(function VideoCard({
                 </div>
                 <div className="text-[12px] leading-[16px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1 mt-0.5 truncate">
                   <YouTubePlayCountIcon className="w-3 h-3 shrink-0" />
-                  <span>{isLive ? `${compactViews} watching` : `${compactViews} • ${shortAge}`}</span>
+                  <span>{isLive ? `${compactViews} watching` : `${compactViews}  ${shortAge}`}</span>
                 </div>
               </Link>
 

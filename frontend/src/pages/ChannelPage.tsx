@@ -233,16 +233,16 @@ export function ChannelPage() {
         }}
       />
 
-      {/* Tabs */}
-      <div className="flex gap-6 overflow-x-auto no-scrollbar border-b border-black/10 dark:border-white/10 mb-4 text-[15px] sm:text-[16px] font-medium">
+      {/* Tabs (matching Recording 00:21 / 00:35 subtle active pill highlight + bottom underline) */}
+      <div className="flex gap-1.5 sm:gap-6 overflow-x-auto no-scrollbar border-b border-black/10 dark:border-white/10 mb-4 text-[14px] sm:text-[16px] font-medium">
         {(['home', 'videos', 'shorts', 'live', 'podcasts', 'playlists', 'about'] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
-            className={`pb-3 capitalize border-b-2 whitespace-nowrap transition-colors ${
+            className={`px-3 sm:px-0 py-2.5 sm:pb-3 capitalize border-b-2 whitespace-nowrap transition-colors ${
               tab === t
-                ? 'border-[#0f0f0f] dark:border-[#f1f1f1] text-[#0f0f0f] dark:text-[#f1f1f1]'
+                ? 'bg-black/[0.06] dark:bg-white/[0.1] sm:bg-transparent sm:dark:bg-transparent rounded-t-md sm:rounded-none border-[#0f0f0f] dark:border-[#f1f1f1] text-[#0f0f0f] dark:text-[#f1f1f1]'
                 : 'border-transparent text-[#606060] dark:text-[#aaaaaa] hover:text-[#0f0f0f] dark:hover:text-[#f1f1f1]'
             }`}
           >
@@ -369,6 +369,7 @@ export function ChannelPage() {
                   key={v.id}
                   video={v}
                   layout="responsive-compact"
+                  hideChannelName={tab === 'videos'}
                   eager={idx < 4}
                   onSaveToPlaylist={setPlaylistVideo}
                   onDownload={setDownloadVideo}

@@ -87,6 +87,10 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   const channelName = decodeHtmlEntities(video.channelName);
   const titleText = decodeHtmlEntities(video.title);
   const handle = video.channelHandle || `@${channelName.replace(/\s+/g, '').toLowerCase()}`;
+  const isNew = (() => {
+    const ts = video.publishedAt ? Date.parse(video.publishedAt) : NaN;
+    return Number.isFinite(ts) && Date.now() - ts >= 0 && Date.now() - ts <= 72 * 3600 * 1000;
+  })();
 
   const moreMenu = moreOpen ? (
     <div
@@ -158,7 +162,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
         </span>
       </button>
 
-      <button type="button" onClick={onDislike} aria-label="Dislike Short" className="flex flex-col items-center gap-0.5">
+      <button type="button" onClick={onDislike} aria-label="Dislike Short" className="hidden md:flex flex-col items-center gap-0.5">
         <div
           className={
             isDisliked
@@ -301,8 +305,13 @@ export const ShortsPlayer = memo(function ShortsPlayer({
             {titleText}
           </p>
           <div className="mt-1.5 flex items-center gap-1.5 text-[12px] text-white/85 drop-shadow">
-            <Music2 className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Original sound • {channelName}</span>
+            {isNew && (
+              <span className="md:hidden px-2 py-[1px] rounded-full bg-white/15 backdrop-blur-sm text-white text-[11px] font-medium">
+                New
+              </span>
+            )}
+            <Music2 className="hidden md:block w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline truncate">Original sound • {channelName}</span>
           </div>
         </div>
 
