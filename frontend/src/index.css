@@ -227,16 +227,16 @@ html.dark .ytm-frosted-pivot {
 }
 
 .yt-tab-enter-right {
-  animation: ytTabEnterRight 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ytTabEnterRight 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .yt-tab-enter-left {
-  animation: ytTabEnterLeft 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ytTabEnterLeft 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .yt-tab-enter-fade,
 .yt-route-enter {
-  animation: ytTabEnterFade 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ytTabEnterFade 170ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .yt-sheet-enter {

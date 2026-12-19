@@ -15,7 +15,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { decodeHtmlEntities, formatViews, resolveMediaUrl } from '../utils/format';
+import { decodeHtmlEntities, formatCompactCount, resolveMediaUrl } from '../utils/format';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoPlayer, type PlayerHandle } from './VideoPlayer';
 import {
@@ -164,7 +164,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           <ThumbsUp className="hidden md:block w-5 h-5" fill={isLiked ? 'currentColor' : 'none'} />
         </div>
         <span className={labelCls}>
-          {video.likesCount > 0 ? formatViews(video.likesCount).replace(' views', '') : 'Like'}
+          {video.likesCount > 0 ? formatCompactCount(video.likesCount) : 'Like'}
         </span>
       </button>
 
@@ -187,7 +187,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           <MessageSquare className="hidden md:block w-5 h-5" />
         </div>
         <span className={labelCls}>
-          {video.commentsCount ? formatViews(video.commentsCount).replace(' views', '') : 'Comments'}
+          {video.commentsCount ? formatCompactCount(video.commentsCount) : 'Comments'}
         </span>
       </button>
 

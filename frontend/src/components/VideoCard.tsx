@@ -522,8 +522,14 @@ export const VideoCard = memo(function VideoCard({
                   {channelDisplay}
                 </div>
                 <div className="text-[12px] leading-[16px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1 mt-0.5 truncate">
-                  <YouTubePlayCountIcon className="w-3 h-3 shrink-0" />
-                  <span>{isLive ? `${compactViews} watching` : `${compactViews}  ${shortAge}`}</span>
+                  {video.viewsCount > 0 || isLive ? (
+                    <>
+                      <YouTubePlayCountIcon className="w-3 h-3 shrink-0" />
+                      <span>{isLive ? `${compactViews} watching` : `${compactViews}  ${shortAge}`}</span>
+                    </>
+                  ) : (
+                    <span>{shortAge}</span>
+                  )}
                 </div>
               </Link>
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -480,12 +481,13 @@ export function SettingsPage() {
         </div>
       </section>
 
-      {legalModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setLegalModal(null)}>
-          <div
-            className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] p-5 space-y-3 relative max-h-[85dvh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
+      {legalModal &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4" onClick={() => setLegalModal(null)}>
+            <div
+              className="w-full max-w-lg rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-3 relative max-h-[85dvh] overflow-y-auto shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
             <button
               type="button"
               onClick={() => setLegalModal(null)}
@@ -647,7 +649,8 @@ export function SettingsPage() {
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

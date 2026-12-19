@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Clock, Download, HardDrive, ListPlus, Loader2, Pause, Play, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { VideoItem } from '../types';
@@ -117,10 +118,10 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
 
   const canDownload = isCandidate && qualities.length > 0 && !blockedReason;
 
-  return (
+  const modal = (
     <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4" onClick={onClose}>
       <div
-        className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 pb-safe relative max-h-[90dvh] overflow-y-auto"
+        className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] relative max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -399,4 +400,9 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(modal, document.body);
+  }
+  return modal;
 }

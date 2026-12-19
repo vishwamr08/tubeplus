@@ -10,7 +10,7 @@ import {
   ThumbsUp,
 } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { formatViews } from '../utils/format';
+import { formatCompactCount } from '../utils/format';
 import { YouTubeShareIcon } from './YouTubeIcons';
 
 interface VideoActionsProps {
@@ -55,7 +55,7 @@ export const VideoActions = memo(function VideoActions({
           aria-label="Like"
         >
           <ThumbsUp className={`w-[18px] h-[18px] ${video.likedByMe ? 'fill-current' : ''}`} />
-          <span>{video.likesCount > 0 ? formatViews(video.likesCount).replace(' views', '') : 'Like'}</span>
+          <span>{video.likesCount > 0 ? formatCompactCount(video.likesCount) : 'Like'}</span>
         </button>
         <span className="w-px h-5 bg-black/15 dark:bg-white/20" aria-hidden="true" />
         <button

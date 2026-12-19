@@ -256,7 +256,7 @@ export function SubscriptionsPage({ isTabActive = true }: { isTabActive?: boolea
 
       {/* View Mode & Channel Sort Toolbar */}
       {ytConnected && (
-        <div className="px-3 sm:px-0 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+        <div className="px-3 sm:px-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div className="inline-flex rounded-full sm:bg-[#f2f2f2] sm:dark:bg-[#222222] sm:p-1 gap-1.5 sm:gap-0 shrink-0">
             <button
               type="button"
