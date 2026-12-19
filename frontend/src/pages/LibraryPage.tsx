@@ -50,6 +50,7 @@ import { ENABLE_YOUTUBE_HISTORY_IMPORT } from '../config/features';
 import { parseGoogleTakeoutFile } from '../utils/takeoutParser';
 import {
   deleteAuthorizedDownload,
+  getDownloadStorageUsage,
   pauseAuthorizedDownload,
   saveOfflineDownloadToDevice,
   startAuthorizedDownload,
@@ -92,7 +93,18 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const [castOpen, setCastOpen] = useState(false);
   const [historyControlsOpen, setHistoryControlsOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(24);
+  const [dlStorageStats, setDlStorageStats] = useState<{
+    usedBytes: number;
+    availableBytes: number | null;
+    fileCount: number;
+  }>({ usedBytes: 0, availableBytes: null, fileCount: 0 });
   const librarySentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (section === 'downloads' || section === 'library') {
+      void getDownloadStorageUsage(user?.id).then(setDlStorageStats).catch(() => {});
+    }
+  }, [section, user?.id, downloads.length]);
 
   useEffect(() => {
     setVisibleLimit(24);
@@ -1055,7 +1067,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                 </div>
 
                 {shortsHistory.length > 0 && historyTypeFilter !== 'videos' && (
-                  <ShortsShelf videos={shortsHistory.slice(0, 12)} title="Recently watched Shorts" onDownload={setDownloadVideo} />
+                  <ShortsShelf videos={shortsHistory.slice(0, 12)} title="Shorts" layout="strip" onDownload={setDownloadVideo} />
                 )}
 
                 {historyQ.isLoading ? (
@@ -1693,8 +1705,36 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
             )}
           </div>
 
+          {section === 'downloads' && (
+            <div className="rounded-xl bg-[#f5f5f5] dark:bg-[#1a1a1a] px-3.5 py-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">
+                  {formatBytes(dlStorageStats.usedBytes || downloads.reduce((acc, d) => acc + (d.totalBytes || d.bytesDownloaded || 0), 0))} used
+                </span>
+                <span className="text-[#606060] dark:text-[#aaaaaa]">
+                  {downloads.length} offline {downloads.length === 1 ? 'file' : 'files'}
+                  {dlStorageStats.availableBytes !== null ? ` • ${formatBytes(dlStorageStats.availableBytes)} free` : ''}
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#3ea6ff] transition-all"
+                  style={{
+                    width: `${
+                      downloads.length === 0
+                        ? 0
+                        : dlStorageStats.availableBytes && dlStorageStats.availableBytes > 0
+                        ? Math.max(4, Math.min(100, Math.round((dlStorageStats.usedBytes / (dlStorageStats.usedBytes + dlStorageStats.availableBytes)) * 100)))
+                        : 18
+                    }%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
           {downloads.length === 0 ? (
-            <div className="rounded-xl border border-[#e5e5e5] dark:border-[#303030] p-5 text-sm text-[#606060] dark:text-[#aaaaaa]">
+            <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] p-5 text-sm text-[#606060] dark:text-[#aaaaaa]">
               No offline downloads yet. Open any authorized TubePlus Creator upload and tap Download to save it for offline viewing.
             </div>
           ) : (
@@ -1702,12 +1742,12 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
               {(section === 'library' ? downloads.slice(0, 4) : downloads).map((dl) => (
                 <div
                   key={dl.videoId}
-                  className="p-2.5 sm:p-3 rounded-xl sm:border sm:border-[#e5e5e5] sm:dark:border-[#303030] bg-[#f7f7f7] dark:bg-[#181818] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="py-1 sm:p-3 sm:rounded-xl sm:border sm:border-black/[0.08] sm:dark:border-white/[0.08] sm:bg-[#f7f7f7] sm:dark:bg-[#181818] flex flex-col gap-2.5"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-start gap-3 min-w-0">
                     <Link
                       to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
-                      className="w-28 aspect-video rounded-lg overflow-hidden bg-[#222] shrink-0"
+                      className="relative w-[152px] sm:w-40 aspect-video rounded-[8px] overflow-hidden bg-[#222] shrink-0"
                     >
                       {dl.thumbnailUrl ? (
                         <img
@@ -1720,22 +1760,27 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                           <Play className="w-5 h-5" />
                         </div>
                       )}
+                      {dl.durationSeconds > 0 && (
+                        <span className="absolute bottom-1.5 right-1.5 px-1.5 py-[1px] rounded-[4px] bg-black/80 text-white text-[11px] font-medium tabular-nums">
+                          {formatDuration(dl.durationSeconds)}
+                        </span>
+                      )}
                     </Link>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <Link
                         to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
-                        className="font-medium text-sm truncate block hover:underline"
+                        className="text-[14px] font-medium leading-[19px] line-clamp-2 hover:underline text-[#0f0f0f] dark:text-[#f1f1f1]"
                       >
                         {dl.title}
                       </Link>
-                      <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">
+                      <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] mt-1 truncate">
                         {dl.channelName} • {dl.quality} •{' '}
                         {dl.totalBytes > 0 ? formatBytes(dl.totalBytes) : formatBytes(dl.bytesDownloaded)}
                       </div>
-                      <div className="text-[11px] mt-0.5 text-[#888]">
+                      <div className="text-[11px] mt-0.5 text-[#3ea6ff] dark:text-[#3ea6ff]">
                         {dl.status === 'completed'
                           ? dl.offlineCached === false
-                            ? 'Synced from account — tap Save file to cache offline on this device'
+                            ? 'Synced — tap Save file to cache offline'
                             : 'Ready for offline playback'
                           : dl.status === 'downloading'
                           ? `Downloading (${dl.progress}%)`

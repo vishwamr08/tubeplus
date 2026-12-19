@@ -422,7 +422,7 @@ export function ProfilePage({
           >
             <Bell className="w-[21px] h-[21px]" strokeWidth={1.9} />
             {unreadNotifications > 0 && (
-              <span className="absolute top-1.5 right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#cc0000] text-white text-[10px] font-bold flex items-center justify-center leading-none">
+              <span className="absolute top-1 right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#cc0000] text-white text-[9.5px] font-bold flex items-center justify-center ring-[1.5px] ring-white dark:ring-[#0f0f0f] leading-none">
                 {unreadNotifications > 9 ? '9+' : unreadNotifications}
               </span>
             )}
@@ -695,7 +695,7 @@ export function ProfilePage({
                         showToast('Removed from watch history');
                       });
                     }}
-                    className="p-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-[#606060] dark:text-[#aaaaaa] shrink-0"
+                    className="w-7 h-7 -mr-1.5 -mt-1 flex items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-[#606060] dark:text-[#aaaaaa] shrink-0"
                   >
                     <MoreHorizontal className="w-4 h-4" />
                   </button>
@@ -895,7 +895,7 @@ export function ProfilePage({
                   className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
                 >
                   <div className="w-[152px] shrink-0">
-                    <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                    <div className="mx-2.5 h-[3px] rounded-t-md bg-black/20 dark:bg-white/25" />
                     <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
                       {pl.thumbnailUrl ? (
                         <VideoThumbnail src={pl.thumbnailUrl} alt={pl.title} showDuration={false} />
@@ -976,7 +976,7 @@ export function ProfilePage({
                   className="flex items-center gap-3.5 py-0.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors"
                 >
                   <div className="w-[152px] shrink-0">
-                    <div className="mx-3 h-1 rounded-t-md bg-[#c5c5c5] dark:bg-[#525252]" />
+                    <div className="mx-2.5 h-[3px] rounded-t-md bg-black/20 dark:bg-white/25" />
                     <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
                       {pl.thumbnailUrl ? (
                         <VideoThumbnail src={pl.thumbnailUrl} alt={pl.title} showDuration={false} />

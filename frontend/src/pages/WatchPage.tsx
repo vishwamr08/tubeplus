@@ -701,7 +701,10 @@ export function WatchPage() {
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
               <span>Comments</span>
               {allComments.length > 0 && (
-                <span className="font-normal text-[#606060] dark:text-[#aaaaaa]">{allComments.length}+</span>
+                <span className="font-normal text-[#606060] dark:text-[#aaaaaa]">
+                  {allComments.length}
+                  {commentsQuery.hasNextPage ? '+' : ''}
+                </span>
               )}
             </div>
             {topLevelComments[0] ? (
@@ -1058,7 +1061,7 @@ export function WatchPage() {
 
         <div className="flex items-center justify-between">
           <h3 className="text-[14px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">Up next</h3>
-          <label className="flex items-center gap-2 text-xs font-medium text-[#606060] dark:text-[#aaaaaa] cursor-pointer select-none">
+          <label className="flex items-center gap-2 min-h-[32px] pl-2 text-xs font-medium text-[#606060] dark:text-[#aaaaaa] cursor-pointer select-none">
             <span>Autoplay</span>
             <button
               type="button"
@@ -1095,7 +1098,7 @@ export function WatchPage() {
             <button
               type="button"
               onClick={() => setRelatedFilter('channel')}
-              className={`px-3 h-8 rounded-lg text-[13px] font-medium whitespace-nowrap truncate max-w-[200px] transition-colors ${
+              className={`px-3 h-8 rounded-lg text-[13px] font-medium whitespace-nowrap shrink-0 truncate max-w-[260px] transition-colors ${
                 relatedFilter === 'channel'
                   ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
                   : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
@@ -1173,7 +1176,7 @@ export function WatchPage() {
           open={descExpanded}
           onClose={() => setDescExpanded(false)}
           title="Description"
-          topOffsetClass="top-[calc(56.25vw+env(safe-area-inset-top))] lg:top-0"
+          topOffsetClass="top-[calc(56.25vw+40px+env(safe-area-inset-top))] lg:top-0"
           zIndexClass="z-[55]"
         >
           <div className="p-4 space-y-4 text-sm">
@@ -1224,7 +1227,7 @@ export function WatchPage() {
           onClose={() => setMobileCommentsOpen(false)}
           title="Comments"
           subtitle={allComments.length > 0 ? formatCompactCount(allComments.length) : undefined}
-          topOffsetClass="top-[calc(56.25vw+env(safe-area-inset-top))] lg:top-0"
+          topOffsetClass="top-[calc(56.25vw+40px+env(safe-area-inset-top))] lg:top-0"
           zIndexClass="z-[55]"
           footer={
             video.sourceType !== 'youtube' ? (
@@ -1311,7 +1314,9 @@ export function WatchPage() {
                                 onClick={() => setExpandedReplies((prev) => ({ ...prev, [c.id]: !prev[c.id] }))}
                                 className="text-[12px] font-medium text-[#065fd4] dark:text-[#3ea6ff]"
                               >
-                                {expanded ? `Hide ${replies.length} replies` : `${replies.length} replies`}
+                                {expanded
+                                  ? `Hide ${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}`
+                                  : `${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}`}
                               </button>
                             )}
                           </div>

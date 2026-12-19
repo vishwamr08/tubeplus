@@ -16,6 +16,7 @@ import {
   Moon,
   PictureInPicture2,
   PlayCircle,
+  RefreshCw,
   Server,
   Shield,
   SlidersHorizontal,
@@ -186,7 +187,7 @@ export function SettingsPage() {
       </div>
 
       {/* SECTION 1: ACCOUNT (grouped flat list matching Recording 00:32) */}
-      <section className="pt-1 pb-2 border-b border-black/[0.06] dark:border-white/[0.08]">
+      <section className="pt-1 pb-2 border-b border-black/[0.08] dark:border-white/[0.08]">
         <h2 className="px-1.5 pt-2 pb-1.5 text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
           Account
         </h2>
@@ -201,7 +202,7 @@ export function SettingsPage() {
             />
             <SettingsNavRow
               to="/profile?tab=youtube"
-              icon={<UserCircle className="w-[22px] h-[22px]" />}
+              icon={<RefreshCw className="w-[22px] h-[22px]" />}
               label="Connected account & sync"
               subtitle={
                 ytConn
@@ -290,7 +291,7 @@ export function SettingsPage() {
       </section>
 
       {/* SECTION 2: VIDEO AND AUDIO PREFERENCES */}
-      <section className="py-2 border-b border-[#e5e5e5] dark:border-[#272727]">
+      <section className="py-2 border-b border-black/[0.08] dark:border-white/[0.08]">
         <h2 className="px-1.5 py-2 text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
           Video and audio preferences
         </h2>
@@ -431,7 +432,7 @@ export function SettingsPage() {
         />
 
         {/* Android Backend URL Configuration (native app only) + Privacy Summary */}
-        <div className="pt-3 mt-2 border-t border-[#e5e5e5] dark:border-[#272727] space-y-3">
+        <div className="pt-3 mt-2 border-t border-black/[0.08] dark:border-white/[0.08] space-y-3">
           {isNativeApp() && (
             <div className="px-1 space-y-2">
               <div className="flex items-center gap-2 text-xs font-medium text-[#606060] dark:text-[#aaaaaa]">

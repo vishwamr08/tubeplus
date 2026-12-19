@@ -168,7 +168,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
         </span>
       </button>
 
-      <button type="button" onClick={onDislike} aria-label="Dislike Short" className="hidden md:flex flex-col items-center gap-0.5">
+      <button type="button" onClick={onDislike} aria-label="Dislike Short" className="flex flex-col items-center gap-0.5">
         <div
           className={
             isDisliked
@@ -176,7 +176,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
               : circleCls
           }
         >
-          <ThumbsDown className="w-6 h-6 md:w-5 md:h-5" fill={isDisliked ? 'currentColor' : 'none'} />
+          <ThumbsDown className="w-[26px] h-[26px] md:w-5 md:h-5" fill={isDisliked ? 'currentColor' : 'none'} />
         </div>
         <span className={labelCls}>Dislike</span>
       </button>
@@ -345,7 +345,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
       <div
         className={`${
           hideMobileOverlay ? 'hidden md:flex' : 'flex'
-        } absolute md:static right-2 bottom-3 md:ml-4 md:self-end md:pb-1 z-30 [transform:translateZ(0)] flex-col items-center gap-2.5 md:gap-4`}
+        } absolute md:static right-2 bottom-3 md:ml-4 md:self-end md:pb-1 z-30 [transform:translateZ(0)] flex-col items-center gap-2 md:gap-4`}
       >
         {railButtons}
       </div>

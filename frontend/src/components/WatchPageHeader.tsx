@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell } from 'lucide-react';
 import type { VideoItem } from '../types';
-import { decodeHtmlEntities, formatRelativeTime, formatShortRelativeTime, formatSubscribers, formatViews } from '../utils/format';
+import { decodeHtmlEntities, formatCompactCount, formatRelativeTime, formatShortRelativeTime, formatSubscribers, formatViews } from '../utils/format';
 import { ChannelAvatar } from './ChannelAvatar';
 import { VideoActions } from './VideoActions';
 import { YouTubeVerifiedIcon } from './YouTubeIcons';
@@ -57,6 +57,12 @@ export const WatchPageHeader = memo(function WatchPageHeader({
           {decodeHtmlEntities(video.title)}
         </h1>
         <div className="sm:hidden mt-1 text-[12px] leading-[18px] text-[#606060] dark:text-[#aaaaaa] flex items-center gap-1.5 flex-wrap">
+          {video.likesCount > 0 && (
+            <>
+              <span>{formatCompactCount(video.likesCount)} {video.likesCount === 1 ? 'like' : 'likes'}</span>
+              <span>•</span>
+            </>
+          )}
           <span>{formatViews(video.viewsCount)}</span>
           <span>•</span>
           <span>{formatShortRelativeTime(video.publishedAt) || formatRelativeTime(video.publishedAt)}</span>

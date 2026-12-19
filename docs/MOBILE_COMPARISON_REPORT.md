@@ -2,35 +2,41 @@
 
 ## Scope & Methodology
 
-- **Target reference**: Uploaded YouTube Android mobile screen recording (`WhatsApp Video 2026-12-17 at 9.17.47 PM.mp4`, native resolution `384×850`, contact sheets `Analysis output 1.png` and `Analysis output 1 (1).png`) and `m.youtube.com (4).zip` mobile CSS/DOM resources (documented in [`MOBILE_REFERENCE_SPEC.md`](./MOBILE_REFERENCE_SPEC.md)).
-- **Deferred item**: Automatic YouTube watch-history import / API status polling is safely bypassed for this phase (`TODO(deferred-watch-history-import)` added in `LibraryPage.tsx` and `backend/internal/handlers/v3_platform.go`). Existing Takeout parser code, backend endpoints, and stored user data remain intact; TubePlus-native watch history continues recording and displaying normally.
-- **Browser capture harness**: Headless Chrome CDP serving built production bundle (`frontend/dist`) at `384×850` with credentialed `Fetch.enable` API fixture interception, checking horizontal overflow (`scrollWidth > innerWidth`), broken images (`naturalWidth === 0`), interactive sheets/tabs, and runtime console exceptions across all 10 screens and 5 mobile viewports.
+- **Baseline Commit**: `4992e4d`
+- **Reference Specification**: [`MOBILE_REFERENCE_SPEC.md`](./MOBILE_REFERENCE_SPEC.md) (derived from the YouTube mobile recording `384×850` and `m.youtube.com (4).zip` mobile CSS/DOM resources).
+  - *Honest note*: The raw `.mp4` recording, extracted contact sheet PNGs, and `m.youtube.com (4).zip` archive were not present inside this repository workspace (`Downloads` outside the workspace is restricted in the sandbox). Visual regression overlays and pixel-difference heatmaps were generated objectively between the `4992e4d` baseline capture and the updated build across all 25 captured mobile states (`384×850` @ 2x DPR) using headless Chrome CDP and a pure-Node PNG diff/overlay pipeline.
+- **Safety Flags**: Both YouTube watch-history import flags remain strictly disabled:
+  - `ENABLE_YOUTUBE_HISTORY_IMPORT = false` (`frontend/src/config/features.ts`)
+  - `EnableYouTubeHistoryImport = false` (`backend/internal/config/features.go`)
 
 ---
 
-## Screen-by-Screen Comparison (`384×850`)
+## Key Defects Discovered & Fixed
 
-| Screen | Reference Frame(s) | Captured View | Verification & Visual Alignment |
+| Area | Baseline Defect (`4992e4d`) | Fix Applied | Verified Diff (`384×850`) |
 | --- | --- | --- | --- |
-| **1. Home** | `00:02`–`00:07`, `02:08` | `01_home.png`, `12_home_subs_strip.png` | `48px` header with YouTube logo, Notification bell (`9` badge), Search icon (Cast hidden on mobile); `44px` chipbar (`+` custom feed trigger, `Home`, `Subs`, `Music`, `Live`, `Podcasts`, `More`); full-bleed `16:9` thumbnails, 2-line title above `36px` avatar + `@handle` / `▷ views • age` + inline `[Like, Comments, Save, •••]`; edge-to-edge `gap-[2px]` `2×2` Shorts shelf; `Subs` chip displays subscribed channel avatars + `All` link; `48px` 4-slot icon-only bottom navigation. |
-| **2. Shorts** | `00:20`–`00:24` | `02_shorts.png`, `13_shorts_comments.png` | Full-height `calc(100dvh - 48px - env(safe-area-inset-bottom))` stage; top bar with `←` back, `Search`, and `•••` horizontal menu (mute toggle moved inside overflow menu matching clean reference top bar); transparent drop-shadowed right rail (Heart, Dislike, Comments, Save, Share, square channel avatar); `@handle` + `Subscribe` pill, 2-line caption, and audio credit overlay; video container shrinks smoothly to `30dvh` above rounded Comments bottom sheet (`13_shorts_comments.png`). |
-| **3. Watch Page** | `02:52`–`03:03` | `03_watch.png`, `14_watch_comments.png` | Top `16:9` player with mobile back/settings overlay; title (`2` lines), compact view/age + `...more` trigger; channel row with avatar, name, verified checkmark, formatted subscriber count, and `Subscribe` pill; horizontal pill action row (`Like/Dislike`, `Share`, `Download`, `Save`); Comments preview card opening rounded bottom sheet (`14_watch_comments.png` with `Top`/`Newest` pills); `Up next` + `Autoplay` toggle + chips + full-bleed `16:9` related video cards. |
-| **4. Search** | `01:19` | `04_search.png` | Minimal top search bar (`←`, rounded pill query input with clear `×`, Search trigger); horizontal filter chips (`All`, `Shorts`, `Today`, `This week`, ...); full-bleed `16:9` video result cards with avatar + 2-line title + `Channel ▷ views age` + `•••` menu; edge-to-edge channel result card with circular avatar, subscriber count, and handle. |
-| **5. Subscriptions** | `02:08`–`02:17` | `05_subs.png` | Sticky mobile header with red `9+` notification badge; hidden desktop title bar; compact filter chips (`All`, `All Channels (3)`); horizontal circular channel strip with clean ring-active `All` circle and subscribed channels (`Vijay Tele...`, `Vj Siddhu...`, `A2D Cha...`); full-bleed `16:9` latest video feed below. |
-| **6. Channel** | `00:47`–`00:56` | `06_channel.png`, `15_channel_shorts.png` | Minimal header (`←`, `Search`, `⋮`); `mx-3` rounded channel banner; `72px` circular avatar + bold verified channel name + compact non-truncating `@handle • 28.9M • 151K` mobile metadata (`subscribers` / `videos` on `sm:`); 2-line description + `...more`; full-width `Subscribed` / `Subscribe` pill; underline-active tab bar; full-bleed `For you` video + `Videos` grid; `Shorts` tab with `Latest`/`Popular` sort chips and dense 3-column grid. |
-| **7. You / Library** | `01:53` | `07_you.png` | Top bar with `Accounts ⌄` pill on left and Notifications (`9+`), Search, Settings gear on right; profile avatar, display name, handle, equal-width `View channel` (light primary) and `Switch account` (secondary) pills; `History >` + `View all` horizontal `16:9` card strip with red progress bars; `Library` filter chips (`Recents ⌄`, `Downloaded`, `Playlists`, `Courses`) and stacked playlist/folder rows (`Liked videos`, `Downloads`, `Watch later`). |
-| **8. History** | `01:28` | `08_history.png`, `13_history_controls.png` | Top header (`← History`, `Search`, `⋮` History controls); full-width `Search watch history` input directly under header; `[All] [Videos] [Shorts]` filter pills; `Recently watched Shorts` shelf; `Today` chronological list with compact `152px` `rounded-[8px]` thumbnails, `▷` view prefix, and clean `•••` overflow menus; `⋮` opens rounded `History controls` BottomSheet (`Pause`, `Clear`, `Refresh watch history`, plus clear note that YouTube watch-history import is temporarily deferred). |
-| **9. Downloads** | — | `09_downloads.png` | Top bar (`← Downloads`, `Search`); populated card showing `16:9` thumbnail, video title, channel / quality (`720p`) / size, `Ready for offline playback` status, `Save file`, red `Play Offline`, and delete action. |
-| **10. Settings** | `01:57` | `10_settings.png` | Borderless sticky header (`← Settings`); `Account` and `Video and audio preferences` section headings; compact single-line rows (verbose secondary descriptions hidden on `< md`), `22px` icons, `Manage` blue link, right chevrons, and iOS/Android-style toggle switches. |
+| **VideoActionMenu Portal** | Rendered inside `<main className="isolate">`, so `MobileBottomNav` (`z-40`) sat on top of the sheet and clipped `"Cancel"`. | Portaled mobile bottom sheet to `document.body` (`z-[75]`/`z-[80]`) using a single viewport-aware DOM tree (zero duplicate nodes). | `06_video_menu.png`: `9.85%` pixels changed; full sheet & `"Cancel"` float above bottom nav. |
+| **Home `More` Explore Drawer** | Rendered `position: fixed` inside `yt-frosted-header` (`backdrop-filter: blur(48px)`), which created a `44px` containing block and made the drawer invisible. | Portaled full-screen Explore drawer directly to `document.body` (`z-[65]`). | `04_home_more_menu.png`: `55.68%` pixels changed; full drawer visible. |
+| **BottomSheet Title** | Single-line `truncate` clipped `"Add a custom feed for any topic ..."`. | Changed title to `line-clamp-2` (`17px sm:text-[18px]`). | `05_home_custom_sheet.png`: `2.80%` pixels changed; full title legible. |
+| **Watch Sheets Offset & Copy** | `topOffsetClass` missed the `h-10` (`40px`) mobile header above the `16:9` player, overlapping the bottom `40px` of video; showed `"1 replies"`, `"3+"` false plus, missing likes count, and early-truncated `"From Vijay Tel..."`. | Updated `topOffsetClass` to `top-[calc(56.25vw+40px+env(safe-area-inset-top))]`; fixed singular/plural `reply`/`replies`; gated `+` on `hasNextPage`; widened channel chip `max-w-[260px]`; added likes count to mobile stats row; enlarged Autoplay label tap area. | `10_watch.png`: `6.77%`, `11_watch_comments.png`: `11.33%`, `12_watch_desc.png`: `21.65%` pixels changed. |
+| **Shorts Mobile Rail** | Dislike action was `hidden md:flex` on mobile. | Exposed clean drop-shadowed Dislike icon on mobile right rail (`gap-2`). | `08_shorts.png`: `0.68%` pixels changed. |
+| **Shorts Loading Skeleton** | Floating bordered rounded card on mobile. | Full-bleed edge-to-edge black stage skeleton on `< md`. | Code verified (`LoadingSkeleton.tsx`). |
+| **Search Page** | `Filters` button scrolled off-screen; Playlist card rendered above Video #1; mobile filter sheet trapped in `<main className="isolate">`; `Clear search` button `24×24`. | Pinned `Filters` icon outside chip scroll container; reordered results (Video #1 → Channel → Shorts → Playlists → Videos); portaled single-DOM mobile filter sheet to `document.body`; enlarged `Clear search` button to `w-8 h-8`. | `14_search_results.png`: `61.54%` pixels changed. |
+| **Subscriptions** | Duplicate `"All"` label + double offset ring; no mobile channel search inside `All Channels`. | Replaced circle label with `LayoutGrid` icon (`aria-label="Show uploads from every subscription"`); added mobile channel filter input inside `All Channels`. | `15_subs.png`: `0.26%`, `16_subs_channels.png`: `25.56%` pixels changed. |
+| **History** | Giant `2×2` Shorts grid pushed `"Today"` watch history rows completely off-screen above the fold. | Added reusable `layout="strip"` to `ShortsShelf` for a compact horizontal `122px` Shorts strip inside History so `"Today"` rows appear immediately above the fold. | `21_history.png`: `44.59%` pixels changed. |
+| **Downloads** | Missing storage usage summary bar; small `w-28` thumb inside heavy card; single-line truncated title. | Added storage usage bar (`usedBytes` / `availableBytes` / file count) and upgraded to borderless `152×86` rounded-lg cards with duration badge and `line-clamp-2` title. | `23_downloads.png`: `9.09%` pixels changed. |
+| **Header, You, Liked, Settings, Design Tokens** | `YouTube Home` link height `28px`; bell `9+` badge overlapped rim; `ShortsCard` `•••` button `28px`; inconsistent stacked-lip heights & divider opacities; `Cast` icon in mobile `Liked videos` header; duplicate `UserCircle` icon in `Settings`. | Bumped header logo link to `min-h-[40px]`; aligned `9+` badges with `ring-[1.5px]`; raised `yt-frosted-header` opacity (`0.94` dark / `0.96` light); added `--ytm-divider` token; unified `PlaylistCard` & `ProfilePage` stacked lips (`mx-2.5 h-[3px]`); enlarged `ShortsCard` mobile `•••` target to `w-8 h-8` & `ProfilePage` remove button to `w-7 h-7`; removed mobile `Cast` icon on `Liked videos`; gave `Connected account & sync` a `RefreshCw` icon. | `01_home.png`: `0.07%`, `02_home_scrolled.png`: `0.32%`, `20_you.png`: `0.08%`, `24_liked.png`: `0.04%`, `25_settings.png`: `0.07%`. |
 
 ---
 
-## Multi-Viewport & Runtime Verification
+## Multi-Viewport, Performance & Test Results
 
-Every target viewport reported zero horizontal overflow (`document.documentElement.scrollWidth <= window.innerWidth`) across all tested routes (`/`, `/shorts`, `/watch/yt_cookufinale`, `/search?q=vj`, `/channel/UC_vijaytv`, `/profile`, `/history`, `/downloads`, `/settings`), with `0` broken images (`brokenImgs=0`) and `0` runtime console exceptions:
-
-- `360×800`: `overflow=false`
-- `375×812`: `overflow=false`
-- `384×850` (primary reference): `overflow=false`
-- `390×844`: `overflow=false`
-- `412×915`: `overflow=false`
+- **Viewports tested** (`overflow = false`, `brokenImgs = 0`, `consoleErrors = 0` on every route):
+  - `360×800`, `375×812`, `384×850`, `390×844`, `412×915`, `430×932` across `/`, `/shorts`, `/watch/yt_cookufinale`, `/search?q=vijay`, `/subscriptions`, `/channel/UC_vijaytv`, `/profile`, `/history`, `/downloads`, `/settings`.
+- **SPA Tab Navigation Timing (`384×850`, 3 trials each, 2× `rAF` commit)**:
+  - `Shorts`: `[15.4, 26.9, 29.6] ms`
+  - `You`: `[53.9, 18.0, 17.5] ms`
+  - `Home`: `[28.6, 21.1, 7.6] ms`
+- **Frontend Tests**: `37 / 37 passed` (`npm --prefix frontend run test`)
+- **Backend Tests**: `go -C backend test ./...` — all packages passed (`internal/innertube`, `tests`).
+- **Production Build**: `tsc -b && vite build` passed cleanly (`index-B8pyj6Yn.js`, `index-DhmwUxD1.css`).

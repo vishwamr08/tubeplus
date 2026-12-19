@@ -135,7 +135,7 @@ export const ShortsCard = memo(function ShortsCard({
               e.stopPropagation();
               setMenuOpen((p) => !p);
             }}
-            className="absolute sm:static top-1.5 right-1 sm:top-auto sm:right-auto w-7 h-7 flex items-center justify-center rounded-full bg-black/35 sm:bg-transparent backdrop-blur-[1px] sm:backdrop-blur-none text-white sm:text-[#606060] dark:sm:text-[#aaaaaa] drop-shadow sm:drop-shadow-none hover:bg-black/55 sm:hover:bg-black/5 dark:sm:hover:bg-white/10 shrink-0"
+            className="absolute sm:static top-1 right-1 sm:top-auto sm:right-auto w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded-full bg-black/35 sm:bg-transparent backdrop-blur-[1px] sm:backdrop-blur-none text-white sm:text-[#606060] dark:sm:text-[#aaaaaa] drop-shadow sm:drop-shadow-none hover:bg-black/55 sm:hover:bg-black/5 dark:sm:hover:bg-white/10 shrink-0"
             aria-label="More actions"
           >
             <YouTubeMoreHorizontalIcon className="w-4 h-4 sm:hidden" />

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -194,67 +195,70 @@ export function CategoryBar({
         )}
       </div>
 
-      {/* Full-Height Mobile "More" Explore Drawer matching Recording 02:18 (frame_00138s.png) */}
-      {moreMenuOpen && (
-        <div
-          className="md:hidden fixed inset-x-0 top-[calc(92px+env(safe-area-inset-top))] bottom-[calc(48px+env(safe-area-inset-bottom))] z-40 bg-white dark:bg-[#0f0f0f] overflow-y-auto yt-route-enter"
-          role="dialog"
-          aria-label="More categories and services"
-        >
-          <div className="py-2">
-            {EXPLORE_TOPICS.slice(0, 6).map(({ label, slug, icon: Icon }) => (
-              <button
-                key={`more-${label}`}
-                type="button"
-                onClick={() => {
-                  setMoreMenuOpen(false);
-                  onSelect(slug);
-                }}
-                className="w-full flex items-center gap-5 px-5 py-3 text-[15px] font-normal text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
-              >
-                <Icon className="w-5 h-5 shrink-0" />
-                <span>{label}</span>
-              </button>
-            ))}
+      {/* Full-Height Mobile "More" Explore Drawer portaled out of backdrop-filter containing block (matches Recording 02:18) */}
+      {moreMenuOpen && (() => {
+        const drawer = (
+          <div
+            className="md:hidden fixed inset-x-0 top-[calc(92px+env(safe-area-inset-top))] bottom-[calc(48px+env(safe-area-inset-bottom))] z-[65] bg-white dark:bg-[#0f0f0f] overflow-y-auto yt-route-enter border-t border-black/[0.06] dark:border-white/[0.08]"
+            role="dialog"
+            aria-label="More categories and services"
+          >
+            <div className="py-2">
+              {EXPLORE_TOPICS.slice(0, 6).map(({ label, slug, icon: Icon }) => (
+                <button
+                  key={`more-${label}`}
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onSelect(slug);
+                  }}
+                  className="w-full flex items-center gap-5 px-5 py-3 text-[15px] font-normal text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+                >
+                  <Icon className="w-5 h-5 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              ))}
 
-            <div className="my-2 border-t border-black/[0.08] dark:border-white/[0.1]" />
+              <div className="my-2 border-t border-black/[0.08] dark:border-white/[0.08]" />
 
-            {[
-              { label: 'Trending', slug: '', icon: Flame },
-              { label: 'Music', slug: 'Music', icon: Music2 },
-              { label: 'News', slug: 'News', icon: Newspaper },
-              { label: 'Sports', slug: 'Sports', icon: Trophy },
-              { label: 'Education', slug: 'Education', icon: GraduationCap },
-            ].map(({ label, slug, icon: Icon }) => (
-              <button
-                key={`more-ext-${label}`}
-                type="button"
-                onClick={() => {
-                  setMoreMenuOpen(false);
-                  onSelect(slug);
-                }}
-                className="w-full flex items-center gap-5 px-5 py-3 text-[15px] font-normal text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
-              >
-                <span className="w-6 h-6 rounded-full bg-[#ff0033] text-white flex items-center justify-center shrink-0">
-                  <Icon className="w-3.5 h-3.5" />
-                </span>
-                <span>{label}</span>
-              </button>
-            ))}
+              {[
+                { label: 'Trending', slug: '', icon: Flame },
+                { label: 'Music', slug: 'Music', icon: Music2 },
+                { label: 'News', slug: 'News', icon: Newspaper },
+                { label: 'Sports', slug: 'Sports', icon: Trophy },
+                { label: 'Education', slug: 'Education', icon: GraduationCap },
+              ].map(({ label, slug, icon: Icon }) => (
+                <button
+                  key={`more-ext-${label}`}
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onSelect(slug);
+                  }}
+                  className="w-full flex items-center gap-5 px-5 py-3 text-[15px] font-normal text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+                >
+                  <span className="w-6 h-6 rounded-full bg-[#ff0033] text-white flex items-center justify-center shrink-0">
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
+                  <span>{label}</span>
+                </button>
+              ))}
 
-            <div className="px-5 py-3">
-              <button
-                type="button"
-                onClick={() => setMoreMenuOpen(false)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-xs font-medium"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Close</span>
-              </button>
+              <div className="px-5 py-3">
+                <button
+                  type="button"
+                  onClick={() => setMoreMenuOpen(false)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-xs font-medium"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Close</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+        return typeof document !== 'undefined' && document.body ? createPortal(drawer, document.body) : drawer;
+      })()}
 
       {/* Custom Topic / Mood Feed Sheet (matches Recording 02:21-02:23) */}
       <BottomSheet

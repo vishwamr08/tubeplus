@@ -386,7 +386,18 @@ export function SubscriptionsPage({ isTabActive = true }: { isTabActive?: boolea
 
       {/* TAB A: All Subscribed Channels Directory */}
       {ytConnected && activeTab === 'channels' && (
-        <section className="space-y-4">
+        <section className="px-3 sm:px-0 space-y-3 sm:space-y-4">
+          <div className="sm:hidden relative">
+            <Search className="w-4 h-4 text-[#888] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Filter subscribed channels..."
+              aria-label="Filter subscribed channels"
+              className="w-full pl-9 pr-3 h-9 rounded-full bg-[#f2f2f2] dark:bg-[#222222] text-[14px] outline-none border border-transparent focus:border-[#065fd4]"
+            />
+          </div>
           {filteredChannels.length === 0 ? (
             <EmptyState
               title="No subscribed channels matched"
@@ -481,16 +492,17 @@ export function SubscriptionsPage({ isTabActive = true }: { isTabActive?: boolea
                 <button
                   type="button"
                   onClick={() => setSelectedChannelId('')}
+                  aria-label="Show uploads from every subscription"
                   className="flex flex-col items-center gap-1.5 w-16 shrink-0 p-1 rounded-xl transition-colors hover:bg-[#f8f8f8] dark:hover:bg-[#1a1a1a]"
                 >
                   <div
-                    className={`w-12 h-12 rounded-full text-xs font-bold flex items-center justify-center transition-all ${
+                    className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
                       selectedChannelId === ''
-                        ? 'bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] ring-2 ring-[#0f0f0f] dark:ring-[#f1f1f1] ring-offset-2 ring-offset-white dark:ring-offset-[#0f0f0f]'
+                        ? 'bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f]'
                         : 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
                     }`}
                   >
-                    All
+                    <LayoutGrid className="w-5 h-5" />
                   </div>
                   <span className="text-[11px] font-medium truncate w-full text-center">All</span>
                 </button>

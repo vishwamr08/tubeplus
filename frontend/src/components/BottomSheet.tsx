@@ -127,7 +127,7 @@ export function BottomSheet({
           {(title || headerRight || showCloseButton) && (
             <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-black/[0.08] dark:border-white/[0.08]">
               <div className="min-w-0 flex items-baseline gap-2">
-                {title && <h2 className="text-[18px] font-bold leading-6 truncate">{title}</h2>}
+                {title && <h2 className="text-[17px] sm:text-[18px] font-bold leading-6 line-clamp-2">{title}</h2>}
                 {subtitle && (
                   <span className="text-[13px] text-[#606060] dark:text-[#aaaaaa] shrink-0">{subtitle}</span>
                 )}

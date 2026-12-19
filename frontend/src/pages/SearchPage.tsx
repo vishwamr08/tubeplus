@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Clock, Loader2, Search, SearchX, SlidersHorizontal, X } from 'lucide-react';
@@ -207,7 +208,7 @@ export function SearchPage() {
                 type="button"
                 onClick={() => setDraftQuery('')}
                 aria-label="Clear search"
-                className="p-1 text-[#606060] dark:text-[#aaaaaa]"
+                className="w-8 h-8 -mr-2 flex items-center justify-center rounded-full text-[#606060] dark:text-[#aaaaaa] shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -326,74 +327,74 @@ export function SearchPage() {
         </button>
       </form>
 
-      {/* YouTube Search Filter Chips + Right-aligned Filters Button */}
-      <div role="tablist" aria-label="Search result filters" className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-3">
-        {[
-          { id: 'reset', label: 'All', active: !hasActiveFilters },
-          { id: 'shorts', label: 'Shorts', active: duration === 'short' },
-          { id: 'today', label: 'Today', active: uploadDate === 'today' },
-          { id: 'week', label: 'This week', active: uploadDate === 'week' },
-          { id: 'date', label: 'Recently uploaded', active: sort === 'date' },
-          { id: 'videos', label: 'Videos', active: searchType === 'video' },
-          { id: 'channels', label: 'Channels', active: searchType === 'channel' },
-        ].map((chip) => (
-          <button
-            key={chip.id}
-            type="button"
-            role="tab"
-            aria-selected={chip.active}
-            onClick={() => {
-              const next = new URLSearchParams(searchParams);
-              if (chip.id === 'reset') {
-                clearFilters();
-                return;
-              }
-              if (chip.id === 'shorts') {
-                if (duration === 'short') next.delete('duration');
-                else next.set('duration', 'short');
-              } else if (chip.id === 'today' || chip.id === 'week') {
-                if (uploadDate === chip.id) next.delete('uploadDate');
-                else next.set('uploadDate', chip.id);
-              } else if (chip.id === 'date') {
-                if (sort === 'date') next.delete('sort');
-                else next.set('sort', 'date');
-              } else if (chip.id === 'videos') {
-                if (searchType === 'video') next.delete('type');
-                else next.set('type', 'video');
-              } else if (chip.id === 'channels') {
-                if (searchType === 'channel') next.delete('type');
-                else next.set('type', 'channel');
-              }
-              setSearchParams(next);
-            }}
-            className={`px-3 h-8 rounded-lg text-[14px] font-medium whitespace-nowrap transition-colors shrink-0 ${
-              chip.active
-                ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
-            }`}
-          >
-            {chip.label}
-          </button>
-        ))}
+      {/* YouTube Search Filter Chips + Pinned Right-aligned Filters Button */}
+      <div className="flex items-center gap-2 pb-3">
+        <div role="tablist" aria-label="Search result filters" className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar">
+          {[
+            { id: 'reset', label: 'All', active: !hasActiveFilters },
+            { id: 'shorts', label: 'Shorts', active: duration === 'short' },
+            { id: 'today', label: 'Today', active: uploadDate === 'today' },
+            { id: 'week', label: 'This week', active: uploadDate === 'week' },
+            { id: 'date', label: 'Recently uploaded', active: sort === 'date' },
+            { id: 'videos', label: 'Videos', active: searchType === 'video' },
+            { id: 'channels', label: 'Channels', active: searchType === 'channel' },
+          ].map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              role="tab"
+              aria-selected={chip.active}
+              onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                if (chip.id === 'reset') {
+                  clearFilters();
+                  return;
+                }
+                if (chip.id === 'shorts') {
+                  if (duration === 'short') next.delete('duration');
+                  else next.set('duration', 'short');
+                } else if (chip.id === 'today' || chip.id === 'week') {
+                  if (uploadDate === chip.id) next.delete('uploadDate');
+                  else next.set('uploadDate', chip.id);
+                } else if (chip.id === 'date') {
+                  if (sort === 'date') next.delete('sort');
+                  else next.set('sort', 'date');
+                } else if (chip.id === 'videos') {
+                  if (searchType === 'video') next.delete('type');
+                  else next.set('type', 'video');
+                } else if (chip.id === 'channels') {
+                  if (searchType === 'channel') next.delete('type');
+                  else next.set('type', 'channel');
+                }
+                setSearchParams(next);
+              }}
+              className={`px-3 h-8 rounded-lg text-[14px] font-medium whitespace-nowrap transition-colors shrink-0 ${
+                chip.active
+                  ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                  : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]'
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           aria-expanded={filtersOpen}
+          aria-label="Filters"
           onClick={() => setFiltersOpen((p) => !p)}
-          className="ml-auto inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-[14px] font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727] shrink-0"
+          className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-8 rounded-full text-[13px] font-medium border border-black/[0.08] dark:border-white/[0.12] hover:bg-[#f2f2f2] dark:hover:bg-[#272727] ${
+            hasActiveFilters ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]' : ''
+          }`}
         >
-          <span>Filters</span>
           <SlidersHorizontal className="w-4 h-4" />
+          <span className="hidden sm:inline">Filters</span>
         </button>
       </div>
 
-      {filtersOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end bg-black/60 md:static md:inset-auto md:z-auto md:block md:bg-transparent md:border-b md:border-[#e5e5e5] md:dark:border-[#303030]"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Search filters"
-        >
-          <div className="w-full max-h-[85dvh] overflow-y-auto rounded-t-2xl bg-white dark:bg-[#212121] p-4 pb-safe shadow-2xl space-y-4 md:space-y-0 md:max-h-none md:overflow-visible md:rounded-none md:bg-transparent md:dark:bg-transparent md:p-0 md:py-4 md:shadow-none md:grid md:grid-cols-2 lg:grid-cols-4 md:gap-4 text-sm">
+      {filtersOpen && (() => {
+        const filterContent = (
+          <div className="w-full max-h-[85dvh] overflow-y-auto rounded-t-[18px] bg-white dark:bg-[#212121] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl space-y-4 md:space-y-0 md:max-h-none md:overflow-visible md:rounded-none md:bg-transparent md:dark:bg-transparent md:p-0 md:py-4 md:shadow-none md:grid md:grid-cols-2 lg:grid-cols-4 md:gap-4 text-sm yt-sheet-enter md:animate-none">
             <div className="flex items-center justify-between pb-2 border-b border-[#e5e5e5] dark:border-[#3f3f3f] md:hidden">
               <span className="font-bold text-base">Search Filters</span>
               <button
@@ -528,19 +529,36 @@ export function SearchPage() {
               )}
             </div>
           </div>
-        </div>
-      )}
+        );
+        const isMobileFilters = typeof window !== 'undefined' ? window.innerWidth < 768 : false;
+        if (isMobileFilters) {
+          const mobileSheet = (
+            <div
+              className="fixed inset-0 z-[80] flex items-end bg-black/60 yt-backdrop-enter"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Search filters"
+              onClick={() => setFiltersOpen(false)}
+            >
+              <div className="w-full" onClick={(e) => e.stopPropagation()}>
+                {filterContent}
+              </div>
+            </div>
+          );
+          return typeof document !== 'undefined' && document.body ? createPortal(mobileSheet, document.body) : mobileSheet;
+        }
+        return (
+          <div
+            role="dialog"
+            aria-label="Search filters"
+            className="border-b border-black/[0.08] dark:border-white/[0.08]"
+          >
+            {filterContent}
+          </div>
+        );
+      })()}
 
-      {/* YouTube Playlist Results */}
-      {playlists.length > 0 && (
-        <div className="py-3 border-b border-black/[0.06] dark:border-white/[0.08] flex flex-col gap-3">
-          {playlists.map((pl) => (
-            <PlaylistCard key={pl.id} playlist={pl} layout="row" />
-          ))}
-        </div>
-      )}
-
-      {/* Search Results (Videos First, matching YouTube Search layout) */}
+      {/* Search Results (Videos First, then Channel, Shorts, Playlists — matching YouTube Search hierarchy) */}
       {searchQuery.isLoading ? (
         <SearchListSkeleton count={6} />
       ) : searchQuery.isError && videos.length === 0 && channels.length === 0 && playlists.length === 0 ? (
@@ -612,6 +630,13 @@ export function SearchPage() {
                 )}
                 {visibleChannels.map(renderChannelCard)}
                 {shortResults.length >= 2 && <ShortsShelf videos={shortResults} title="Shorts" onDownload={setDownloadVideo} />}
+                {playlists.length > 0 && (
+                  <div className="py-2 border-y border-black/[0.06] dark:border-white/[0.08] flex flex-col gap-2">
+                    {playlists.map((pl) => (
+                      <PlaylistCard key={pl.id} playlist={pl} layout="row" />
+                    ))}
+                  </div>
+                )}
                 {orderedVideos.slice(1).length > 0 && (
                   <div className="-mx-3 sm:mx-0 flex flex-col gap-3.5 sm:gap-5">
                     {orderedVideos.slice(1).map((video, idx) => (

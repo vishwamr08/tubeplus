@@ -21,7 +21,7 @@ export const PlaylistCard = memo(function PlaylistCard({ playlist, layout = 'gri
         className="flex items-center gap-3.5 p-1.5 rounded-2xl hover:bg-[#f5f5f5] dark:hover:bg-[#1b1b1b] transition-colors group"
       >
         <div className="relative w-32 sm:w-36 shrink-0 pt-1">
-          <div className="mx-2 h-1 rounded-t bg-[#383838]" />
+          <div className="mx-2.5 h-[3px] rounded-t-md bg-black/20 dark:bg-white/25" />
           <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
             {playlist.thumbnailUrl ? (
               <img
@@ -61,7 +61,7 @@ export const PlaylistCard = memo(function PlaylistCard({ playlist, layout = 'gri
       className="group block transition-opacity"
     >
       <div className="pt-1 mb-2">
-        <div className="mx-3 h-1 rounded-t bg-black/15 dark:bg-white/15" />
+        <div className="mx-2.5 h-[3px] rounded-t-md bg-black/20 dark:bg-white/25" />
         <div className="relative aspect-video rounded-xl overflow-hidden bg-[#272727] flex items-center justify-center">
           {playlist.thumbnailUrl ? (
             <img

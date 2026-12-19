@@ -26,6 +26,7 @@
   --ytm-pivot-height: 48px;
   --ytm-sheet-bg: #ffffff;
   --ytm-surface: #f2f2f2;
+  --ytm-divider: rgba(0, 0, 0, 0.08);
   --ytd-persistent-guide-width: 240px;
   --ytd-mini-guide-width: 72px;
   --ytd-rich-grid-item-margin: 16px;
@@ -60,6 +61,9 @@ html.dark {
   --yt-spec-suggested-action: #263850;
   --yt-spec-brand-red: #ff0033;
   --yt-spec-badge-chip-background: rgba(255, 255, 255, 0.1);
+  --ytm-sheet-bg: #212121;
+  --ytm-surface: #272727;
+  --ytm-divider: rgba(255, 255, 255, 0.08);
   --tp-bg: #0f0f0f;
   --tp-surface: #272727;
   --tp-surface-hover: #3f3f3f;
@@ -121,13 +125,13 @@ body {
 
 /* YouTube frosted masthead, sticky chipbar & pivot bar backdrop */
 .yt-frosted-header {
-  background-color: rgba(255, 255, 255, 0.94);
+  background-color: rgba(255, 255, 255, 0.96);
   -webkit-backdrop-filter: blur(48px);
   backdrop-filter: blur(48px);
 }
 
 html.dark .yt-frosted-header {
-  background-color: rgba(15, 15, 15, 0.88);
+  background-color: rgba(15, 15, 15, 0.94);
 }
 
 .ytm-frosted-pivot {

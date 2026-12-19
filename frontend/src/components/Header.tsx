@@ -285,7 +285,7 @@ export function Header({
                   window.dispatchEvent(new CustomEvent('tubeplus-home-refresh'));
                 }
               }}
-              className="flex items-center px-1 sm:px-1.5 py-1 rounded-lg"
+              className="flex items-center min-h-[40px] px-1 sm:px-1.5 py-1 rounded-lg"
               aria-label="YouTube Home"
             >
               <YouTubeWordmark />
@@ -346,7 +346,7 @@ export function Header({
                   >
                     <Bell className="w-[21px] h-[21px] md:w-[22px] md:h-[22px]" />
                     {unreadCount > 0 && (
-                      <span className="absolute top-1 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#cc0000] text-white text-[10px] font-bold flex items-center justify-center border border-white dark:border-[#0f0f0f] leading-none">
+                      <span className="absolute top-0.5 right-0 min-w-[16px] h-[16px] px-1 rounded-full bg-[#cc0000] text-white text-[9.5px] font-bold flex items-center justify-center ring-[1.5px] ring-white dark:ring-[#0f0f0f] leading-none">
                         {unreadCount > 9 ? '9+' : unreadCount}
                       </span>
                     )}

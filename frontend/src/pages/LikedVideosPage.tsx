@@ -10,8 +10,6 @@ import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
-import { CastSheet } from '../components/CastSheet';
-import { YouTubeCastIcon } from '../components/YouTubeIcons';
 import { resolveMediaUrl } from '../utils/format';
 import type { VideoItem } from '../types';
 
@@ -20,7 +18,6 @@ export function LikedVideosPage() {
   const { user, openAuthModal, signInWithGoogle, signingInWithGoogle } = useAuth();
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [typeFilter, setTypeFilter] = useState<'all' | 'videos' | 'shorts'>('all');
-  const [castOpen, setCastOpen] = useState(false);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -128,14 +125,6 @@ export function LikedVideosPage() {
           <span className="text-[19px] font-bold tracking-tight truncate">Liked videos</span>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setCastOpen(true)}
-            aria-label="Cast"
-            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
-          >
-            <YouTubeCastIcon className="w-5 h-5" />
-          </button>
           <Link
             to="/search"
             aria-label="Search"
@@ -383,7 +372,6 @@ export function LikedVideosPage() {
         )}
       </section>
 
-      <CastSheet open={castOpen} onClose={() => setCastOpen(false)} />
       {playlistVideo && <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />}
       <DownloadModal
         video={downloadVideo}
