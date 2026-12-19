@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vishwamr08/tubeplus/backend/internal/config"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/state"
 )
@@ -60,6 +61,10 @@ func TestTakeoutParserJSONAndHTML(t *testing.T) {
 }
 
 func TestTakeoutImportHTTPEndpointsAndSnapshotRoundTrip(t *testing.T) {
+	prevFlag := config.EnableYouTubeHistoryImport
+	config.EnableYouTubeHistoryImport = true
+	defer func() { config.EnableYouTubeHistoryImport = prevFlag }()
+
 	ts, srv := newFullTestServer(t, "test-yt-key")
 	jwtTok, userProfile := registerUser(t, ts.URL, "takeout_user", "takeout@example.com", "secret123")
 
@@ -186,6 +191,10 @@ func TestYouTubeSyncHeaderTokenPersistence(t *testing.T) {
 }
 
 func TestTakeoutWrappedObjectZIPSearchPaginationAndDelete(t *testing.T) {
+	prevFlag := config.EnableYouTubeHistoryImport
+	config.EnableYouTubeHistoryImport = true
+	defer func() { config.EnableYouTubeHistoryImport = prevFlag }()
+
 	ts, _ := newFullTestServer(t, "test-yt-key")
 	jwtTok, _ := registerUser(t, ts.URL, "zip_takeout_user", "ziptakeout@example.com", "secret123")
 
@@ -273,6 +282,10 @@ func TestTakeoutWrappedObjectZIPSearchPaginationAndDelete(t *testing.T) {
 }
 
 func TestYouTubeHistoryProbeReportsOfficialAPILimitsHonestly(t *testing.T) {
+	prevFlag := config.EnableYouTubeHistoryImport
+	config.EnableYouTubeHistoryImport = true
+	defer func() { config.EnableYouTubeHistoryImport = prevFlag }()
+
 	ts, srv := newFullTestServer(t, "test-yt-key")
 	fakeYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -347,5 +360,103 @@ func TestYouTubeHistoryProbeReportsOfficialAPILimitsHonestly(t *testing.T) {
 	}
 	if res.APIWatchLaterStatus != "unavailable" {
 		t.Fatalf("expected unavailable status when WL returns 403, got %+v", res)
+	}
+}
+
+func TestYouTubeHistoryImportDisabledByDefault(t *testing.T) {
+	if config.EnableYouTubeHistoryImport {
+		t.Fatalf("expected EnableYouTubeHistoryImport to default to false")
+	}
+	ts, srv := newFullTestServer(t, "test-yt-key")
+	jwtTok, userProfile := registerUser(t, ts.URL, "disabled_hist_user", "disabled@example.com", "secret123")
+
+	// Seed a native TubePlus history record and verify it still returns cleanly
+	_ = srv.Store.RecordWatchHistory(context.Background(), userProfile.ID, models.Video{
+		ID:         "yt_native_001",
+		SourceType: models.SourceYouTube,
+		Title:      "Native Watch History Video",
+	}.ID, 30, false)
+
+	// 1. Import endpoint returns 503 when flag is false
+	impBody, _ := json.Marshal(map[string]string{"filename": "watch-history.json", "content": "[]"})
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/user/history/import-takeout", bytes.NewReader(impBody))
+	req.Header.Set("Authorization", "Bearer "+jwtTok)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("import request failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when history import disabled, got %d", resp.StatusCode)
+	}
+
+	// 2. Imported history GET returns empty summary without error
+	getReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/user/history/imports", nil)
+	getReq.Header.Set("Authorization", "Bearer "+jwtTok)
+	getResp, err := http.DefaultClient.Do(getReq)
+	if err != nil {
+		t.Fatalf("get imports failed: %v", err)
+	}
+	var sum models.ImportedWatchHistorySummary
+	_ = json.NewDecoder(getResp.Body).Decode(&sum)
+	getResp.Body.Close()
+	if getResp.StatusCode != http.StatusOK || sum.Count != 0 || len(sum.Items) != 0 {
+		t.Fatalf("expected empty 200 summary when disabled, got %d %+v", getResp.StatusCode, sum)
+	}
+
+	// 3. Delete/Clear return 503 so stored data is never wiped while disabled
+	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/user/history/imports", nil)
+	delReq.Header.Set("Authorization", "Bearer "+jwtTok)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil {
+		t.Fatalf("clear imports failed: %v", err)
+	}
+	delResp.Body.Close()
+	if delResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 clearing imports when disabled, got %d", delResp.StatusCode)
+	}
+
+	// 4. Status and Refresh return disabled without hitting Google API
+	ytHits := 0
+	fakeYT := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ytHits++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer fakeYT.Close()
+	srv.Google.YouTubeAPIBase = fakeYT.URL
+	_ = srv.Store.SaveYouTubeConnection(context.Background(), models.YouTubeConnection{
+		UserID:       userProfile.ID,
+		ChannelID:    "UC_DISABLED",
+		AccessToken:  "tok",
+		TokenExpiry:  time.Now().Add(time.Hour),
+		ConnectedAt:  time.Now().UTC(),
+	})
+
+	for _, ep := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/user/history/youtube-status"},
+		{http.MethodPost, "/api/user/history/refresh"},
+	} {
+		r, _ := http.NewRequest(ep.method, ts.URL+ep.path, nil)
+		r.Header.Set("Authorization", "Bearer "+jwtTok)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatalf("%s failed: %v", ep.path, err)
+		}
+		var payload struct {
+			APIWatchHistoryStatus    string `json:"apiWatchHistoryStatus"`
+			APIWatchHistoryAvailable bool   `json:"apiWatchHistoryAvailable"`
+		}
+		_ = json.NewDecoder(res.Body).Decode(&payload)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || payload.APIWatchHistoryStatus != "disabled" || payload.APIWatchHistoryAvailable {
+			t.Fatalf("expected disabled 200 from %s, got %d %+v", ep.path, res.StatusCode, payload)
+		}
+	}
+	if ytHits != 0 {
+		t.Fatalf("expected 0 Google API hits when history import disabled, got %d", ytHits)
 	}
 }

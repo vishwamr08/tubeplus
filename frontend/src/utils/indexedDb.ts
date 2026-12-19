@@ -1,3 +1,4 @@
+import { ENABLE_YOUTUBE_HISTORY_IMPORT } from '../config/features';
 import type {
   CategoryItem,
   ChannelDetail,
@@ -608,6 +609,7 @@ export async function saveTakeoutArchive(
   importedAt: string,
   totalParsed?: number,
 ): Promise<void> {
+  if (!ENABLE_YOUTUBE_HISTORY_IMPORT) return;
   const db = await openTakeoutArchiveDB();
   if (!db) return;
   await new Promise<void>((resolve) => {
@@ -638,6 +640,7 @@ export async function queryTakeoutArchive(
   scope: string,
   opts: { q?: string; type?: string; offset?: number; limit?: number } = {},
 ): Promise<{ items: ImportedWatchHistoryEntry[]; totalMatched: number; totalCount: number; totalParsed: number; importedAt?: string; hasMore: boolean } | null> {
+  if (!ENABLE_YOUTUBE_HISTORY_IMPORT) return null;
   const db = await openTakeoutArchiveDB();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -694,6 +697,7 @@ export async function queryTakeoutArchive(
 }
 
 export async function deleteTakeoutArchiveItem(scope: string, videoId: string): Promise<void> {
+  if (!ENABLE_YOUTUBE_HISTORY_IMPORT) return;
   const db = await openTakeoutArchiveDB();
   if (!db) return;
   await new Promise<void>((resolve) => {
@@ -725,6 +729,7 @@ export async function deleteTakeoutArchiveItem(scope: string, videoId: string): 
 }
 
 export async function clearTakeoutArchive(scope: string): Promise<void> {
+  if (!ENABLE_YOUTUBE_HISTORY_IMPORT) return;
   const db = await openTakeoutArchiveDB();
   if (!db) return;
   await new Promise<void>((resolve) => {

@@ -34,6 +34,7 @@ import { VideoThumbnail } from '../components/VideoThumbnail';
 import {
   YouTubeShortsIcon,
 } from '../components/YouTubeIcons';
+import { ENABLE_YOUTUBE_HISTORY_IMPORT } from '../config/features';
 import { useDownloads } from '../utils/downloads';
 import { saveDeviceSettings } from '../utils/settings';
 import type { UserPreferences, VideoItem } from '../types';
@@ -334,7 +335,7 @@ export function ProfilePage({
               to="/history"
               className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium hover:opacity-90"
             >
-              History &amp; Watch activity
+              Watch history
             </Link>
             <Link
               to="/downloads"
@@ -1271,7 +1272,7 @@ export function ProfilePage({
                   ['Playlists', ytDetails.syncStatus.playlists],
                   ['Subscriptions', ytDetails.syncStatus.subscriptions],
                   ['Liked videos', ytDetails.syncStatus.likedVideos],
-                  ['Watch history', ytDetails.syncStatus.watchHistory],
+                  ...(ENABLE_YOUTUBE_HISTORY_IMPORT ? ([['Watch history', ytDetails.syncStatus.watchHistory]] as const) : []),
                   ['Saved videos', ytDetails.syncStatus.savedVideos],
                 ] as const).map(([label, st]) =>
                   st ? (
@@ -1302,20 +1303,22 @@ export function ProfilePage({
             )}
           </div>
 
-          <div className="rounded-xl border border-[#e5e5e5] dark:border-[#2e2e2e] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div>
-              <div className="font-semibold">YouTube Watch History (Google Takeout)</div>
-              <div className="text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                Import official Google Takeout JSON or HTML watch history exports, kept separate from TubePlus playback history.
+          {ENABLE_YOUTUBE_HISTORY_IMPORT && (
+            <div className="rounded-xl border border-[#e5e5e5] dark:border-[#2e2e2e] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <div className="font-semibold">YouTube Watch History (Google Takeout)</div>
+                <div className="text-[#606060] dark:text-[#aaaaaa] mt-0.5">
+                  Import official Google Takeout JSON or HTML watch history exports, kept separate from TubePlus playback history.
+                </div>
               </div>
+              <Link
+                to="/history"
+                className="px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium hover:opacity-90"
+              >
+                Open History & Import
+              </Link>
             </div>
-            <Link
-              to="/history"
-              className="px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium hover:opacity-90"
-            >
-              Open History & Import
-            </Link>
-          </div>
+          )}
 
           {ytDetails?.permissionNotes && ytDetails.permissionNotes.length > 0 && (
             <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-600 dark:text-amber-300 flex flex-wrap items-center justify-between gap-2">

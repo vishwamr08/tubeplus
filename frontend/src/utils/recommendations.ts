@@ -1,3 +1,4 @@
+import { ENABLE_YOUTUBE_HISTORY_IMPORT } from '../config/features';
 import type { ImportedWatchHistorySummary, VideoItem } from '../types';
 import {
   getCachedSubscriptions,
@@ -63,7 +64,9 @@ export function buildUserInterestProfile(userId?: string | null): UserInterestPr
   const watchLater = localStore.listWatchLater(scope);
   const searches = localStore.listSearchHistory(scope);
   const subsCache = getCachedSubscriptions(scope);
-  const takeoutSummary = getIDBValue<ImportedWatchHistorySummary>(`takeout_history::${scope}`);
+  const takeoutSummary = ENABLE_YOUTUBE_HISTORY_IMPORT
+    ? getIDBValue<ImportedWatchHistorySummary>(`takeout_history::${scope}`)
+    : undefined;
   const feedback = listLocalRecommendationFeedback(scope);
 
   for (const fb of feedback) {

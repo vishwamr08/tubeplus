@@ -28,6 +28,7 @@ import type {
   HistoryYouTubeSyncStatus,
 } from '../types';
 
+import { ENABLE_YOUTUBE_HISTORY_IMPORT } from '../config/features';
 import { getOAuthRedirectOrigin, isNativeApp } from '../native/capacitor';
 import { loadDeviceSettings, saveDeviceSettings } from '../utils/settings';
 import { localStore } from '../utils/localStore';
@@ -826,6 +827,9 @@ export const api = {
   },
 
   importTakeoutHistory: async (payload: { file?: File; content?: string; filename?: string }) => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      throw new ApiError('YouTube watch-history import is temporarily disabled.', 503);
+    }
     if (payload.file) {
       const fd = new FormData();
       fd.append('file', payload.file);
@@ -840,9 +844,12 @@ export const api = {
     });
   },
 
-  getImportedHistory: (
+  getImportedHistory: async (
     opts: number | { limit?: number; offset?: number; q?: string; type?: string; date?: string } = 100,
   ) => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      return { source: 'google_takeout', count: 0, items: [] } as ImportedWatchHistorySummary;
+    }
     const params = typeof opts === 'number' ? { limit: opts } : opts;
     const qs = new URLSearchParams();
     qs.set('limit', String(params.limit ?? 100));
@@ -853,17 +860,55 @@ export const api = {
     return request<ImportedWatchHistorySummary>(`/api/user/history/imports?${qs.toString()}`);
   },
 
-  deleteImportedHistoryItem: (videoId: string) =>
-    request<{ ok: boolean }>(`/api/user/history/imports/${encodeURIComponent(videoId)}`, { method: 'DELETE' }),
+  deleteImportedHistoryItem: async (videoId: string) => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      return { ok: true };
+    }
+    return request<{ ok: boolean }>(`/api/user/history/imports/${encodeURIComponent(videoId)}`, { method: 'DELETE' });
+  },
 
-  clearImportedHistory: () =>
-    request<{ ok: boolean }>('/api/user/history/imports', { method: 'DELETE' }),
+  clearImportedHistory: async () => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      return { ok: true };
+    }
+    return request<{ ok: boolean }>('/api/user/history/imports', { method: 'DELETE' });
+  },
 
-  getHistoryYouTubeStatus: () =>
-    request<HistoryYouTubeSyncStatus>('/api/user/history/youtube-status'),
+  getHistoryYouTubeStatus: async () => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      return {
+        connected: false,
+        apiWatchHistoryAvailable: false,
+        apiWatchHistoryStatus: 'disabled',
+        apiWatchHistoryReason: '',
+        apiWatchHistoryItems: [],
+        apiWatchLaterAvailable: false,
+        apiWatchLaterItems: [],
+        nativeCount: 0,
+        takeoutCount: 0,
+        checkedAt: new Date().toISOString(),
+      } as HistoryYouTubeSyncStatus;
+    }
+    return request<HistoryYouTubeSyncStatus>('/api/user/history/youtube-status');
+  },
 
-  refreshHistorySync: () =>
-    request<HistoryYouTubeSyncStatus>('/api/user/history/refresh', { method: 'POST' }),
+  refreshHistorySync: async () => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      return {
+        connected: false,
+        apiWatchHistoryAvailable: false,
+        apiWatchHistoryStatus: 'disabled',
+        apiWatchHistoryReason: '',
+        apiWatchHistoryItems: [],
+        apiWatchLaterAvailable: false,
+        apiWatchLaterItems: [],
+        nativeCount: 0,
+        takeoutCount: 0,
+        checkedAt: new Date().toISOString(),
+      } as HistoryYouTubeSyncStatus;
+    }
+    return request<HistoryYouTubeSyncStatus>('/api/user/history/refresh', { method: 'POST' });
+  },
 
   getSearchHistory: async () => {
     const scope = getLocalUserScope();

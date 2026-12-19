@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
+	"github.com/vishwamr08/tubeplus/backend/internal/config"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/state"
@@ -207,36 +208,44 @@ func (s *Server) serveYouTubeAccountDetails(w http.ResponseWriter, r *http.Reque
 		}
 		apiProbeStatus := details.SyncStatus["watchHistory"]
 		localHist, _ := s.Store.ListWatchHistory(r.Context(), claims.UserID)
-		impHist, _ := s.Store.GetImportedHistory(r.Context(), claims.UserID, 1)
 		localCount := len(localHist)
-		impCount := 0
-		var impDateStr string
-		if impHist != nil && impHist.Count > 0 {
-			impCount = impHist.Count
-			if impHist.ImportedAt != nil {
-				impDateStr = impHist.ImportedAt.Format("2006-01-02")
-			}
-		}
-		if len(details.WatchHistory) > 0 {
-			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
-				Status:  "synced",
-				Count:   len(details.WatchHistory) + localCount + impCount,
-				Message: apiProbeStatus.Message,
-			}
-		} else if impCount > 0 {
-			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
-				Status:  "synced",
-				Count:   localCount + impCount,
-				Message: fmt.Sprintf("TubePlus (%d) + Google Takeout (%d, %s). %s", localCount, impCount, impDateStr, apiProbeStatus.Message),
-			}
-		} else if localCount > 0 {
+		if !config.EnableYouTubeHistoryImport {
 			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
 				Status:  "local_only",
 				Count:   localCount,
-				Message: fmt.Sprintf("TubePlus history (%d). %s", localCount, apiProbeStatus.Message),
+				Message: "Tracked in TubePlus watch history.",
 			}
-		} else if apiProbeStatus.Message != "" {
-			details.SyncStatus["watchHistory"] = apiProbeStatus
+		} else {
+			impHist, _ := s.Store.GetImportedHistory(r.Context(), claims.UserID, 1)
+			impCount := 0
+			var impDateStr string
+			if impHist != nil && impHist.Count > 0 {
+				impCount = impHist.Count
+				if impHist.ImportedAt != nil {
+					impDateStr = impHist.ImportedAt.Format("2006-01-02")
+				}
+			}
+			if len(details.WatchHistory) > 0 {
+				details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+					Status:  "synced",
+					Count:   len(details.WatchHistory) + localCount + impCount,
+					Message: apiProbeStatus.Message,
+				}
+			} else if impCount > 0 {
+				details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+					Status:  "synced",
+					Count:   localCount + impCount,
+					Message: fmt.Sprintf("TubePlus (%d) + Google Takeout (%d, %s). %s", localCount, impCount, impDateStr, apiProbeStatus.Message),
+				}
+			} else if localCount > 0 {
+				details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+					Status:  "local_only",
+					Count:   localCount,
+					Message: fmt.Sprintf("TubePlus history (%d). %s", localCount, apiProbeStatus.Message),
+				}
+			} else if apiProbeStatus.Message != "" {
+				details.SyncStatus["watchHistory"] = apiProbeStatus
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, details)
@@ -268,6 +277,21 @@ func (s *Server) serveHistoryYouTubeStatus(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	localHist, _ := s.Store.ListWatchHistory(r.Context(), claims.UserID)
+	if !config.EnableYouTubeHistoryImport {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"connected":                false,
+			"apiWatchHistoryAvailable": false,
+			"apiWatchHistoryStatus":    "disabled",
+			"apiWatchHistoryReason":    "",
+			"apiWatchHistoryItems":     []models.Video{},
+			"apiWatchLaterAvailable":   false,
+			"apiWatchLaterItems":       []models.Video{},
+			"nativeCount":              len(localHist),
+			"takeoutCount":             0,
+			"checkedAt":                time.Now().UTC(),
+		})
+		return
+	}
 	impHist, _ := s.Store.GetImportedHistory(r.Context(), claims.UserID, 1)
 	impCount := 0
 	var impAt any

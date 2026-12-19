@@ -22,6 +22,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/vishwamr08/tubeplus/backend/internal/cache"
+	"github.com/vishwamr08/tubeplus/backend/internal/config"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/state"
 )
@@ -1171,26 +1172,33 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 	wg.Wait()
 
 	// 6. Probe official YouTube Data API v3 relatedPlaylists.watchHistory & watchLater (WL) honestly.
-	// Google deprecated watchHistory for general OAuth apps, so this returns real items only when Google exposes them.
-	if watchHistoryPL != "" {
-		whVids, _, whSt, whErr := g.fetchOAuthPlaylistItems(ctx, accessTok, watchHistoryPL, "", 2, "YouTube Watch History API")
-		if whErr == nil && len(whVids) > 0 {
-			details.WatchHistory = whVids
-			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
-				Status:  "synced",
-				Count:   len(whVids),
-				Message: fmt.Sprintf("Synced %d videos from YouTube Data API relatedPlaylists.watchHistory (%s).", len(whVids), watchHistoryPL),
+	// Watch-history probing is gated by config.EnableYouTubeHistoryImport while deferred.
+	if config.EnableYouTubeHistoryImport {
+		if watchHistoryPL != "" {
+			whVids, _, whSt, whErr := g.fetchOAuthPlaylistItems(ctx, accessTok, watchHistoryPL, "", 2, "YouTube Watch History API")
+			if whErr == nil && len(whVids) > 0 {
+				details.WatchHistory = whVids
+				details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+					Status:  "synced",
+					Count:   len(whVids),
+					Message: fmt.Sprintf("Synced %d videos from YouTube Data API relatedPlaylists.watchHistory (%s).", len(whVids), watchHistoryPL),
+				}
+			} else {
+				details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
+					Status:  "unavailable",
+					Message: fmt.Sprintf("YouTube Data API v3 playlistItems.list(watchHistory=%s) returned HTTP %d with 0 accessible items.", watchHistoryPL, whSt),
+				}
 			}
 		} else {
 			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
 				Status:  "unavailable",
-				Message: fmt.Sprintf("YouTube Data API v3 playlistItems.list(watchHistory=%s) returned HTTP %d with 0 accessible items.", watchHistoryPL, whSt),
+				Message: "Official YouTube Data API v3 returned no relatedPlaylists.watchHistory ID for this account (private YouTube watch history is not exposed via Data API v3).",
 			}
 		}
 	} else {
 		details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
-			Status:  "unavailable",
-			Message: "Official YouTube Data API v3 returned no relatedPlaylists.watchHistory ID for this account (private YouTube watch history is not exposed via Data API v3).",
+			Status:  "local_only",
+			Message: "Tracked in TubePlus watch history.",
 		}
 	}
 

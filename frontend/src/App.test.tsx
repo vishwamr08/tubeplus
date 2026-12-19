@@ -1863,7 +1863,7 @@ describe('TubePlus Platform UI', () => {
     r2.unmount();
   });
 
-  it('renders separate Imported YouTube History from Google Takeout without altering TubePlus history', async () => {
+  it('completely hides and bypasses YouTube watch-history / Takeout import while ENABLE_YOUTUBE_HISTORY_IMPORT is false', async () => {
     localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-takeout-1');
     vi.spyOn(api, 'getProfile').mockResolvedValue({
       id: 'u-takeout-1',
@@ -1874,32 +1874,23 @@ describe('TubePlus Platform UI', () => {
       role: 'user',
       createdAt: '2026-01-01T00:00:00Z',
     });
-    vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [] });
-    vi.spyOn(api, 'getImportedHistory').mockResolvedValue({
-      source: 'google_takeout',
-      importedAt: '2026-12-18T00:00:00Z',
-      count: 1,
-      items: [
-        {
-          id: 'takeout_abc123',
-          videoId: 'yt_abc123',
-          sourceId: 'abc123',
-          title: 'Takeout History Sample Video',
-          videoUrl: 'https://www.youtube.com/watch?v=abc123',
-          channelName: 'Archive Channel',
-          watchedAt: '2026-12-10T10:00:00Z',
-          importedAt: '2026-12-18T00:00:00Z',
-          source: 'google_takeout',
-        },
-      ],
-    });
+    vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [sampleYouTubeVideo] });
+    const importedSpy = vi.spyOn(api, 'getImportedHistory');
+    const statusSpy = vi.spyOn(api, 'getHistoryYouTubeStatus');
+    const refreshSpy = vi.spyOn(api, 'refreshHistorySync');
 
     const histView = renderWithProviders(<LibraryPage section="history" />, '/history');
     await waitFor(() => {
-      expect(screen.getByText('Imported YouTube History')).toBeInTheDocument();
-      expect(screen.getByText('Takeout History Sample Video')).toBeInTheDocument();
-      expect(screen.getByText(/Source: Google Takeout/i)).toBeInTheDocument();
+      expect(screen.getByText(sampleYouTubeVideo.title)).toBeInTheDocument();
+      expect(screen.getByLabelText('Search watch history')).toBeInTheDocument();
     });
+    expect(screen.queryByText(/Imported YouTube History/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Import Takeout/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Google Takeout/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Synced from YouTube Data API/i)).not.toBeInTheDocument();
+    expect(importedSpy).not.toHaveBeenCalled();
+    expect(statusSpy).not.toHaveBeenCalled();
+    expect(refreshSpy).not.toHaveBeenCalled();
     histView.unmount();
   });
 
@@ -2002,33 +1993,20 @@ describe('TubePlus Platform UI', () => {
     view.unmount();
   });
 
-  it('parses wrapped {items:[...]} Takeout JSON format cleanly and renders YouTube sync status on HistoryPage', async () => {
-    const wrapped = JSON.stringify({
-      source: 'Google Takeout YouTube watch-history.html',
-      formatVersion: 1,
-      total: 2,
-      items: [
-        {
-          videoId: 'abcDEF12345',
-          title: 'First Watched Clip',
-          channel: 'Creator One',
-          watchedAt: '2026-12-16T18:48:15+05:30',
-          url: 'https://www.youtube.com/watch?v=abcDEF12345',
-        },
-        {
-          videoId: 'abcDEF12345',
-          title: 'First Watched Clip',
-          channel: 'Creator One',
-          watchedAt: '2026-12-14T10:00:00+05:30',
-          url: 'https://www.youtube.com/watch?v=abcDEF12345',
-        },
-      ],
-    });
-    const fakeFile = new File([wrapped], 'tubeplus-watch-history.json', { type: 'application/json' });
-    const parsed = await parseGoogleTakeoutFile(fakeFile);
-    expect(parsed.totalParsed).toBe(2);
-    expect(parsed.count).toBe(1);
-    expect(parsed.items[0].videoId).toBe('yt_abcDEF12345');
+  it('blocks Takeout parsing and skips all YouTube history API calls when feature flag is disabled', async () => {
+    const fakeFile = new File(['[]'], 'tubeplus-watch-history.json', { type: 'application/json' });
+    await expect(parseGoogleTakeoutFile(fakeFile)).rejects.toThrow(/temporarily disabled/i);
+    await expect(api.importTakeoutHistory({ file: fakeFile })).rejects.toThrow(/temporarily disabled/i);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const imp = await api.getImportedHistory({ limit: 10 });
+    expect(imp.count).toBe(0);
+    expect(imp.items).toEqual([]);
+    const st = await api.getHistoryYouTubeStatus();
+    expect(st.apiWatchHistoryStatus).toBe('disabled');
+    const ref = await api.refreshHistorySync();
+    expect(ref.apiWatchHistoryStatus).toBe('disabled');
+    expect(fetchSpy).not.toHaveBeenCalled();
 
     localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-hist-sync-1');
     vi.spyOn(api, 'getProfile').mockResolvedValue({
@@ -2040,29 +2018,14 @@ describe('TubePlus Platform UI', () => {
       role: 'user',
       createdAt: '2026-01-01T00:00:00Z',
     });
-    vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [] });
-    vi.spyOn(api, 'getImportedHistory').mockResolvedValue(parsed);
-    const statusSpy = vi.spyOn(api, 'getHistoryYouTubeStatus').mockResolvedValue({
-      connected: true,
-      channelHandle: '@sync_user',
-      apiWatchHistoryAvailable: false,
-      apiWatchHistoryStatus: 'unavailable',
-      apiWatchHistoryReason: 'Official YouTube Data API v3 returned no relatedPlaylists.watchHistory ID for this account.',
-      apiWatchHistoryItems: [],
-      apiWatchLaterAvailable: false,
-      apiWatchLaterItems: [],
-      nativeCount: 0,
-      takeoutCount: 1,
-      checkedAt: '2026-12-18T00:00:00Z',
-    });
-
+    vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [sampleYouTubeVideo] });
     const histView = renderWithProviders(<LibraryPage section="history" />, '/history');
     await waitFor(() => {
-      expect(screen.getByText(/temporarily deferred/i)).toBeInTheDocument();
       expect(screen.getByLabelText('Search watch history')).toBeInTheDocument();
-      expect(screen.getByText('First Watched Clip')).toBeInTheDocument();
+      expect(screen.getByText(sampleYouTubeVideo.title)).toBeInTheDocument();
     });
-    expect(statusSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText(/temporarily deferred/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Import Takeout/i)).not.toBeInTheDocument();
     histView.unmount();
   });
 });

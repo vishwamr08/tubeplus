@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/vishwamr08/tubeplus/backend/internal/config"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/state"
@@ -18,6 +19,10 @@ const maxTakeoutUploadBytes = 200 << 20 // 200 MiB (supports full unzipped watch
 // ImportTakeoutHistory parses a user-supplied Google Takeout watch-history JSON, HTML, or ZIP export
 // and stores it against the authenticated user account separately from TubePlus playback history.
 func (s *Server) ImportTakeoutHistory(w http.ResponseWriter, r *http.Request) {
+	if !config.EnableYouTubeHistoryImport {
+		writeErr(w, http.StatusServiceUnavailable, "YouTube watch-history import is temporarily disabled")
+		return
+	}
 	claims, ok := middleware.ClaimsFromContext(r.Context())
 	if !ok || claims.UserID == "" {
 		writeErr(w, http.StatusUnauthorized, "authentication required")
@@ -121,6 +126,14 @@ func (s *Server) GetImportedHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
+	if !config.EnableYouTubeHistoryImport {
+		writeJSON(w, http.StatusOK, models.ImportedWatchHistorySummary{
+			Source: "google_takeout",
+			Count:  0,
+			Items:  []models.ImportedWatchHistoryEntry{},
+		})
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -143,6 +156,10 @@ func (s *Server) GetImportedHistory(w http.ResponseWriter, r *http.Request) {
 
 // DeleteImportedHistoryItem removes a single imported Takeout watch history video from the authenticated user's account.
 func (s *Server) DeleteImportedHistoryItem(w http.ResponseWriter, r *http.Request) {
+	if !config.EnableYouTubeHistoryImport {
+		writeErr(w, http.StatusServiceUnavailable, "YouTube watch-history import is temporarily disabled")
+		return
+	}
 	claims, ok := middleware.ClaimsFromContext(r.Context())
 	if !ok || claims.UserID == "" {
 		writeErr(w, http.StatusUnauthorized, "authentication required")
@@ -163,6 +180,10 @@ func (s *Server) DeleteImportedHistoryItem(w http.ResponseWriter, r *http.Reques
 
 // ClearImportedHistory deletes imported Google Takeout history without removing TubePlus-recorded history.
 func (s *Server) ClearImportedHistory(w http.ResponseWriter, r *http.Request) {
+	if !config.EnableYouTubeHistoryImport {
+		writeErr(w, http.StatusServiceUnavailable, "YouTube watch-history import is temporarily disabled")
+		return
+	}
 	claims, ok := middleware.ClaimsFromContext(r.Context())
 	if !ok || claims.UserID == "" {
 		writeErr(w, http.StatusUnauthorized, "authentication required")

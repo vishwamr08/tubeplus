@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/vishwamr08/tubeplus/backend/internal/auth"
+	"github.com/vishwamr08/tubeplus/backend/internal/config"
 	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
@@ -609,7 +610,9 @@ func (s *Server) buildPersonalizedHomeFeedWithTopics(ctx context.Context, w http
 	if userID != "" {
 		prefs, _ = s.Store.GetUserPreferences(ctx, userID)
 		hist, _ = s.Store.ListWatchHistory(ctx, userID)
-		importedHist, _ = s.Store.GetImportedHistory(ctx, userID, 250)
+		if config.EnableYouTubeHistoryImport {
+			importedHist, _ = s.Store.GetImportedHistory(ctx, userID, 250)
+		}
 		userPls, _ = s.Store.ListUserPlaylists(ctx, userID)
 		localLiked, _ = s.Store.ListLikedVideos(ctx, userID)
 		watchLater, _ = s.Store.ListWatchLater(ctx, userID)

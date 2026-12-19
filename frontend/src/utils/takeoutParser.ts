@@ -1,3 +1,4 @@
+import { ENABLE_YOUTUBE_HISTORY_IMPORT } from '../config/features';
 import type { ImportedWatchHistoryEntry, ImportedWatchHistorySummary } from '../types';
 
 function extractTakeoutVideoId(rawUrl?: string): string {
@@ -143,6 +144,9 @@ interface RawTakeoutRow {
 }
 
 export async function parseGoogleTakeoutFile(file: File): Promise<ImportedWatchHistorySummary> {
+  if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+    throw new Error('YouTube watch-history import is temporarily disabled.');
+  }
   let text: string;
   let effectiveName = file.name;
   if (file.name.toLowerCase().endsWith('.zip') || file.type === 'application/zip' || file.type === 'application/x-zip-compressed') {
