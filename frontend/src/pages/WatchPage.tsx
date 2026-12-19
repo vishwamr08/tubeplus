@@ -10,6 +10,7 @@ import {
   Loader2,
   MessageSquare,
   Send,
+  Settings,
   ThumbsUp,
   Trash2,
 } from 'lucide-react';
@@ -537,17 +538,28 @@ export function WatchPage() {
       <div className={theaterMode ? 'max-w-[1754px] mx-auto px-3 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_auto_1fr] gap-3.5 sm:gap-5 lg:gap-6' : 'contents'}>
       {!theaterMode && (
         <div className="sticky top-0 pt-safe lg:pt-0 z-30 bg-black lg:static lg:col-start-1 lg:row-start-1 order-1 lg:order-none -mx-3 sm:mx-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (window.history.length > 1) navigate(-1);
-              else navigate('/');
-            }}
-            aria-label="Go back"
-            className="lg:hidden absolute top-2.5 left-2.5 z-20 w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center backdrop-blur-sm"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
+          <div className="lg:hidden h-10 px-1.5 flex items-center justify-between bg-black">
+            <button
+              type="button"
+              onClick={() => {
+                if (window.history.length > 1) navigate(-1);
+                else navigate('/');
+              }}
+              aria-label="Go back"
+              className="w-8 h-8 rounded-full hover:bg-white/15 text-white flex items-center justify-center transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => playerRef.current?.openSettings()}
+              aria-label="Playback settings"
+              title="Playback settings"
+              className="w-8 h-8 rounded-full hover:bg-white/15 text-white flex items-center justify-center transition-colors"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
           {offlineResolving && !offlineSrc ? (
             <div className="w-full aspect-video bg-black flex items-center justify-center text-white text-sm">
               <Loader2 className="w-7 h-7 animate-spin" />
@@ -568,6 +580,7 @@ export function WatchPage() {
               onProgress={handleProgress}
               onMinimize={handleMinimize}
               onOpenDownload={() => setDownloadVideo(video)}
+              hideMobileTopSettings
             />
           )}
         </div>

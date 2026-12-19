@@ -1,4 +1,4 @@
-import { memo, type RefObject } from 'react';
+import { memo, useEffect, useState, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bookmark,
@@ -83,6 +83,12 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   moreOpen,
   onToggleMore,
 }: ShortsPlayerProps) {
+  const [ytActuallyPlaying, setYtActuallyPlaying] = useState(false);
+
+  useEffect(() => {
+    setYtActuallyPlaying(false);
+  }, [video.id]);
+
   const channelUrl = `/channel/${encodeURIComponent(video.channelId)}`;
   const channelName = decodeHtmlEntities(video.channelName);
   const titleText = decodeHtmlEntities(video.title);
@@ -142,7 +148,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
   const circleCls =
     'w-10 h-10 md:w-12 md:h-12 rounded-full bg-transparent md:bg-[#f2f2f2] dark:md:bg-[#272727] md:hover:bg-[#e5e5e5] dark:md:hover:bg-[#3f3f3f] text-white md:text-[#0f0f0f] dark:md:text-[#f1f1f1] drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)] md:drop-shadow-none flex items-center justify-center active:scale-95 transition-all';
   const labelCls =
-    'text-[12px] font-medium text-white md:text-[#0f0f0f] dark:md:text-[#f1f1f1] drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] md:drop-shadow-none';
+    'text-[11px] sm:text-[12px] font-medium leading-tight text-white md:text-[#0f0f0f] dark:md:text-[#f1f1f1] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] md:drop-shadow-none';
 
   const railButtons = (
     <>
@@ -241,7 +247,10 @@ export const ShortsPlayer = memo(function ShortsPlayer({
             variant="shorts"
             autoPlay={!isPaused}
             muted={muted}
-            onPlayStateChange={(playing) => onPlayStateChange(playing)}
+            onPlayStateChange={(playing) => {
+              setYtActuallyPlaying(playing);
+              onPlayStateChange(playing);
+            }}
             onPlaybackStart={onPlaybackStart}
             onProgress={onProgress}
             onNext={onNext}
@@ -256,6 +265,15 @@ export const ShortsPlayer = memo(function ShortsPlayer({
           <div className="w-full h-full bg-[#111]" />
         )}
 
+        {/* Clean vertical poster preview when Comments sheet is open on mobile and YouTube Short is not actively playing */}
+        {hideMobileOverlay && video.sourceType === 'youtube' && !ytActuallyPlaying && video.thumbnailUrl && (
+          <img
+            src={resolveMediaUrl(video.thumbnailUrl)}
+            alt={titleText}
+            className="md:hidden absolute inset-0 z-[9] w-full h-full object-cover pointer-events-none"
+          />
+        )}
+
         {/* Tap overlay to toggle pause/play without breaking YouTube iframe controls */}
         <button
           type="button"
@@ -266,8 +284,14 @@ export const ShortsPlayer = memo(function ShortsPlayer({
 
         {isPaused && (
           <div className="pointer-events-none absolute inset-0 z-20 [transform:translateZ(0)] flex items-center justify-center">
-            <div className="w-16 h-16 rounded-full bg-black/55 backdrop-blur-sm text-white flex items-center justify-center">
-              <Play className="w-8 h-8 fill-white ml-1" />
+            <div
+              className={`${
+                hideMobileOverlay ? 'w-10 h-10 md:w-16 md:h-16' : 'w-16 h-16'
+              } rounded-full bg-black/55 backdrop-blur-sm text-white flex items-center justify-center`}
+            >
+              <Play
+                className={`${hideMobileOverlay ? 'w-5 h-5 md:w-8 md:h-8' : 'w-8 h-8'} fill-white ml-0.5 md:ml-1`}
+              />
             </div>
           </div>
         )}
@@ -276,7 +300,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
         <div
           className={`${
             hideMobileOverlay ? 'hidden md:block' : ''
-          } absolute inset-x-0 bottom-0 z-30 [transform:translateZ(0)] bg-gradient-to-t from-black/85 via-black/35 to-transparent pt-20 pb-4 pl-3.5 pr-16 md:pr-4 pointer-events-none`}
+          } absolute inset-x-0 bottom-0 z-30 [transform:translateZ(0)] bg-gradient-to-t from-black/90 via-black/45 to-transparent pt-24 pb-4 pl-3.5 pr-16 md:pr-4 pointer-events-none`}
         >
           <div className="flex items-center gap-2 mb-2 pointer-events-auto">
             <Link to={channelUrl} className="shrink-0">
@@ -321,7 +345,7 @@ export const ShortsPlayer = memo(function ShortsPlayer({
       <div
         className={`${
           hideMobileOverlay ? 'hidden md:flex' : 'flex'
-        } absolute md:static right-2.5 bottom-3 md:ml-4 md:self-end md:pb-1 z-30 [transform:translateZ(0)] flex-col items-center gap-2.5 md:gap-4`}
+        } absolute md:static right-2 bottom-3 md:ml-4 md:self-end md:pb-1 z-30 [transform:translateZ(0)] flex-col items-center gap-2.5 md:gap-4`}
       >
         {railButtons}
       </div>

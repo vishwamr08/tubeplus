@@ -461,7 +461,9 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
       <div className="relative flex items-center gap-3 sm:gap-4 w-full justify-center">
         {/* Top Mobile Overlay Bar (Back, Search, More matching Recording 00:20) */}
         <div
-          className="md:hidden fixed top-0 inset-x-0 pt-safe z-40 px-2 h-12 flex items-center justify-between pointer-events-none"
+          className={`md:hidden fixed top-0 inset-x-0 pt-safe z-40 px-2 h-14 flex items-center justify-between pointer-events-none ${
+            commentsOpen ? '' : 'bg-gradient-to-b from-black/70 via-black/35 to-transparent'
+          }`}
           aria-label="Shorts top bar"
         >
           <button

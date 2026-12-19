@@ -110,6 +110,7 @@ export interface PlayerHandle {
   isMuted: () => boolean;
   getCurrentTime: () => number;
   isPaused: () => boolean;
+  openSettings: () => void;
 }
 
 interface VideoPlayerProps {
@@ -132,6 +133,7 @@ interface VideoPlayerProps {
   muted?: boolean;
   onToggleAutoplay?: (next: boolean) => void;
   syncLockedByGuest?: boolean;
+  hideMobileTopSettings?: boolean;
 }
 
 declare global {
@@ -199,6 +201,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     autoplayEnabled = true,
     autoPlay = true,
     muted: propMuted = false,
+    hideMobileTopSettings = false,
   },
   ref
 ) {
@@ -474,6 +477,9 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         return true;
       }
       return videoRef.current?.paused ?? true;
+    },
+    openSettings: () => {
+      setShowSettings(true);
     },
   }));
 
@@ -1239,7 +1245,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                 className="relative z-10 w-full h-full border-0"
               />
               {!isShortsVariant && (
-                <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5">
+                <div className={`${hideMobileTopSettings ? 'hidden lg:flex' : 'flex'} absolute top-2.5 right-2.5 z-20 items-center gap-1.5`}>
                   <button
                     type="button"
                     onClick={() => setShowSettings(true)}
@@ -1273,7 +1279,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
               )}
               <div ref={ytContainerRef} className="relative z-0 w-full h-full [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:relative [&>iframe]:z-0" />
               {!isShortsVariant && !ytErrorMsg && (
-                <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5">
+                <div className={`${hideMobileTopSettings ? 'hidden lg:flex' : 'flex'} absolute top-2.5 right-2.5 z-20 items-center gap-1.5`}>
                   <button
                     type="button"
                     onClick={() => setShowSettings(true)}

@@ -107,7 +107,7 @@ export const ShortsCard = memo(function ShortsCard({
 
         {/* Responsive Shorts metadata: gradient overlay on mobile (< sm), clean stack below poster on desktop (>= sm) */}
         <div className="sm:flex sm:items-start sm:justify-between sm:gap-1 sm:pt-2">
-          <div className={`pointer-events-none sm:pointer-events-auto absolute sm:static inset-x-0 bottom-0 p-2.5 sm:p-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent sm:bg-none sm:from-transparent sm:via-transparent sm:to-transparent ${compactGrid || edgeToEdgeMobile ? 'rounded-none' : 'rounded-b-[8px] sm:rounded-none'} min-w-0 flex-1`}>
+          <div className={`${compactGrid && !video.viewsCount ? 'hidden sm:block ' : ''}pointer-events-none sm:pointer-events-auto absolute sm:static inset-x-0 bottom-0 p-2.5 sm:p-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent sm:bg-none sm:from-transparent sm:via-transparent sm:to-transparent ${compactGrid || edgeToEdgeMobile ? 'rounded-none' : 'rounded-b-[8px] sm:rounded-none'} min-w-0 flex-1`}>
             {onSelect ? (
               <button type="button" onClick={onSelect} className={`block text-left ${compactGrid ? 'sr-only sm:not-sr-only' : ''}`}>
                 <h3 className="text-[14px] font-medium leading-[18px] sm:leading-[20px] text-white sm:text-[#0f0f0f] dark:sm:text-[#f1f1f1] line-clamp-2 drop-shadow sm:drop-shadow-none">
@@ -121,9 +121,11 @@ export const ShortsCard = memo(function ShortsCard({
                 </h3>
               </Link>
             )}
-            <div className={`${hideViewsMobile ? 'hidden sm:block ' : ''}text-[12px] sm:text-[14px] leading-[18px] sm:leading-[20px] text-white/85 sm:text-[#606060] dark:sm:text-[#aaaaaa] mt-0.5 drop-shadow sm:drop-shadow-none`}>
-              {formatViews(video.viewsCount)}
-            </div>
+            {!(compactGrid && !video.viewsCount) && (
+              <div className={`${hideViewsMobile ? 'hidden sm:block ' : ''}text-[12px] sm:text-[14px] leading-[18px] sm:leading-[20px] text-white/85 sm:text-[#606060] dark:sm:text-[#aaaaaa] mt-0.5 drop-shadow sm:drop-shadow-none`}>
+                {formatViews(video.viewsCount)}
+              </div>
+            )}
           </div>
 
           <button
@@ -133,7 +135,7 @@ export const ShortsCard = memo(function ShortsCard({
               e.stopPropagation();
               setMenuOpen((p) => !p);
             }}
-            className="absolute sm:static top-1.5 right-1 sm:top-auto sm:right-auto w-7 h-7 flex items-center justify-center rounded-full text-white sm:text-[#606060] dark:sm:text-[#aaaaaa] drop-shadow sm:drop-shadow-none hover:bg-black/40 sm:hover:bg-black/5 dark:sm:hover:bg-white/10 shrink-0"
+            className="absolute sm:static top-1.5 right-1 sm:top-auto sm:right-auto w-7 h-7 flex items-center justify-center rounded-full bg-black/35 sm:bg-transparent backdrop-blur-[1px] sm:backdrop-blur-none text-white sm:text-[#606060] dark:sm:text-[#aaaaaa] drop-shadow sm:drop-shadow-none hover:bg-black/55 sm:hover:bg-black/5 dark:sm:hover:bg-white/10 shrink-0"
             aria-label="More actions"
           >
             <YouTubeMoreHorizontalIcon className="w-4 h-4 sm:hidden" />
