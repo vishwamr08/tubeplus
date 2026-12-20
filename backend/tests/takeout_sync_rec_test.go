@@ -441,11 +441,11 @@ func TestYouTubeHistoryImportEnabledByDefaultAndFlagGating(t *testing.T) {
 	defer fakeYT.Close()
 	srv.Google.YouTubeAPIBase = fakeYT.URL
 	_ = srv.Store.SaveYouTubeConnection(context.Background(), models.YouTubeConnection{
-		UserID:       userProfile.ID,
-		ChannelID:    "UC_DISABLED",
-		AccessToken:  "tok",
-		TokenExpiry:  time.Now().Add(time.Hour),
-		ConnectedAt:  time.Now().UTC(),
+		UserID:      userProfile.ID,
+		ChannelID:   "UC_DISABLED",
+		AccessToken: "tok",
+		TokenExpiry: time.Now().Add(time.Hour),
+		ConnectedAt: time.Now().UTC(),
 	})
 
 	for _, ep := range []struct {
