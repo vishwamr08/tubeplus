@@ -352,6 +352,17 @@
   let lastReportedSignedIn = null;
   let historyObserver = null;
   let historyScanTimer = null;
+  let watchRetryTimer = null;
+  const BACKFILL_PAUSE_KEY = 'tubeplus_yt_backfill_paused_v1';
+
+  async function isBackfillManuallyPaused() {
+    try {
+      const r = await chrome.storage.local.get(BACKFILL_PAUSE_KEY);
+      return Boolean(r[BACKFILL_PAUSE_KEY]);
+    } catch {
+      return false;
+    }
+  }
 
   function reportAccountStateIfChanged() {
     const signedIn = isSignedInYouTubePage();
@@ -426,6 +437,17 @@
         entries: [ev],
       })
       .catch(() => {});
+
+    // Re-capture once after 2.5s if SPA metadata (channel/duration) had not hydrated yet
+    if ((!ev.channelName || !ev.durationSeconds) && !watchRetryTimer) {
+      watchRetryTimer = setTimeout(() => {
+        watchRetryTimer = null;
+        if (extractVideoId(location.href) === videoId) {
+          lastReportedWatchKey = '';
+          captureActiveWatchPageEvent();
+        }
+      }, 2500);
+    }
   }
 
   function pushVisibleHistorySnapshot() {
@@ -462,12 +484,13 @@
   }
 
   function handleNavigationChange() {
-    setTimeout(() => {
+    setTimeout(async () => {
       reportAccountStateIfChanged();
       if (detectHistorySurface()) {
         attachHistoryObserverIfNeeded();
         pushVisibleHistorySnapshot();
-        if (!running && !paused && isSignedInYouTubePage()) {
+        const manuallyPaused = await isBackfillManuallyPaused();
+        if (!running && !paused && !manuallyPaused && isSignedInYouTubePage()) {
           void runRecoveryLoop({ maxIdleScrolls: 8, scrollDelayMs: 1600 });
         }
       } else {
@@ -664,13 +687,16 @@
         });
         return;
       }
+      void chrome.storage.local.set({ [BACKFILL_PAUSE_KEY]: false });
       void runRecoveryLoop(msg.opts || {});
       sendResponse({ ok: true, surface });
     } else if (msg.type === 'RECOVERY_PAUSE') {
       paused = true;
+      void chrome.storage.local.set({ [BACKFILL_PAUSE_KEY]: true });
       sendResponse({ ok: true });
     } else if (msg.type === 'RECOVERY_STOP') {
       stopRequested = true;
+      void chrome.storage.local.set({ [BACKFILL_PAUSE_KEY]: true });
       sendResponse({ ok: true });
     } else if (msg.type === 'RECOVERY_SCAN_ONCE') {
       const scanned = scanHistoryDom();

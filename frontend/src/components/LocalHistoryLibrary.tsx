@@ -135,6 +135,7 @@ export function LocalHistoryLibrary({
   const [query, setQuery] = useState('');
   const [availabilityFilter, setAvailabilityFilter] = useState<'all' | VideoAvailability>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [accountFilter, setAccountFilter] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
 
   const [items, setItems] = useState<LocalWatchEvent[]>([]);
@@ -167,6 +168,7 @@ export function LocalHistoryLibrary({
           q: query,
           availability: availabilityFilter,
           source: sourceFilter,
+          accountKey: accountFilter,
           sort: sortOrder,
           offset: 0,
           limit: PAGE_SIZE,
@@ -184,7 +186,7 @@ export function LocalHistoryLibrary({
     } finally {
       setLoading(false);
     }
-  }, [query, availabilityFilter, sourceFilter, sortOrder]);
+  }, [query, availabilityFilter, sourceFilter, accountFilter, sortOrder]);
 
   useEffect(() => {
     void loadFirstPage();
@@ -215,6 +217,7 @@ export function LocalHistoryLibrary({
         q: query,
         availability: availabilityFilter,
         source: sourceFilter,
+        accountKey: accountFilter,
         sort: sortOrder,
         offset: items.length,
         limit: PAGE_SIZE,
@@ -365,6 +368,14 @@ export function LocalHistoryLibrary({
     const keys = Object.keys(report?.sources || {});
     return ['all', ...keys.sort()];
   }, [report]);
+
+  const accountOptions = useMemo(() => {
+    const accts = new Set<string>();
+    for (const ev of items) {
+      if (ev.accountKey) accts.add(ev.accountKey);
+    }
+    return accts.size > 1 ? ['all', ...Array.from(accts).sort()] : [];
+  }, [items]);
 
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
@@ -595,6 +606,20 @@ export function LocalHistoryLibrary({
                 </option>
               ))}
             </select>
+            {accountOptions.length > 0 && (
+              <select
+                aria-label="Filter by YouTube account"
+                value={accountFilter}
+                onChange={(e) => setAccountFilter(e.target.value)}
+                className="h-8 px-2.5 rounded-[8px] bg-[#f2f2f2] dark:bg-[#272727] text-[12px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0"
+              >
+                {accountOptions.map((a) => (
+                  <option key={a} value={a}>
+                    {a === 'all' ? 'All accounts' : a}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() => setSortOrder((s) => (s === 'newest' ? 'oldest' : 'newest'))}

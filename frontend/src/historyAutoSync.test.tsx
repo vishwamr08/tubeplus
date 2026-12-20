@@ -197,4 +197,44 @@ describe('Automatic Watch History Sync Bridge', () => {
       expect(getAutoSyncStatus().signedIn).toBe(false);
     });
   });
+
+  it('measures real synthetic p50, p95, and max ingestion latency across 50 batches and checks midnight offsets', async () => {
+    const { parseYouTubeDate, getHistoryDateGroupLabel } = await import('./utils/historyDates');
+    // Midnight timezone offsets
+    const istMidnight = parseYouTubeDate('2026-12-20T00:15:00+05:30', '', new Date(2026, 11, 20, 12, 0, 0));
+    expect(istMidnight.precision).toBe('exact');
+    expect(istMidnight.iso).toBe('2026-12-19T18:45:00.000Z');
+    const negOffset = parseYouTubeDate('2026-12-19T23:55:00-05:00', '', new Date(2026, 11, 20, 12, 0, 0));
+    expect(negOffset.precision).toBe('exact');
+    expect(negOffset.iso).toBe('2026-12-20T04:55:00.000Z');
+    expect(getHistoryDateGroupLabel('2026-12-20T00:15:00+05:30', '', 'exact', new Date(2026, 11, 20, 12, 0, 0))).toBe('Today');
+
+    const samples: number[] = [];
+    for (let i = 0; i < 50; i++) {
+      const t0 = performance.now();
+      await ingestAutoSyncBatch({
+        syncId: `bench_${i}`,
+        sentAtMs: Date.now(),
+        entries: [
+          {
+            eventKey: `bench::evt_${i}`,
+            videoId: `benchVid${String(i).padStart(3, '0')}`,
+            title: `Latency Sample ${i}`,
+            channelName: 'Bench Channel',
+            watchedAt: '2026-12-20T06:00:00Z',
+            timestampPrecision: 'exact',
+            availability: 'available',
+          },
+        ],
+      });
+      samples.push(performance.now() - t0);
+    }
+    samples.sort((a, b) => a - b);
+    const p50 = samples[Math.floor(samples.length * 0.5)];
+    const p95 = samples[Math.floor(samples.length * 0.95)];
+    const max = samples[samples.length - 1];
+    console.log(`SYNTHETIC_INGEST_LATENCY_MS p50=${p50.toFixed(2)} p95=${p95.toFixed(2)} max=${max.toFixed(2)}`);
+    expect(p95).toBeLessThan(1000);
+    expect(max).toBeLessThan(1000);
+  });
 });
