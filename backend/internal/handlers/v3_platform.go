@@ -256,10 +256,6 @@ func (s *Server) RefreshYouTubeAccount(w http.ResponseWriter, r *http.Request) {
 	s.serveYouTubeAccountDetails(w, r, true)
 }
 
-// TODO(deferred-watch-history-import): Frontend automatic polling and refresh calls to
-// YouTube watch-history import/status are temporarily bypassed during mobile UI replication.
-// These endpoints remain preserved for a future dedicated fix and report honest API limits.
-
 // GetHistoryYouTubeStatus returns real YouTube OAuth watch-history / Watch Later probe telemetry alongside TubePlus & Takeout counts.
 func (s *Server) GetHistoryYouTubeStatus(w http.ResponseWriter, r *http.Request) {
 	s.serveHistoryYouTubeStatus(w, r, false)

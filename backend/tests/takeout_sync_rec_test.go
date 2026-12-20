@@ -50,13 +50,24 @@ func TestTakeoutParserJSONAndHTML(t *testing.T) {
 
 	htmlPayload := `<html><body>
 		<div class="content-cell mdl-typography--body-1">Watched <a href="https://www.youtube.com/watch?v=htmlVid0001">Systems Design Deep Dive</a><br><a href="https://www.youtube.com/channel/UC1234567890">Tech Lab</a><br>Dec 12, 2025, 3:04:05 PM UTC</div>
+		<div class="content-cell mdl-typography--body-1">Watched <a href="https://www.youtube.com/watch?v=htmlVidIST1">India Takeout Clip</a><br><a href="https://www.youtube.com/channel/UC1234567891">Dev India</a><br>Dec 16, 2026, 6:48:15 PM IST</div>
+		<div class="content-cell mdl-typography--body-1">Watched <a href="https://www.youtube.com/watch?v=htmlVidGMT5">GMT Short Offset Clip</a><br><a href="https://www.youtube.com/channel/UC1234567892">Cloud Talk</a><br>Dec 15, 2026, 12:00:00 PM GMT+5:30</div>
 	</body></html>`
 	htmlEntries, err := state.ParseGoogleTakeoutHistory([]byte(htmlPayload), "watch-history.html")
 	if err != nil {
 		t.Fatalf("ParseGoogleTakeoutHistory HTML failed: %v", err)
 	}
-	if len(htmlEntries) != 1 || htmlEntries[0].VideoID != "yt_htmlVid0001" || htmlEntries[0].ChannelName != "Tech Lab" {
-		t.Fatalf("unexpected HTML entry: %+v", htmlEntries)
+	if len(htmlEntries) != 3 {
+		t.Fatalf("expected 3 HTML entries, got %d", len(htmlEntries))
+	}
+	if htmlEntries[0].VideoID != "yt_htmlVidIST1" || htmlEntries[0].WatchedAt.Format(time.RFC3339) != "2026-12-16T13:18:15Z" {
+		t.Fatalf("expected IST timestamp converted to 2026-12-16T13:18:15Z, got %+v", htmlEntries[0])
+	}
+	if htmlEntries[1].VideoID != "yt_htmlVidGMT5" || htmlEntries[1].WatchedAt.Format(time.RFC3339) != "2026-12-15T06:30:00Z" {
+		t.Fatalf("expected GMT+5:30 timestamp converted to 2026-12-15T06:30:00Z, got %+v", htmlEntries[1])
+	}
+	if htmlEntries[2].VideoID != "yt_htmlVid0001" || htmlEntries[2].ChannelName != "Tech Lab" {
+		t.Fatalf("unexpected HTML entry: %+v", htmlEntries[2])
 	}
 }
 
@@ -363,10 +374,14 @@ func TestYouTubeHistoryProbeReportsOfficialAPILimitsHonestly(t *testing.T) {
 	}
 }
 
-func TestYouTubeHistoryImportDisabledByDefault(t *testing.T) {
-	if config.EnableYouTubeHistoryImport {
-		t.Fatalf("expected EnableYouTubeHistoryImport to default to false")
+func TestYouTubeHistoryImportEnabledByDefaultAndFlagGating(t *testing.T) {
+	if !config.EnableYouTubeHistoryImport {
+		t.Fatalf("expected EnableYouTubeHistoryImport to default to true")
 	}
+	prevFlag := config.EnableYouTubeHistoryImport
+	config.EnableYouTubeHistoryImport = false
+	defer func() { config.EnableYouTubeHistoryImport = prevFlag }()
+
 	ts, srv := newFullTestServer(t, "test-yt-key")
 	jwtTok, userProfile := registerUser(t, ts.URL, "disabled_hist_user", "disabled@example.com", "secret123")
 

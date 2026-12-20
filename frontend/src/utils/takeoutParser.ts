@@ -231,7 +231,11 @@ export async function parseGoogleTakeoutFile(file: File): Promise<ImportedWatchH
         .filter(Boolean);
       let watchedAt = nowIso;
       for (const ln of lines.slice(1)) {
-        const parsedMs = Date.parse(ln.replace(/\u202f/g, ' '));
+        const normalizedLn = ln
+          .replace(/\u202f/g, ' ')
+          .replace(/\bIST$/i, 'GMT+05:30')
+          .replace(/\b(GMT|UTC)([+-])(\d):(\d{2})\b/i, '$1$20$3:$4');
+        const parsedMs = Date.parse(normalizedLn);
         if (Number.isFinite(parsedMs)) {
           watchedAt = new Date(parsedMs).toISOString();
           break;

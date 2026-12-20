@@ -128,7 +128,11 @@ func ParseGoogleTakeoutStream(rs io.ReadSeeker, size int64, filename string) ([]
 }
 
 func parseTakeoutZIP(rs io.ReadSeeker, size int64) ([]models.ImportedWatchHistoryEntry, int, error) {
-	zr, err := zip.NewReader(rs.(io.ReaderAt), size)
+	ra, ok := rs.(io.ReaderAt)
+	if !ok {
+		return nil, 0, errors.New("zip stream does not support random reads")
+	}
+	zr, err := zip.NewReader(ra, size)
 	if err != nil {
 		return nil, 0, errors.New("invalid zip archive")
 	}
@@ -436,9 +440,35 @@ func parseTakeoutHTMLTime(s string) time.Time {
 	}
 	cleaned := strings.ReplaceAll(s, "\u202f", " ")
 	for _, layout := range []string{
-		"Jan 2, 2006, 3:04:05 PM MST",
 		"Jan 2, 2006, 3:04:05 PM -0700",
+		"Jan 2, 2006, 3:04:05 PM -07:00",
 		"Jan 2, 2006, 3:04:05 PM UTC-07:00",
+		"Jan 2, 2006, 3:04 PM -07:00",
+		"2 Jan 2006, 15:04:05 -07:00",
+	} {
+		if t, err := time.Parse(layout, cleaned); err == nil {
+			return t.UTC()
+		}
+	}
+	// Handle explicit IST timezone from Indian Google Takeout exports (+05:30)
+	if strings.HasSuffix(cleaned, " IST") {
+		base := strings.TrimSpace(strings.TrimSuffix(cleaned, " IST"))
+		if t, err := parseLocalizedTakeoutDate(base, "+05:30"); err == nil {
+			return t.UTC()
+		}
+	}
+	// Google Takeout HTML often renders localized timezones like "GMT+05:30", "GMT+5:30", or "UTC+5:30"
+	for _, marker := range []string{"GMT", "UTC"} {
+		if idx := strings.Index(cleaned, marker); idx > 0 {
+			base := strings.TrimSpace(cleaned[:idx])
+			tz := strings.TrimPrefix(strings.TrimSpace(cleaned[idx:]), marker)
+			if t, err := parseLocalizedTakeoutDate(base, tz); err == nil {
+				return t.UTC()
+			}
+		}
+	}
+	for _, layout := range []string{
+		"Jan 2, 2006, 3:04:05 PM MST",
 		"2 Jan 2006, 15:04:05 MST",
 		"Jan 2, 2006, 3:04 PM MST",
 	} {
@@ -446,23 +476,30 @@ func parseTakeoutHTMLTime(s string) time.Time {
 			return t.UTC()
 		}
 	}
-	// Google Takeout HTML often renders localized timezones like "GMT+05:30" or "UTC+5:30"
-	if idx := strings.Index(cleaned, "GMT"); idx > 0 {
-		base := strings.TrimSpace(cleaned[:idx])
-		tz := strings.TrimPrefix(strings.TrimSpace(cleaned[idx:]), "GMT")
-		if t, err := parseLocalizedTakeoutDate(base, tz); err == nil {
-			return t.UTC()
-		}
-	}
 	return time.Time{}
 }
 
-func parseLocalizedTakeoutDate(base, offset string) (time.Time, error) {
-	if offset == "" || offset == "Z" {
-		offset = "+00:00"
+func normalizeTakeoutTZOffset(offset string) string {
+	tz := strings.TrimSpace(offset)
+	if tz == "" || tz == "Z" {
+		return "+00:00"
 	}
-	for _, layout := range []string{"Jan 2, 2006, 3:04:05 PM -07:00", "Jan 2, 2006, 3:04:05 PM -0700", "Jan 2, 2006, 3:04 PM -07:00"} {
-		if t, err := time.Parse(layout, base+" "+offset); err == nil {
+	// Pad single-digit hour offsets like "+5:30" -> "+05:30"
+	if (strings.HasPrefix(tz, "+") || strings.HasPrefix(tz, "-")) && len(tz) == 5 && tz[2] == ':' {
+		return tz[:1] + "0" + tz[1:]
+	}
+	return tz
+}
+
+func parseLocalizedTakeoutDate(base, offset string) (time.Time, error) {
+	norm := normalizeTakeoutTZOffset(offset)
+	for _, layout := range []string{
+		"Jan 2, 2006, 3:04:05 PM -07:00",
+		"Jan 2, 2006, 3:04:05 PM -0700",
+		"Jan 2, 2006, 3:04 PM -07:00",
+		"2 Jan 2006, 15:04:05 -07:00",
+	} {
+		if t, err := time.Parse(layout, base+" "+norm); err == nil {
 			return t, nil
 		}
 	}

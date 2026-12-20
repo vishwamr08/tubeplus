@@ -218,20 +218,27 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     queryKey: ['history-youtube-status', user?.id],
     queryFn: api.getHistoryYouTubeStatus,
     enabled: ENABLE_YOUTUBE_HISTORY_IMPORT && Boolean(user) && section === 'history',
-    staleTime: Infinity,
+    staleTime: 60_000,
   });
 
   const refreshHistorySyncMutation = useMutation({
     mutationFn: async () => {
       if (ENABLE_YOUTUBE_HISTORY_IMPORT) {
-        await Promise.all([historyQ.refetch(), importedHistoryQ.refetch()]);
-      } else {
-        await historyQ.refetch();
+        const [ytStatus] = await Promise.all([
+          user ? api.refreshHistorySync() : Promise.resolve(null),
+          historyQ.refetch(),
+          importedHistoryQ.refetch(),
+        ]);
+        return ytStatus;
       }
+      await historyQ.refetch();
       return null;
     },
-    onSuccess: () => {
-      showToast('Watch history updated');
+    onSuccess: (ytStatus) => {
+      if (ytStatus) {
+        qc.setQueryData(['history-youtube-status', user?.id], ytStatus);
+      }
+      showToast(ENABLE_YOUTUBE_HISTORY_IMPORT ? 'Watch history synced' : 'Watch history updated');
     },
     onError: (err) => showToast(err instanceof Error ? err.message : 'Unable to refresh watch history'),
   });
@@ -244,7 +251,11 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       if (user) {
         const res = await api.importTakeoutHistory({ file });
         // Cache compact summary & background archive in IndexedDB so even 147k-entry files survive Render spin-downs
-        if (!file.name.toLowerCase().endsWith('.html') || file.size <= 50 * 1024 * 1024) {
+        const lowerName = file.name.toLowerCase();
+        const shouldCacheClientArchive =
+          (!lowerName.endsWith('.html') && !lowerName.endsWith('.htm') && !lowerName.endsWith('.zip')) ||
+          (lowerName.endsWith('.zip') ? file.size <= 40 * 1024 * 1024 : file.size <= 50 * 1024 * 1024);
+        if (shouldCacheClientArchive) {
           void parseGoogleTakeoutFile(file)
             .then((full) =>
               saveTakeoutArchive(
