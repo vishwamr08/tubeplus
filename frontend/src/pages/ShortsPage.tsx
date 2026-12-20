@@ -1,10 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ChevronDown, ChevronUp, MessageSquare, Search, Send, SlidersHorizontal, ThumbsDown, ThumbsUp } from 'lucide-react';
+import {
+  ArrowLeft,
+  Bookmark,
+  Captions,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  EyeOff,
+  FileText,
+  Gauge,
+  ListPlus,
+  MessageSquare,
+  Pause,
+  Play,
+  Repeat,
+  Search,
+  Send,
+  Share2,
+  SlidersHorizontal,
+  ThumbsDown,
+  ThumbsUp,
+  UserX,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { api } from '../api/client';
 import type { PlayerHandle } from '../components/VideoPlayer';
 import { ShortsPlayer } from '../components/ShortsPlayer';
+import { ChannelAvatar } from '../components/ChannelAvatar';
 import { YouTubeMoreHorizontalIcon, YouTubeShortsIcon } from '../components/YouTubeIcons';
 import { ShortsSkeleton } from '../components/LoadingSkeleton';
 import { ErrorState } from '../components/ErrorState';
@@ -14,7 +41,7 @@ import { DownloadModal } from '../components/DownloadModal';
 import { BottomSheet } from '../components/BottomSheet';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { formatCompactCount, formatShortRelativeTime, resolveMediaUrl } from '../utils/format';
+import { decodeHtmlEntities, formatCompactCount, formatRelativeTime, formatShortRelativeTime, resolveMediaUrl } from '../utils/format';
 import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
 import {
   buildShortsInterestProfile,
@@ -63,6 +90,12 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
   const [muted, setMuted] = useState(initialState.muted);
   const [isPaused, setIsPaused] = useState(initialState.paused);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [descriptionOpen, setDescriptionOpen] = useState(false);
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [captionsOn, setCaptionsOn] = useState(false);
+  const [loopEnabled, setLoopEnabled] = useState(true);
+  const [hiddenShortIds, setHiddenShortIds] = useState<Record<string, boolean>>({});
+  const [hiddenChannelIds, setHiddenChannelIds] = useState<Record<string, boolean>>({});
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
@@ -118,6 +151,8 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
     for (const pg of shortsQuery.data?.pages || []) {
       for (const v of pg.items || []) {
         if (seen.has(v.id) || !isShortVideo(v) || !isValidPlayableVideo(v)) continue;
+        if (hiddenShortIds[v.id]) continue;
+        if (v.channelId && hiddenChannelIds[v.channelId]) continue;
         seen.add(v.id);
         raw.push({ ...v, isShort: true });
       }
@@ -131,7 +166,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
       });
     }
     return raw;
-  }, [shortsQuery.data?.pages, shortsProfile]);
+  }, [shortsQuery.data?.pages, shortsProfile, hiddenShortIds, hiddenChannelIds]);
 
   useEffect(() => {
     if (!isTabActive || !targetVideoId || appliedQueryVideoRef.current === targetVideoId || shorts.length === 0) return;
@@ -157,6 +192,8 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
 
   useEffect(() => {
     setMoreOpen(false);
+    setDescriptionOpen(false);
+    setContextMenuOpen(false);
   }, [safeIndex]);
 
   useEffect(() => {
@@ -308,6 +345,9 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
       }
       setActiveIndex(nextIdx);
       setCommentsOpen(false);
+      setDescriptionOpen(false);
+      setContextMenuOpen(false);
+      setMoreOpen(false);
       manualPausedRef.current = false;
       setIsPaused(false);
       setDragOffsetY(0);
@@ -350,7 +390,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (commentsOpen || playlistVideo) return;
+      if (commentsOpen || descriptionOpen || contextMenuOpen || moreOpen || playlistVideo) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.key === 'ArrowDown') {
@@ -369,7 +409,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [safeIndex, goToIndex, handleTogglePause, handleToggleMute, commentsOpen, playlistVideo]);
+  }, [safeIndex, goToIndex, handleTogglePause, handleToggleMute, commentsOpen, descriptionOpen, contextMenuOpen, moreOpen, playlistVideo]);
 
   if (shortsQuery.isLoading) {
     return <ShortsSkeleton />;
@@ -423,18 +463,94 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
     }
   };
 
+  const handleCopyLink = async () => {
+    const shareUrl = `${window.location.origin}/shorts/${encodeURIComponent(currentVideo.id)}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('Link copied to clipboard');
+    } catch {
+      showToast(shareUrl);
+    }
+  };
+
+  const handleToggleCaptions = () => {
+    if (playerRef.current) {
+      const next = playerRef.current.toggleCaptions();
+      setCaptionsOn(next);
+      showToast(next ? 'Captions turned on' : 'Captions turned off');
+    } else {
+      setCaptionsOn((p) => {
+        const next = !p;
+        showToast(next ? 'Captions turned on' : 'Captions turned off');
+        return next;
+      });
+    }
+  };
+
+  const handleToggleLoop = () => {
+    if (playerRef.current) {
+      const next = playerRef.current.toggleLoop();
+      setLoopEnabled(next);
+      showToast(next ? 'Loop turned on' : 'Loop turned off');
+    } else {
+      setLoopEnabled((p) => {
+        const next = !p;
+        showToast(next ? 'Loop turned on' : 'Loop turned off');
+        return next;
+      });
+    }
+  };
+
+  const handleNotInterested = async () => {
+    const target = currentVideo;
+    setContextMenuOpen(false);
+    setHiddenShortIds((prev) => ({ ...prev, [target.id]: true }));
+    showToast('Short hidden from your feed');
+    try {
+      await api.saveRecommendationFeedback({
+        videoId: target.id,
+        feedbackType: 'not_interested',
+      });
+    } catch {
+      // local hide remains active
+    }
+  };
+
+  const handleDontRecommendChannel = async () => {
+    const target = currentVideo;
+    const chId = target.channelId || target.channelName;
+    setContextMenuOpen(false);
+    if (!chId) return;
+    setHiddenChannelIds((prev) => ({ ...prev, [chId]: true }));
+    showToast(`Won't recommend Shorts from ${decodeHtmlEntities(target.channelName)}`);
+    try {
+      await api.saveRecommendationFeedback({
+        channelId: chId,
+        feedbackType: 'dont_recommend_channel',
+      });
+    } catch {
+      // local hide remains active
+    }
+  };
+
   const nextShort = !deviceSettings.dataSaverEnabled ? shorts[safeIndex + 1] : undefined;
+  const anySheetOpen = commentsOpen || descriptionOpen || contextMenuOpen || Boolean(playlistVideo);
+  const currentChannelName = decodeHtmlEntities(currentVideo.channelName);
+  const currentTitle = decodeHtmlEntities(currentVideo.title);
+  const currentHandle = currentVideo.channelHandle || `@${currentChannelName.replace(/\s+/g, '').toLowerCase()}`;
+  const currentLiked = likedIds[currentVideo.id] ?? Boolean(currentVideo.likedByMe);
+  const currentSubscribed = subIds[currentVideo.channelId] ?? Boolean(currentVideo.subscribedToChannel);
 
   return (
     <div
-      className="min-h-[calc(100dvh-3.5rem)] pb-[calc(48px+env(safe-area-inset-bottom))] md:pb-4 flex flex-col items-center justify-start md:justify-center px-0 md:px-4 pt-0 md:py-3 select-none overscroll-contain touch-none md:touch-auto bg-black md:bg-transparent"
+      className="min-h-[calc(100dvh-3.5rem)] pb-[calc(49px+env(safe-area-inset-bottom,0px))] md:pb-4 flex flex-col items-center justify-start md:justify-center px-0 md:px-4 pt-0 md:py-3 select-none overscroll-contain touch-none md:touch-auto bg-black md:bg-transparent"
       onTouchStart={(e) => {
-        if (commentsOpen || playlistVideo) return;
+        if (anySheetOpen || moreOpen) return;
         touchStartYRef.current = e.touches[0]?.clientY ?? null;
         setDragOffsetY(0);
       }}
       onTouchMove={(e) => {
-        if (touchStartYRef.current === null || commentsOpen || playlistVideo) return;
+        if (touchStartYRef.current === null || anySheetOpen || moreOpen) return;
         const curY = e.touches[0]?.clientY ?? touchStartYRef.current;
         const dy = curY - touchStartYRef.current;
         pendingDragYRef.current = Math.max(-96, Math.min(96, Math.round(dy * 0.35)));
@@ -461,7 +577,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
         }
       }}
       onWheel={(e) => {
-        if (commentsOpen || playlistVideo) return;
+        if (anySheetOpen || moreOpen) return;
         const now = Date.now();
         if (now - wheelLockRef.current < 420) return;
         if (Math.abs(e.deltaY) > 35) {
@@ -485,57 +601,69 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
       )}
 
       <div className="relative flex items-center gap-3 sm:gap-4 w-full justify-center">
-        {/* Top Mobile Overlay Bar (Back, Search, More matching Recording 00:20) */}
+        {/* Top Mobile Overlay Bar with proper Android status-bar safe-area wrapper */}
         <div
-          className={`md:hidden fixed top-0 inset-x-0 pt-safe z-40 px-2 h-14 flex items-center justify-between pointer-events-none ${
-            commentsOpen ? '' : 'bg-gradient-to-b from-black/70 via-black/35 to-transparent'
+          className={`md:hidden fixed top-0 inset-x-0 z-40 pt-[env(safe-area-inset-top,0px)] pointer-events-none ${
+            commentsOpen ? '' : 'bg-gradient-to-b from-black/80 via-black/40 to-transparent'
           }`}
           aria-label="Shorts top bar"
         >
-          <button
-            type="button"
-            onClick={() => {
-              if (commentsOpen) {
-                setCommentsOpen(false);
-              } else if (window.history.length > 1) {
-                navigate(-1);
-              } else {
-                navigate('/');
-              }
-            }}
-            aria-label="Back"
-            className="pointer-events-auto w-10 h-10 rounded-full flex items-center justify-center text-white drop-shadow hover:bg-black/30"
-          >
-            <ArrowLeft className="w-6 h-6" />
-          </button>
-
-          {!commentsOpen && (
-            <div className="pointer-events-auto flex items-center gap-0.5">
-              <Link
-                to="/search"
-                aria-label="Search Shorts"
-                className="w-10 h-10 rounded-full flex items-center justify-center text-white drop-shadow hover:bg-black/30"
-              >
-                <Search className="w-6 h-6" />
-              </Link>
+          <div className="h-14 px-2 flex items-center justify-between">
+            <div className="pointer-events-auto flex items-center gap-1 min-w-0">
               <button
                 type="button"
-                onClick={() => setMoreOpen((p) => !p)}
-                aria-label="More Short actions"
-                className="w-10 h-10 rounded-full flex items-center justify-center text-white drop-shadow hover:bg-black/30"
+                onClick={() => {
+                  if (commentsOpen) {
+                    setCommentsOpen(false);
+                  } else if (descriptionOpen) {
+                    setDescriptionOpen(false);
+                  } else if (window.history.length > 1) {
+                    navigate(-1);
+                  } else {
+                    navigate('/');
+                  }
+                }}
+                aria-label="Back"
+                className="w-10 h-10 rounded-full flex items-center justify-center text-white drop-shadow hover:bg-black/30 shrink-0"
               >
-                <YouTubeMoreHorizontalIcon className="w-6 h-6" />
+                <ArrowLeft className="w-6 h-6" />
               </button>
+              {!commentsOpen && (
+                <span className="text-[18px] font-bold tracking-tight text-white drop-shadow select-none">
+                  Shorts
+                </span>
+              )}
             </div>
-          )}
+
+            {!commentsOpen && (
+              <div className="pointer-events-auto flex items-center gap-0.5 shrink-0">
+                <Link
+                  to="/search"
+                  aria-label="Search Shorts"
+                  className="w-10 h-10 rounded-full flex items-center justify-center text-white drop-shadow hover:bg-black/30"
+                >
+                  <Search className="w-6 h-6" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setMoreOpen((p) => !p)}
+                  aria-label="More Short actions"
+                  aria-expanded={moreOpen}
+                  className="w-10 h-10 rounded-full flex items-center justify-center text-white drop-shadow hover:bg-black/30"
+                >
+                  <YouTubeMoreHorizontalIcon className="w-6 h-6" />
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Clipped 3-slot preloaded vertical Shorts carousel (shrinks to centered 9:16 preview inside top 30dvh black band when comments open on mobile matching Recording 00:14) */}
+        {/* Clipped 3-slot preloaded vertical Shorts carousel (shrinks cleanly above Comments sheet on mobile) */}
         <div
-          className={`relative md:h-[min(calc(100dvh-88px),860px)] md:w-[calc(min(calc(100dvh-88px),860px)*9/16+80px)] overflow-hidden transition-all duration-200 bg-black md:bg-transparent ${
+          className={`relative md:h-[min(calc(100dvh-88px),860px)] md:w-[calc(min(calc(100dvh-88px),860px)*9/16+80px)] overflow-hidden transition-all duration-200 bg-black md:bg-transparent isolate ${
             commentsOpen
               ? 'h-[30dvh] w-[calc(30dvh*9/16)] mx-auto md:mx-0 md:h-[min(calc(100dvh-88px),860px)]'
-              : 'w-full h-[calc(100dvh-48px-env(safe-area-inset-bottom))]'
+              : 'w-full h-[calc(100dvh-49px-env(safe-area-inset-bottom,0px))]'
           }`}
         >
           {(deviceSettings.dataSaverEnabled
@@ -571,6 +699,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                   playerRef={slotActive ? playerRef : undefined}
                   isActive={slotActive && isTabActive}
                   hideMobileOverlay={commentsOpen}
+                  hideVideoSurfaceForSheet={descriptionOpen || contextMenuOpen || moreOpen}
                   isPaused={slotActive && isTabActive ? isPaused : true}
                   muted={muted}
                   isLiked={slotLiked}
@@ -616,7 +745,6 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                       .catch(() => {});
                   }}
                   onTogglePause={handleTogglePause}
-                  onToggleMute={handleToggleMute}
                   onLike={() => {
                     if (!user) {
                       openAuthModal();
@@ -631,14 +759,9 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                     }
                     dislikeMutation.mutate(slotVideo.id);
                   }}
+                  onOpenDescription={() => setDescriptionOpen(true)}
                   onOpenComments={() => setCommentsOpen(true)}
-                  onSaveToPlaylist={() => {
-                    if (!user) {
-                      openAuthModal();
-                      return;
-                    }
-                    setPlaylistVideo(slotVideo);
-                  }}
+                  onOpenContextMenu={() => setContextMenuOpen(true)}
                   onWatchLater={() => {
                     if (!user) {
                       openAuthModal();
@@ -648,7 +771,6 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                   }}
                   moreOpen={slotActive && moreOpen}
                   onToggleMore={() => setMoreOpen((p) => !p)}
-                  onDownload={() => setDownloadVideo(slotVideo)}
                   onShare={() => void handleShare()}
                   onSubscribe={() => {
                     if (!user) {
@@ -688,7 +810,338 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
         </div>
       </div>
 
-      {/* Comments Bottom Sheet (leaves top ~34dvh video visible on mobile matching Recording 00:23-00:29) */}
+      {/* Description Bottom Sheet (YouTube Android style) */}
+      <BottomSheet
+        open={descriptionOpen}
+        onClose={() => setDescriptionOpen(false)}
+        title="Description"
+        maxHeightClass="max-h-[75dvh]"
+        zIndexClass="z-[78]"
+      >
+        <div className="p-4 space-y-4">
+          <h3 className="text-[16px] font-bold leading-snug text-[#0f0f0f] dark:text-[#f1f1f1] break-words">
+            {currentTitle}
+          </h3>
+
+          <div className="flex items-center justify-between gap-3">
+            <Link
+              to={`/channel/${encodeURIComponent(currentVideo.channelId)}`}
+              onClick={() => setDescriptionOpen(false)}
+              className="flex items-center gap-2.5 min-w-0"
+            >
+              <ChannelAvatar src={currentVideo.channelAvatar} name={currentChannelName} size="md" />
+              <div className="min-w-0">
+                <div className="text-[14px] font-semibold truncate">{currentChannelName}</div>
+                <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] truncate">{currentHandle}</div>
+              </div>
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                if (!user) {
+                  openAuthModal();
+                  return;
+                }
+                subMutation.mutate(currentVideo);
+              }}
+              className={`h-9 px-4 rounded-full text-[13px] font-medium shrink-0 inline-flex items-center gap-1.5 ${
+                currentSubscribed
+                  ? 'bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]'
+                  : 'bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f]'
+              }`}
+            >
+              {currentSubscribed && <Check className="w-3.5 h-3.5" />}
+              <span>{currentSubscribed ? 'Subscribed' : 'Subscribe'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-xl bg-[#f2f2f2] dark:bg-[#272727] py-2.5 px-2">
+              <div className="text-[15px] font-bold">
+                {formatCompactCount(Math.max(0, (currentVideo.likesCount || 0) + (currentLiked === Boolean(currentVideo.likedByMe) ? 0 : currentLiked ? 1 : -1)))}
+              </div>
+              <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">Likes</div>
+            </div>
+            <div className="rounded-xl bg-[#f2f2f2] dark:bg-[#272727] py-2.5 px-2">
+              <div className="text-[15px] font-bold">{formatCompactCount(currentVideo.viewsCount || 0)}</div>
+              <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">Views</div>
+            </div>
+            <div className="rounded-xl bg-[#f2f2f2] dark:bg-[#272727] py-2.5 px-2">
+              <div className="text-[14px] font-bold truncate">{formatRelativeTime(currentVideo.publishedAt)}</div>
+              <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">Published</div>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#f2f2f2] dark:bg-[#272727] p-3.5 text-[14px] leading-relaxed whitespace-pre-wrap break-words text-[#0f0f0f] dark:text-[#f1f1f1]">
+            {currentVideo.description?.trim()
+              ? decodeHtmlEntities(currentVideo.description)
+              : 'No description has been added to this Short.'}
+          </div>
+
+          {currentVideo.tags && currentVideo.tags.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {currentVideo.tags.slice(0, 12).map((tag) => (
+                <Link
+                  key={tag}
+                  to={`/search?q=${encodeURIComponent(tag)}`}
+                  onClick={() => setDescriptionOpen(false)}
+                  className="px-2.5 py-1 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-xs text-[#065fd4] dark:text-[#3ea6ff]"
+                >
+                  #{tag.replace(/^#/, '')}
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      </BottomSheet>
+
+      {/* Three-Dot Overflow Menu Bottom Sheet (unified mobile sheet + desktop dialog, zero duplicate DOM nodes) */}
+      <BottomSheet
+        open={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        title="Options"
+        maxHeightClass="max-h-[80dvh]"
+        zIndexClass="z-[80]"
+      >
+        <div className="py-1 text-[15px]">
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              setDescriptionOpen(true);
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <FileText className="w-5 h-5 shrink-0" />
+            <span>Description</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              playerRef.current?.openSettings('quality');
+            }}
+            className="w-full flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <span className="flex items-center gap-4">
+              <SlidersHorizontal className="w-5 h-5 shrink-0" />
+              <span>Quality</span>
+            </span>
+            <span className="text-[13px] text-[#606060] dark:text-[#aaaaaa]">Auto</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              handleToggleCaptions();
+            }}
+            className="w-full flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <span className="flex items-center gap-4">
+              <Captions className="w-5 h-5 shrink-0" />
+              <span>Captions</span>
+            </span>
+            <span className="text-[13px] text-[#606060] dark:text-[#aaaaaa]">{captionsOn ? 'On' : 'Off'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              playerRef.current?.openSettings('speed');
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <Gauge className="w-5 h-5 shrink-0" />
+            <span>Playback speed</span>
+          </button>
+          <div className="my-1 border-t border-black/[0.08] dark:border-white/[0.08]" />
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              if (!user) {
+                openAuthModal();
+                return;
+              }
+              watchLaterMutation.mutate(currentVideo);
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <Bookmark className="w-5 h-5 shrink-0" />
+            <span>{currentVideo.inWatchLater ? 'Remove from Watch later' : 'Save to Watch later'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              if (!user) {
+                openAuthModal();
+                return;
+              }
+              setPlaylistVideo(currentVideo);
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <ListPlus className="w-5 h-5 shrink-0" />
+            <span>Save to playlist</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              handleToggleMute();
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            {muted ? <Volume2 className="w-5 h-5 shrink-0" /> : <VolumeX className="w-5 h-5 shrink-0" />}
+            <span>{muted ? 'Unmute' : 'Mute'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              setDownloadVideo(currentVideo);
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <Download className="w-5 h-5 shrink-0" />
+            <span>Download</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              void handleShare();
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <Share2 className="w-5 h-5 shrink-0" />
+            <span>Share</span>
+          </button>
+          <Link
+            to={`/watch/${encodeURIComponent(currentVideo.id)}`}
+            onClick={() => setMoreOpen(false)}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+          >
+            <Play className="w-5 h-5 shrink-0" />
+            <span>Open in regular player</span>
+          </Link>
+        </div>
+      </BottomSheet>
+
+      {/* Separate Video Context Menu Bottom Sheet (long-press / right-click on Short player) */}
+      <BottomSheet
+        open={contextMenuOpen}
+        onClose={() => setContextMenuOpen(false)}
+        title="Video menu"
+        maxHeightClass="max-h-[82dvh]"
+        zIndexClass="z-[82]"
+      >
+        <div className="py-1 text-[15px]">
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenuOpen(false);
+              handleTogglePause();
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            {isPaused ? <Play className="w-5 h-5 shrink-0" /> : <Pause className="w-5 h-5 shrink-0" />}
+            <span>{isPaused ? 'Play Short' : 'Pause Short'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenuOpen(false);
+              handleToggleMute();
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            {muted ? <Volume2 className="w-5 h-5 shrink-0" /> : <VolumeX className="w-5 h-5 shrink-0" />}
+            <span>{muted ? 'Unmute' : 'Mute'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenuOpen(false);
+              handleToggleLoop();
+            }}
+            className="w-full flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <span className="flex items-center gap-4">
+              <Repeat className="w-5 h-5 shrink-0" />
+              <span>Loop Short</span>
+            </span>
+            <span className="text-[13px] text-[#606060] dark:text-[#aaaaaa]">{loopEnabled ? 'On' : 'Off'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenuOpen(false);
+              playerRef.current?.openSettings('quality');
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <SlidersHorizontal className="w-5 h-5 shrink-0" />
+            <span>Quality</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenuOpen(false);
+              handleToggleCaptions();
+            }}
+            className="w-full flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <span className="flex items-center gap-4">
+              <Captions className="w-5 h-5 shrink-0" />
+              <span>Captions</span>
+            </span>
+            <span className="text-[13px] text-[#606060] dark:text-[#aaaaaa]">{captionsOn ? 'On' : 'Off'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenuOpen(false);
+              void handleCopyLink();
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <Copy className="w-5 h-5 shrink-0" />
+            <span>Copy link</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenuOpen(false);
+              setDescriptionOpen(true);
+            }}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <FileText className="w-5 h-5 shrink-0" />
+            <span>Description</span>
+          </button>
+          <div className="my-1 border-t border-black/[0.08] dark:border-white/[0.08]" />
+          <button
+            type="button"
+            onClick={() => void handleNotInterested()}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <EyeOff className="w-5 h-5 shrink-0" />
+            <span>Not interested</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleDontRecommendChannel()}
+            className="w-full flex items-center gap-4 px-4 py-3.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left"
+          >
+            <UserX className="w-5 h-5 shrink-0" />
+            <span>Don&apos;t recommend this channel</span>
+          </button>
+        </div>
+      </BottomSheet>
+
+      {/* Comments Bottom Sheet (leaves top ~30dvh preview visible on mobile, tracks Android keyboard via visualViewport) */}
       <BottomSheet
         open={commentsOpen}
         onClose={() => setCommentsOpen(false)}

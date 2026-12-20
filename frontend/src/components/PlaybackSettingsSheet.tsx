@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Captions,
   Check,
@@ -39,6 +39,7 @@ interface PlaybackSettingsSheetProps {
   audioTracks?: Array<{ index: number; label: string }>;
   selectedAudioTrack?: number;
   onSelectAudioTrack?: (idx: number) => void;
+  initialSubView?: 'main' | 'quality' | 'speed' | 'audio';
 }
 
 const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -64,8 +65,15 @@ export function PlaybackSettingsSheet({
   audioTracks = [],
   selectedAudioTrack = 0,
   onSelectAudioTrack,
+  initialSubView = 'main',
 }: PlaybackSettingsSheetProps) {
-  const [subView, setSubView] = useState<'main' | 'quality' | 'speed' | 'audio'>('main');
+  const [subView, setSubView] = useState<'main' | 'quality' | 'speed' | 'audio'>(initialSubView);
+
+  useEffect(() => {
+    if (open) {
+      setSubView(initialSubView || 'main');
+    }
+  }, [open, initialSubView]);
 
   const handleClose = () => {
     setSubView('main');

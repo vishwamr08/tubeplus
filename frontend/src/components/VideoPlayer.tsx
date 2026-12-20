@@ -110,7 +110,9 @@ export interface PlayerHandle {
   isMuted: () => boolean;
   getCurrentTime: () => number;
   isPaused: () => boolean;
-  openSettings: () => void;
+  openSettings: (section?: 'main' | 'quality' | 'speed' | 'audio') => void;
+  toggleCaptions: () => boolean;
+  toggleLoop: () => boolean;
 }
 
 interface VideoPlayerProps {
@@ -298,6 +300,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   const [selectedQuality, setSelectedQuality] = useState<number>(-1);
   const [ytQualityId, setYtQualityId] = useState<string>('auto');
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsSubView, setSettingsSubView] = useState<'main' | 'quality' | 'speed' | 'audio'>('main');
   const [screenLocked, setScreenLocked] = useState(false);
   const [loopEnabled, setLoopEnabled] = useState(false);
 
@@ -479,8 +482,22 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
       }
       return videoRef.current?.paused ?? true;
     },
-    openSettings: () => {
+    openSettings: (section = 'main') => {
+      setSettingsSubView(section);
       setShowSettings(true);
+    },
+    toggleCaptions: () => {
+      const next = !captionsOn;
+      handleToggleCaptions();
+      return next;
+    },
+    toggleLoop: () => {
+      let nextVal = false;
+      setLoopEnabled((prev) => {
+        nextVal = !prev;
+        return nextVal;
+      });
+      return nextVal;
     },
   }));
 
@@ -1258,7 +1275,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                 allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
                 referrerPolicy="strict-origin-when-cross-origin"
                 allowFullScreen
-                className="relative z-10 w-full h-full border-0"
+                className="relative z-0 w-full h-full border-0"
               />
               {!isShortsVariant && (
                 <div className={`${hideMobileTopSettings ? 'hidden lg:flex' : 'flex'} absolute top-2.5 right-2.5 z-20 items-center gap-1.5`}>
@@ -1293,7 +1310,12 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                   )}
                 </div>
               )}
-              <div ref={ytContainerRef} className="relative z-0 w-full h-full [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:relative [&>iframe]:z-0" />
+              <div
+                ref={ytContainerRef}
+                className={`relative z-0 w-full h-full [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:relative [&>iframe]:z-0 ${
+                  showSettings ? 'invisible md:visible' : ''
+                }`}
+              />
               {!isShortsVariant && !ytErrorMsg && (
                 <div className={`${hideMobileTopSettings ? 'hidden lg:flex' : 'flex'} absolute top-2.5 right-2.5 z-20 items-center gap-1.5`}>
                   <button
@@ -1307,8 +1329,8 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                   </button>
                 </div>
               )}
-              {!isShortsVariant && screenLocked && (
-                <div className="absolute inset-0 z-30 bg-black/15 flex items-end justify-center pb-4">
+              {screenLocked && (
+                <div className="absolute inset-0 z-30 bg-black/15 flex items-end justify-center pb-20 md:pb-4">
                   <button
                     type="button"
                     onClick={() => setScreenLocked(false)}
@@ -1322,27 +1344,26 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
             </>
           )}
         </div>
-        {!isShortsVariant && (
-          <PlaybackSettingsSheet
-            open={showSettings}
-            onClose={() => setShowSettings(false)}
-            playbackRate={playbackRate}
-            onSelectRate={handleRateChange}
-            qualityLabel={activeQualityLabel}
-            qualityOptions={ytQualityOptions}
-            selectedQualityId={ytQualityId}
-            onSelectQuality={handleYouTubeQualityChange}
-            captionsAvailable={true}
-            captionsOn={captionsOn}
-            onToggleCaptions={handleToggleCaptions}
-            locked={screenLocked}
-            onToggleLock={() => setScreenLocked((p) => !p)}
-            loopEnabled={loopEnabled}
-            onToggleLoop={() => setLoopEnabled((p) => !p)}
-            pipSupported={false}
-            onTriggerPiP={() => {}}
-          />
-        )}
+        <PlaybackSettingsSheet
+          open={showSettings}
+          initialSubView={settingsSubView}
+          onClose={() => setShowSettings(false)}
+          playbackRate={playbackRate}
+          onSelectRate={handleRateChange}
+          qualityLabel={activeQualityLabel}
+          qualityOptions={ytQualityOptions}
+          selectedQualityId={ytQualityId}
+          onSelectQuality={handleYouTubeQualityChange}
+          captionsAvailable={true}
+          captionsOn={captionsOn}
+          onToggleCaptions={handleToggleCaptions}
+          locked={screenLocked}
+          onToggleLock={() => setScreenLocked((p) => !p)}
+          loopEnabled={loopEnabled}
+          onToggleLoop={() => setLoopEnabled((p) => !p)}
+          pipSupported={false}
+          onTriggerPiP={() => {}}
+        />
         {!isShortsVariant && isOffline && !ytErrorMsg && (
           <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-500/15 px-3 py-1.5 rounded-lg">
             <WifiOff className="w-3.5 h-3.5 shrink-0" />
@@ -1644,6 +1665,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
             {showSettings && (
               <PlaybackSettingsSheet
                 open={showSettings}
+                initialSubView={settingsSubView}
                 onClose={() => setShowSettings(false)}
                 playbackRate={playbackRate}
                 onSelectRate={handleRateChange}

@@ -38,6 +38,7 @@ export function BottomSheet({
   footer,
 }: BottomSheetProps) {
   const [dragY, setDragY] = useState(0);
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
   const draggingRef = useRef(false);
   const startYRef = useRef(0);
   const startTimeRef = useRef(0);
@@ -45,13 +46,26 @@ export function BottomSheet({
   useEffect(() => {
     if (!open) {
       setDragY(0);
+      setKeyboardOffset(0);
       return;
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const onViewportChange = () => {
+      if (!vv) return;
+      const diff = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardOffset(diff > 60 ? diff : 0);
+    };
+    vv?.addEventListener('resize', onViewportChange);
+    vv?.addEventListener('scroll', onViewportChange);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      vv?.removeEventListener('resize', onViewportChange);
+      vv?.removeEventListener('scroll', onViewportChange);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -96,6 +110,7 @@ export function BottomSheet({
 
   const sheet = (
     <div
+      style={keyboardOffset > 0 ? { paddingBottom: `${keyboardOffset}px` } : undefined}
       className={`fixed inset-x-0 bottom-0 ${topOffsetClass || 'top-0'} ${zIndexClass} flex items-end justify-center ${desktopAlign} bg-black/65 yt-backdrop-enter`}
       role="dialog"
       aria-modal="true"
@@ -109,7 +124,9 @@ export function BottomSheet({
         }}
         className={`${sheetWidth} ${
           topOffsetClass ? 'h-full md:h-auto' : maxHeightClass
-        } rounded-t-[18px] bg-white dark:bg-[#1a1a1a] text-[#0f0f0f] dark:text-[#f1f1f1] border-t border-black/10 dark:border-white/[0.08] shadow-2xl flex flex-col overflow-hidden pb-safe yt-sheet-enter`}
+        } rounded-t-[18px] bg-white dark:bg-[#1a1a1a] text-[#0f0f0f] dark:text-[#f1f1f1] border-t border-black/10 dark:border-white/[0.08] shadow-2xl flex flex-col overflow-hidden ${
+          footer ? '' : 'pb-[max(env(safe-area-inset-bottom,0px),8px)]'
+        } yt-sheet-enter`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drag handle & Header */}
@@ -154,7 +171,7 @@ export function BottomSheet({
 
         {/* Optional sticky footer (e.g. comment composer) */}
         {footer && (
-          <div className="shrink-0 border-t border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#212121]">
+          <div className="shrink-0 border-t border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#212121] pb-[max(env(safe-area-inset-bottom,0px),6px)]">
             {footer}
           </div>
         )}
