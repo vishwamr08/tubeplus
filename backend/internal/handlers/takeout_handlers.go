@@ -1,11 +1,14 @@
 package handlers
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/vishwamr08/tubeplus/backend/internal/config"
@@ -28,17 +31,29 @@ func (s *Server) ImportTakeoutHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
+	start := time.Now()
 	s.ensureAuthenticatedUserProfile(r.Context(), claims)
 	r.Body = http.MaxBytesReader(w, r.Body, maxTakeoutUploadBytes)
 
-	var entries []models.ImportedWatchHistoryEntry
-	var totalParsed int
+	storageMode := "ephemeral"
+	if s.ObjStorage != nil && s.ObjStorage.Mode() != "local" {
+		storageMode = s.ObjStorage.Mode()
+	}
+
+	var parseRes *state.TakeoutParseResult
 	var parseErr error
+	var uploadBytes int64
+	var filenameExt string
 
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 	if strings.Contains(ct, "multipart/form-data") {
 		mr, err := r.MultipartReader()
 		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				writeErr(w, http.StatusRequestEntityTooLarge, "Takeout file must be under 200 MB")
+				return
+			}
 			writeErr(w, http.StatusBadRequest, "invalid multipart upload payload")
 			return
 		}
@@ -61,7 +76,15 @@ func (s *Server) ImportTakeoutHistory(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			if pErr != nil {
-				writeErr(w, http.StatusBadRequest, "failed reading multipart stream")
+				var maxErr *http.MaxBytesError
+				if errors.As(pErr, &maxErr) {
+					writeErr(w, http.StatusRequestEntityTooLarge, "Takeout file must be under 200 MB")
+					return
+				}
+				if s.Logger != nil {
+					s.Logger.Warn("takeout_import_failed", "stage", "multipart_read", "error", pErr.Error())
+				}
+				writeErr(w, http.StatusBadRequest, "failed reading multipart upload stream")
 				return
 			}
 			if part.FormName() != "file" {
@@ -69,9 +92,19 @@ func (s *Server) ImportTakeoutHistory(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			filename = part.FileName()
+			filenameExt = strings.ToLower(filepath.Ext(filename))
 			written, copyErr := io.Copy(tmp, io.LimitReader(part, maxTakeoutUploadBytes+1))
 			_ = part.Close()
+			uploadBytes = written
 			if copyErr != nil {
+				var maxErr *http.MaxBytesError
+				if errors.As(copyErr, &maxErr) {
+					writeErr(w, http.StatusRequestEntityTooLarge, "Takeout file must be under 200 MB")
+					return
+				}
+				if s.Logger != nil {
+					s.Logger.Warn("takeout_import_failed", "stage", "file_copy", "ext", filenameExt, "bytes", written, "error", copyErr.Error())
+				}
 				writeErr(w, http.StatusBadRequest, "failed reading Takeout file stream")
 				return
 			}
@@ -87,25 +120,44 @@ func (s *Server) ImportTakeoutHistory(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = tmp.Close()
-		entries, totalParsed, parseErr = state.ParseGoogleTakeoutFile(tmpPath, filename)
+		parseRes, parseErr = state.ParseGoogleTakeoutFileDetailed(tmpPath, filename)
 	} else {
 		var req struct {
 			Content  string `json:"content"`
 			Filename string `json:"filename"`
 		}
 		if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Content) == "" {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				writeErr(w, http.StatusRequestEntityTooLarge, "Takeout payload must be under 200 MB")
+				return
+			}
 			writeErr(w, http.StatusBadRequest, "content or multipart file is required")
 			return
 		}
 		rawBytes := []byte(req.Content)
-		entries, totalParsed, parseErr = state.ParseGoogleTakeoutStream(strings.NewReader(req.Content), int64(len(rawBytes)), req.Filename)
+		uploadBytes = int64(len(rawBytes))
+		filenameExt = strings.ToLower(filepath.Ext(req.Filename))
+		parseRes, parseErr = state.ParseGoogleTakeoutStreamDetailed(strings.NewReader(req.Content), uploadBytes, req.Filename)
 	}
 
 	if parseErr != nil {
+		if s.Logger != nil {
+			s.Logger.Warn("takeout_import_failed",
+				"stage", "parse",
+				"ext", filenameExt,
+				"upload_bytes", uploadBytes,
+				"duration_ms", time.Since(start).Milliseconds(),
+				"error", parseErr.Error(),
+			)
+		}
 		writeErr(w, http.StatusBadRequest, parseErr.Error())
 		return
 	}
-	if err := s.Store.SaveImportedHistoryWithMeta(r.Context(), claims.UserID, "google_takeout", entries, totalParsed); err != nil {
+	if err := s.Store.SaveImportedHistoryWithMeta(r.Context(), claims.UserID, "google_takeout", parseRes.Entries, parseRes.TotalParsed); err != nil {
+		if s.Logger != nil {
+			s.Logger.Error("takeout_import_failed", "stage", "store_save", "error", err.Error())
+		}
 		writeErr(w, http.StatusInternalServerError, "failed saving imported watch history")
 		return
 	}
@@ -115,6 +167,23 @@ func (s *Server) ImportTakeoutHistory(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed loading imported summary")
 		return
+	}
+	summary.SkippedCount = parseRes.SkippedCount
+	summary.SourceEntry = filepath.Base(parseRes.SourceEntry)
+	summary.PersistenceMode = storageMode
+	if s.Logger != nil {
+		s.Logger.Info("takeout_import_succeeded",
+			"ext", filenameExt,
+			"upload_bytes", uploadBytes,
+			"is_zip", parseRes.IsZIP,
+			"format", parseRes.Format,
+			"source_entry_ext", strings.ToLower(filepath.Ext(parseRes.SourceEntry)),
+			"total_parsed", parseRes.TotalParsed,
+			"deduped", len(parseRes.Entries),
+			"skipped", parseRes.SkippedCount,
+			"storage_mode", storageMode,
+			"duration_ms", time.Since(start).Milliseconds(),
+		)
 	}
 	writeJSON(w, http.StatusOK, summary)
 }

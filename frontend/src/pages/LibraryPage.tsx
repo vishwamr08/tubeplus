@@ -90,6 +90,8 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const [historyViewMode, setHistoryViewMode] = useState<'separate' | 'merged'>('separate');
   const [extraImportedItems, setExtraImportedItems] = useState<ImportedWatchHistoryEntry[]>([]);
   const [loadingMoreImported, setLoadingMoreImported] = useState(false);
+  const [takeoutError, setTakeoutError] = useState<string | null>(null);
+  const [takeoutStatusLabel, setTakeoutStatusLabel] = useState<string | null>(null);
   const [castOpen, setCastOpen] = useState(false);
   const [historyControlsOpen, setHistoryControlsOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(24);
@@ -144,7 +146,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
 
   const importedHistoryQ = useQuery({
     queryKey: ['imported-history', user?.id, debouncedHistoryFilter, historyTypeFilter],
-    queryFn: async () => {
+    queryFn: async (): Promise<ImportedWatchHistorySummary> => {
       if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
         return { source: 'google_takeout', count: 0, items: [] } satisfies ImportedWatchHistorySummary;
       }
@@ -248,6 +250,20 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
         throw new Error('YouTube watch-history import is temporarily disabled.');
       }
+      if (!file || file.size === 0) {
+        throw new Error('Selected Takeout file is empty.');
+      }
+      const maxUploadBytes = 200 * 1024 * 1024;
+      if (file.size > maxUploadBytes) {
+        throw new Error('Takeout file must be under 200 MB. Export only YouTube watch history (watch-history.json or watch-history.html) and try again.');
+      }
+      setTakeoutError(null);
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      setTakeoutStatusLabel(
+        user
+          ? `Uploading and parsing ${file.name} (${sizeMb} MB)...`
+          : `Parsing ${file.name} (${sizeMb} MB) locally on this device...`,
+      );
       if (user) {
         const res = await api.importTakeoutHistory({ file });
         // Cache compact summary & background archive in IndexedDB so even 147k-entry files survive Render spin-downs
@@ -284,6 +300,8 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       } satisfies ImportedWatchHistorySummary;
     },
     onSuccess: (summary) => {
+      setTakeoutStatusLabel(null);
+      setTakeoutError(null);
       setExtraImportedItems([]);
       setIDBValue(`takeout_history::${takeoutScope}`, {
         ...summary,
@@ -309,7 +327,10 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       showToast(`Imported ${parsedLabel} from Google Takeout`);
     },
     onError: (err) => {
-      showToast(err instanceof Error ? err.message : 'Unable to parse Google Takeout watch history');
+      setTakeoutStatusLabel(null);
+      const msg = err instanceof Error ? err.message : 'Unable to import Google Takeout watch history';
+      setTakeoutError(msg);
+      showToast(msg);
     },
   });
 
@@ -1001,6 +1022,32 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                   </div>
                 </div>
 
+                {ENABLE_YOUTUBE_HISTORY_IMPORT && takeoutStatusLabel && (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-[#065fd4]/30 bg-[#065fd4]/10 p-3 text-xs text-[#065fd4] dark:text-[#3ea6ff] flex items-center gap-2"
+                  >
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>{takeoutStatusLabel}</span>
+                  </div>
+                )}
+
+                {ENABLE_YOUTUBE_HISTORY_IMPORT && takeoutError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300 flex items-start justify-between gap-2"
+                  >
+                    <span>Takeout import failed: {takeoutError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setTakeoutError(null)}
+                      className="shrink-0 font-semibold underline hover:opacity-80"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+
                 {ENABLE_YOUTUBE_HISTORY_IMPORT && user && historyYouTubeSyncQ.isError && (
                   <div className="hidden lg:flex rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs items-center justify-between gap-2">
                     <span className="text-amber-700 dark:text-amber-300">Unable to check YouTube API history sync status right now.</span>
@@ -1248,12 +1295,17 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                             Imported YouTube History
                           </h2>
                           <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                            Source: Google Takeout • Imported{' '}
+                            Source: Google Takeout
+                            {importedHistoryQ.data?.sourceEntry ? ` (${importedHistoryQ.data.sourceEntry})` : ''} • Imported{' '}
                             {importedHistoryQ.data?.importedAt
                               ? new Date(importedHistoryQ.data.importedAt).toLocaleDateString()
                               : 'recently'}{' '}
                             • {totalImportedCount.toLocaleString()} unique entries
                             {totalParsedCount > totalImportedCount ? ` (${totalParsedCount.toLocaleString()} total plays)` : ''}
+                            {importedHistoryQ.data?.skippedCount ? ` • ${importedHistoryQ.data.skippedCount.toLocaleString()} skipped` : ''}
+                            {importedHistoryQ.data?.persistenceMode === 'ephemeral'
+                              ? ' • Cached locally (server storage is ephemeral)'
+                              : ''}
                           </p>
                         </div>
                         <button
@@ -1414,7 +1466,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                       <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
                       <input
                         type="file"
-                        accept=".json,.html,.htm,.zip,application/json,text/html,application/zip"
+                        accept=".json,.html,.htm,.zip,.JSON,.HTML,.HTM,.ZIP,application/json,text/html,application/zip,application/x-zip-compressed"
                         disabled={takeoutImportMutation.isPending}
                         onChange={(e) => {
                           const file = e.target.files?.[0];
@@ -1980,7 +2032,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                 <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
                 <input
                   type="file"
-                  accept=".json,.html,.htm,.zip,application/json,text/html,application/zip"
+                  accept=".json,.html,.htm,.zip,.JSON,.HTML,.HTM,.ZIP,application/json,text/html,application/zip,application/x-zip-compressed"
                   disabled={takeoutImportMutation.isPending}
                   onChange={(e) => {
                     const file = e.target.files?.[0];

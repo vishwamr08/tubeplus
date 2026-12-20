@@ -475,3 +475,207 @@ func TestYouTubeHistoryImportEnabledByDefaultAndFlagGating(t *testing.T) {
 		t.Fatalf("expected 0 Google API hits when history import disabled, got %d", ytHits)
 	}
 }
+
+func buildSyntheticZIP(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range files {
+		fw, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("zip create %q failed: %v", name, err)
+		}
+		if _, err := fw.Write(content); err != nil {
+			t.Fatalf("zip write %q failed: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close failed: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestTakeoutRealWorldArchiveStructuresAndEdgeCases(t *testing.T) {
+	// 1. Standard nested Google Takeout ZIP with unrelated files + __MACOSX AppleDouble noise
+	stdZIP := buildSyntheticZIP(t, map[string][]byte{
+		"__MACOSX/Takeout/YouTube and YouTube Music/history/._watch-history.json": []byte("\x00\x05\x16\x07binary"),
+		"Takeout/YouTube and YouTube Music/history/search-history.json":           []byte(`[{"header":"YouTube","title":"Searched go lang"}]`),
+		"Takeout/YouTube and YouTube Music/subscriptions/subscriptions.csv":       []byte("Channel Id,Channel Url,Channel Title\nUC1,https://youtube.com/channel/UC1,Demo"),
+		"Takeout/YouTube and YouTube Music/history/watch-history.json": []byte("\xEF\xBB\xBF" + `[
+			{"header":"YouTube","title":"Watched Unicode 日本語 Tutorial 🚀","titleUrl":"https://www.youtube.com/watch?v=uniCode0001","subtitles":[{"name":"Développeur தமிழ்","url":"https://www.youtube.com/channel/UC1111111111"}],"time":"2026-12-16T18:48:15+05:30"},
+			{"header":"YouTube Music","title":"Watched Synthwave Mix","titleUrl":"https://music.youtube.com/watch?v=musicVid001","time":1765891095},
+			{"header":"Google Search","title":"Searched weather","titleUrl":"https://www.google.com/search?q=weather","time":"2026-12-16T10:00:00Z"},
+			{"header":"YouTube","title":"Watched Missing Channel Video","titleUrl":"https://www.youtube.com/attribution_link?u=%2Fwatch%3Fv%3DattrVid0001"},
+			{"header":"YouTube","title":"Watched Duplicate Older","titleUrl":"https://www.youtube.com/watch?v=uniCode0001","time":"2025-01-01T00:00:00Z"},
+			"not-an-object-malformed-row"
+		]`),
+	})
+	res, err := state.ParseGoogleTakeoutStreamDetailed(bytes.NewReader(stdZIP), int64(len(stdZIP)), "takeout-2026.zip")
+	if err != nil {
+		t.Fatalf("standard nested ZIP failed: %v", err)
+	}
+	if !res.IsZIP || res.Format != "json" {
+		t.Fatalf("expected zip/json metadata, got %+v", res)
+	}
+	if len(res.Entries) != 3 {
+		t.Fatalf("expected 3 unique valid YouTube entries, got %d (skipped=%d)", len(res.Entries), res.SkippedCount)
+	}
+	if res.TotalParsed != 4 || res.SkippedCount != 2 {
+		t.Fatalf("expected totalParsed=4 skipped=2, got totalParsed=%d skipped=%d", res.TotalParsed, res.SkippedCount)
+	}
+	foundUnicode := false
+	foundMusic := false
+	foundAttr := false
+	for _, e := range res.Entries {
+		if e.VideoID == "yt_uniCode0001" {
+			foundUnicode = true
+			if e.ChannelName != "Développeur தமிழ்" || e.WatchedAt.Format(time.RFC3339) != "2026-12-16T13:18:15Z" {
+				t.Fatalf("unexpected unicode entry: %+v", e)
+			}
+		}
+		if e.VideoID == "yt_musicVid001" {
+			foundMusic = true
+			if e.WatchedAt.Format(time.RFC3339) != "2025-12-16T13:18:15Z" {
+				t.Fatalf("expected unix 1765891095 -> 2025-12-16T13:18:15Z, got %s", e.WatchedAt.Format(time.RFC3339))
+			}
+		}
+		if e.VideoID == "yt_attrVid0001" {
+			foundAttr = true
+		}
+	}
+	if !foundUnicode || !foundMusic || !foundAttr {
+		t.Fatalf("missing expected entries unicode=%v music=%v attr=%v", foundUnicode, foundMusic, foundAttr)
+	}
+
+	// 2. My Activity/YouTube/MyActivity.json
+	myActZIP := buildSyntheticZIP(t, map[string][]byte{
+		"Takeout/My Activity/YouTube/MyActivity.json": []byte(`[{"header":"YouTube","title":"Watched MyActivity Clip","titleUrl":"https://www.google.com/url?q=https://www.youtube.com/watch?v=myActVid001","time":"2026-12-16T13:18:15Z"}]`),
+	})
+	myActEntries, err := state.ParseGoogleTakeoutHistory(myActZIP, "my-activity.zip")
+	if err != nil || len(myActEntries) != 1 || myActEntries[0].VideoID != "yt_myActVid001" {
+		t.Fatalf("MyActivity.json ZIP failed: %v %+v", err, myActEntries)
+	}
+
+	// 3. Windows backslash + underscore filename + wrapped "history" key
+	winZIP := buildSyntheticZIP(t, map[string][]byte{
+		`Takeout\YouTube and YouTube Music\history\watch_history.json`: []byte(`{"history":[{"videoId":"winSlash001","title":"Win Slash Video","channel":"Win Ch","watchedAt":"1765891095000"}]}`),
+	})
+	winEntries, err := state.ParseGoogleTakeoutHistory(winZIP, "WIN_ARCHIVE.ZIP")
+	if err != nil || len(winEntries) != 1 || winEntries[0].VideoID != "yt_winSlash001" {
+		t.Fatalf("Windows backslash ZIP failed: %v %+v", err, winEntries)
+	}
+	if winEntries[0].WatchedAt.Format(time.RFC3339) != "2025-12-16T13:18:15Z" {
+		t.Fatalf("expected unix ms string parsed accurately, got %s", winEntries[0].WatchedAt.Format(time.RFC3339))
+	}
+
+	// 4. Nested ZIP inside outer ZIP
+	innerZIP := buildSyntheticZIP(t, map[string][]byte{
+		"Takeout/YouTube and YouTube Music/history/watch-history.html": []byte(
+			"<html><body><DIV class='content-cell mdl-cell--6-col'>Watched <a href='https://myactivity.google.com/product/youtube'>Activity</a> " +
+				"<a href='https://www.youtube.com/watch?v=nestedHtml1'>Nested HTML Clip</a><br>" +
+				"<a href='https://www.youtube.com/channel/UC999'>Nested Ch</a><br>" +
+				"16 Dec 2026, 6:48:15\u202fpm IST</DIV></body></html>",
+		),
+	})
+	outerZIP := buildSyntheticZIP(t, map[string][]byte{
+		"takeout-part-1.zip": innerZIP,
+	})
+	nestedEntries, err := state.ParseGoogleTakeoutHistory(outerZIP, "outer-bundle.zip")
+	if err != nil || len(nestedEntries) != 1 || nestedEntries[0].VideoID != "yt_nestedHtml1" {
+		t.Fatalf("nested ZIP failed: %v %+v", err, nestedEntries)
+	}
+	if nestedEntries[0].WatchedAt.Format(time.RFC3339) != "2026-12-16T13:18:15Z" {
+		t.Fatalf("expected lowercase pm + narrow NBSP + IST -> 2026-12-16T13:18:15Z, got %s", nestedEntries[0].WatchedAt.Format(time.RFC3339))
+	}
+
+	// 5. Large synthetic ZIP (5,000 raw rows, 2,500 unique)
+	var largeBuf bytes.Buffer
+	largeBuf.WriteByte('[')
+	for i := 0; i < 5000; i++ {
+		if i > 0 {
+			largeBuf.WriteByte(',')
+		}
+		vidIdx := i % 2500
+		ts := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Minute).Format(time.RFC3339)
+		_, _ = largeBuf.WriteString(`{"header":"YouTube","title":"Watched Synthetic Video","titleUrl":"https://www.youtube.com/watch?v=synVid`)
+		idStr := []byte{'0' + byte((vidIdx/1000)%10), '0' + byte((vidIdx/100)%10), '0' + byte((vidIdx/10)%10), '0' + byte(vidIdx%10)}
+		largeBuf.Write(idStr)
+		_, _ = largeBuf.WriteString(`","subtitles":[{"name":"Synth Channel"}],"time":"`)
+		_, _ = largeBuf.WriteString(ts)
+		_, _ = largeBuf.WriteString(`"}`)
+	}
+	largeBuf.WriteByte(']')
+	largeZIP := buildSyntheticZIP(t, map[string][]byte{
+		"Takeout/YouTube and YouTube Music/history/watch-history.json": largeBuf.Bytes(),
+	})
+	largeRes, err := state.ParseGoogleTakeoutStreamDetailed(bytes.NewReader(largeZIP), int64(len(largeZIP)), "large-takeout.zip")
+	if err != nil {
+		t.Fatalf("large synthetic ZIP failed: %v", err)
+	}
+	if largeRes.TotalParsed != 5000 || len(largeRes.Entries) != 2500 {
+		t.Fatalf("expected totalParsed=5000 deduped=2500, got totalParsed=%d deduped=%d", largeRes.TotalParsed, len(largeRes.Entries))
+	}
+
+	// 6. Corrupted ZIP, invalid JSON, empty archive
+	if _, err := state.ParseGoogleTakeoutHistory([]byte("PK\x03\x04not-really-a-valid-zip"), "bad.zip"); err == nil {
+		t.Fatalf("expected error on corrupted ZIP")
+	}
+	if _, err := state.ParseGoogleTakeoutHistory([]byte("{invalid json"), "watch-history.json"); err == nil {
+		t.Fatalf("expected error on invalid JSON")
+	}
+	emptyZIP := buildSyntheticZIP(t, map[string][]byte{
+		"Takeout/YouTube and YouTube Music/history/watch-history.json": []byte("[]"),
+	})
+	if _, err := state.ParseGoogleTakeoutHistory(emptyZIP, "empty.zip"); err == nil {
+		t.Fatalf("expected error on empty watch history archive")
+	}
+
+	// 7. Full HTTP multipart upload pipeline with realistic nested Google Takeout ZIP + persistence check
+	ts, srv := newFullTestServer(t, "test-yt-key")
+	jwtTok, userProfile := registerUser(t, ts.URL, "real_takeout_user", "realtakeout@example.com", "secret123")
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	fw, err := mw.CreateFormFile("file", "takeout-20261220T000000Z-1-001.zip")
+	if err != nil {
+		t.Fatalf("multipart create failed: %v", err)
+	}
+	_, _ = fw.Write(stdZIP)
+	_ = mw.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/user/history/import-takeout", &mpBuf)
+	req.Header.Set("Authorization", "Bearer "+jwtTok)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("HTTP upload failed: %v", err)
+	}
+	var sum models.ImportedWatchHistorySummary
+	_ = json.NewDecoder(resp.Body).Decode(&sum)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on nested Google Takeout ZIP upload, got %d", resp.StatusCode)
+	}
+	if sum.Count != 3 || sum.TotalParsed != 4 || sum.SkippedCount != 2 || sum.SourceEntry != "watch-history.json" {
+		t.Fatalf("unexpected import summary: %+v", sum)
+	}
+	if sum.PersistenceMode == "" {
+		t.Fatalf("expected persistenceMode to be reported")
+	}
+
+	// Verify re-importing invalid archive does NOT wipe previously saved valid history
+	badReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/user/history/import-takeout", bytes.NewReader([]byte(`{"filename":"bad.json","content":"{broken"}`)))
+	badReq.Header.Set("Authorization", "Bearer "+jwtTok)
+	badReq.Header.Set("Content-Type", "application/json")
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatalf("bad upload request failed: %v", err)
+	}
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid JSON, got %d", badResp.StatusCode)
+	}
+	persisted, err := srv.Store.GetImportedHistory(context.Background(), userProfile.ID, 10)
+	if err != nil || persisted.Count != 3 {
+		t.Fatalf("expected previous 3 imported items preserved after failed upload, got %+v err=%v", persisted, err)
+	}
+}

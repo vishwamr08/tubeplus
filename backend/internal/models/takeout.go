@@ -17,22 +17,27 @@ type ImportedWatchHistoryEntry struct {
 }
 
 type ImportedWatchHistoryRecord struct {
-	Source      string                      `json:"source"`
-	ImportedAt  time.Time                   `json:"importedAt"`
-	TotalParsed int                         `json:"totalParsed,omitempty"`
-	Entries     []ImportedWatchHistoryEntry `json:"entries"`
+	Source       string                      `json:"source"`
+	ImportedAt   time.Time                   `json:"importedAt"`
+	TotalParsed  int                         `json:"totalParsed,omitempty"`
+	SkippedCount int                         `json:"skippedCount,omitempty"`
+	SourceEntry  string                      `json:"sourceEntry,omitempty"`
+	Entries      []ImportedWatchHistoryEntry `json:"entries"`
 }
 
 type ImportedWatchHistorySummary struct {
-	Source       string                      `json:"source"`
-	ImportedAt   *time.Time                  `json:"importedAt,omitempty"`
-	Count        int                         `json:"count"`
-	TotalParsed  int                         `json:"totalParsed,omitempty"`
-	TotalMatched int                         `json:"totalMatched,omitempty"`
-	Offset       int                         `json:"offset,omitempty"`
-	NextOffset   int                         `json:"nextOffset,omitempty"`
-	HasMore      bool                        `json:"hasMore,omitempty"`
-	Items        []ImportedWatchHistoryEntry `json:"items"`
-	TopChannels  []string                    `json:"topChannels,omitempty"`
-	TopTopics    []string                    `json:"topTopics,omitempty"`
+	Source          string                      `json:"source"`
+	ImportedAt      *time.Time                  `json:"importedAt,omitempty"`
+	Count           int                         `json:"count"`
+	TotalParsed     int                         `json:"totalParsed,omitempty"`
+	SkippedCount    int                         `json:"skippedCount,omitempty"`
+	SourceEntry     string                      `json:"sourceEntry,omitempty"`
+	PersistenceMode string                      `json:"persistenceMode,omitempty"`
+	TotalMatched    int                         `json:"totalMatched,omitempty"`
+	Offset          int                         `json:"offset,omitempty"`
+	NextOffset      int                         `json:"nextOffset,omitempty"`
+	HasMore         bool                        `json:"hasMore,omitempty"`
+	Items           []ImportedWatchHistoryEntry `json:"items"`
+	TopChannels     []string                    `json:"topChannels,omitempty"`
+	TopTopics       []string                    `json:"topTopics,omitempty"`
 }

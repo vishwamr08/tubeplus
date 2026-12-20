@@ -2085,4 +2085,143 @@ describe('TubePlus Platform UI', () => {
     expect(statusSpy).toHaveBeenCalled();
     histView.unmount();
   });
+
+  it('handles nested Takeout ZIPs, UTF-8 BOM, Unix timestamps, MyActivity.json, HTML variants, and clear errors', async () => {
+    // Helper: create a STORE (method=0) ZIP binary with exact CRC32
+    const makeStoreZip = (files: Array<{ name: string; data: Uint8Array }>) => {
+      const te = new TextEncoder();
+      const localParts: Uint8Array[] = [];
+      const cdParts: Uint8Array[] = [];
+      let offset = 0;
+      const crc32 = (bytes: Uint8Array) => {
+        let crc = 0xffffffff;
+        for (let i = 0; i < bytes.length; i++) {
+          crc ^= bytes[i];
+          for (let j = 0; j < 8; j++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+        }
+        return (crc ^ 0xffffffff) >>> 0;
+      };
+      for (const f of files) {
+        const nameBytes = te.encode(f.name);
+        const crc = crc32(f.data);
+        const lh = new Uint8Array(30 + nameBytes.length);
+        const lv = new DataView(lh.buffer);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint16(8, 0, true);
+        lv.setUint32(14, crc, true);
+        lv.setUint32(18, f.data.length, true);
+        lv.setUint32(22, f.data.length, true);
+        lv.setUint16(26, nameBytes.length, true);
+        lh.set(nameBytes, 30);
+        localParts.push(lh, f.data);
+
+        const cd = new Uint8Array(46 + nameBytes.length);
+        const cv = new DataView(cd.buffer);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint16(10, 0, true);
+        cv.setUint32(16, crc, true);
+        cv.setUint32(20, f.data.length, true);
+        cv.setUint32(24, f.data.length, true);
+        cv.setUint16(28, nameBytes.length, true);
+        cv.setUint32(42, offset, true);
+        cd.set(nameBytes, 46);
+        cdParts.push(cd);
+        offset += lh.length + f.data.length;
+      }
+      const cdSize = cdParts.reduce((s, p) => s + p.length, 0);
+      const eocd = new Uint8Array(22);
+      const ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(8, files.length, true);
+      ev.setUint16(10, files.length, true);
+      ev.setUint32(12, cdSize, true);
+      ev.setUint32(16, offset, true);
+      const total = offset + cdSize + eocd.length;
+      const out = new Uint8Array(total);
+      let pos = 0;
+      for (const p of [...localParts, ...cdParts, eocd]) {
+        out.set(p, pos);
+        pos += p.length;
+      }
+      return out;
+    };
+
+    const te = new TextEncoder();
+    const nestedZipBytes = makeStoreZip([
+      {
+        name: '__MACOSX/Takeout/YouTube and YouTube Music/history/._watch-history.json',
+        data: new Uint8Array([0, 5, 22, 7]),
+      },
+      {
+        name: 'Takeout/YouTube and YouTube Music/history/search-history.json',
+        data: te.encode('[{"header":"YouTube","title":"Searched test"}]'),
+      },
+      {
+        name: 'Takeout/YouTube and YouTube Music/history/watch-history.json',
+        data: te.encode(
+          '\uFEFF' +
+            JSON.stringify([
+              {
+                header: 'YouTube',
+                title: 'Watched Unicode 日本語 Clip',
+                titleUrl: 'https://www.youtube.com/watch?v=uniClip0001',
+                subtitles: [{ name: 'Ch தமிழ்', url: 'https://www.youtube.com/channel/UC123456' }],
+                time: '2026-12-16T18:48:15+05:30',
+              },
+              {
+                header: 'YouTube Music',
+                title: 'Watched Unix Timestamp Track',
+                titleUrl: 'https://music.youtube.com/watch?v=unixTrk0001',
+                time: 1765891095,
+              },
+              {
+                header: 'Google Search',
+                title: 'Searched unrelated',
+                titleUrl: 'https://www.google.com/search?q=x',
+              },
+            ]),
+        ),
+      },
+    ]);
+    const zipFile = new File([nestedZipBytes], 'takeout-2026.zip', { type: '' });
+    const parsedZip = await parseGoogleTakeoutFile(zipFile);
+    expect(parsedZip.count).toBe(2);
+    expect(parsedZip.skippedCount).toBe(1);
+    expect(parsedZip.items[0].videoId).toBe('yt_uniClip0001');
+    expect(parsedZip.items[0].watchedAt).toBe('2026-12-16T13:18:15.000Z');
+    expect(parsedZip.items[1].watchedAt).toBe('2025-12-16T13:18:15.000Z');
+
+    // MyActivity.json inside ZIP + wrapped "history" key
+    const myActBytes = makeStoreZip([
+      {
+        name: 'Takeout/My Activity/YouTube/MyActivity.json',
+        data: te.encode('{"history":[{"videoId":"myAct000001","title":"Activity Item","watchedAt":"1765891095000"}]}'),
+      },
+    ]);
+    const parsedAct = await parseGoogleTakeoutFile(new File([myActBytes], 'archive.bin', { type: 'application/octet-stream' }));
+    expect(parsedAct.count).toBe(1);
+    expect(parsedAct.items[0].videoId).toBe('yt_myAct000001');
+
+    // HTML single quotes + non-video first link + lowercase pm + narrow NBSP + IST
+    const htmlFile = new File(
+      [
+        "<DIV class='content-cell'>Watched <a href='https://myactivity.google.com/product/youtube'>Activity</a> " +
+          "<a href='https://www.youtube.com/watch?v=sqHtml00001'>Single Quote Clip</a><br>" +
+          "<a href='https://www.youtube.com/channel/UC999'>Chan</a><br>16 Dec 2026, 6:48:15\u202fpm IST</DIV>",
+      ],
+      'watch-history.html',
+      { type: 'text/html' },
+    );
+    const parsedHtml = await parseGoogleTakeoutFile(htmlFile);
+    expect(parsedHtml.items[0].videoId).toBe('yt_sqHtml00001');
+    expect(parsedHtml.items[0].watchedAt).toBe('2026-12-16T13:18:15.000Z');
+
+    // Corrupted ZIP, invalid JSON, empty file
+    await expect(parseGoogleTakeoutFile(new File([new Uint8Array([0x50, 0x4b, 3, 4, 1, 2])], 'corrupt.zip'))).rejects.toThrow(/corrupted|invalid/i);
+    await expect(parseGoogleTakeoutFile(new File(['{bad json'], 'watch-history.json'))).rejects.toThrow(/invalid json/i);
+    await expect(parseGoogleTakeoutFile(new File([], 'empty.zip'))).rejects.toThrow(/empty/i);
+  });
 });

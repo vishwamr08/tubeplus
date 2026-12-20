@@ -244,6 +244,9 @@ export interface ImportedWatchHistorySummary {
   importedAt?: string;
   count: number;
   totalParsed?: number;
+  skippedCount?: number;
+  sourceEntry?: string;
+  persistenceMode?: string;
   totalMatched?: number;
   offset?: number;
   nextOffset?: number;

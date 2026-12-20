@@ -237,7 +237,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
 
     const maxAttempts = method === 'GET' ? 3 : 1;
-    const timeoutMs = path.startsWith('/api/home') || path.startsWith('/api/health') ? 35000 : 20000;
+    const isTakeoutUpload = path.startsWith('/api/user/history/import-takeout');
+    const timeoutMs = isTakeoutUpload
+      ? 180000
+      : path.startsWith('/api/home') || path.startsWith('/api/health')
+      ? 35000
+      : 20000;
 
     let lastErr: Error | null = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -255,7 +260,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
         const isAbort = err instanceof Error && err.name === 'AbortError';
         const detail = isAbort ? 'request timed out' : err instanceof Error ? err.message : 'network error';
         lastErr = new ApiError(
-          isAbort ? 'Connection timed out. Please try again.' : 'Unable to connect right now. Check your network and try again.',
+          isAbort
+            ? isTakeoutUpload
+              ? 'Takeout upload timed out after 3 minutes. Try a smaller archive containing only watch-history.json or watch-history.html.'
+              : 'Connection timed out. Please try again.'
+            : 'Unable to connect right now. Check your network and try again.',
           0
         );
         if (err instanceof TypeError && detail.includes('Failed to parse URL')) {
