@@ -58,6 +58,7 @@ function renderState(st) {
   $('pauseBtn').disabled = !isScanning;
   $('stopBtn').disabled = !isScanning;
   $('exportBtn').disabled = !(st?.entries?.length > 0);
+  $('copyJsonBtn').disabled = !(st?.entries?.length > 0);
   $('syncBtn').disabled = syncInProgress || !(st?.entries?.length > 0);
 
   if (st?.status === 'error' && st.error) {
@@ -233,7 +234,7 @@ async function init() {
   $('startBtn').addEventListener('click', async () => {
     try {
       setMsg('Starting YouTube Watch History recovery...');
-      const res = await sendTabMessage('RECOVERY_START', { opts: { maxIdleScrolls: 6, scrollDelayMs: 1600 } });
+      const res = await sendTabMessage('RECOVERY_START', { opts: { maxIdleScrolls: 10, scrollDelayMs: 1600 } });
       if (!res?.ok) throw new Error(res?.error || 'Could not start recovery.');
       const modeLabel = res.surface === 'mobile' ? 'mobile YouTube' : 'desktop YouTube';
       setMsg(`Scanning visible ${modeLabel} watch history and loading older entries...`);
@@ -278,6 +279,24 @@ async function init() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     setMsg(`Exported ${currentState.entries.length} events locally.`);
+  });
+
+  $('copyJsonBtn').addEventListener('click', async () => {
+    if (!currentState?.entries?.length) return;
+    const payload = {
+      source: 'chrome_extension',
+      formatVersion: 1,
+      runId: currentState.runId,
+      exportedAt: new Date().toISOString(),
+      stats: currentState.stats,
+      entries: currentState.entries,
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload));
+      setMsg(`Copied ${currentState.entries.length} events! Open TubePlus History → Paste / Import JSON.`);
+    } catch {
+      setMsg('Clipboard blocked — use Export Recovery JSON instead.', true);
+    }
   });
 
   $('syncBtn').addEventListener('click', async () => {

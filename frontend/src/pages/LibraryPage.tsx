@@ -29,6 +29,8 @@ import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
 import { BottomSheet } from '../components/BottomSheet';
 import { CastSheet } from '../components/CastSheet';
+import { LocalHistoryLibrary } from '../components/LocalHistoryLibrary';
+import { upsertWatchEventsBatch } from '../utils/historyDb';
 import type { ImportedWatchHistoryEntry, ImportedWatchHistorySummary, VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -235,14 +237,11 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
         throw new Error('YouTube watch-history import is temporarily disabled.');
       }
-      if (!user) {
-        throw new Error('Sign in to TubePlus to sync a Recovery JSON export.');
-      }
       if (!file || file.size === 0) {
         throw new Error('Selected recovery JSON file is empty.');
       }
       setTakeoutError(null);
-      setTakeoutStatusLabel(`Importing recovery JSON ${file.name} in batches...`);
+      setTakeoutStatusLabel(`Saving recovery JSON ${file.name} locally & syncing...`);
       const text = await file.text();
       const parsed = JSON.parse(text.replace(/^\uFEFF/, '')) as {
         runId?: string;
@@ -260,9 +259,39 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       if (!entries.length) {
         throw new Error('Recovery JSON contains no watch-history entries.');
       }
+      const source = Array.isArray(parsed) ? 'recovery_json' : parsed.source || 'chrome_extension';
+      const runId = Array.isArray(parsed) ? undefined : parsed.runId;
+      // Always persist into local IndexedDB first (zero database dependency)
+      const localRes = await upsertWatchEventsBatch(entries, {
+        source,
+        runId,
+        filename: file.name,
+      });
+      if (!user) {
+        return {
+          runId: localRes.runId,
+          source,
+          status: 'completed',
+          startedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          batchesReceived: 1,
+          lastBatchIndex: 0,
+          totalReceived: entries.length,
+          newEventsAdded: localRes.added,
+          duplicatesSkipped: localRes.duplicatesSkipped,
+          repeatedViewsKept: 0,
+          unavailableCount: 0,
+          deletedCount: 0,
+          privateCount: 0,
+          missingTimeCount: 0,
+          totalStoredEvents: localRes.added,
+          uniqueVideos: localRes.added,
+          persistenceMode: 'indexeddb',
+        };
+      }
       return api.importRecoveryJSON({
-        runId: Array.isArray(parsed) ? undefined : parsed.runId,
-        source: Array.isArray(parsed) ? 'recovery_json' : parsed.source || 'chrome_extension',
+        runId,
+        source,
         entries,
       });
     },
@@ -338,14 +367,18 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
           (lowerName.endsWith('.zip') ? file.size <= 40 * 1024 * 1024 : file.size <= 50 * 1024 * 1024);
         if (shouldCacheClientArchive) {
           void parseGoogleTakeoutFile(file)
-            .then((full) =>
-              saveTakeoutArchive(
+            .then(async (full) => {
+              await saveTakeoutArchive(
                 takeoutScope,
                 full.items,
                 full.importedAt || new Date().toISOString(),
                 full.totalParsed || full.count,
-              ),
-            )
+              );
+              await upsertWatchEventsBatch(full.items, {
+                source: 'google_takeout',
+                filename: file.name,
+              });
+            })
             .catch(() => {});
         }
         return res;
@@ -357,6 +390,10 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
         parsed.importedAt || new Date().toISOString(),
         parsed.totalParsed || parsed.count,
       );
+      await upsertWatchEventsBatch(parsed.items, {
+        source: 'google_takeout',
+        filename: file.name,
+      });
       return {
         ...parsed,
         items: parsed.items.slice(0, 100),
@@ -1240,6 +1277,13 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                     ))}
                     {filteredHistory.length > visibleLimit && <div ref={librarySentinelRef} className="h-4" />}
                   </div>
+                )}
+
+                {ENABLE_YOUTUBE_HISTORY_IMPORT && (
+                  <LocalHistoryLibrary
+                    onImportTakeoutFile={(file) => takeoutImportMutation.mutate(file)}
+                    takeoutPending={takeoutImportMutation.isPending}
+                  />
                 )}
 
                 {ENABLE_YOUTUBE_HISTORY_IMPORT && user && historyYouTubeSyncQ.data && (historyYouTubeSyncQ.data.apiWatchHistoryItems?.length ?? 0) > 0 && (

@@ -14,6 +14,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 700; }
   font-size: 11px; color: #d0d0d0; line-height: 1.35; cursor: pointer;
 }
 .btn-row { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 6px; }
+.btn-row-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 6px; }
 button {
   border: 0; border-radius: 999px; padding: 8px 12px;
   font-size: 12px; font-weight: 600; cursor: pointer;

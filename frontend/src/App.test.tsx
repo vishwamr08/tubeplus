@@ -2331,4 +2331,48 @@ describe('TubePlus Platform UI', () => {
     });
     view.unmount();
   });
+
+  it('renders YouTube-style LocalHistoryLibrary with thumbnails, durations, repeated views, offline search, and actions', async () => {
+    const { LocalHistoryLibrary } = await import('./components/LocalHistoryLibrary');
+    const { resetMemoryHistoryDbForTests, upsertWatchEventsBatch } = await import('./utils/historyDb');
+    resetMemoryHistoryDbForTests();
+
+    await upsertWatchEventsBatch([
+      {
+        eventKey: 'Today::s0::i0::uiVid001',
+        videoId: 'uiVid001',
+        title: 'Local Offline Documentary',
+        channelName: 'Doc Channel',
+        durationText: '18:22',
+        watchedAt: 'Today',
+        dateLabel: 'Today',
+        source: 'chrome_extension',
+      },
+      {
+        eventKey: 'Yesterday::s1::i0::uiVid001',
+        videoId: 'uiVid001',
+        title: 'Local Offline Documentary',
+        channelName: 'Doc Channel',
+        durationText: '18:22',
+        watchedAt: 'Yesterday',
+        dateLabel: 'Yesterday',
+        source: 'chrome_extension',
+      },
+      {
+        eventKey: 'Older::s2::i0::deleted',
+        title: '[Deleted video]',
+        dateLabel: 'Earlier this year',
+        source: 'chrome_extension',
+      },
+    ], { source: 'chrome_extension' });
+
+    const view = renderWithProviders(<LocalHistoryLibrary />, '/history');
+    await waitFor(() => {
+      expect(screen.getAllByText('Local Offline Documentary')).toHaveLength(2);
+      expect(screen.getAllByText('18:22')).toHaveLength(2);
+      expect(screen.getByText('[Deleted video]')).toBeInTheDocument();
+      expect(screen.getAllByText('deleted').length).toBeGreaterThanOrEqual(2);
+    });
+    view.unmount();
+  });
 });
