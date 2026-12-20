@@ -14,6 +14,20 @@ export const STORE_IMPORT_JOBS = 'import_jobs';
 export const STORE_METADATA_CACHE = 'metadata_cache';
 
 export const LOCAL_HISTORY_DB_UPDATED_EVENT = 'tubeplus-local-history-db-updated';
+export const HISTORY_BROADCAST_CHANNEL = 'tubeplus-history-sync-v1';
+
+let broadcastChannel: BroadcastChannel | null = null;
+function getBroadcastChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === 'undefined') return null;
+  if (!broadcastChannel) {
+    try {
+      broadcastChannel = new BroadcastChannel(HISTORY_BROADCAST_CHANNEL);
+    } catch {
+      return null;
+    }
+  }
+  return broadcastChannel;
+}
 
 export type VideoAvailability = 'available' | 'unavailable' | 'deleted' | 'private';
 export type HistoryEventSource = 'chrome_extension' | 'google_takeout' | 'tubeplus' | 'recovery_json' | 'backup';
@@ -37,6 +51,7 @@ export interface LocalWatchEvent {
   timestampPrecision: TimestampPrecision;
   availability: VideoAvailability;
   source: HistoryEventSource | string;
+  accountKey?: string;
   recoveryRunId?: string;
   positionIndex?: number;
   importedAt: string;
@@ -98,6 +113,7 @@ export interface LocalHistoryQueryOptions {
   q?: string;
   availability?: 'all' | VideoAvailability;
   source?: 'all' | string;
+  accountKey?: 'all' | string;
   sort?: 'newest' | 'oldest';
   offset?: number;
   limit?: number;
@@ -164,6 +180,7 @@ export interface RawHistoryEventInput {
   timestampPrecision?: string;
   availability?: string;
   source?: string;
+  accountKey?: string;
   recoveryRunId?: string;
   positionIndex?: number;
   importedAt?: string;
@@ -185,9 +202,16 @@ function hasIndexedDB(): boolean {
   return typeof indexedDB !== 'undefined' && indexedDB !== null;
 }
 
-function emitHistoryDbUpdated(): void {
+function emitHistoryDbUpdated(broadcast = true): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(LOCAL_HISTORY_DB_UPDATED_EVENT));
+  }
+  if (broadcast) {
+    try {
+      getBroadcastChannel()?.postMessage({ type: 'DB_UPDATED', at: Date.now() });
+    } catch {
+      // ignore broadcast errors
+    }
   }
 }
 
@@ -399,6 +423,7 @@ export function normalizeHistoryEvent(
     timestampPrecision: precision,
     availability,
     source,
+    accountKey: (raw.accountKey || '').trim() || undefined,
     recoveryRunId: raw.recoveryRunId,
     positionIndex: raw.positionIndex,
     importedAt: raw.importedAt || new Date().toISOString(),
@@ -615,6 +640,7 @@ export async function queryLocalHistory(
   const q = (opts.q || '').trim().toLowerCase();
   const avail = opts.availability || 'all';
   const src = opts.source || 'all';
+  const acct = opts.accountKey || 'all';
   const sortMode = opts.sort || 'newest';
   const offset = Math.max(0, opts.offset || 0);
   const limit = Math.max(1, Math.min(500, opts.limit || 60));
@@ -622,6 +648,7 @@ export async function queryLocalHistory(
   const filtered = all.filter((ev) => {
     if (avail !== 'all' && ev.availability !== avail) return false;
     if (src !== 'all' && ev.source !== src) return false;
+    if (acct !== 'all' && (ev.accountKey || '') !== acct) return false;
     if (q) {
       const hitTitle = ev.title.toLowerCase().includes(q);
       const hitCh = ev.channelName.toLowerCase().includes(q);

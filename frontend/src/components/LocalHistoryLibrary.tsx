@@ -41,6 +41,12 @@ import {
   getHistoryDateGroupLabel,
 } from '../utils/historyDates';
 import { enrichMissingHistoryMetadata } from '../utils/historyMetadata';
+import {
+  getAutoSyncStatus,
+  requestExtensionFlush,
+  SYNC_STATUS_EVENT,
+  type AutoSyncStatusSnapshot,
+} from '../utils/historySyncBridge';
 import { useToast } from '../context/ToastContext';
 import type { VideoItem } from '../types';
 
@@ -151,6 +157,7 @@ export function LocalHistoryLibrary({
 
   const [menuEvent, setMenuEvent] = useState<LocalWatchEvent | null>(null);
   const [detailEvent, setDetailEvent] = useState<LocalWatchEvent | null>(null);
+  const [syncStatus, setSyncStatus] = useState<AutoSyncStatusSnapshot>(() => getAutoSyncStatus());
 
   const loadFirstPage = useCallback(async () => {
     setLoading(true);
@@ -187,8 +194,17 @@ export function LocalHistoryLibrary({
     const onUpdated = () => {
       void loadFirstPage();
     };
+    const onSyncStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<AutoSyncStatusSnapshot>).detail;
+      if (detail) setSyncStatus(detail);
+      else setSyncStatus(getAutoSyncStatus());
+    };
     window.addEventListener(LOCAL_HISTORY_DB_UPDATED_EVENT, onUpdated);
-    return () => window.removeEventListener(LOCAL_HISTORY_DB_UPDATED_EVENT, onUpdated);
+    window.addEventListener(SYNC_STATUS_EVENT, onSyncStatus);
+    return () => {
+      window.removeEventListener(LOCAL_HISTORY_DB_UPDATED_EVENT, onUpdated);
+      window.removeEventListener(SYNC_STATUS_EVENT, onSyncStatus);
+    };
   }, [loadFirstPage]);
 
   const handleLoadMore = async () => {
@@ -357,21 +373,48 @@ export function LocalHistoryLibrary({
       {/* Header & Local Library Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/10 dark:border-white/10">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[17px] sm:text-[18px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
               Recovered Watch History
             </h2>
-            {isOffline && (
+            {isOffline ? (
               <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
                 Offline
               </span>
-            )}
+            ) : syncStatus.state === 'signed_out' ? (
+              <span className="px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300 text-[10px] font-semibold">
+                YouTube signed out
+              </span>
+            ) : syncStatus.state === 'syncing' ? (
+              <span className="px-2 py-0.5 rounded-full bg-[#065fd4]/15 text-[#065fd4] dark:text-[#3ea6ff] text-[10px] font-semibold">
+                Syncing live...
+              </span>
+            ) : syncStatus.extensionConnected ? (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
+                Auto-sync active
+                {typeof syncStatus.lastLatencyMs === 'number' ? ` (${syncStatus.lastLatencyMs}ms)` : ''}
+              </span>
+            ) : null}
           </div>
           <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
             Stored locally in IndexedDB • {totalEvents.toLocaleString()} events
             {report && report.uniqueVideos > 0 ? ` • ${report.uniqueVideos.toLocaleString()} unique` : ''}
             {report && report.repeatedViews > 0 ? ` • ${report.repeatedViews.toLocaleString()} repeated` : ''}
+            {syncStatus.queuedEvents > 0 ? ` • ${syncStatus.queuedEvents} queued` : ''}
+            {syncStatus.lastSyncAt ? ` • Synced ${new Date(syncStatus.lastSyncAt).toLocaleTimeString()}` : ''}
           </p>
+          {syncStatus.state === 'signed_out' && syncStatus.lastError && (
+            <p className="text-[11px] text-red-600 dark:text-red-300 mt-0.5">{syncStatus.lastError}</p>
+          )}
+          {syncStatus.extensionConnected && syncStatus.queuedEvents > 0 && (
+            <button
+              type="button"
+              onClick={requestExtensionFlush}
+              className="text-[11px] text-[#065fd4] dark:text-[#3ea6ff] underline mt-0.5"
+            >
+              Sync {syncStatus.queuedEvents} queued event(s) now
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {totalEvents > 0 && (

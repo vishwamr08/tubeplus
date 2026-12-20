@@ -127,7 +127,7 @@
     if (hasYear) {
       const parsed = Date.parse(raw);
       if (Number.isFinite(parsed) && parsed >= YOUTUBE_LAUNCH_MS && parsed <= refMs + 2 * 86400000) {
-        const hasTime = /\b\d{1,2}:\d{2}(?::\d{2})?\b/.test(raw);
+        const hasTime = /\d{1,2}:\d{2}(?::\d{2})?/.test(raw);
         return { iso: new Date(parsed).toISOString(), precision: hasTime ? 'exact' : 'date' };
       }
       return { iso: '', precision: 'section' };
@@ -318,6 +318,169 @@
     chrome.runtime.sendMessage({ type: 'RECOVERY_PROGRESS', state }).catch(() => {});
   }
 
+  function detectAccountKey() {
+    try {
+      const avatarBtn = document.querySelector('#avatar-btn, ytm-topbar-menu-button-renderer img, button#avatar-btn img');
+      const rawAlt = (avatarBtn?.getAttribute('alt') || avatarBtn?.getAttribute('aria-label') || '').trim();
+      const chLink = document.querySelector('ytd-active-account-header-renderer #channel-handle');
+      const handle = (chLink?.textContent || '').trim();
+      const seed = handle || rawAlt;
+      if (!seed) return '';
+      let h = 0x811c9dc5;
+      for (let i = 0; i < seed.length; i++) {
+        h ^= seed.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+      }
+      return `acct_${(h >>> 0).toString(16)}`;
+    } catch {
+      return '';
+    }
+  }
+
+  function isSignedInYouTubePage() {
+    if (document.querySelector('#avatar-btn, ytd-topbar-menu-button-renderer #avatar-btn, ytm-profile-icon')) {
+      return true;
+    }
+    if (detectSignedOutYouTube()) {
+      return false;
+    }
+    return Boolean(document.querySelector('ytd-video-renderer, ytd-watch-flexy, ytm-watch'));
+  }
+
+  let lastReportedWatchKey = '';
+  let lastReportedAccountKey = '';
+  let lastReportedSignedIn = null;
+  let historyObserver = null;
+  let historyScanTimer = null;
+
+  function reportAccountStateIfChanged() {
+    const signedIn = isSignedInYouTubePage();
+    const accountKey = signedIn ? detectAccountKey() : '';
+    if (signedIn !== lastReportedSignedIn || accountKey !== lastReportedAccountKey) {
+      lastReportedSignedIn = signedIn;
+      lastReportedAccountKey = accountKey;
+      chrome.runtime.sendMessage({ type: 'YT_ACCOUNT_STATUS', signedIn, accountKey }).catch(() => {});
+    }
+    return { signedIn, accountKey };
+  }
+
+  function captureActiveWatchPageEvent() {
+    const path = location.pathname.toLowerCase();
+    const isWatchRoute = path === '/watch' || path.startsWith('/shorts/') || path.startsWith('/live/');
+    if (!isWatchRoute) return;
+    const videoId = extractVideoId(location.href);
+    if (!videoId) return;
+
+    const { signedIn, accountKey } = reportAccountStateIfChanged();
+    if (!signedIn) return;
+
+    const bucket = Math.floor(Date.now() / 60000); // Deduplicate same-minute DOM re-fires, keep repeated watches across time
+    const watchKey = `${accountKey}|${videoId}|${bucket}`;
+    if (watchKey === lastReportedWatchKey) return;
+
+    const titleEl = document.querySelector(
+      'ytd-watch-metadata h1 yt-formatted-string, h1.ytd-video-primary-info-renderer, ytm-slim-video-information-renderer h2, #reel-player-header-renderer h2',
+    );
+    const title = (titleEl?.textContent || document.title.replace(/\s*-\s*YouTube$/i, '')).trim();
+    const chEl = document.querySelector(
+      'ytd-watch-metadata ytd-channel-name a, #owner #channel-name a, ytm-slim-owner-renderer a, a[href^="/@"]',
+    );
+    const channelName = (chEl?.textContent || '').trim();
+    const channelUrl = chEl?.getAttribute('href') ? new URL(chEl.getAttribute('href'), location.origin).href : '';
+    const channelId = extractChannelId(channelUrl);
+    const avatarEl = document.querySelector('#owner #avatar img, ytd-video-owner-renderer img, ytm-slim-owner-renderer img');
+    const channelAvatar = avatarEl?.getAttribute('src') || '';
+    const videoEl = document.querySelector('video');
+    const durationSeconds = videoEl && Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? Math.floor(videoEl.duration) : 0;
+
+    const nowIso = new Date().toISOString();
+    const ev = {
+      eventKey: `watch::${accountKey || 'default'}::${videoId}::${nowIso.slice(0, 16)}`,
+      videoId: `yt_${videoId}`,
+      sourceId: videoId,
+      title: title || `YouTube video (${videoId})`,
+      videoUrl: location.href,
+      thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+      channelName,
+      channelId,
+      channelUrl,
+      channelAvatar: /^https?:/i.test(channelAvatar) ? channelAvatar : '',
+      durationSeconds,
+      durationText: '',
+      watchedAt: nowIso,
+      dateLabel: 'Today',
+      timestampPrecision: 'exact',
+      availability: detectAvailability(videoId, title, ''),
+      capturedAtMs: Date.now(),
+      isShort: path.startsWith('/shorts/'),
+      accountKey,
+    };
+
+    lastReportedWatchKey = watchKey;
+    chrome.runtime
+      .sendMessage({
+        type: 'YT_AUTO_EVENTS',
+        surface: location.hostname.toLowerCase() === 'm.youtube.com' ? 'mobile' : 'desktop',
+        accountKey,
+        signedIn: true,
+        entries: [ev],
+      })
+      .catch(() => {});
+  }
+
+  function pushVisibleHistorySnapshot() {
+    const surface = detectHistorySurface();
+    if (!surface) return;
+    const { signedIn, accountKey } = reportAccountStateIfChanged();
+    if (!signedIn) return;
+    const entries = scanHistoryDom().map((e) => ({ ...e, accountKey, capturedAtMs: Date.now() }));
+    if (entries.length > 0) {
+      chrome.runtime
+        .sendMessage({
+          type: 'YT_AUTO_EVENTS',
+          surface,
+          accountKey,
+          signedIn: true,
+          backfillStatus: running ? 'scanning' : 'watching',
+          entries,
+        })
+        .catch(() => {});
+    }
+  }
+
+  function attachHistoryObserverIfNeeded() {
+    if (!detectHistorySurface() || historyObserver) return;
+    historyObserver = new MutationObserver(() => {
+      if (historyScanTimer) clearTimeout(historyScanTimer);
+      historyScanTimer = setTimeout(() => {
+        pushVisibleHistorySnapshot();
+      }, 350);
+    });
+    if (document.body) {
+      historyObserver.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  function handleNavigationChange() {
+    setTimeout(() => {
+      reportAccountStateIfChanged();
+      if (detectHistorySurface()) {
+        attachHistoryObserverIfNeeded();
+        pushVisibleHistorySnapshot();
+        if (!running && !paused && isSignedInYouTubePage()) {
+          void runRecoveryLoop({ maxIdleScrolls: 8, scrollDelayMs: 1600 });
+        }
+      } else {
+        captureActiveWatchPageEvent();
+      }
+    }, 600);
+  }
+
+  window.addEventListener('yt-navigate-finish', handleNavigationChange);
+  window.addEventListener('popstate', handleNavigationChange);
+  // Automatic initial initialization (no manual popup click required!)
+  handleNavigationChange();
+
   async function loadState() {
     const res = await chrome.storage.local.get(STATE_KEY);
     return res[STATE_KEY] || null;
@@ -415,11 +578,26 @@
     let lastHeight = document.documentElement.scrollHeight;
 
     while (!stopRequested && !paused && entryMap.size < maxItems) {
-      const scanned = scanHistoryDom();
+      const scanned = scanHistoryDom().map((e) => ({ ...e, accountKey: detectAccountKey(), capturedAtMs: Date.now() }));
+      let newlyAddedBatch = [];
       for (const ev of scanned) {
         if (!entryMap.has(ev.eventKey)) {
           entryMap.set(ev.eventKey, ev);
+          newlyAddedBatch.push(ev);
         }
+      }
+      if (newlyAddedBatch.length > 0) {
+        chrome.runtime
+          .sendMessage({
+            type: 'YT_AUTO_EVENTS',
+            runId: state.runId,
+            surface,
+            accountKey: detectAccountKey(),
+            signedIn: true,
+            backfillStatus: 'scanning',
+            entries: newlyAddedBatch,
+          })
+          .catch(() => {});
       }
       const allEntries = Array.from(entryMap.values());
       const curHeight = document.documentElement.scrollHeight;

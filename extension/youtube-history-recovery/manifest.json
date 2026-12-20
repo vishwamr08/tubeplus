@@ -1,19 +1,47 @@
 {
   "manifest_version": 3,
-  "name": "TubePlus YouTube Watch History Recovery",
-  "version": "1.0.0",
-  "description": "User-authorized local extractor for visible YouTube Watch History (no passwords, no cookie export) with local JSON export and batched TubePlus sync.",
-  "permissions": ["activeTab", "scripting", "storage"],
+  "name": "TubePlus Automatic YouTube History Sync",
+  "version": "2.0.0",
+  "description": "Automatic, sub-second local sync of accessible signed-in YouTube watch history to TubePlus IndexedDB (no passwords, no cookie export).",
+  "permissions": ["activeTab", "scripting", "storage", "alarms", "tabs"],
   "host_permissions": [
     "https://www.youtube.com/*",
     "https://youtube.com/*",
     "https://m.youtube.com/*",
-    "https://tubeplus-backend.onrender.com/*",
-    "http://localhost:8080/*",
-    "http://127.0.0.1:8080/*"
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://*.vercel.app/*",
+    "https://tubeplus-frontend.onrender.com/*",
+    "https://tubeplus-backend.onrender.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://localhost:5173/*",
+        "http://127.0.0.1:5173/*",
+        "http://localhost:4173/*",
+        "http://127.0.0.1:4173/*",
+        "https://*.vercel.app/*",
+        "https://tubeplus-frontend.onrender.com/*"
+      ],
+      "js": ["tubeplus_bridge.js"],
+      "run_at": "document_start"
+    }
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "TubePlus History Recovery"
+    "default_title": "TubePlus Auto History Sync"
   }
 }

@@ -211,6 +211,21 @@ async function init() {
   }
   renderState(stored[STATE_KEY]);
 
+  // Ask MV3 background service worker for live queue & sync latency status
+  chrome.runtime.sendMessage({ type: 'TUBEPLUS_GET_STATUS' }, (res) => {
+    if (chrome.runtime.lastError || !res?.status) return;
+    const s = res.status;
+    if (res.state) renderState(res.state);
+    if (s.state === 'signed_out') {
+      setMsg(s.lastError || 'Signed out of YouTube. Sign in to resume automatic sync.', true);
+    } else if (res.queuedEvents > 0) {
+      setMsg(`Auto-sync queued: ${res.queuedEvents} event(s) waiting for an open TubePlus tab.`);
+    } else if (s.lastSyncAt) {
+      const lat = typeof s.lastLatencyMs === 'number' ? ` (${s.lastLatencyMs}ms)` : '';
+      setMsg(`Auto-synced at ${new Date(s.lastSyncAt).toLocaleTimeString()}${lat}.`);
+    }
+  });
+
   if (stored[STATE_KEY]?.status === 'completed') {
     void maybeAutoSync(stored[STATE_KEY]);
   }

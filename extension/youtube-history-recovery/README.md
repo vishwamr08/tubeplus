@@ -1,30 +1,20 @@
-# TubePlus YouTube Watch History Recovery Extension (Manifest V3)
+# TubePlus Automatic YouTube History Sync (Manifest V3 v2.0.0)
 
-Seamless, one-click Chrome extension for recovering accessible watch history from your open YouTube History page (`https://www.youtube.com/feed/history` or `https://m.youtube.com/feed/history`) — with **no Google passwords**, **no `cookies` permission**, and **no session cookie export**.
+Fully automatic, local-first YouTube ↔ TubePlus watch history synchronization using **IndexedDB** + **BroadcastChannel** + **MV3 Service Worker** — with **no Google passwords**, **no `cookies` permission**, and **no recurring manual JSON export/import**.
+
+## How Automatic Sync Works (One-Time Setup)
+1. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked** → select `extension/youtube-history-recovery`.
+2. That's it! From then on:
+   - Whenever you watch a video on `www.youtube.com/watch?v=*`, `/shorts/*`, `/live/*`, or `m.youtube.com`, `content.js` automatically captures the event (with year-safe timestamp, title, thumbnail, channel, duration, and non-PII account hash) and sends it to `background.js`.
+   - Whenever you visit `www.youtube.com/feed/history` or `m.youtube.com/feed/history`, `content.js` automatically scans visible entries, observes dynamically loaded cards, and resumes historical backfill with checkpoints in `chrome.storage.local`.
+   - `background.js` immediately pushes new events to **all open TubePlus tabs** via `tubeplus_bridge.js` (`< 1s` target local latency!) — TubePlus writes them straight into **IndexedDB** and updates the UI across every open tab without refreshing!
+   - If no TubePlus tab is open, events stay queued in `chrome.storage.local` and flush automatically the instant any TubePlus tab opens (with `chrome.alarms` retries across service-worker suspension and browser restarts).
+   - If you sign out or switch YouTube accounts, the extension automatically detects the change and separates events by non-PII `accountKey`.
 
 ## Security Guarantees
-- Minimal Manifest V3 permissions: `activeTab`, `scripting`, `storage`.
-- Extraction starts **only** when you click **Start / Resume** on your active YouTube History tab — it never silently scans other websites or browser tabs.
-- Extraction and TubePlus sync remain cleanly separated: **Export Recovery JSON** works completely offline; optional batched sync uses only your TubePlus JWT sync token.
-- Never fabricates exact watch timestamps: when YouTube's DOM only provides a section heading (e.g. `Today`, `Dec 16, 2026`), `timestampPrecision` is recorded as `date` or `section`.
-
-## Install (Desktop Chrome / Edge / Brave)
-1. Open `chrome://extensions`.
-2. Enable **Developer mode**.
-3. Click **Load unpacked** and select `extension/youtube-history-recovery`.
-4. Open `https://www.youtube.com/feed/history` (or `https://m.youtube.com/feed/history`) while signed into your YouTube account.
-5. Click the **TubePlus History Recovery** extension icon and press **Start / Resume**.
-   - Extraction begins immediately, auto-detects desktop vs mobile YouTube, scrolls to load additional history, preserves repeated views, saves checkpoints to `chrome.storage.local`, and shows live counters.
-   - Use **Pause** / **Start / Resume** / **Stop** at any time without losing captured records.
-6. Choose your output:
-   - **Offline / Android:** Click **Export Recovery JSON**, then upload on TubePlus **History → Import Recovery JSON**.
-   - **TubePlus Sync:** Paste your Backend URL and TubePlus Sync Token (from TubePlus **History → Copy Sync Token for Extension**) and click **Sync Batches to TubePlus**. Once configured, **Auto-sync to TubePlus after extraction finishes** automatically syncs future completed runs (toggleable in the popup).
-
-## Troubleshooting
-- **"Open https://www.youtube.com/feed/history..."** — Switch to an active YouTube Watch History tab before clicking **Start / Resume**.
-- **"You appear to be signed out of YouTube..."** — Sign in to Google/YouTube on that tab and click **Start / Resume** again.
-- **"TubePlus token rejected (401)"** — Copy a fresh TubePlus Sync Token from **History** and re-sync.
+- Zero `cookies` permission; zero password access; zero bypassing of authentication or access controls.
+- Content scripts run **only** on `youtube.com` and explicitly configured TubePlus origins (`localhost:5173/4173`, `127.0.0.1:5173/4173`, `*.vercel.app`, `tubeplus-frontend.onrender.com`).
+- Manual **Export Recovery JSON**, **Copy JSON**, **Google Takeout**, and optional **Backend Sync** remain available as fallbacks.
 
 ## Android-Compatible Workflow
-- Use **Kiwi Browser** / **Edge Mobile** (where unpacked Chromium extensions are supported) on `m.youtube.com/feed/history`, **OR** export Recovery JSON on desktop and upload it in TubePlus Android/mobile **History**.
-- For complete multi-year history with exact second-level timestamps, **Google Takeout (`watch-history.json` / `watch-history.html` / `.zip`)** remains supported directly on TubePlus **History**.
+- Load unpacked in **Kiwi Browser** / **Edge Mobile** on `m.youtube.com`, **OR** use **Export Recovery JSON** / **Google Takeout** inside TubePlus mobile **History**.

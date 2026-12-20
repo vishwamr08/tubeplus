@@ -17,6 +17,7 @@ import { SubscriptionsPage } from './pages/SubscriptionsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { initNativeShell } from './native/capacitor';
 import { localStore } from './utils/localStore';
+import { initHistorySyncBridge } from './utils/historySyncBridge';
 import { WifiOff } from 'lucide-react';
 
 const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
@@ -80,6 +81,11 @@ function AppShell() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [inPip, setInPip] = useState(false);
+
+  useEffect(() => {
+    const cleanup = initHistorySyncBridge();
+    return cleanup;
+  }, []);
 
   useEffect(() => {
     const onResize = () => {

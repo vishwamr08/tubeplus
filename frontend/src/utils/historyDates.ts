@@ -155,7 +155,7 @@ export function parseYouTubeDate(
 
     // 7. Full timestamp with explicit 4-digit year AND time component
     const hasYear = /\b(19|20)\d{2}\b/.test(text);
-    const hasTime = /\b\d{1,2}:\d{2}(?::\d{2})?\b/.test(text);
+    const hasTime = /\d{1,2}:\d{2}(?::\d{2})?/.test(text);
     if (hasYear && hasTime) {
       const norm = normalizeTimezoneText(text);
       const parsedMs = Date.parse(norm);
