@@ -33,6 +33,7 @@ type storeSnapshot struct {
 	Downloads       map[string]map[string]models.DownloadRecord    `json:"downloads,omitempty"`
 	RecFeedback     map[string][]models.RecommendationFeedback     `json:"recFeedback,omitempty"`
 	ImportedHistory map[string]models.ImportedWatchHistoryRecord   `json:"importedHistory,omitempty"`
+	RecoveryReports map[string]models.HistoryRecoveryReport        `json:"recoveryReports,omitempty"`
 }
 
 // EnableSnapshot loads persisted runtime state from disk (if present) and schedules
@@ -159,6 +160,9 @@ func (s *EphemeralStore) applySnapshotLocked(snap *storeSnapshot) {
 	if snap.ImportedHistory != nil {
 		s.importedHistory = snap.ImportedHistory
 	}
+	if snap.RecoveryReports != nil {
+		s.recoveryReports = snap.RecoveryReports
+	}
 }
 
 // LoadSnapshotBytes hydrates runtime state from serialized snapshot JSON bytes.
@@ -214,6 +218,7 @@ func (s *EphemeralStore) SaveSnapshot() error {
 		Downloads:       s.downloads,
 		RecFeedback:     s.recFeedback,
 		ImportedHistory: s.importedHistory,
+		RecoveryReports: s.recoveryReports,
 	}
 	raw, err := json.Marshal(snap)
 	s.mu.RUnlock()

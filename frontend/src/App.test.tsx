@@ -2224,4 +2224,111 @@ describe('TubePlus Platform UI', () => {
     await expect(parseGoogleTakeoutFile(new File(['{bad json'], 'watch-history.json'))).rejects.toThrow(/invalid json/i);
     await expect(parseGoogleTakeoutFile(new File([], 'empty.zip'))).rejects.toThrow(/empty/i);
   });
+
+  it('renders Watch History Recovery Report, repeated views, and availability badges on HistoryPage', async () => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, 'jwt-recovery-1');
+    vi.spyOn(api, 'getProfile').mockResolvedValue({
+      id: 'u-recovery-1',
+      username: 'rec_tester',
+      email: 'rec@example.com',
+      displayName: 'Recovery Tester',
+      avatarUrl: '',
+      role: 'user',
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getHistoryYouTubeStatus').mockResolvedValue({
+      connected: false,
+      apiWatchHistoryAvailable: false,
+      apiWatchHistoryStatus: 'disconnected',
+      apiWatchHistoryReason: 'No connected Google/YouTube OAuth session.',
+      apiWatchHistoryItems: [],
+      apiWatchLaterAvailable: false,
+      apiWatchLaterItems: [],
+      nativeCount: 0,
+      takeoutCount: 3,
+      checkedAt: '2026-12-20T00:00:00Z',
+    });
+    const report = {
+      runId: 'rec_test_001',
+      source: 'chrome_extension',
+      status: 'completed',
+      startedAt: '2026-12-20T00:00:00Z',
+      updatedAt: '2026-12-20T00:01:00Z',
+      batchesReceived: 2,
+      lastBatchIndex: 1,
+      totalReceived: 4,
+      newEventsAdded: 3,
+      duplicatesSkipped: 1,
+      repeatedViewsKept: 1,
+      unavailableCount: 0,
+      deletedCount: 1,
+      privateCount: 0,
+      missingTimeCount: 1,
+      totalStoredEvents: 3,
+      uniqueVideos: 2,
+      persistenceMode: 'ephemeral',
+    };
+    vi.spyOn(api, 'getHistoryRecoveryReport').mockResolvedValue({ report, enabled: true, persistenceMode: 'ephemeral' });
+    vi.spyOn(api, 'getImportedHistory').mockResolvedValue({
+      source: 'chrome_extension',
+      importedAt: '2026-12-20T00:01:00Z',
+      count: 3,
+      uniqueVideos: 2,
+      repeatedViews: 1,
+      deletedCount: 1,
+      latestReport: report,
+      items: [
+        {
+          id: 'evt_1',
+          eventKey: 'evt_1',
+          videoId: 'yt_rep001',
+          sourceId: 'rep001',
+          title: 'Repeated Watch Sample',
+          videoUrl: 'https://www.youtube.com/watch?v=rep001',
+          channelName: 'Sample Channel',
+          watchedAt: '2026-12-20T09:00:00Z',
+          importedAt: '2026-12-20T00:01:00Z',
+          source: 'chrome_extension',
+        },
+        {
+          id: 'evt_2',
+          eventKey: 'evt_2',
+          videoId: 'yt_rep001',
+          sourceId: 'rep001',
+          title: 'Repeated Watch Sample',
+          videoUrl: 'https://www.youtube.com/watch?v=rep001',
+          channelName: 'Sample Channel',
+          watchedAt: '2026-12-19T08:00:00Z',
+          importedAt: '2026-12-20T00:01:00Z',
+          source: 'chrome_extension',
+        },
+        {
+          id: 'evt_3',
+          eventKey: 'evt_3',
+          videoId: 'yt_missing_del1',
+          sourceId: 'missing_del1',
+          title: '[Deleted video]',
+          videoUrl: '',
+          channelName: '',
+          dateLabel: 'Earlier this year',
+          availability: 'deleted',
+          timestampPrecision: 'section',
+          watchedAt: '',
+          importedAt: '2026-12-20T00:01:00Z',
+          source: 'chrome_extension',
+        },
+      ],
+    });
+
+    const view = renderWithProviders(<LibraryPage section="history" />, '/history');
+    await waitFor(() => {
+      expect(screen.getByText(/Recovery Report \(chrome_extension\)/i)).toBeInTheDocument();
+      expect(screen.getAllByText('Repeated Watch Sample')).toHaveLength(2);
+      expect(screen.getByText('[Deleted video]')).toBeInTheDocument();
+      expect(screen.getByText('deleted')).toBeInTheDocument();
+      expect(screen.getByText(/Earlier this year/i)).toBeInTheDocument();
+    });
+    view.unmount();
+  });
 });

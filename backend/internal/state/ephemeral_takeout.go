@@ -186,17 +186,48 @@ func (s *EphemeralStore) QueryImportedHistory(_ context.Context, userID, query, 
 	if totalParsed < len(rec.Entries) {
 		totalParsed = len(rec.Entries)
 	}
+	seenVideos := make(map[string]struct{}, len(rec.Entries))
+	unavailCount := 0
+	deletedCount := 0
+	privateCount := 0
+	for _, e := range rec.Entries {
+		if e.VideoID != "" {
+			seenVideos[e.VideoID] = struct{}{}
+		}
+		switch DetectVideoAvailability(e.SourceID, e.Title, e.Availability) {
+		case "deleted":
+			deletedCount++
+		case "private":
+			privateCount++
+		case "unavailable":
+			unavailCount++
+		}
+	}
+	var latestRep *models.HistoryRecoveryReport
+	if s.recoveryReports != nil {
+		if rep, exists := s.recoveryReports[userID]; exists {
+			rc := rep
+			recomputeReportStatsLocked(&rc, rec.Entries)
+			latestRep = &rc
+		}
+	}
 	return &models.ImportedWatchHistorySummary{
-		Source:       rec.Source,
-		ImportedAt:   &importedAt,
-		Count:        len(rec.Entries),
-		TotalParsed:  totalParsed,
-		TotalMatched: totalMatched,
-		Offset:       offset,
-		NextOffset:   nextOffset,
-		HasMore:      hasMore,
-		Items:        items,
-		TopChannels:  topChannels,
+		Source:           rec.Source,
+		ImportedAt:       &importedAt,
+		Count:            len(rec.Entries),
+		UniqueVideos:     len(seenVideos),
+		RepeatedViews:    maxInt(0, len(rec.Entries)-len(seenVideos)),
+		UnavailableCount: unavailCount,
+		DeletedCount:     deletedCount,
+		PrivateCount:     privateCount,
+		TotalParsed:      totalParsed,
+		TotalMatched:     totalMatched,
+		Offset:           offset,
+		NextOffset:       nextOffset,
+		HasMore:          hasMore,
+		Items:            items,
+		TopChannels:      topChannels,
+		LatestReport:     latestRep,
 	}, nil
 }
 
@@ -207,7 +238,7 @@ func (s *EphemeralStore) DeleteImportedHistoryItem(_ context.Context, userID, vi
 			trimmedID := strings.TrimSpace(videoID)
 			filtered := rec.Entries[:0]
 			for _, e := range rec.Entries {
-				if e.VideoID == trimmedID || e.ID == trimmedID || e.SourceID == strings.TrimPrefix(trimmedID, "yt_") {
+				if e.EventKey == trimmedID || e.ID == trimmedID || e.VideoID == trimmedID || e.SourceID == strings.TrimPrefix(trimmedID, "yt_") {
 					continue
 				}
 				filtered = append(filtered, e)

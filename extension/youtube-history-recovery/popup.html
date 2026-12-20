@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TubePlus History Recovery</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <h1>TubePlus History Recovery</h1>
+      <p class="sub">
+        Reads only the visible YouTube Watch History DOM in your active tab. No Google passwords or cookies are accessed.
+      </p>
+
+      <label class="auth-box">
+        <input id="authorizeCheck" type="checkbox" />
+        <span>I authorize scanning my visible YouTube Watch History on this tab.</span>
+      </label>
+
+      <div class="btn-row">
+        <button id="startBtn" class="primary" disabled>Start / Resume</button>
+        <button id="pauseBtn" disabled>Pause</button>
+        <button id="stopBtn" disabled>Stop</button>
+      </div>
+
+      <section class="stats" aria-live="polite">
+        <div class="stat"><span class="k">Status</span><strong id="statusVal">Idle</strong></div>
+        <div class="stat"><span class="k">Events</span><strong id="eventsVal">0</strong></div>
+        <div class="stat"><span class="k">Unique</span><strong id="uniqueVal">0</strong></div>
+        <div class="stat"><span class="k">Repeated</span><strong id="repeatedVal">0</strong></div>
+        <div class="stat"><span class="k">Deleted</span><strong id="deletedVal">0</strong></div>
+        <div class="stat"><span class="k">Private</span><strong id="privateVal">0</strong></div>
+        <div class="stat"><span class="k">Unavailable</span><strong id="unavailVal">0</strong></div>
+        <div class="stat"><span class="k">Scrolls</span><strong id="scrollsVal">0</strong></div>
+      </section>
+
+      <div class="divider"></div>
+      <div class="section-title">1. Local Export (Offline / Android)</div>
+      <button id="exportBtn" class="secondary" disabled>Export Recovery JSON</button>
+
+      <div class="divider"></div>
+      <div class="section-title">2. Sync to TubePlus (Optional)</div>
+      <label class="field">
+        <span>Backend URL</span>
+        <input id="backendUrl" type="url" value="https://tubeplus-backend.onrender.com" placeholder="https://tubeplus-backend.onrender.com" />
+      </label>
+      <label class="field">
+        <span>TubePlus Sync Token (JWT)</span>
+        <input id="syncToken" type="password" placeholder="Paste from TubePlus → History" />
+      </label>
+      <button id="syncBtn" class="primary" disabled>Sync Batches to TubePlus</button>
+      <div id="syncProgress" class="progress hidden">
+        <div id="syncBar" class="bar"></div>
+      </div>
+
+      <button id="clearBtn" class="ghost">Clear Local Extension Cache</button>
+      <div id="msg" class="msg"></div>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

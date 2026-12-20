@@ -140,6 +140,11 @@ func (s *Server) Router() http.Handler {
 			authR.Delete("/user/history/imports", s.ClearImportedHistory)
 			authR.Get("/user/history/youtube-status", s.GetHistoryYouTubeStatus)
 			authR.Post("/user/history/refresh", s.RefreshHistorySync)
+			authR.Post("/user/history/recovery/start", s.StartHistoryRecovery)
+			authR.Post("/user/history/recovery/batch", s.ImportHistoryRecoveryBatch)
+			authR.Post("/user/history/recovery/complete", s.CompleteHistoryRecovery)
+			authR.Get("/user/history/recovery/report", s.GetHistoryRecoveryReport)
+			authR.Post("/user/history/recovery/import-json", s.ImportRecoveryJSON)
 
 			authR.Get("/user/downloads", s.ListDownloadsHandler)
 			authR.Post("/user/downloads", s.UpsertDownloadHandler)

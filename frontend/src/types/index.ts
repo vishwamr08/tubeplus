@@ -227,6 +227,7 @@ export interface YouTubeAccountDetails {
 
 export interface ImportedWatchHistoryEntry {
   id: string;
+  eventKey?: string;
   videoId: string;
   sourceId: string;
   title: string;
@@ -236,13 +237,48 @@ export interface ImportedWatchHistoryEntry {
   channelId?: string;
   watchedAt: string;
   importedAt: string;
+  dateLabel?: string;
+  availability?: 'available' | 'unavailable' | 'deleted' | 'private' | string;
+  timestampPrecision?: 'exact' | 'date' | 'section' | 'unknown' | string;
+  recoveryRunId?: string;
   source: string;
+}
+
+export interface HistoryRecoveryReport {
+  runId: string;
+  source: string;
+  status: 'in_progress' | 'paused' | 'completed' | 'failed' | string;
+  startedAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  batchesReceived: number;
+  lastBatchIndex: number;
+  totalReceived: number;
+  newEventsAdded: number;
+  duplicatesSkipped: number;
+  repeatedViewsKept: number;
+  unavailableCount: number;
+  deletedCount: number;
+  privateCount: number;
+  missingTimeCount: number;
+  totalStoredEvents: number;
+  uniqueVideos: number;
+  earliestWatchedAt?: string;
+  latestWatchedAt?: string;
+  resumeCursor?: string;
+  persistenceMode?: string;
+  note?: string;
 }
 
 export interface ImportedWatchHistorySummary {
   source: string;
   importedAt?: string;
   count: number;
+  uniqueVideos?: number;
+  repeatedViews?: number;
+  unavailableCount?: number;
+  deletedCount?: number;
+  privateCount?: number;
   totalParsed?: number;
   skippedCount?: number;
   sourceEntry?: string;
@@ -254,6 +290,7 @@ export interface ImportedWatchHistorySummary {
   items: ImportedWatchHistoryEntry[];
   topChannels?: string[];
   topTopics?: string[];
+  latestReport?: HistoryRecoveryReport | null;
 }
 
 export interface HistoryYouTubeSyncStatus {

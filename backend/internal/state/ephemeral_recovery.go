@@ -1,0 +1,429 @@
+package state
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/vishwamr08/tubeplus/backend/internal/models"
+)
+
+const MaxRecoveryBatchSize = 500
+
+// DetectVideoAvailability classifies video availability honestly from title/status/id without fabricating metadata.
+func DetectVideoAvailability(rawVideoID, title, explicit string) string {
+	switch strings.ToLower(strings.TrimSpace(explicit)) {
+	case "deleted", "private", "unavailable", "available":
+		return strings.ToLower(strings.TrimSpace(explicit))
+	}
+	t := strings.ToLower(strings.TrimSpace(title))
+	if strings.Contains(t, "[deleted video]") || strings.Contains(t, "deleted video") || strings.Contains(t, "video has been deleted") {
+		return "deleted"
+	}
+	if strings.Contains(t, "[private video]") || strings.Contains(t, "private video") || strings.Contains(t, "video is private") {
+		return "private"
+	}
+	if strings.Contains(t, "video unavailable") ||
+		strings.Contains(t, "unavailable video") ||
+		strings.Contains(t, "no longer available") ||
+		strings.Contains(t, "has been removed") ||
+		strings.Contains(t, "removed video") ||
+		strings.TrimSpace(rawVideoID) == "" {
+		return "unavailable"
+	}
+	return "available"
+}
+
+func computeRecoveryEventKey(source, videoID, watchedAtKey, dateLabel, availability, explicit string) string {
+	if exp := strings.TrimSpace(explicit); exp != "" {
+		sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(source)) + "|exp|" + exp))
+		return "evt_" + hex.EncodeToString(sum[:8])
+	}
+	raw := strings.Join([]string{
+		strings.ToLower(strings.TrimSpace(source)),
+		strings.TrimSpace(videoID),
+		strings.TrimSpace(watchedAtKey),
+		strings.ToLower(strings.TrimSpace(dateLabel)),
+		strings.ToLower(strings.TrimSpace(availability)),
+	}, "|")
+	sum := sha256.Sum256([]byte(raw))
+	return "evt_" + hex.EncodeToString(sum[:8])
+}
+
+func entryCanonicalEventKey(e models.ImportedWatchHistoryEntry) string {
+	if e.EventKey != "" {
+		return e.EventKey
+	}
+	tsKey := ""
+	if !e.WatchedAt.IsZero() {
+		tsKey = e.WatchedAt.UTC().Format(time.RFC3339)
+	}
+	return computeRecoveryEventKey(e.Source, e.VideoID, tsKey, e.DateLabel, e.Availability, "")
+}
+
+func recomputeReportStatsLocked(report *models.HistoryRecoveryReport, entries []models.ImportedWatchHistoryEntry) {
+	seenVideos := make(map[string]struct{}, len(entries))
+	unavail := 0
+	deleted := 0
+	private := 0
+	missingTime := 0
+	var earliest *time.Time
+	var latest *time.Time
+	for _, e := range entries {
+		if e.VideoID != "" {
+			seenVideos[e.VideoID] = struct{}{}
+		}
+		switch DetectVideoAvailability(e.SourceID, e.Title, e.Availability) {
+		case "deleted":
+			deleted++
+		case "private":
+			private++
+		case "unavailable":
+			unavail++
+		}
+		if e.TimestampPrecision == "unknown" || e.WatchedAt.IsZero() {
+			missingTime++
+		} else {
+			t := e.WatchedAt.UTC()
+			if earliest == nil || t.Before(*earliest) {
+				tc := t
+				earliest = &tc
+			}
+			if latest == nil || t.After(*latest) {
+				tc := t
+				latest = &tc
+			}
+		}
+	}
+	report.TotalStoredEvents = len(entries)
+	report.UniqueVideos = len(seenVideos)
+	report.RepeatedViewsKept = maxInt(0, len(entries)-len(seenVideos))
+	report.UnavailableCount = unavail
+	report.DeletedCount = deleted
+	report.PrivateCount = private
+	report.MissingTimeCount = missingTime
+	report.EarliestWatchedAt = earliest
+	report.LatestWatchedAt = latest
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// StartOrResumeRecovery initializes a new recovery run or returns an existing run for resumption.
+func (s *EphemeralStore) StartOrResumeRecovery(_ context.Context, userID string, req models.HistoryRecoveryStartRequest) (*models.HistoryRecoveryReport, error) {
+	if userID == "" {
+		return nil, errors.New("userId is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recoveryReports == nil {
+		s.recoveryReports = make(map[string]models.HistoryRecoveryReport)
+	}
+	now := time.Now().UTC()
+	source := strings.TrimSpace(req.Source)
+	if source == "" {
+		source = "chrome_extension"
+	}
+	if req.RunID != "" {
+		if existing, ok := s.recoveryReports[userID]; ok && existing.RunID == req.RunID {
+			if existing.Status == "paused" || existing.Status == "failed" {
+				existing.Status = "in_progress"
+			}
+			if req.ResumeCursor != "" {
+				existing.ResumeCursor = req.ResumeCursor
+			}
+			existing.UpdatedAt = now
+			recomputeReportStatsLocked(&existing, s.importedHistory[userID].Entries)
+			s.recoveryReports[userID] = existing
+			cp := existing
+			return &cp, nil
+		}
+	}
+	runID := strings.TrimSpace(req.RunID)
+	if runID == "" {
+		runID = "rec_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	}
+	report := models.HistoryRecoveryReport{
+		RunID:          runID,
+		Source:         source,
+		Status:         "in_progress",
+		StartedAt:      now,
+		UpdatedAt:      now,
+		LastBatchIndex: -1,
+		ResumeCursor:   strings.TrimSpace(req.ResumeCursor),
+	}
+	recomputeReportStatsLocked(&report, s.importedHistory[userID].Entries)
+	s.recoveryReports[userID] = report
+	cp := report
+	return &cp, nil
+}
+
+// MergeImportedHistoryBatch idempotently merges a recovery batch into imported history,
+// deduplicating only identical source events while preserving repeated views & original timestamps.
+func (s *EphemeralStore) MergeImportedHistoryBatch(_ context.Context, userID string, req models.HistoryRecoveryBatchRequest) (*models.HistoryRecoveryReport, error) {
+	if userID == "" {
+		return nil, errors.New("userId is required")
+	}
+	if len(req.Entries) > MaxRecoveryBatchSize {
+		return nil, fmt.Errorf("batch exceeds maximum size of %d entries", MaxRecoveryBatchSize)
+	}
+	s.mu.Lock()
+	if s.importedHistory == nil {
+		s.importedHistory = make(map[string]models.ImportedWatchHistoryRecord)
+	}
+	if s.recoveryReports == nil {
+		s.recoveryReports = make(map[string]models.HistoryRecoveryReport)
+	}
+	now := time.Now().UTC()
+	source := strings.TrimSpace(req.Source)
+	if source == "" {
+		source = "chrome_extension"
+	}
+	runID := strings.TrimSpace(req.RunID)
+	if runID == "" {
+		if existing, ok := s.recoveryReports[userID]; ok && existing.RunID != "" {
+			runID = existing.RunID
+		} else {
+			runID = "rec_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+		}
+	}
+
+	report, hasReport := s.recoveryReports[userID]
+	if !hasReport || report.RunID != runID {
+		report = models.HistoryRecoveryReport{
+			RunID:          runID,
+			Source:         source,
+			Status:         "in_progress",
+			StartedAt:      now,
+			UpdatedAt:      now,
+			LastBatchIndex: -1,
+		}
+	}
+	if source != "" {
+		report.Source = source
+	}
+
+	rec := s.importedHistory[userID]
+	existingKeys := make(map[string]struct{}, len(rec.Entries)+len(req.Entries))
+	for _, e := range rec.Entries {
+		existingKeys[entryCanonicalEventKey(e)] = struct{}{}
+	}
+
+	added := 0
+	dups := 0
+	for _, in := range req.Entries {
+		vURL := strings.TrimSpace(in.VideoURL)
+		rawID := strings.TrimPrefix(strings.TrimSpace(in.VideoID), "yt_")
+		if rawID == "" {
+			rawID = strings.TrimSpace(in.SourceID)
+		}
+		if rawID == "" && vURL != "" {
+			rawID = extractTakeoutVideoID(vURL)
+		}
+		title := cleanTakeoutTitle(in.Title)
+		avail := DetectVideoAvailability(rawID, title, in.Availability)
+
+		// Skip rows that have neither a video ID nor an unavailable/deleted/private status label
+		if rawID == "" && avail == "available" {
+			dups++
+			continue
+		}
+		if title == "" {
+			switch avail {
+			case "deleted":
+				title = "[Deleted video]"
+			case "private":
+				title = "[Private video]"
+			case "unavailable":
+				title = "[Unavailable video]"
+			default:
+				dups++
+				continue
+			}
+		}
+
+		videoID := ""
+		if rawID != "" {
+			videoID = "yt_" + rawID
+		} else {
+			sum := sha256.Sum256([]byte(avail + "|" + title + "|" + strings.TrimSpace(in.DateLabel) + "|" + strings.TrimSpace(in.EventKey)))
+			rawID = "missing_" + hex.EncodeToString(sum[:5])
+			videoID = "yt_" + rawID
+		}
+		if vURL == "" && !strings.HasPrefix(rawID, "missing_") {
+			vURL = "https://www.youtube.com/watch?v=" + rawID
+		}
+
+		// Parse timestamp strictly without fabricating exact watch times
+		var watchedAt time.Time
+		precision := strings.ToLower(strings.TrimSpace(in.TimestampPrecision))
+		if ts := parseAnyTakeoutTime(in.WatchedAt); !ts.IsZero() {
+			watchedAt = ts
+			if precision == "" {
+				precision = "exact"
+			}
+		} else if ts := parseAnyTakeoutTime(in.DateLabel); !ts.IsZero() {
+			watchedAt = ts
+			if precision == "" {
+				precision = "date"
+			}
+		} else if precision == "" {
+			if strings.TrimSpace(in.DateLabel) != "" {
+				precision = "section"
+			} else {
+				precision = "unknown"
+			}
+		}
+
+		watchedAtKey := ""
+		if !watchedAt.IsZero() {
+			watchedAtKey = watchedAt.UTC().Format(time.RFC3339)
+		}
+		eventKey := computeRecoveryEventKey(source, videoID, watchedAtKey, in.DateLabel, avail, in.EventKey)
+		if _, exists := existingKeys[eventKey]; exists {
+			dups++
+			continue
+		}
+		existingKeys[eventKey] = struct{}{}
+
+		chURL := strings.TrimSpace(in.ChannelURL)
+		chID := strings.TrimSpace(in.ChannelID)
+		if chID == "" && chURL != "" {
+			chID = extractTakeoutChannelID(chURL)
+		}
+
+		rec.Entries = append(rec.Entries, models.ImportedWatchHistoryEntry{
+			ID:                 eventKey,
+			EventKey:           eventKey,
+			VideoID:            videoID,
+			SourceID:           rawID,
+			Title:              title,
+			VideoURL:           vURL,
+			ChannelName:        strings.TrimSpace(in.ChannelName),
+			ChannelURL:         chURL,
+			ChannelID:          chID,
+			WatchedAt:          watchedAt,
+			ImportedAt:         now,
+			DateLabel:          strings.TrimSpace(in.DateLabel),
+			Availability:       avail,
+			TimestampPrecision: precision,
+			RecoveryRunID:      runID,
+			Source:             source,
+		})
+		added++
+		if len(rec.Entries) >= maxImportedHistoryEntries {
+			break
+		}
+	}
+
+	sort.SliceStable(rec.Entries, func(i, j int) bool {
+		if rec.Entries[i].WatchedAt.IsZero() != rec.Entries[j].WatchedAt.IsZero() {
+			return !rec.Entries[i].WatchedAt.IsZero()
+		}
+		return rec.Entries[i].WatchedAt.After(rec.Entries[j].WatchedAt)
+	})
+	rec.Source = source
+	rec.ImportedAt = now
+	rec.TotalParsed = maxInt(rec.TotalParsed+len(req.Entries), len(rec.Entries))
+	s.importedHistory[userID] = rec
+
+	report.BatchesReceived++
+	if req.BatchIndex > report.LastBatchIndex {
+		report.LastBatchIndex = req.BatchIndex
+	}
+	report.TotalReceived += len(req.Entries)
+	report.NewEventsAdded += added
+	report.DuplicatesSkipped += dups
+	if req.ResumeCursor != "" {
+		report.ResumeCursor = req.ResumeCursor
+	}
+	report.UpdatedAt = now
+	if req.IsFinal {
+		report.Status = "completed"
+		doneAt := now
+		report.CompletedAt = &doneAt
+	} else {
+		report.Status = "in_progress"
+	}
+	recomputeReportStatsLocked(&report, rec.Entries)
+	s.recoveryReports[userID] = report
+	cp := report
+	s.mu.Unlock()
+
+	s.triggerAsyncSnapshot()
+	return &cp, nil
+}
+
+// CompleteRecovery marks the active recovery session completed, paused, or failed and returns the report.
+func (s *EphemeralStore) CompleteRecovery(_ context.Context, userID string, req models.HistoryRecoveryCompleteRequest) (*models.HistoryRecoveryReport, error) {
+	if userID == "" {
+		return nil, errors.New("userId is required")
+	}
+	s.mu.Lock()
+	if s.recoveryReports == nil {
+		s.recoveryReports = make(map[string]models.HistoryRecoveryReport)
+	}
+	now := time.Now().UTC()
+	report, ok := s.recoveryReports[userID]
+	if !ok {
+		report = models.HistoryRecoveryReport{
+			RunID:     strings.TrimSpace(req.RunID),
+			Source:    "chrome_extension",
+			StartedAt: now,
+		}
+		if report.RunID == "" {
+			report.RunID = "rec_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+		}
+	}
+	st := strings.ToLower(strings.TrimSpace(req.Status))
+	switch st {
+	case "paused", "failed", "completed":
+		report.Status = st
+	default:
+		report.Status = "completed"
+	}
+	if req.ResumeCursor != "" {
+		report.ResumeCursor = req.ResumeCursor
+	}
+	if req.Note != "" {
+		report.Note = strings.TrimSpace(req.Note)
+	}
+	report.UpdatedAt = now
+	if report.Status == "completed" {
+		doneAt := now
+		report.CompletedAt = &doneAt
+	}
+	recomputeReportStatsLocked(&report, s.importedHistory[userID].Entries)
+	s.recoveryReports[userID] = report
+	cp := report
+	s.mu.Unlock()
+
+	s.triggerAsyncSnapshot()
+	return &cp, nil
+}
+
+// GetLatestRecoveryReport returns the authenticated user's most recent watch-history recovery report.
+func (s *EphemeralStore) GetLatestRecoveryReport(_ context.Context, userID string) (*models.HistoryRecoveryReport, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.recoveryReports == nil {
+		return nil, nil
+	}
+	report, ok := s.recoveryReports[userID]
+	if !ok {
+		return nil, nil
+	}
+	recomputeReportStatsLocked(&report, s.importedHistory[userID].Entries)
+	cp := report
+	return &cp, nil
+}

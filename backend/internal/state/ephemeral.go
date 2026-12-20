@@ -48,6 +48,7 @@ type EphemeralStore struct {
 	downloads       map[string]map[string]models.DownloadRecord
 	recFeedback     map[string][]models.RecommendationFeedback
 	importedHistory map[string]models.ImportedWatchHistoryRecord
+	recoveryReports map[string]models.HistoryRecoveryReport
 	snapshotPath    string
 	stopSnapshot    chan struct{}
 	triggerSnapCh   chan struct{}

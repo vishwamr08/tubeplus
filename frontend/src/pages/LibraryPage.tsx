@@ -223,6 +223,71 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     staleTime: 60_000,
   });
 
+  const recoveryReportQ = useQuery({
+    queryKey: ['history-recovery-report', user?.id],
+    queryFn: api.getHistoryRecoveryReport,
+    enabled: ENABLE_YOUTUBE_HISTORY_IMPORT && Boolean(user) && section === 'history',
+    staleTime: 30_000,
+  });
+
+  const recoveryJsonImportMutation = useMutation({
+    mutationFn: async (file: File) => {
+      if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+        throw new Error('YouTube watch-history import is temporarily disabled.');
+      }
+      if (!user) {
+        throw new Error('Sign in to TubePlus to sync a Recovery JSON export.');
+      }
+      if (!file || file.size === 0) {
+        throw new Error('Selected recovery JSON file is empty.');
+      }
+      setTakeoutError(null);
+      setTakeoutStatusLabel(`Importing recovery JSON ${file.name} in batches...`);
+      const text = await file.text();
+      const parsed = JSON.parse(text.replace(/^\uFEFF/, '')) as {
+        runId?: string;
+        source?: string;
+        entries?: Array<Record<string, unknown>>;
+        items?: Array<Record<string, unknown>>;
+      };
+      const entries = Array.isArray(parsed)
+        ? (parsed as Array<Record<string, unknown>>)
+        : Array.isArray(parsed.entries)
+        ? parsed.entries
+        : Array.isArray(parsed.items)
+        ? parsed.items
+        : [];
+      if (!entries.length) {
+        throw new Error('Recovery JSON contains no watch-history entries.');
+      }
+      return api.importRecoveryJSON({
+        runId: Array.isArray(parsed) ? undefined : parsed.runId,
+        source: Array.isArray(parsed) ? 'recovery_json' : parsed.source || 'chrome_extension',
+        entries,
+      });
+    },
+    onSuccess: (report) => {
+      setTakeoutStatusLabel(null);
+      setTakeoutError(null);
+      qc.setQueryData(['history-recovery-report', user?.id], {
+        report,
+        enabled: true,
+        persistenceMode: report.persistenceMode,
+      });
+      void qc.invalidateQueries({ queryKey: ['imported-history'] });
+      void qc.invalidateQueries({ queryKey: ['history-youtube-status'] });
+      showToast(
+        `Recovered ${report.newEventsAdded.toLocaleString()} new events (${report.repeatedViewsKept.toLocaleString()} repeated kept, ${report.duplicatesSkipped.toLocaleString()} duplicates skipped)`,
+      );
+    },
+    onError: (err) => {
+      setTakeoutStatusLabel(null);
+      const msg = err instanceof Error ? err.message : 'Failed importing recovery JSON';
+      setTakeoutError(msg);
+      showToast(msg);
+    },
+  });
+
   const refreshHistorySyncMutation = useMutation({
     mutationFn: async () => {
       if (ENABLE_YOUTUBE_HISTORY_IMPORT) {
@@ -1203,9 +1268,10 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                   const mergedNativeIds = new Set(allHistory.map((v) => v.id));
                   const importedList: ImportedWatchHistoryEntry[] = [];
                   for (const item of combinedRaw) {
-                    if (seenIds.has(item.videoId)) continue;
+                    const dedupeKey = item.eventKey || item.id || item.videoId;
+                    if (seenIds.has(dedupeKey)) continue;
                     if (historyViewMode === 'merged' && mergedNativeIds.has(item.videoId)) continue;
-                    seenIds.add(item.videoId);
+                    seenIds.add(dedupeKey);
                     importedList.push(item);
                   }
                   const qLower = historyFilter.trim().toLowerCase();
@@ -1287,8 +1353,36 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                     }
                   };
 
+                  const activeReport = recoveryReportQ.data?.report || importedHistoryQ.data?.latestReport || null;
                   return (
                     <div className="pt-6 mt-6 border-t border-black/10 dark:border-white/10 space-y-3">
+                      {activeReport && (
+                        <div className="rounded-xl border border-black/10 dark:border-white/10 bg-[#f9f9f9] dark:bg-[#181818] p-3 text-xs space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                              Recovery Report ({activeReport.source})
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-black/[0.06] dark:bg-white/[0.12] text-[11px] font-medium capitalize">
+                              {activeReport.status.replace('_', ' ')}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Events:</span> <strong>{activeReport.totalStoredEvents.toLocaleString()}</strong></div>
+                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Unique:</span> <strong>{activeReport.uniqueVideos.toLocaleString()}</strong></div>
+                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Repeated kept:</span> <strong>{activeReport.repeatedViewsKept.toLocaleString()}</strong></div>
+                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Dup skipped:</span> <strong>{activeReport.duplicatesSkipped.toLocaleString()}</strong></div>
+                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Deleted:</span> <strong>{activeReport.deletedCount.toLocaleString()}</strong></div>
+                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Private:</span> <strong>{activeReport.privateCount.toLocaleString()}</strong></div>
+                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Unavailable:</span> <strong>{activeReport.unavailableCount.toLocaleString()}</strong></div>
+                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Storage:</span> <strong className="capitalize">{activeReport.persistenceMode || 'ephemeral'}</strong></div>
+                          </div>
+                          {(activeReport.earliestWatchedAt || activeReport.latestWatchedAt) && (
+                            <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">
+                              Range: {activeReport.earliestWatchedAt ? new Date(activeReport.earliestWatchedAt).toLocaleDateString() : '—'} to {activeReport.latestWatchedAt ? new Date(activeReport.latestWatchedAt).toLocaleDateString() : '—'}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <h2 className="text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
@@ -1331,7 +1425,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                                 <div className="space-y-2">
                                   {g.items.map((entry) => (
                                     <div
-                                      key={entry.id}
+                                      key={entry.eventKey || entry.id}
                                       className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-[#f2f2f2] dark:hover:bg-[#1f1f1f] transition-colors"
                                     >
                                       <Link
@@ -1348,9 +1442,20 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                                           <div className="text-sm font-medium line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]">
                                             {entry.title}
                                           </div>
-                                          <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
-                                            {entry.channelName || 'YouTube'} • Watched{' '}
-                                            {new Date(entry.watchedAt).toLocaleDateString()}
+                                          <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5 flex flex-wrap items-center gap-1.5">
+                                            <span>
+                                              {entry.channelName || 'YouTube'} •{' '}
+                                              {entry.timestampPrecision === 'unknown'
+                                                ? entry.dateLabel || 'Date unknown'
+                                                : entry.timestampPrecision === 'section'
+                                                ? entry.dateLabel || 'Recovered'
+                                                : `Watched ${new Date(entry.watchedAt).toLocaleDateString()}`}
+                                            </span>
+                                            {entry.availability && entry.availability !== 'available' && (
+                                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold capitalize">
+                                                {entry.availability}
+                                              </span>
+                                            )}
                                           </div>
                                         </div>
                                       </Link>
@@ -1358,12 +1463,13 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                                         type="button"
                                         aria-label="Remove imported entry"
                                         onClick={() => {
+                                          const deleteKey = entry.eventKey || entry.id || entry.videoId;
                                           if (user) {
-                                            void api.deleteImportedHistoryItem(entry.videoId).catch(() => {});
+                                            void api.deleteImportedHistoryItem(deleteKey).catch(() => {});
                                           }
-                                          void deleteTakeoutArchiveItem(takeoutScope, entry.videoId);
-                                          setExtraImportedItems((prev) => prev.filter((i) => i.id !== entry.id));
-                                          const nextItems = (importedHistoryQ.data?.items || []).filter((i) => i.id !== entry.id);
+                                          void deleteTakeoutArchiveItem(takeoutScope, deleteKey);
+                                          setExtraImportedItems((prev) => prev.filter((i) => (i.eventKey || i.id) !== (entry.eventKey || entry.id)));
+                                          const nextItems = (importedHistoryQ.data?.items || []).filter((i) => (i.eventKey || i.id) !== (entry.eventKey || entry.id));
                                           const nextSummary: ImportedWatchHistorySummary = {
                                             ...(importedHistoryQ.data || { source: 'google_takeout', count: 0, items: [] }),
                                             count: Math.max(0, totalImportedCount - 1),
@@ -1487,6 +1593,45 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                         <span>Clear saved import ({importedHistoryQ.data.count.toLocaleString()})</span>
                       </button>
                     )}
+                    <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-1.5">
+                      <div className="text-[11px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                        Chrome Extension Recovery
+                      </div>
+                      <label className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium cursor-pointer hover:opacity-90">
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{recoveryJsonImportMutation.isPending ? 'Importing...' : 'Import Recovery JSON'}</span>
+                        <input
+                          type="file"
+                          accept=".json,.JSON,application/json"
+                          disabled={recoveryJsonImportMutation.isPending}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) recoveryJsonImportMutation.mutate(f);
+                          }}
+                          className="sr-only"
+                        />
+                      </label>
+                      {user && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const tok = localStorage.getItem('tubeplus_auth_token') || '';
+                            if (!tok) {
+                              showToast('Sign in first to copy a TubePlus sync token.');
+                              return;
+                            }
+                            void navigator.clipboard?.writeText(tok).then(
+                              () => showToast('Copied TubePlus Sync Token (keep private; paste in extension)'),
+                              () => showToast('Could not access clipboard'),
+                            );
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full border border-black/15 dark:border-white/15 text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/10"
+                        >
+                          <span>Copy Sync Token for Extension</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </aside>
@@ -2039,6 +2184,24 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                     e.target.value = '';
                     if (file) {
                       takeoutImportMutation.mutate(file);
+                      setHistoryControlsOpen(false);
+                    }
+                  }}
+                  className="sr-only"
+                />
+              </label>
+              <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-xs font-medium cursor-pointer">
+                <Download className="w-3.5 h-3.5" />
+                <span>{recoveryJsonImportMutation.isPending ? 'Importing...' : 'Import Recovery JSON'}</span>
+                <input
+                  type="file"
+                  accept=".json,.JSON,application/json"
+                  disabled={recoveryJsonImportMutation.isPending}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) {
+                      recoveryJsonImportMutation.mutate(f);
                       setHistoryControlsOpen(false);
                     }
                   }}

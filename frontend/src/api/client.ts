@@ -25,6 +25,7 @@ import type {
   YouTubeLikedVideosResponse,
   YouTubeSubscriptionsFeedResponse,
   ImportedWatchHistorySummary,
+  HistoryRecoveryReport,
   HistoryYouTubeSyncStatus,
 } from '../types';
 
@@ -237,7 +238,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
 
     const maxAttempts = method === 'GET' ? 3 : 1;
-    const isTakeoutUpload = path.startsWith('/api/user/history/import-takeout');
+    const isTakeoutUpload =
+      path.startsWith('/api/user/history/import-takeout') ||
+      path.startsWith('/api/user/history/recovery/import-json');
     const timeoutMs = isTakeoutUpload
       ? 180000
       : path.startsWith('/api/home') || path.startsWith('/api/health')
@@ -917,6 +920,29 @@ export const api = {
       } as HistoryYouTubeSyncStatus;
     }
     return request<HistoryYouTubeSyncStatus>('/api/user/history/refresh', { method: 'POST' });
+  },
+
+  getHistoryRecoveryReport: async () => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      return { report: null, enabled: false } as { report: HistoryRecoveryReport | null; enabled: boolean; persistenceMode?: string };
+    }
+    return request<{ report: HistoryRecoveryReport | null; enabled: boolean; persistenceMode?: string }>(
+      '/api/user/history/recovery/report',
+    );
+  },
+
+  importRecoveryJSON: async (payload: {
+    runId?: string;
+    source?: string;
+    entries: Array<Record<string, unknown>>;
+  }) => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      throw new ApiError('YouTube watch-history import is temporarily disabled.', 503);
+    }
+    return request<HistoryRecoveryReport>('/api/user/history/recovery/import-json', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   getSearchHistory: async () => {
