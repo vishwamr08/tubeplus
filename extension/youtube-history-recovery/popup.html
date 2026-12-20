@@ -10,16 +10,11 @@
     <main class="wrap">
       <h1>TubePlus History Recovery</h1>
       <p class="sub">
-        Reads only the visible YouTube Watch History DOM in your active tab. No Google passwords or cookies are accessed.
+        Click <strong>Start / Resume</strong> on your YouTube History tab to recover accessible watch activity. No Google passwords or session cookies are accessed.
       </p>
 
-      <label class="auth-box">
-        <input id="authorizeCheck" type="checkbox" />
-        <span>I authorize scanning my visible YouTube Watch History on this tab.</span>
-      </label>
-
       <div class="btn-row">
-        <button id="startBtn" class="primary" disabled>Start / Resume</button>
+        <button id="startBtn" class="primary">Start / Resume</button>
         <button id="pauseBtn" disabled>Pause</button>
         <button id="stopBtn" disabled>Stop</button>
       </div>
@@ -48,6 +43,10 @@
       <label class="field">
         <span>TubePlus Sync Token (JWT)</span>
         <input id="syncToken" type="password" placeholder="Paste from TubePlus → History" />
+      </label>
+      <label class="toggle-row">
+        <input id="autoSyncToggle" type="checkbox" checked />
+        <span>Auto-sync to TubePlus after extraction finishes (when configured)</span>
       </label>
       <button id="syncBtn" class="primary" disabled>Sync Batches to TubePlus</button>
       <div id="syncProgress" class="progress hidden">

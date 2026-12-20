@@ -9,10 +9,9 @@ body {
 .wrap { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 h1 { margin: 0; font-size: 15px; font-weight: 700; }
 .sub { margin: 0; font-size: 11px; color: #aaaaaa; line-height: 1.4; }
-.auth-box {
+.toggle-row {
   display: flex; align-items: flex-start; gap: 8px;
-  background: #1a1a1a; border: 1px solid #303030; border-radius: 10px;
-  padding: 8px; font-size: 11px; line-height: 1.35; cursor: pointer;
+  font-size: 11px; color: #d0d0d0; line-height: 1.35; cursor: pointer;
 }
 .btn-row { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 6px; }
 button {

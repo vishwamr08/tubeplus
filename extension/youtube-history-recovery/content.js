@@ -113,6 +113,31 @@
     return events;
   }
 
+  function detectSignedOutYouTube() {
+    const bodyText = (document.body?.innerText || '').toLowerCase();
+    const hasSignInCta = Boolean(
+      document.querySelector('a[href*="accounts.google.com/ServiceLogin"], ytd-button-renderer a[href*="ServiceLogin"], ytm-button-renderer a[href*="ServiceLogin"]')
+    );
+    const hasSignedOutHistoryMsg =
+      bodyText.includes('keep track of what you watch') ||
+      bodyText.includes("watch history isn't viewable when signed out") ||
+      bodyText.includes('sign in to see your watch history');
+    const hasHistoryCards = Boolean(
+      document.querySelector('ytd-video-renderer, ytd-reel-item-renderer, ytm-video-with-context-renderer, ytm-reel-item-renderer')
+    );
+    return !hasHistoryCards && (hasSignedOutHistoryMsg || hasSignInCta);
+  }
+
+  function detectHistorySurface() {
+    const host = location.hostname.toLowerCase();
+    const path = location.pathname.toLowerCase();
+    const isHistoryPath = /^\/feed\/history(?:\/|$)/.test(path);
+    if (!isHistoryPath) return null;
+    if (host === 'm.youtube.com') return 'mobile';
+    if (host === 'www.youtube.com' || host === 'youtube.com') return 'desktop';
+    return null;
+  }
+
   async function saveState(state) {
     await chrome.storage.local.set({ [STATE_KEY]: state });
     chrome.runtime.sendMessage({ type: 'RECOVERY_PROGRESS', state }).catch(() => {});
@@ -154,6 +179,32 @@
     const maxItems = Math.max(100, opts.maxItems || 250000);
     const scrollDelayMs = Math.max(800, opts.scrollDelayMs || 1600);
 
+    const surface = detectHistorySurface();
+    if (!surface) {
+      running = false;
+      await saveState({
+        status: 'error',
+        error: 'Open https://www.youtube.com/feed/history or https://m.youtube.com/feed/history first.',
+        updatedAt: new Date().toISOString(),
+        entries: [],
+        stats: computeStats([]),
+      });
+      return;
+    }
+
+    if (detectSignedOutYouTube()) {
+      running = false;
+      await saveState({
+        status: 'error',
+        surface,
+        error: 'You appear to be signed out of YouTube. Sign in to your Google/YouTube account on this tab and click Start / Resume again.',
+        updatedAt: new Date().toISOString(),
+        entries: [],
+        stats: computeStats([]),
+      });
+      return;
+    }
+
     let state = (await loadState()) || {};
     const entryMap = new Map();
     if (Array.isArray(state.entries)) {
@@ -166,6 +217,7 @@
       ...state,
       runId: state.runId || `ext_${Date.now().toString(36)}`,
       status: 'scanning',
+      surface,
       pageUrl: location.href,
       startedAt: state.startedAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -234,12 +286,23 @@
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || !msg.type) return;
     if (msg.type === 'RECOVERY_START') {
-      if (!/youtube\.com\/feed\/history/i.test(location.href)) {
-        sendResponse({ ok: false, error: 'Open https://www.youtube.com/feed/history (or m.youtube.com/feed/history) first.' });
+      const surface = detectHistorySurface();
+      if (!surface) {
+        sendResponse({
+          ok: false,
+          error: 'Open https://www.youtube.com/feed/history or https://m.youtube.com/feed/history first.',
+        });
+        return;
+      }
+      if (detectSignedOutYouTube()) {
+        sendResponse({
+          ok: false,
+          error: 'You appear to be signed out of YouTube. Sign in on this tab and try Start / Resume again.',
+        });
         return;
       }
       void runRecoveryLoop(msg.opts || {});
-      sendResponse({ ok: true });
+      sendResponse({ ok: true, surface });
     } else if (msg.type === 'RECOVERY_PAUSE') {
       paused = true;
       sendResponse({ ok: true });
