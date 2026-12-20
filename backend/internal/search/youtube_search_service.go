@@ -124,10 +124,18 @@ func (s *YouTubeSearchService) Search(ctx context.Context, p YouTubeQueryParams)
 		return nil, err
 	}
 
+	wantsShorts := strings.EqualFold(strings.TrimSpace(p.Duration), "short") || strings.EqualFold(strings.TrimSpace(p.Type), "short")
 	items := make([]models.Video, 0, len(ytRes.Videos))
 	seen := make(map[string]bool, len(ytRes.Videos))
 	for _, v := range ytRes.Videos {
-		if seen[v.ID] {
+		if seen[v.ID] || !models.IsValidPlayableVideo(v) {
+			continue
+		}
+		isShort := models.IsShortVideo(v)
+		if !wantsShorts && isShort {
+			continue
+		}
+		if wantsShorts && !isShort {
 			continue
 		}
 		seen[v.ID] = true

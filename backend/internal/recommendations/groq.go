@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -17,10 +16,12 @@ import (
 const groqEndpoint = "https://api.groq.com/openai/v1/chat/completions"
 
 type Service struct {
-	apiKey string
-	model  string
-	http   *http.Client
-	cache  *cache.Cache
+	apiKey  string
+	model   string
+	http    *http.Client
+	cache   *cache.Cache
+	weights Weights
+	tracker *ShownTracker
 }
 
 func NewService(apiKey, model string, c *cache.Cache) *Service {
@@ -28,11 +29,37 @@ func NewService(apiKey, model string, c *cache.Cache) *Service {
 		model = "llama-3.3-70b-versatile"
 	}
 	return &Service{
-		apiKey: strings.TrimSpace(apiKey),
-		model:  model,
-		http:   &http.Client{Timeout: 12 * time.Second},
-		cache:  c,
+		apiKey:  strings.TrimSpace(apiKey),
+		model:   model,
+		http:    &http.Client{Timeout: 12 * time.Second},
+		cache:   c,
+		weights: DefaultWeights(),
+		tracker: NewShownTracker(defaultMaxShownPerUser, defaultShownTTL),
 	}
+}
+
+func (s *Service) Weights() Weights {
+	if s == nil {
+		return DefaultWeights()
+	}
+	return s.weights
+}
+
+func (s *Service) SetWeights(w Weights) {
+	if s == nil {
+		return
+	}
+	s.weights = w
+}
+
+func (s *Service) ShownTracker() *ShownTracker {
+	if s == nil {
+		return nil
+	}
+	if s.tracker == nil {
+		s.tracker = NewShownTracker(defaultMaxShownPerUser, defaultShownTTL)
+	}
+	return s.tracker
 }
 
 func (s *Service) Enabled() bool {
@@ -74,10 +101,21 @@ func (s *Service) RankPersonalized(
 		return models.RecommendationsResult{Items: []models.Video{}, Reason: "No videos available yet"}
 	}
 
-	// Build strict allowlist of real IDs so AI can never invent videos
+	// Build strict allowlist of real valid non-Short IDs so AI can never invent videos or leak Shorts
+	cleanCandidates := make([]models.Video, 0, len(candidates))
 	byID := make(map[string]models.Video, len(candidates))
 	for _, v := range candidates {
+		if !models.IsValidPlayableVideo(v) || models.IsShortVideo(v) {
+			continue
+		}
+		if _, exists := byID[v.ID]; exists {
+			continue
+		}
 		byID[v.ID] = v
+		cleanCandidates = append(cleanCandidates, v)
+	}
+	if len(cleanCandidates) == 0 {
+		return models.RecommendationsResult{Items: []models.Video{}, Reason: "No matching playable videos available yet"}
 	}
 
 	if s.Enabled() && (len(history) > 0 || len(liked) > 0) {
@@ -94,7 +132,7 @@ func (s *Service) RankPersonalized(
 			}
 			likeTitles = append(likeTitles, fmt.Sprintf("- %s (%s)", v.Title, v.Category))
 		}
-		for i, v := range candidates {
+		for i, v := range cleanCandidates {
 			if i >= 20 {
 				break
 			}
@@ -119,7 +157,7 @@ func (s *Service) RankPersonalized(
 						seen[id] = true
 					}
 				}
-				for _, v := range candidates {
+				for _, v := range cleanCandidates {
 					if !seen[v.ID] {
 						ordered = append(ordered, v)
 					}
@@ -137,41 +175,20 @@ func (s *Service) RankPersonalized(
 		}
 	}
 
-	// Deterministic interest-scoring fallback based on history + likes categories
-	catAffinity := make(map[string]int)
-	watchedIDs := make(map[string]bool)
-	for _, h := range history {
-		watchedIDs[h.ID] = true
-		if h.Category != "" {
-			catAffinity[strings.ToLower(h.Category)] += 2
-		}
+	// Deterministic weighted scoring engine (liked 30%, history 25%, channels 15%, topics 15%, recent 10%, freshness 5%)
+	sig := Signals{
+		History: history,
+		Liked:   liked,
 	}
-	for _, l := range liked {
-		if l.Category != "" {
-			catAffinity[strings.ToLower(l.Category)] += 3
-		}
+	ranked := RankNormalVideos(cleanCandidates, sig, s.Weights(), false)
+	scored := make([]models.Video, len(ranked))
+	for i := range ranked {
+		scored[i] = ranked[i].Video
 	}
 
-	scored := make([]models.Video, len(candidates))
-	copy(scored, candidates)
-	sort.SliceStable(scored, func(i, j int) bool {
-		si := catAffinity[strings.ToLower(scored[i].Category)]
-		sj := catAffinity[strings.ToLower(scored[j].Category)]
-		if watchedIDs[scored[i].ID] {
-			si -= 1
-		}
-		if watchedIDs[scored[j].ID] {
-			sj -= 1
-		}
-		if si != sj {
-			return si > sj
-		}
-		return scored[i].ViewsCount > scored[j].ViewsCount
-	})
-
-	reason := "Based on popular & trending authorized videos"
+	reason := "Watch or like a few videos to get personalized recommendations"
 	if len(history) > 0 || len(liked) > 0 {
-		reason = "Based on your watch history and liked categories"
+		reason = "Based on your watch history, liked videos, and interests"
 	}
 	return models.RecommendationsResult{
 		Items:     scored,

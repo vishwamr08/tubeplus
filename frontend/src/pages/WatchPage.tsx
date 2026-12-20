@@ -26,6 +26,7 @@ import { BottomSheet } from '../components/BottomSheet';
 import { ChannelAvatar } from '../components/ChannelAvatar';
 import { YouTubeSortIcon } from '../components/YouTubeIcons';
 import type { CommentItem, VideoItem } from '../types';
+import { isShortVideo, isValidPlayableVideo } from '../utils/recommendations';
 import {
   decodeHtmlEntities,
   formatCompactCount,
@@ -160,7 +161,7 @@ export function WatchPage() {
     const seen = new Set<string>(video?.id ? [video.id] : []);
     for (const pg of relatedQuery.data?.pages || []) {
       for (const item of pg.items || []) {
-        if (!seen.has(item.id)) {
+        if (!seen.has(item.id) && !isShortVideo(item) && isValidPlayableVideo(item)) {
           seen.add(item.id);
           out.push(item);
         }

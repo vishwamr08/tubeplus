@@ -633,7 +633,7 @@ describe('TubePlus Platform UI', () => {
   it('syncs HomePage category from URL query param and renders popular topics on empty SearchPage', async () => {
     vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
     const homeSpy = vi.spyOn(api, 'getHome').mockResolvedValue({
-      items: [sampleYouTubeVideo],
+      items: [{ ...sampleYouTubeVideo, category: 'Music', title: 'Live Acoustic Guitar Session' }],
       page: 1,
       limit: 20,
       total: 1,
@@ -744,8 +744,8 @@ describe('TubePlus Platform UI', () => {
     const homeRender = renderWithProviders(<HomePage />);
     await waitFor(() => {
       expect(screen.getByText(sampleYouTubeVideo.title)).toBeInTheDocument();
-      expect(screen.getByText('Quick Shelf Short')).toBeInTheDocument();
     });
+    expect(screen.queryByText('Quick Shelf Short')).not.toBeInTheDocument();
     expect(screen.queryByText(/Personalized For You/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Generic discovery mode/i)).not.toBeInTheDocument();
     homeRender.unmount();

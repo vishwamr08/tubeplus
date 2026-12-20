@@ -1138,7 +1138,7 @@ func mapVideoItems(
 		lowerTitle := strings.ToLower(it.Snippet.Title)
 		lowerDesc := strings.ToLower(it.Snippet.Description)
 		hasShortTag := strings.Contains(lowerTitle, "#short") || strings.Contains(lowerDesc, "#short")
-		isShort := dur > 0 && (dur <= 60 || (dur <= 180 && hasShortTag))
+		isShort := hasShortTag && (dur == 0 || dur <= 180)
 		if shortsOnly && !isShort {
 			continue
 		}

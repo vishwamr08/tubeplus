@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { AlertCircle, ChevronRight, Loader2, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client';
 import { CategoryBar } from '../components/CategoryBar';
 import { ChannelAvatar } from '../components/ChannelAvatar';
 import { VideoGrid } from '../components/VideoGrid';
-import { ShortsShelf } from '../components/ShortsShelf';
-import { VideoGridSkeleton, ShortsGridSkeleton } from '../components/LoadingSkeleton';
+import { VideoGridSkeleton } from '../components/LoadingSkeleton';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
@@ -23,14 +22,22 @@ import {
   getCachedFeed,
   setCachedFeed,
 } from '../utils/indexedDb';
-import { buildUserInterestProfile, normalizeThumbFingerprint, rankAndDiversifyHomeFeed } from '../utils/recommendations';
+import {
+  buildHomeFeedSections,
+  buildUserInterestProfile,
+  getShownVideoIds,
+  isShortVideo,
+  isValidPlayableVideo,
+  normalizeThumbFingerprint,
+  rankAndDiversifyHomeFeed,
+  recordShownVideos,
+} from '../utils/recommendations';
 import type { PaginatedVideosResponse, VideoItem } from '../types';
 
 const HOME_CATEGORY_KEY = 'tubeplus_home_category';
 const HOME_SCROLL_PREFIX = 'tubeplus_home_scroll:';
 
 const DEFAULT_HOME_LIMIT = 30;
-const SHORTS_SHELF_LIMIT = 12;
 
 export function HomePage({
   onOpenExplore,
@@ -46,7 +53,6 @@ export function HomePage({
     clearYouTubePermissionNote,
     signInWithGoogle,
   } = useAuth();
-  const qc = useQueryClient();
   const { showToast } = useToast();
   const [deviceSettings] = useDeviceSettings();
   const [hiddenVideoIds, setHiddenVideoIds] = useState<Record<string, boolean>>({});
@@ -89,6 +95,7 @@ export function HomePage({
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const restoredScrollRef = useRef<string>('');
   const forceRefreshRef = useRef(false);
+  const excludeOnRefreshRef = useRef<string[]>([]);
   const pullStartYRef = useRef<number | null>(null);
   const pullDistanceRef = useRef(0);
   const pullRafRef = useRef<number | null>(null);
@@ -141,7 +148,15 @@ export function HomePage({
   const apiCategory = selectedCategory || 'All';
   const userScope = user?.id ?? 'anon';
   const homeCacheKey = `home::${userScope}::${apiCategory}::${homeLimit}`;
-  const shortsShelfCacheKey = `home-shorts::${userScope}`;
+
+  // Clear ephemeral UI feedback state whenever the signed-in account changes so profiles never leak.
+  useEffect(() => {
+    setHiddenVideoIds({});
+    setHiddenChannelIds({});
+    setUndoBanner(null);
+    setRefreshError(null);
+    excludeOnRefreshRef.current = [];
+  }, [userScope]);
 
   const cachedCats = useMemo(() => {
     const items = getCachedCategories();
@@ -190,6 +205,7 @@ export function HomePage({
     initialPageParam: '',
     queryFn: async ({ pageParam, signal }) => {
       let shouldForceRefresh = false;
+      let excludeIds: string[] | undefined;
       if (!pageParam) {
         shouldForceRefresh = forceRefreshRef.current;
         try {
@@ -200,6 +216,13 @@ export function HomePage({
         } catch {
           // ignore storage errors
         }
+        if (shouldForceRefresh) {
+          const tracked = getShownVideoIds(user?.id, 'normal');
+          const pending = excludeOnRefreshRef.current;
+          const merged = Array.from(new Set([...pending, ...tracked]));
+          if (merged.length > 0) excludeIds = merged.slice(-80);
+          excludeOnRefreshRef.current = [];
+        }
         forceRefreshRef.current = false;
       }
       const res = await api.getHome({
@@ -209,18 +232,25 @@ export function HomePage({
         limit: homeLimit,
         refresh: shouldForceRefresh,
         topics: apiCategory === 'All' && !pageParam ? localTopicHints : undefined,
+        exclude: excludeIds,
         signal,
       });
-      if (!pageParam && res.items?.length) {
+      const cleanItems = (res.items || []).filter(
+        (v) => v?.sourceType === 'youtube' && isValidPlayableVideo(v) && !isShortVideo(v)
+      );
+      if (cleanItems.length > 0) {
+        recordShownVideos(user?.id, cleanItems.map((v) => v.id), 'normal');
+      }
+      if (!pageParam && cleanItems.length > 0) {
         setRefreshError(null);
         setCachedFeed(homeCacheKey, {
-          items: res.items,
+          items: cleanItems,
           nextPageToken: res.nextPageToken,
           hasMore: res.hasMore,
           updatedAt: Date.now(),
         });
       }
-      return res;
+      return { ...res, items: cleanItems };
     },
     initialData:
       cachedHomePage && cachedHomePage.items.length > 0
@@ -249,45 +279,12 @@ export function HomePage({
 
   const isMainFeedTab = apiCategory === 'All';
   const isSubsChip = apiCategory === 'Subscriptions';
-  const cachedShortsShelf = useMemo(() => getCachedFeed(shortsShelfCacheKey), [shortsShelfCacheKey, profileTick]);
 
   const homeSubsChannelsQuery = useQuery({
     queryKey: ['home-subs-channels', user?.id],
     queryFn: () => api.getYouTubeSubscriptionsFeed({ page: 1, limit: 15 }),
     enabled: Boolean(user) && isSubsChip,
     staleTime: 3 * 60_000,
-  });
-
-  const shortsShelfQuery = useQuery({
-    queryKey: ['home-shorts-shelf', userScope],
-    queryFn: async ({ signal }) => {
-      const res = await api.getShorts({ limit: SHORTS_SHELF_LIMIT, signal });
-      if (res.items?.length) {
-        setCachedFeed(shortsShelfCacheKey, {
-          items: res.items,
-          nextPageToken: res.nextPageToken,
-          hasMore: res.hasMore,
-          updatedAt: Date.now(),
-        });
-      }
-      return res;
-    },
-    initialData:
-      cachedShortsShelf && cachedShortsShelf.items.length > 0
-        ? {
-            items: cachedShortsShelf.items,
-            page: 1,
-            limit: SHORTS_SHELF_LIMIT,
-            total: cachedShortsShelf.items.length,
-            hasMore: Boolean(cachedShortsShelf.hasMore),
-            nextPageToken: cachedShortsShelf.nextPageToken,
-          }
-        : undefined,
-    initialDataUpdatedAt: cachedShortsShelf?.updatedAt,
-    enabled: !authLoading && isMainFeedTab,
-    staleTime: 5 * 60_000,
-    gcTime: 30 * 60_000,
-    refetchOnWindowFocus: false,
   });
 
   const videos = useMemo(() => {
@@ -297,6 +294,8 @@ export function HomePage({
       const out: VideoItem[] = [];
       for (const v of items || []) {
         if (!v?.id || v.sourceType !== 'youtube') continue;
+        // CRITICAL: Never allow Shorts or invalid videos in the normal Home Feed
+        if (isShortVideo(v) || !isValidPlayableVideo(v)) continue;
         if (hiddenVideoIds[v.id]) continue;
         if (v.channelId && hiddenChannelIds[v.channelId]) continue;
         out.push(v);
@@ -465,18 +464,10 @@ export function HomePage({
     return () => obs.disconnect();
   }, [hasNext, fetchingNext, fetchNextFailed, fetchNext]);
 
-  const shorts = useMemo(() => {
-    const list = (shortsShelfQuery.data?.items || []).filter(
-      (v) => v.sourceType === 'youtube' && (v.isShort || v.durationSeconds <= 60)
-    );
-    return list.slice(0, 8);
-  }, [shortsShelfQuery.data?.items]);
-
-  const topVideos = isMainFeedTab && shorts.length > 0 ? videos.slice(0, 2) : videos;
-  const midVideos = isMainFeedTab && shorts.length > 0 ? videos.slice(2, 10) : [];
-  const bottomVideos = isMainFeedTab && shorts.length > 0 ? videos.slice(10) : [];
-  const primaryShorts = shorts.slice(0, 5);
-  const secondaryShorts = shorts.length >= 8 ? shorts.slice(4, 9) : [];
+  const sections = useMemo(
+    () => (isMainFeedTab ? buildHomeFeedSections(videos, interestProfile) : null),
+    [isMainFeedTab, videos, interestProfile]
+  );
 
   const handleRetryHome = useCallback(() => {
     forceRefreshRef.current = true;
@@ -487,6 +478,13 @@ export function HomePage({
     async (opts?: { scrollToTop?: boolean }) => {
       if (isRefreshing) return;
       setIsRefreshing(true);
+      // Track the currently visible batch so refresh fetches new unseen relevant videos
+      // without resetting the user's personalization profile.
+      const currentIds = videos.map((v) => v.id).filter(Boolean);
+      if (currentIds.length > 0) {
+        recordShownVideos(user?.id, currentIds, 'normal');
+        excludeOnRefreshRef.current = currentIds;
+      }
       forceRefreshRef.current = true;
       if (opts?.scrollToTop) {
         try {
@@ -498,10 +496,7 @@ export function HomePage({
       }
       try {
         setRefreshError(null);
-        const [homeRes] = await Promise.all([
-          homeQuery.refetch(),
-          isMainFeedTab ? qc.invalidateQueries({ queryKey: ['home-shorts-shelf'] }) : Promise.resolve(),
-        ]);
+        const homeRes = await homeQuery.refetch();
         if (homeRes.isError) {
           const msg =
             homeRes.error instanceof Error ? homeRes.error.message : "Couldn't refresh feed. Check your connection.";
@@ -518,7 +513,7 @@ export function HomePage({
         setPullDistance(0);
       }
     },
-    [isRefreshing, homeQuery, isMainFeedTab, qc, showToast, scrollKey]
+    [isRefreshing, videos, user?.id, homeQuery, showToast, scrollKey]
   );
 
   useEffect(() => {
@@ -729,11 +724,6 @@ export function HomePage({
         {homeQuery.isLoading ? (
           <div className="space-y-6">
             <VideoGridSkeleton count={8} />
-            {isMainFeedTab && (
-              <div className="px-3 sm:px-0">
-                <ShortsGridSkeleton count={4} />
-              </div>
-            )}
           </div>
         ) : homeQuery.isError && videos.length === 0 ? (
           <ErrorState
@@ -743,53 +733,139 @@ export function HomePage({
           />
         ) : videos.length === 0 ? (
           <EmptyState
-            title="No videos found"
-            description="Try selecting another topic above or search for videos."
+            title="Build your personalized feed"
+            description={
+              interestProfile.hasSignals
+                ? 'No new matching videos are available right now. Refresh or explore a topic above.'
+                : 'Watch or like a few videos, subscribe to creators, or import your YouTube history to unlock personalized recommendations.'
+            }
+            action={
+              <button
+                type="button"
+                onClick={() => void handleRefreshHome()}
+                className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#0f0f0f] dark:bg-[#f1f1f1] text-white dark:text-[#0f0f0f] text-sm font-medium"
+              >
+                <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            }
           />
+        ) : isMainFeedTab && sections ? (
+          <div className="space-y-6 sm:space-y-8">
+            {sections.continueWatching.length > 0 && (
+              <section aria-label="Continue watching" className="space-y-2.5 sm:space-y-3">
+                <div className="px-3 sm:px-0 flex items-center justify-between">
+                  <h2 className="text-[16px] sm:text-[18px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
+                    Continue watching
+                  </h2>
+                  <Link
+                    to="/library?tab=history"
+                    className="text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
+                  >
+                    History
+                  </Link>
+                </div>
+                <VideoGrid
+                  videos={sections.continueWatching}
+                  onSaveToPlaylist={handleSaveToPlaylist}
+                  onDownload={handleOpenDownload}
+                  onNotInterested={handleNotInterested}
+                  onDontRecommendChannel={handleDontRecommendChannel}
+                />
+              </section>
+            )}
+
+            {sections.fromChannels.length > 0 && (
+              <section aria-label="From channels you watch" className="space-y-2.5 sm:space-y-3">
+                <div className="px-3 sm:px-0 flex items-center justify-between">
+                  <h2 className="text-[16px] sm:text-[18px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
+                    From channels you watch
+                  </h2>
+                </div>
+                <VideoGrid
+                  videos={sections.fromChannels}
+                  onSaveToPlaylist={handleSaveToPlaylist}
+                  onDownload={handleOpenDownload}
+                  onNotInterested={handleNotInterested}
+                  onDontRecommendChannel={handleDontRecommendChannel}
+                />
+              </section>
+            )}
+
+            {sections.becauseYouWatched && sections.becauseYouWatched.items.length > 0 && (
+              <section aria-label="Because you watched" className="space-y-2.5 sm:space-y-3">
+                <div className="px-3 sm:px-0">
+                  <p className="text-[12px] text-[#606060] dark:text-[#aaaaaa]">Because you watched</p>
+                  <h2 className="text-[15px] sm:text-[17px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
+                    {sections.becauseYouWatched.anchorTitle}
+                  </h2>
+                </div>
+                <VideoGrid
+                  videos={sections.becauseYouWatched.items}
+                  onSaveToPlaylist={handleSaveToPlaylist}
+                  onDownload={handleOpenDownload}
+                  onNotInterested={handleNotInterested}
+                  onDontRecommendChannel={handleDontRecommendChannel}
+                />
+              </section>
+            )}
+
+            {sections.basedOnLikes.length > 0 && (
+              <section aria-label="Based on your liked videos" className="space-y-2.5 sm:space-y-3">
+                <div className="px-3 sm:px-0 flex items-center justify-between">
+                  <h2 className="text-[16px] sm:text-[18px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
+                    Based on your liked videos
+                  </h2>
+                </div>
+                <VideoGrid
+                  videos={sections.basedOnLikes}
+                  onSaveToPlaylist={handleSaveToPlaylist}
+                  onDownload={handleOpenDownload}
+                  onNotInterested={handleNotInterested}
+                  onDontRecommendChannel={handleDontRecommendChannel}
+                />
+              </section>
+            )}
+
+            {sections.recommended.length > 0 && (
+              <section aria-label="Recommended for you" className="space-y-2.5 sm:space-y-3">
+                {(sections.continueWatching.length > 0 ||
+                  sections.fromChannels.length > 0 ||
+                  sections.basedOnLikes.length > 0 ||
+                  Boolean(sections.becauseYouWatched)) && (
+                  <div className="px-3 sm:px-0 flex items-center justify-between">
+                    <h2 className="text-[16px] sm:text-[18px] font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
+                      Recommended for you
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshHome()}
+                      disabled={isRefreshing}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.1] hover:bg-black/10 dark:hover:bg-white/20 text-xs font-medium disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+                )}
+                <VideoGrid
+                  videos={sections.recommended}
+                  onSaveToPlaylist={handleSaveToPlaylist}
+                  onDownload={handleOpenDownload}
+                  onNotInterested={handleNotInterested}
+                  onDontRecommendChannel={handleDontRecommendChannel}
+                />
+              </section>
+            )}
+          </div>
         ) : (
-          <>
-            <VideoGrid
-              videos={topVideos}
-              onSaveToPlaylist={handleSaveToPlaylist}
-              onDownload={handleOpenDownload}
-              onNotInterested={handleNotInterested}
-              onDontRecommendChannel={handleDontRecommendChannel}
-            />
-
-            {isMainFeedTab && primaryShorts.length > 0 && (
-              <ShortsShelf
-                videos={primaryShorts}
-                onDownload={handleOpenDownload}
-              />
-            )}
-
-            {midVideos.length > 0 && (
-              <VideoGrid
-                videos={midVideos}
-                onSaveToPlaylist={handleSaveToPlaylist}
-                onDownload={handleOpenDownload}
-                onNotInterested={handleNotInterested}
-                onDontRecommendChannel={handleDontRecommendChannel}
-              />
-            )}
-
-            {isMainFeedTab && midVideos.length >= 6 && secondaryShorts.length > 0 && (
-              <ShortsShelf
-                videos={secondaryShorts}
-                onDownload={handleOpenDownload}
-              />
-            )}
-
-            {bottomVideos.length > 0 && (
-              <VideoGrid
-                videos={bottomVideos}
-                onSaveToPlaylist={handleSaveToPlaylist}
-                onDownload={handleOpenDownload}
-                onNotInterested={handleNotInterested}
-                onDontRecommendChannel={handleDontRecommendChannel}
-              />
-            )}
-          </>
+          <VideoGrid
+            videos={videos}
+            onSaveToPlaylist={handleSaveToPlaylist}
+            onDownload={handleOpenDownload}
+            onNotInterested={handleNotInterested}
+            onDontRecommendChannel={handleDontRecommendChannel}
+          />
         )}
 
         <div ref={loadMoreRef} className="h-4" />

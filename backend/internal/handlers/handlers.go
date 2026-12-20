@@ -250,11 +250,11 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		var shortItems []models.Video
 		seenShorts := make(map[string]bool)
 		appendShort := func(v models.Video) {
-			if seenShorts[v.ID] {
+			if seenShorts[v.ID] || !models.IsValidPlayableVideo(v) {
 				return
 			}
-			// Defensible Shorts criteria: explicitly flagged Short/ShortsLockupView or <= 65s non-live video
-			if v.IsShort || (v.DurationSeconds > 0 && v.DurationSeconds <= 65) {
+			// Authoritative Shorts criteria: live streams excluded; explicit Shorts flags/URL/hashtags required
+			if models.IsShortVideo(v) {
 				v.IsShort = true
 				seenShorts[v.ID] = true
 				shortItems = append(shortItems, v)
@@ -379,13 +379,23 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		if len(shortItems) == 0 && pageToken == "" {
 			cachedShorts, _ := s.Store.ListVideos(ctx, category, string(models.SourceYouTube), true, userID)
 			for _, v := range cachedShorts {
-				if v.DurationSeconds > 0 && v.DurationSeconds <= 60 {
+				if models.IsShortVideo(v) {
 					appendShort(v)
 				}
 			}
 		}
 		if shortItems == nil {
 			shortItems = []models.Video{}
+		}
+		// Apply independent Shorts ranking & exclude tracking when signed in
+		shortsExclude := parseExcludeIDs(r.URL.Query().Get("exclude"))
+		if len(shortsExclude) > 0 {
+			if unseenShorts := filterExcludedVideos(shortItems, shortsExclude); len(unseenShorts) > 0 {
+				shortItems = unseenShorts
+			}
+		}
+		if userID != "" && len(shortItems) > 0 {
+			s.recordShownIDs(userID, "shorts", shortItems)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"items":         shortItems,
@@ -404,6 +414,7 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 
 	homeCatLower := strings.ToLower(category)
 	forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
+	clientExclude := parseExcludeIDs(r.URL.Query().Get("exclude"))
 	var topicHints []string
 	if rawTopics := strings.TrimSpace(r.URL.Query().Get("topics")); rawTopics != "" {
 		for _, t := range strings.Split(rawTopics, ",") {
@@ -421,8 +432,8 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 
 	if (userID != "" || len(topicHints) > 0) && !strings.HasPrefix(pageToken, "it:") && !strings.HasPrefix(pageToken, "ithome:") && !strings.HasPrefix(pageToken, "srch:") &&
 		(homeCatLower == "for you" || homeCatLower == "home" || ((category == "" || strings.EqualFold(category, "All")) && sortBy != "recent" && sortBy != "trending" && sortBy != "views")) {
-		if pRes := s.buildPersonalizedHomeFeedWithTopics(ctx, w, r, userID, pageToken, limit, forceRefresh, topicHints); pRes != nil && (len(pRes.Items) > 0 || pRes.EndOfFeed) {
-			outItems := pRes.Items
+		if pRes := s.buildPersonalizedHomeFeedWithOptions(ctx, w, r, userID, pageToken, limit, forceRefresh, topicHints, clientExclude); pRes != nil && (len(pRes.Items) > 0 || pRes.EndOfFeed) {
+			outItems := models.FilterNonShorts(pRes.Items)
 			if len(outItems) > limit {
 				outItems = outItems[:limit]
 			}
@@ -745,6 +756,11 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 
 	blockedVideos, blockedChannels := s.recommendationFeedbackSets(ctx, userID)
 	all = filterAndDiversifyFeed(all, blockedVideos, blockedChannels)
+	if len(clientExclude) > 0 {
+		if unseen := filterExcludedVideos(all, clientExclude); len(unseen) > 0 {
+			all = unseen
+		}
+	}
 
 	total := len(all)
 	var items []models.Video
@@ -979,7 +995,7 @@ func (s *Server) GetRelated(w http.ResponseWriter, r *http.Request) {
 		}); yErr == nil && ytRes != nil {
 			nextTok = ytRes.NextPageToken
 			for _, v := range ytRes.Videos {
-				if seen[v.ID] {
+				if seen[v.ID] || models.IsShortVideo(v) || !models.IsValidPlayableVideo(v) {
 					continue
 				}
 				seen[v.ID] = true
@@ -995,7 +1011,7 @@ func (s *Server) GetRelated(w http.ResponseWriter, r *http.Request) {
 		if relRes, err := s.IT.GetRelated(r.Context(), ytRawID, pageToken); err == nil && relRes != nil && len(relRes.Videos) > 0 {
 			nextTok = relRes.NextPageToken
 			for _, v := range relRes.Videos {
-				if seen[v.ID] {
+				if seen[v.ID] || models.IsShortVideo(v) || !models.IsValidPlayableVideo(v) {
 					continue
 				}
 				seen[v.ID] = true
@@ -1838,23 +1854,166 @@ func (s *Server) GetMyVideos(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) Recommendations(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
 	userID := currentUserID(r)
-	var candidates []models.Video
-	if s.YT != nil && s.YT.Enabled() {
-		if ytRes, err := s.YT.FetchPopularPaged(r.Context(), "", "", 20); err == nil && ytRes != nil {
-			candidates = ytRes.Videos
+	forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 40 {
+		limit = 20
+	}
+	clientExclude := parseExcludeIDs(r.URL.Query().Get("exclude"))
+
+	var (
+		hist         []models.Video
+		importedHist *models.ImportedWatchHistorySummary
+		liked        []models.Video
+		watchLater   []models.Video
+		playlists    []models.Playlist
+		searchHist   []models.SearchHistoryItem
+		prefs        *models.UserPreferences
+		subChans     []models.Channel
+		subVids      []models.Video
+	)
+	subIDs := make(map[string]bool)
+	blockedVideos, blockedChannels := s.recommendationFeedbackSets(ctx, userID)
+
+	if userID != "" {
+		hist, _ = s.Store.ListWatchHistory(ctx, userID)
+		if config.EnableYouTubeHistoryImport {
+			importedHist, _ = s.Store.GetImportedHistory(ctx, userID, 250)
+		}
+		liked, _ = s.Store.ListLikedVideos(ctx, userID)
+		watchLater, _ = s.Store.ListWatchLater(ctx, userID)
+		playlists, _ = s.Store.ListUserPlaylists(ctx, userID)
+		searchHist, _ = s.Store.ListSearchHistory(ctx, userID, 12)
+		prefs, _ = s.Store.GetUserPreferences(ctx, userID)
+		subChans, subVids, _ = s.Store.ListSubscriptions(ctx, userID)
+		for _, ch := range subChans {
+			subIDs[ch.ID] = true
+		}
+
+		// Merge YouTube OAuth liked videos & subscriptions when connected
+		if conn, err := s.resolveYouTubeConnection(r, userID); err == nil && conn != nil && s.Google != nil {
+			if accessTok, updatedConn, tokErr := s.Google.EnsureValidAccessToken(ctx, conn); tokErr == nil {
+				if updatedConn != nil {
+					s.persistYouTubeConnection(ctx, w, *updatedConn)
+					conn = updatedConn
+				}
+				if ytLiked, lErr := s.Google.FetchYouTubeLikedVideos(ctx, conn, accessTok, "", 30, forceRefresh); lErr == nil && ytLiked != nil {
+					liked = append(ytLiked.Items, liked...)
+				}
+				if subPage, sErr := s.Google.FetchAllYouTubeSubscriptions(ctx, accessTok, userID, "", "relevance", forceRefresh); sErr == nil && subPage != nil {
+					for _, ch := range subPage.Channels {
+						subIDs[ch.ID] = true
+					}
+					if ytSubVids, vErr := s.Google.FetchSubscribedChannelsVideos(ctx, accessTok, userID, subPage.Channels, auth.SubFeedOptions{
+						MaxChannels:      24,
+						VideosPerChannel: 4,
+						ForceRefresh:     forceRefresh,
+					}); vErr == nil {
+						subVids = append(subVids, ytSubVids...)
+					}
+				}
+			}
 		}
 	}
-	if len(candidates) == 0 {
-		candidates, _ = s.Store.ListVideos(r.Context(), "", string(models.SourceYouTube), false, userID)
+
+	var prefCats []string
+	if prefs != nil {
+		prefCats = prefs.PreferredCategories
 	}
-	var hist, liked []models.Video
-	if userID != "" {
-		hist, _ = s.Store.ListWatchHistory(r.Context(), userID)
-		liked, _ = s.Store.ListLikedVideos(r.Context(), userID)
+	var topicHints []string
+	if rawTopics := strings.TrimSpace(r.URL.Query().Get("topics")); rawTopics != "" {
+		for _, t := range strings.Split(rawTopics, ",") {
+			if clean := strings.TrimSpace(t); clean != "" && len(topicHints) < 4 {
+				topicHints = append(topicHints, clean)
+			}
+		}
 	}
-	res := s.AI.RankPersonalized(r.Context(), hist, liked, candidates)
-	writeJSON(w, http.StatusOK, res)
+
+	excludedIDs := clientExclude
+	if forceRefresh {
+		excludedIDs = s.combinedExcludedIDs(userID, "normal", clientExclude)
+	}
+
+	sig := recommendations.Signals{
+		UserID:               userID,
+		History:              hist,
+		ImportedHistory:      importedHist,
+		Liked:                liked,
+		WatchLater:           watchLater,
+		Playlists:            playlists,
+		SubscribedChannelIDs: subIDs,
+		PreferredCategories:  prefCats,
+		SearchHistory:        searchHist,
+		BlockedVideoIDs:      blockedVideos,
+		BlockedChannelIDs:    blockedChannels,
+		ExcludedVideoIDs:     excludedIDs,
+		TopicHints:           topicHints,
+	}
+
+	// Never return random unrelated videos when personalization signals are completely absent.
+	if !sig.HasPersonalizationData() {
+		writeJSON(w, http.StatusOK, models.RecommendationsResult{
+			Items:     []models.Video{},
+			Reason:    "Watch or like a few videos to get personalized recommendations.",
+			AIPowered: false,
+		})
+		return
+	}
+
+	profile := recommendations.BuildProfile(sig, recommendations.DefaultWeights())
+	candidates := make([]models.Video, 0, len(subVids)+32)
+	candidates = append(candidates, subVids...)
+
+	if s.YT != nil && s.YT.Enabled() {
+		seeds := recommendations.TopSeedQueries(profile, 3)
+		for _, seed := range seeds {
+			order := "relevance"
+			if forceRefresh {
+				order = "date"
+			}
+			if ytRes, err := s.YT.SearchWithOptions(ctx, youtube.SearchOptions{
+				Query:      seed,
+				SearchType: "video",
+				Order:      order,
+				MaxResults: 12,
+				Embeddable: true,
+			}); err == nil && ytRes != nil {
+				candidates = append(candidates, ytRes.Videos...)
+			}
+		}
+	}
+
+	// Also consider cached YouTube non-Short videos (scored strictly for relevance below)
+	cached, _ := s.Store.ListVideos(ctx, "", string(models.SourceYouTube), false, userID)
+	candidates = append(candidates, cached...)
+
+	// Strictly filter to valid, playable, non-Short, relevant items
+	ranked := recommendations.RankNormalVideos(candidates, sig, s.AI.Weights(), true)
+	items := make([]models.Video, 0, len(ranked))
+	for _, rItem := range ranked {
+		items = append(items, rItem.Video)
+		if len(items) >= limit {
+			break
+		}
+	}
+	items = filterAndDiversifyFeed(items, blockedVideos, blockedChannels)
+	if len(items) > 0 {
+		s.recordShownIDs(userID, "normal", items)
+	}
+
+	reason := "Based on your watch history, liked videos, and interests"
+	if len(items) == 0 {
+		reason = "No new matching recommendations right now. Watch or like more videos to expand your feed."
+	}
+	writeJSON(w, http.StatusOK, models.RecommendationsResult{
+		Items:     items,
+		Reason:    reason,
+		AIPowered: false,
+	})
 }
 
 func (s *Server) AIAssistant(w http.ResponseWriter, r *http.Request) {

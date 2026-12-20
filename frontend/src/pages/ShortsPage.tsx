@@ -16,6 +16,14 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatCompactCount, formatShortRelativeTime, resolveMediaUrl } from '../utils/format';
 import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
+import {
+  buildShortsInterestProfile,
+  getShownVideoIds,
+  isShortVideo,
+  isValidPlayableVideo,
+  rankAndDiversifyHomeFeed,
+  recordShownVideos,
+} from '../utils/recommendations';
 import type { VideoItem } from '../types';
 
 const SHORTS_STATE_KEY = 'tubeplus_shorts_state_v2';
@@ -78,15 +86,25 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
 
   const batchLimit = deviceSettings.dataSaverEnabled ? 10 : 20;
 
+  const shortsProfile = useMemo(() => buildShortsInterestProfile(user?.id), [user?.id]);
+
   const shortsQuery = useInfiniteQuery({
     queryKey: ['shorts-feed', user?.id ?? 'anon', batchLimit],
     initialPageParam: '',
-    queryFn: ({ pageParam }) =>
-      api.getHome({
+    queryFn: async ({ pageParam }) => {
+      const exclude = pageParam ? undefined : getShownVideoIds(user?.id, 'shorts').slice(-60);
+      const res = await api.getHome({
         shorts: true,
         pageToken: pageParam || undefined,
         limit: batchLimit,
-      }),
+        exclude: exclude && exclude.length > 0 ? exclude : undefined,
+      });
+      const validShorts = (res.items || []).filter((v) => isShortVideo(v) && isValidPlayableVideo(v));
+      if (validShorts.length > 0) {
+        recordShownVideos(user?.id, validShorts.map((v) => v.id), 'shorts');
+      }
+      return { ...res, items: validShorts };
+    },
     getNextPageParam: (lastPage) =>
       lastPage.nextPageToken && (lastPage.items?.length ?? 0) > 0 ? lastPage.nextPageToken : undefined,
     staleTime: 5 * 60_000,
@@ -96,16 +114,24 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
 
   const shorts = useMemo(() => {
     const seen = new Set<string>();
-    const out: VideoItem[] = [];
+    const raw: VideoItem[] = [];
     for (const pg of shortsQuery.data?.pages || []) {
       for (const v of pg.items || []) {
-        if (seen.has(v.id)) continue;
+        if (seen.has(v.id) || !isShortVideo(v) || !isValidPlayableVideo(v)) continue;
         seen.add(v.id);
-        out.push(v);
+        raw.push({ ...v, isShort: true });
       }
     }
-    return out;
-  }, [shortsQuery.data?.pages]);
+    if (shortsProfile.hasSignals) {
+      return rankAndDiversifyHomeFeed(raw, shortsProfile, {
+        rerank: true,
+        shortsOnly: true,
+        maxConsecutiveCategory: 4,
+        maxPerChannelWindow: 3,
+      });
+    }
+    return raw;
+  }, [shortsQuery.data?.pages, shortsProfile]);
 
   useEffect(() => {
     if (!isTabActive || !targetVideoId || appliedQueryVideoRef.current === targetVideoId || shorts.length === 0) return;

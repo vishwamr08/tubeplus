@@ -644,7 +644,10 @@ func (c *Client) FetchShortFormCandidates(ctx context.Context, pageToken string,
 			if seen[v.ID] || v.AvailabilityStatus != "available" {
 				continue
 			}
-			if v.DurationSeconds > 0 && (v.DurationSeconds <= 60 || (v.DurationSeconds <= 180 && hasShortsSignal(v))) {
+			// Inside FetchShortFormCandidates we explicitly queried YouTube Shorts discovery terms.
+			// Accept explicit Shorts metadata OR <= 65s clips matching the Shorts discovery query.
+			titleLower := strings.ToLower(v.Title)
+			if models.IsShortVideo(v) || (v.DurationSeconds > 0 && v.DurationSeconds <= 65 && (hasShortsSignal(v) || strings.Contains(titleLower, "short"))) {
 				seen[v.ID] = true
 				v.IsShort = true
 				shortVids = append(shortVids, v)
@@ -1116,7 +1119,7 @@ func (c *Client) FetchChannelPaged(ctx context.Context, ytChannelID, tab, pageTo
 					break
 				}
 				for _, v := range vids {
-					if v.IsShort || (v.DurationSeconds > 0 && v.DurationSeconds <= 65) {
+					if models.IsShortVideo(v) {
 						v.IsShort = true
 						v.ChannelAvatar = ch.AvatarURL
 						v.ChannelHandle = ch.Handle
@@ -1553,7 +1556,7 @@ func (c *Client) fetchVideosPagedEndpoint(ctx context.Context, endpoint string) 
 		} else if strings.EqualFold(it.ContentDetails.ContentRating.YTRating, "ytAgeRestricted") {
 			avail = "age_restricted"
 		}
-		out = append(out, models.Video{
+		vidItem := models.Video{
 			ID:                 "yt_" + it.ID,
 			SourceType:         models.SourceYouTube,
 			SourceID:           it.ID,
@@ -1567,7 +1570,6 @@ func (c *Client) fetchVideosPagedEndpoint(ctx context.Context, endpoint string) 
 			ChannelID:          "yt_" + it.Snippet.ChannelID,
 			ChannelName:        it.Snippet.ChannelTitle,
 			Category:           mapYouTubeCategory(it.Snippet.CategoryID),
-			IsShort:            dur > 0 && dur <= 60,
 			IsPublic:           true,
 			EmbedURL:           fmt.Sprintf("https://www.youtube.com/embed/%s", it.ID),
 			SourceURL:          fmt.Sprintf("https://www.youtube.com/watch?v=%s", it.ID),
@@ -1578,7 +1580,9 @@ func (c *Client) fetchVideosPagedEndpoint(ctx context.Context, endpoint string) 
 			Downloadable:       false,
 			Status:             "ready",
 			Tags:               it.Snippet.Tags,
-		})
+		}
+		vidItem.IsShort = models.HasShortsMetadata(vidItem) && (dur == 0 || dur <= 180)
+		out = append(out, vidItem)
 	}
 	return &SearchResponse{
 		Videos:        out,

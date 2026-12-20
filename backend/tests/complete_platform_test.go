@@ -62,6 +62,7 @@ func TestShortsUnavailableAndNoFakeShortsFeed(t *testing.T) {
 		SourceType:         models.SourceYouTube,
 		SourceID:           "shortDemo11",
 		Title:              "Vertical Short Demo",
+		ThumbnailURL:       "https://i.ytimg.com/vi/shortDemo11/hqdefault.jpg",
 		DurationSeconds:    35,
 		IsShort:            true,
 		IsPublic:           true,

@@ -652,6 +652,7 @@ func TestYouTubeDiscoveryPaginationAndQuotaCooldown(t *testing.T) {
 		SourceType:         models.SourceYouTube,
 		SourceID:           "cachedGo01",
 		Title:              "Cached Go Tutorial",
+		ThumbnailURL:       "https://i.ytimg.com/vi/cachedGo01/hqdefault.jpg",
 		ChannelID:          "UC_CHAN1",
 		ChannelName:        "Test Channel",
 		IsPublic:           true,

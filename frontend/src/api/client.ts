@@ -352,7 +352,18 @@ export const api = {
   health: () => request<{ status: string; version: string; storage?: string; sources?: SourcesStatus }>('/api/health'),
 
   getHome: (
-    params: { category?: string; sort?: string; shorts?: boolean; page?: number; pageToken?: string; limit?: number; refresh?: boolean; topics?: string[]; signal?: AbortSignal } = {}
+    params: {
+      category?: string;
+      sort?: string;
+      shorts?: boolean;
+      page?: number;
+      pageToken?: string;
+      limit?: number;
+      refresh?: boolean;
+      topics?: string[];
+      exclude?: string[];
+      signal?: AbortSignal;
+    } = {}
   ) => {
     const qs = new URLSearchParams();
     if (params.category && params.category !== 'All') qs.set('category', params.category);
@@ -363,15 +374,17 @@ export const api = {
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.refresh) qs.set('refresh', 'true');
     if (params.topics && params.topics.length > 0) qs.set('topics', params.topics.slice(0, 3).join(','));
+    if (params.exclude && params.exclude.length > 0) qs.set('exclude', params.exclude.slice(0, 80).join(','));
     const q = qs.toString();
     return request<PaginatedVideosResponse>(`/api/home${q ? `?${q}` : ''}`, { signal: params.signal });
   },
 
-  getShorts: (params: { category?: string; pageToken?: string; limit?: number; signal?: AbortSignal } = {}) => {
+  getShorts: (params: { category?: string; pageToken?: string; limit?: number; exclude?: string[]; signal?: AbortSignal } = {}) => {
     const qs = new URLSearchParams({ shorts: 'true' });
     if (params.category && params.category !== 'All') qs.set('category', params.category);
     if (params.pageToken) qs.set('pageToken', params.pageToken);
     if (params.limit) qs.set('limit', String(params.limit));
+    if (params.exclude && params.exclude.length > 0) qs.set('exclude', params.exclude.slice(0, 80).join(','));
     return request<PaginatedVideosResponse>(`/api/home?${qs.toString()}`, { signal: params.signal });
   },
 

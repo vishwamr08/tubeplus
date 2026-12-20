@@ -112,8 +112,18 @@ func (s *Service) Search(ctx context.Context, p SearchParams) models.SearchResul
 		v     models.Video
 		score int
 	}
+	wantsShorts := strings.EqualFold(strings.TrimSpace(p.Duration), "short") || strings.EqualFold(strings.TrimSpace(p.Type), "short")
 	var matched []scoredVid
 	for _, v := range allYT {
+		if !models.IsValidPlayableVideo(v) {
+			continue
+		}
+		if !wantsShorts && models.IsShortVideo(v) {
+			continue
+		}
+		if wantsShorts && !models.IsShortVideo(v) {
+			continue
+		}
 		if p.Category != "" && !strings.EqualFold(p.Category, "All") && !strings.EqualFold(v.Category, p.Category) {
 			continue
 		}

@@ -5,40 +5,212 @@ import {
   getIDBValue,
   listLocalRecommendationFeedback,
   normalizeScope,
+  setIDBValue,
 } from './indexedDb';
 import { localStore } from './localStore';
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'your', 'about', 'into',
-  'how', 'why', 'what', 'when', 'where', 'best', 'new', 'video', 'official',
-  'full', 'part', 'live', 'shorts', 'youtube', 'episode', '2024', '2025', '2026',
+  'how', 'why', 'what', 'when', 'where', 'best', 'new', 'video', 'videos', 'official',
+  'full', 'part', 'live', 'shorts', 'short', 'youtube', 'episode', 'watch', 'watched',
+  '2023', '2024', '2025', '2026',
 ]);
+
+const TOPIC_CLUSTERS: Record<string, string[]> = {
+  programming: ['coding', 'software', 'developer', 'engineering', 'algorithm', 'backend', 'frontend', 'golang', 'python', 'javascript', 'typescript', 'react', 'rust', 'java', 'cpp', 'api', 'database', 'docker', 'kubernetes', 'git', 'linux', 'systems'],
+  coding: ['programming', 'software', 'developer', 'code', 'algorithm', 'python', 'javascript', 'typescript', 'golang', 'rust'],
+  golang: ['programming', 'backend', 'concurrency', 'microservices', 'systems', 'api', 'software', 'docker', 'kubernetes'],
+  python: ['programming', 'coding', 'django', 'flask', 'fastapi', 'machine', 'learning', 'data', 'science', 'automation'],
+  javascript: ['typescript', 'react', 'nodejs', 'frontend', 'webdev', 'programming', 'coding', 'css', 'html'],
+  typescript: ['javascript', 'react', 'nodejs', 'frontend', 'webdev', 'programming', 'coding'],
+  react: ['javascript', 'typescript', 'frontend', 'nextjs', 'webdev', 'hooks', 'programming'],
+  kubernetes: ['docker', 'devops', 'cloud', 'microservices', 'linux', 'programming', 'systems'],
+  docker: ['kubernetes', 'devops', 'containers', 'cloud', 'linux', 'backend'],
+  education: ['tutorial', 'course', 'lecture', 'explained', 'learning', 'science', 'physics', 'math', 'mathematics', 'history', 'biology', 'chemistry', 'documentary', 'university', 'academy', 'guide', 'lesson'],
+  tutorial: ['guide', 'course', 'education', 'learn', 'learning', 'walkthrough', 'lesson', 'explained'],
+  science: ['physics', 'space', 'astronomy', 'biology', 'chemistry', 'math', 'education', 'documentary', 'quantum', 'research', 'explained'],
+  physics: ['science', 'quantum', 'space', 'astronomy', 'math', 'education', 'explained'],
+  technology: ['tech', 'software', 'hardware', 'ai', 'programming', 'computer', 'engineering', 'gadgets', 'linux'],
+  gaming: ['gameplay', 'esports', 'walkthrough', 'review', 'minecraft', 'speedrun', 'gamer'],
+  music: ['song', 'album', 'concert', 'guitar', 'piano', 'audio', 'mix', 'acoustic', 'beats'],
+  finance: ['investing', 'stocks', 'economics', 'market', 'money', 'business', 'crypto'],
+  fitness: ['workout', 'training', 'health', 'exercise', 'gym', 'running', 'nutrition'],
+  cooking: ['recipe', 'food', 'kitchen', 'baking', 'chef', 'meal'],
+};
+
+const SHORT_HASHTAG_RE = /#shorts?\b/i;
+const MAX_SHOWN_IDS = 300;
+const SHOWN_TTL_MS = 24 * 60 * 60 * 1000;
+
+export interface RecommendationWeights {
+  likedSimilarity: number;   // 0.30
+  historySimilarity: number; // 0.25
+  preferredChannels: number; // 0.15
+  topicCategory: number;     // 0.15
+  recentBehavior: number;    // 0.10
+  freshness: number;         // 0.05
+}
+
+export const DEFAULT_RECOMMENDATION_WEIGHTS: RecommendationWeights = {
+  likedSimilarity: 0.30,
+  historySimilarity: 0.25,
+  preferredChannels: 0.15,
+  topicCategory: 0.15,
+  recentBehavior: 0.10,
+  freshness: 0.05,
+};
+
+export interface ScoreBreakdown {
+  likedSimilarity: number;
+  historySimilarity: number;
+  preferredChannels: number;
+  topicCategory: number;
+  recentBehavior: number;
+  freshness: number;
+  total: number;
+}
 
 export interface UserInterestProfile {
   scope: string;
   hasSignals: boolean;
+  hasLiked: boolean;
+  hasHistory: boolean;
+  hasChannels: boolean;
+  hasTopics: boolean;
+  hasRecent: boolean;
   categoryWeights: Map<string, number>;
   channelWeights: Map<string, number>;
+  channelNameWeights: Map<string, number>;
+  subscribedChannelIds: Set<string>;
+  likedTokens: Map<string, number>;
+  likedCategories: Map<string, number>;
+  likedChannelIds: Map<string, number>;
+  likedChannelNames: Map<string, number>;
+  historyTokens: Map<string, number>;
+  historyCategories: Map<string, number>;
+  historyChannelIds: Map<string, number>;
+  historyChannelNames: Map<string, number>;
+  recentTokens: Map<string, number>;
+  recentChannelIds: Map<string, number>;
+  recentCategories: Map<string, number>;
+  recentTopVideo: VideoItem | null;
   topicWeights: Map<string, number>;
+  skippedTopicPenalties: Map<string, number>;
   completedVideoIds: Set<string>;
+  unfinishedVideos: VideoItem[];
   recentVideoIds: Set<string>;
+  importedVideoIds: Set<string>;
   hiddenVideoIds: Set<string>;
   hiddenChannelIds: Set<string>;
+  normalizedWeights: RecommendationWeights;
+}
+
+export interface HomeFeedSections {
+  continueWatching: VideoItem[];
+  fromChannels: VideoItem[];
+  becauseYouWatched: { anchorTitle: string; items: VideoItem[] } | null;
+  basedOnLikes: VideoItem[];
+  recommended: VideoItem[];
+}
+
+interface ShownEntry {
+  id: string;
+  at: number;
+}
+
+/**
+ * Authoritative Shorts classification matching backend `models.IsShortVideo`.
+ * Never classifies every short-duration video as a Short on duration alone.
+ */
+export function hasShortsMetadata(v?: Partial<VideoItem> | null): boolean {
+  if (!v || v.isLive) return false;
+  if ((v.category || '').trim().toLowerCase() === 'shorts') return true;
+  if (v.sourceUrl && v.sourceUrl.toLowerCase().includes('/shorts/')) return true;
+  if (Array.isArray(v.tags)) {
+    for (const tag of v.tags) {
+      const clean = (tag || '').trim().toLowerCase().replace(/^#/, '');
+      if (clean === 'shorts' || clean === 'short' || clean === 'youtubeshorts') {
+        return true;
+      }
+    }
+  }
+  if (SHORT_HASHTAG_RE.test(v.title || '') || SHORT_HASHTAG_RE.test(v.description || '')) {
+    return true;
+  }
+  return false;
+}
+
+export function isShortVideo(v?: Partial<VideoItem> | null): boolean {
+  if (!v || v.isLive) return false;
+  if (v.isShort) return true;
+  if ((v.category || '').trim().toLowerCase() === 'shorts') return true;
+  if (v.sourceUrl && v.sourceUrl.toLowerCase().includes('/shorts/')) return true;
+  const dur = Number(v.durationSeconds || 0);
+  if (hasShortsMetadata(v) && (dur === 0 || dur <= 180)) return true;
+  return false;
+}
+
+export function isValidPlayableVideo(v?: Partial<VideoItem> | null): boolean {
+  if (!v || !v.id || !v.id.trim()) return false;
+  const title = (v.title || '').trim();
+  if (!title || title.toLowerCase() === 'deleted video' || title.toLowerCase() === 'private video') {
+    return false;
+  }
+  const avail = (v.availabilityStatus || '').trim().toLowerCase();
+  if (avail === 'private' || avail === 'deleted' || avail === 'unavailable' || avail === 'blocked') {
+    return false;
+  }
+  const thumb = (v.thumbnailUrl || '').trim();
+  if (!thumb) return false;
+  if (!thumb.startsWith('http://') && !thumb.startsWith('https://') && !thumb.startsWith('/')) {
+    return false;
+  }
+  return true;
 }
 
 function tokenizeTopic(text?: string): string[] {
   if (!text) return [];
-  return text
+  const seen = new Set<string>();
+  const raw = text
     .toLowerCase()
     .replace(/&[a-z0-9#]+;/gi, ' ')
-    .split(/[^a-z0-9]+/)
-    .filter((tok) => tok.length >= 3 && !STOP_WORDS.has(tok));
+    .split(/[^a-z0-9]+/);
+  const out: string[] = [];
+  for (const tok of raw) {
+    const keep =
+      tok.length >= 3 ||
+      tok === 'go' ||
+      tok === 'ai' ||
+      tok === 'ml' ||
+      tok === 'js' ||
+      tok === 'ts' ||
+      tok === 'db' ||
+      tok === 'os' ||
+      tok === 'ui' ||
+      tok === 'ux';
+    if (keep && !STOP_WORDS.has(tok) && !seen.has(tok)) {
+      seen.add(tok);
+      out.push(tok);
+    }
+  }
+  return out;
 }
 
 function addWeight(map: Map<string, number>, key: string | undefined, amount: number): void {
   const clean = (key || '').trim().toLowerCase();
   if (!clean || amount <= 0) return;
   map.set(clean, (map.get(clean) || 0) + amount);
+}
+
+function addTokenWithExpansion(map: Map<string, number>, tok: string, amount: number): void {
+  addWeight(map, tok, amount);
+  const related = TOPIC_CLUSTERS[tok];
+  if (related) {
+    const relAmt = amount * 0.35;
+    for (const r of related) {
+      addWeight(map, r, relAmt);
+    }
+  }
 }
 
 export function normalizeThumbFingerprint(url?: string): string {
@@ -48,26 +220,128 @@ export function normalizeThumbFingerprint(url?: string): string {
   return url.trim().toLowerCase().replace(/\?.*$/, '');
 }
 
-export function buildUserInterestProfile(userId?: string | null): UserInterestProfile {
+export function normalizeWeights(
+  base: RecommendationWeights,
+  flags: { hasLiked: boolean; hasHistory: boolean; hasChannels: boolean; hasTopics: boolean; hasRecent: boolean }
+): RecommendationWeights {
+  let total = base.freshness;
+  if (flags.hasLiked) total += base.likedSimilarity;
+  if (flags.hasHistory) total += base.historySimilarity;
+  if (flags.hasChannels) total += base.preferredChannels;
+  if (flags.hasTopics) total += base.topicCategory;
+  if (flags.hasRecent) total += base.recentBehavior;
+  if (total <= 0) return { ...base };
+  return {
+    likedSimilarity: flags.hasLiked ? base.likedSimilarity / total : 0,
+    historySimilarity: flags.hasHistory ? base.historySimilarity / total : 0,
+    preferredChannels: flags.hasChannels ? base.preferredChannels / total : 0,
+    topicCategory: flags.hasTopics ? base.topicCategory / total : 0,
+    recentBehavior: flags.hasRecent ? base.recentBehavior / total : 0,
+    freshness: base.freshness / total,
+  };
+}
+
+// Persistent per-user, per-pipeline shown video tracking inside existing IndexedDB store (no duplicate DB).
+function shownStorageKey(userId: string | null | undefined, pipeline: 'normal' | 'shorts'): string {
   const scope = normalizeScope(userId);
+  return pipeline === 'shorts' ? `shown_shorts::${scope}` : `shown_recs::${scope}`;
+}
+
+export function getShownVideoIds(userId?: string | null, pipeline: 'normal' | 'shorts' = 'normal'): string[] {
+  const raw = getIDBValue<ShownEntry[]>(shownStorageKey(userId, pipeline)) || [];
+  const cutoff = Date.now() - SHOWN_TTL_MS;
+  return raw.filter((e) => e && e.id && e.at >= cutoff).map((e) => e.id);
+}
+
+export function recordShownVideos(
+  userId: string | null | undefined,
+  videoIds: string[],
+  pipeline: 'normal' | 'shorts' = 'normal'
+): void {
+  if (!videoIds.length) return;
+  const key = shownStorageKey(userId, pipeline);
+  const now = Date.now();
+  const cutoff = now - SHOWN_TTL_MS;
+  const existing = (getIDBValue<ShownEntry[]>(key) || []).filter((e) => e && e.id && e.at >= cutoff);
+  const seen = new Set(existing.map((e) => e.id));
+  for (const id of videoIds) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    existing.push({ id, at: now });
+  }
+  const bounded = existing.length > MAX_SHOWN_IDS ? existing.slice(existing.length - MAX_SHOWN_IDS) : existing;
+  setIDBValue(key, bounded);
+}
+
+export function clearShownVideos(userId?: string | null, pipeline: 'normal' | 'shorts' = 'normal'): void {
+  setIDBValue(shownStorageKey(userId, pipeline), []);
+}
+
+// Per-user skipped topic counters stored in existing IndexedDB store.
+function skippedTopicsKey(userId?: string | null): string {
+  return `skipped_topics::${normalizeScope(userId)}`;
+}
+
+export function recordSkippedTopic(topic: string, userId?: string | null): void {
+  const tokens = tokenizeTopic(topic);
+  if (tokens.length === 0) return;
+  const key = skippedTopicsKey(userId);
+  const map = { ...(getIDBValue<Record<string, number>>(key) || {}) };
+  for (const tok of tokens) {
+    map[tok] = Math.min(10, (map[tok] || 0) + 1);
+  }
+  setIDBValue(key, map);
+}
+
+export function buildUserInterestProfile(
+  userId?: string | null,
+  opts: { shortsOnly?: boolean; weights?: RecommendationWeights } = {}
+): UserInterestProfile {
+  const { shortsOnly = false, weights = DEFAULT_RECOMMENDATION_WEIGHTS } = opts;
+  const scope = normalizeScope(userId);
+
   const categoryWeights = new Map<string, number>();
   const channelWeights = new Map<string, number>();
+  const channelNameWeights = new Map<string, number>();
+  const subscribedChannelIds = new Set<string>();
+  const likedTokens = new Map<string, number>();
+  const likedCategories = new Map<string, number>();
+  const likedChannelIds = new Map<string, number>();
+  const likedChannelNames = new Map<string, number>();
+  const historyTokens = new Map<string, number>();
+  const historyCategories = new Map<string, number>();
+  const historyChannelIds = new Map<string, number>();
+  const historyChannelNames = new Map<string, number>();
+  const recentTokens = new Map<string, number>();
+  const recentChannelIds = new Map<string, number>();
+  const recentCategories = new Map<string, number>();
   const topicWeights = new Map<string, number>();
+  const skippedTopicPenalties = new Map<string, number>();
   const completedVideoIds = new Set<string>();
+  const unfinishedVideos: VideoItem[] = [];
   const recentVideoIds = new Set<string>();
+  const importedVideoIds = new Set<string>();
   const hiddenVideoIds = new Set<string>();
   const hiddenChannelIds = new Set<string>();
+  let recentTopVideo: VideoItem | null = null;
 
   const now = Date.now();
-  const history = localStore.listWatchHistory(scope);
-  const likes = localStore.listLikedVideos(scope);
-  const watchLater = localStore.listWatchLater(scope);
+  const matchPipeline = (v: VideoItem) => (shortsOnly ? isShortVideo(v) : !isShortVideo(v));
+
+  const history = localStore.listWatchHistory(scope).filter(matchPipeline);
+  const likes = localStore.listLikedVideos(scope).filter(matchPipeline);
+  const watchLater = localStore.listWatchLater(scope).filter(matchPipeline);
   const searches = localStore.listSearchHistory(scope);
   const subsCache = getCachedSubscriptions(scope);
-  const takeoutSummary = ENABLE_YOUTUBE_HISTORY_IMPORT
+  const takeoutSummary = !shortsOnly && ENABLE_YOUTUBE_HISTORY_IMPORT
     ? getIDBValue<ImportedWatchHistorySummary>(`takeout_history::${scope}`)
     : undefined;
   const feedback = listLocalRecommendationFeedback(scope);
+  const persistedSkips = getIDBValue<Record<string, number>>(skippedTopicsKey(scope)) || {};
+
+  for (const [tok, count] of Object.entries(persistedSkips)) {
+    if (count > 0) addWeight(skippedTopicPenalties, tok, count * 0.18);
+  }
 
   for (const fb of feedback) {
     if (fb.feedbackType === 'not_interested' && fb.videoId) {
@@ -77,157 +351,308 @@ export function buildUserInterestProfile(userId?: string | null): UserInterestPr
     }
   }
 
-  for (let i = 0; i < history.length && i < 60; i++) {
+  // 1. Liked videos
+  for (let i = 0; i < likes.length && i < 60; i++) {
+    const v = likes[i];
+    const recency = Math.max(0.45, 1.0 - i * 0.015);
+    const w = 1.4 * recency;
+    const cat = (v.category || '').trim().toLowerCase();
+    if (cat && cat !== 'trending') {
+      addWeight(likedCategories, cat, w);
+      addWeight(categoryWeights, cat, w * 1.4);
+    }
+    addWeight(likedChannelIds, v.channelId, w);
+    addWeight(channelWeights, v.channelId, w * 2.2);
+    addWeight(likedChannelNames, v.channelName, w);
+    addWeight(channelNameWeights, v.channelName, w * 1.8);
+    for (const tok of tokenizeTopic(`${v.title} ${(v.tags || []).join(' ')}`)) {
+      addTokenWithExpansion(likedTokens, tok, w);
+      addTokenWithExpansion(topicWeights, tok, w * 1.2);
+    }
+  }
+
+  // 2. Local watch history (with completion & skip detection)
+  for (let i = 0; i < history.length && i < 80; i++) {
     const v = history[i];
     const watchedAtMs = v.watchedAt ? Date.parse(v.watchedAt) : now;
-    const ageHours = Math.max(0, (now - watchedAtMs) / 3_600_000);
-    const recencyFactor = Math.exp(-ageHours / 96);
+    const ageDays = Number.isFinite(watchedAtMs) ? Math.max(0, (now - watchedAtMs) / 86_400_000) : 0;
+    const recency = Math.max(0.25, Math.exp(-ageDays / 14));
     const completion = typeof v.completionPercent === 'number' ? v.completionPercent : v.completed ? 100 : 25;
-    const engagementWeight = (0.5 + Math.min(1.5, completion / 75)) * (0.4 + 0.6 * recencyFactor);
+    const isCompleted = Boolean(v.completed || completion >= 85);
+    const isSkipped = !isCompleted && completion > 0 && completion < 10 && (v.durationSeconds || 0) >= 60;
 
-    if (v.completed || completion >= 88) {
+    if (isCompleted) {
       completedVideoIds.add(v.id);
+    } else if (completion >= 5 && completion < 85 && isValidPlayableVideo(v) && !shortsOnly) {
+      unfinishedVideos.push(v);
     }
-    if (i < 20) {
+    if (i < 25) {
       recentVideoIds.add(v.id);
     }
 
-    addWeight(categoryWeights, v.category, engagementWeight * 2.0);
-    addWeight(channelWeights, v.channelId || v.channelName, engagementWeight * 2.2);
-    for (const tok of tokenizeTopic(v.title)) {
-      addWeight(topicWeights, tok, engagementWeight * 0.9);
+    if (isSkipped) {
+      for (const tok of tokenizeTopic(`${v.title} ${(v.tags || []).join(' ')}`)) {
+        addWeight(skippedTopicPenalties, tok, 0.22);
+      }
+      addWeight(skippedTopicPenalties, v.category, 0.12);
+      continue;
     }
-    for (const tag of v.tags || []) {
-      addWeight(topicWeights, tag, engagementWeight * 1.1);
-    }
-  }
 
-  for (const v of likes.slice(0, 40)) {
-    addWeight(categoryWeights, v.category, 2.4);
-    addWeight(channelWeights, v.channelId || v.channelName, 2.6);
-    for (const tok of tokenizeTopic(v.title)) {
-      addWeight(topicWeights, tok, 1.1);
+    const engMult = isCompleted || completion >= 80 || (v.watchDurationSeconds || 0) >= 180 ? 1.8 : completion >= 35 ? 1.25 : 1.0;
+    const w = engMult * recency;
+    const cat = (v.category || '').trim().toLowerCase();
+    if (cat && cat !== 'trending') {
+      addWeight(historyCategories, cat, w);
+      addWeight(categoryWeights, cat, w * 1.1);
     }
-  }
-
-  for (const v of watchLater.slice(0, 30)) {
-    addWeight(categoryWeights, v.category, 1.4);
-    addWeight(channelWeights, v.channelId || v.channelName, 1.5);
-    for (const tok of tokenizeTopic(v.title)) {
-      addWeight(topicWeights, tok, 0.8);
+    addWeight(historyChannelIds, v.channelId, w);
+    addWeight(channelWeights, v.channelId, w * 1.8);
+    addWeight(historyChannelNames, v.channelName, w);
+    addWeight(channelNameWeights, v.channelName, w * 1.4);
+    for (const tok of tokenizeTopic(`${v.title} ${(v.tags || []).join(' ')}`)) {
+      addTokenWithExpansion(historyTokens, tok, w);
+      addTokenWithExpansion(topicWeights, tok, w * 0.95);
     }
-  }
 
-  if (subsCache?.channels) {
-    for (const ch of subsCache.channels) {
-      addWeight(channelWeights, ch.id || ch.name, 3.0);
-      addWeight(channelWeights, ch.name, 2.5);
-    }
-  }
-
-  if (takeoutSummary?.items?.length) {
-    for (let i = 0; i < takeoutSummary.items.length && i < 120; i++) {
-      const th = takeoutSummary.items[i];
-      if (th.videoId) recentVideoIds.add(th.videoId);
-      const decay = Math.max(0.3, 1.3 - i * 0.01);
-      addWeight(channelWeights, th.channelId || th.channelName, decay * 1.3);
-      addWeight(channelWeights, th.channelName, decay * 1.1);
-      for (const tok of tokenizeTopic(th.title)) {
-        addWeight(topicWeights, tok, decay * 0.65);
+    if (i < 10 && engMult >= 1.0) {
+      if (!recentTopVideo && v.title?.trim()) recentTopVideo = v;
+      const rw = Math.max(0.4, 1.3 - i * 0.1) * engMult;
+      if (cat && cat !== 'trending') addWeight(recentCategories, cat, rw);
+      addWeight(recentChannelIds, v.channelId, rw);
+      for (const tok of tokenizeTopic(`${v.title} ${(v.tags || []).join(' ')}`)) {
+        addTokenWithExpansion(recentTokens, tok, rw);
       }
     }
   }
 
-  for (let i = 0; i < searches.length && i < 20; i++) {
-    const s = searches[i];
-    const searchRecency = Math.max(0.35, 1.5 - i * 0.08);
-    for (const tok of tokenizeTopic(s.query)) {
-      addWeight(topicWeights, tok, searchRecency * 1.8);
+  // 3. Watch later
+  for (const v of watchLater.slice(0, 30)) {
+    const cat = (v.category || '').trim().toLowerCase();
+    if (cat && cat !== 'trending') addWeight(categoryWeights, cat, 0.9);
+    addWeight(channelWeights, v.channelId, 1.1);
+    for (const tok of tokenizeTopic(v.title)) {
+      addTokenWithExpansion(topicWeights, tok, 0.7);
     }
   }
 
-  const hasSignals =
-    history.length > 0 ||
-    likes.length > 0 ||
-    searches.length > 0 ||
-    watchLater.length > 0 ||
-    Boolean(subsCache?.channels?.length) ||
-    Boolean(takeoutSummary?.items?.length);
+  // 4. Subscriptions
+  if (subsCache?.channels) {
+    for (const ch of subsCache.channels) {
+      if (ch.id) {
+        subscribedChannelIds.add(ch.id.toLowerCase());
+        addWeight(channelWeights, ch.id, 5.0);
+      }
+      if (ch.name) {
+        addWeight(channelNameWeights, ch.name, 2.5);
+      }
+    }
+  }
+
+  // 5. Imported YouTube watch history (normal pipeline only)
+  if (takeoutSummary?.items?.length) {
+    for (let i = 0; i < takeoutSummary.items.length && i < 150; i++) {
+      const th = takeoutSummary.items[i];
+      if (th.videoId) importedVideoIds.add(th.videoId);
+      const decay = Math.max(0.2, 1.0 - i * 0.006);
+      const w = 0.9 * decay;
+      addWeight(historyChannelIds, th.channelId, w);
+      addWeight(channelWeights, th.channelId, w * 1.3);
+      addWeight(historyChannelNames, th.channelName, w);
+      addWeight(channelNameWeights, th.channelName, w * 1.15);
+      for (const tok of tokenizeTopic(th.title)) {
+        addTokenWithExpansion(historyTokens, tok, w * 0.85);
+        addTokenWithExpansion(topicWeights, tok, w * 0.7);
+      }
+      if (i < 8) {
+        const rw = Math.max(0.3, 0.9 - i * 0.08);
+        for (const tok of tokenizeTopic(th.title)) {
+          addTokenWithExpansion(recentTokens, tok, rw * 0.7);
+        }
+      }
+    }
+  }
+
+  // 6. Search history
+  for (let i = 0; i < searches.length && i < 20; i++) {
+    const s = searches[i];
+    const sw = Math.max(0.4, 1.5 - i * 0.12);
+    for (const tok of tokenizeTopic(s.query)) {
+      addTokenWithExpansion(topicWeights, tok, sw * 1.2);
+      addTokenWithExpansion(recentTokens, tok, sw * 0.9);
+    }
+  }
+
+  const hasLiked = likedTokens.size > 0 || likedCategories.size > 0 || likedChannelIds.size > 0 || likedChannelNames.size > 0;
+  const hasHistory = historyTokens.size > 0 || historyCategories.size > 0 || historyChannelIds.size > 0 || historyChannelNames.size > 0;
+  const hasChannels = channelWeights.size > 0 || channelNameWeights.size > 0 || subscribedChannelIds.size > 0;
+  const hasTopics = topicWeights.size > 0 || categoryWeights.size > 0;
+  const hasRecent = recentTokens.size > 0 || recentChannelIds.size > 0 || recentCategories.size > 0;
+  const hasSignals = hasLiked || hasHistory || hasChannels || hasTopics || hasRecent;
 
   return {
     scope,
     hasSignals,
+    hasLiked,
+    hasHistory,
+    hasChannels,
+    hasTopics,
+    hasRecent,
     categoryWeights,
     channelWeights,
+    channelNameWeights,
+    subscribedChannelIds,
+    likedTokens,
+    likedCategories,
+    likedChannelIds,
+    likedChannelNames,
+    historyTokens,
+    historyCategories,
+    historyChannelIds,
+    historyChannelNames,
+    recentTokens,
+    recentChannelIds,
+    recentCategories,
+    recentTopVideo,
     topicWeights,
+    skippedTopicPenalties,
     completedVideoIds,
+    unfinishedVideos: unfinishedVideos.slice(0, 12),
     recentVideoIds,
+    importedVideoIds,
     hiddenVideoIds,
     hiddenChannelIds,
+    normalizedWeights: normalizeWeights(weights, { hasLiked, hasHistory, hasChannels, hasTopics, hasRecent }),
   };
 }
 
-function scoreCandidate(v: VideoItem, profile: UserInterestProfile, now: number): number {
-  let score = 0;
+export function buildShortsInterestProfile(userId?: string | null): UserInterestProfile {
+  return buildUserInterestProfile(userId, { shortsOnly: true });
+}
 
-  // 1. User interest & watch/search topic match
-  const catKey = (v.category || '').trim().toLowerCase();
-  if (catKey) {
-    score += Math.min(18, (profile.categoryWeights.get(catKey) || 0) * 2.2);
+function tokenOverlap(tokens: string[], weights: Map<string, number>): number {
+  if (tokens.length === 0 || weights.size === 0) return 0;
+  let sum = 0;
+  for (const tok of tokens) {
+    sum += weights.get(tok) || 0;
   }
-  const chKey = (v.channelId || v.channelName || '').trim().toLowerCase();
-  const chNameKey = (v.channelName || '').trim().toLowerCase();
-  score += Math.min(
-    20,
-    Math.max(profile.channelWeights.get(chKey) || 0, profile.channelWeights.get(chNameKey) || 0) * 2.5
-  );
+  if (sum <= 0) return 0;
+  return Math.min(1, sum / (sum + 2.8));
+}
 
-  let topicScore = 0;
-  for (const tok of tokenizeTopic(v.title)) {
-    topicScore += profile.topicWeights.get(tok) || 0;
-  }
-  for (const tag of v.tags || []) {
-    topicScore += (profile.topicWeights.get(tag.toLowerCase()) || 0) * 1.1;
-  }
-  score += Math.min(24, topicScore * 1.6);
+export function scoreCandidateWithBreakdown(
+  v: VideoItem,
+  profile: UserInterestProfile,
+  now = Date.now()
+): ScoreBreakdown {
+  const toks = tokenizeTopic(`${v.title} ${(v.tags || []).join(' ')}`);
+  const cat = (v.category || '').trim().toLowerCase();
+  const cid = (v.channelId || '').trim().toLowerCase();
+  const cname = (v.channelName || '').trim().toLowerCase();
 
-  // 2. Popularity & engagement ratio
-  const views = Math.max(0, v.viewsCount || 0);
-  const likes = Math.max(0, v.likesCount || 0);
-  if (views > 0) {
-    score += Math.min(10, Math.log10(views + 10) * 1.35);
-    const likeRatio = likes / Math.max(100, views);
-    score += Math.min(4, likeRatio * 60);
-  }
+  // 1. Liked similarity
+  const likedTok = tokenOverlap(toks, profile.likedTokens);
+  const likedCatVal = cat && cat !== 'trending' ? profile.likedCategories.get(cat) || 0 : 0;
+  const likedCat = likedCatVal > 0 ? Math.min(1, likedCatVal / (likedCatVal + 1.5)) : 0;
+  const likedChVal = Math.max(cid ? profile.likedChannelIds.get(cid) || 0 : 0, cname ? profile.likedChannelNames.get(cname) || 0 : 0);
+  const likedCh = likedChVal > 0 ? Math.min(1, likedChVal / (likedChVal + 1.0)) : 0;
+  const likedSim = Math.min(1, likedTok * 0.50 + likedCat * 0.25 + likedCh * 0.40);
 
-  // 3. Freshness boost
+  // 2. History similarity
+  const histTok = tokenOverlap(toks, profile.historyTokens);
+  const histCatVal = cat && cat !== 'trending' ? profile.historyCategories.get(cat) || 0 : 0;
+  const histCat = histCatVal > 0 ? Math.min(1, histCatVal / (histCatVal + 1.8)) : 0;
+  const histChVal = Math.max(cid ? profile.historyChannelIds.get(cid) || 0 : 0, cname ? profile.historyChannelNames.get(cname) || 0 : 0);
+  const histCh = histChVal > 0 ? Math.min(1, histChVal / (histChVal + 1.2)) : 0;
+  const histSim = Math.min(1, histTok * 0.50 + histCat * 0.25 + histCh * 0.35);
+
+  // 3. Preferred channels
+  let chanScore = cid && profile.subscribedChannelIds.has(cid) ? 0.65 : 0;
+  const cw = cid ? profile.channelWeights.get(cid) || 0 : 0;
+  const cnw = cname ? profile.channelNameWeights.get(cname) || 0 : 0;
+  if (cw > 0) chanScore += Math.min(0.55, (cw / (cw + 2.5)) * 0.55);
+  else if (cnw > 0) chanScore += Math.min(0.45, (cnw / (cnw + 2.5)) * 0.45);
+  chanScore = Math.min(1, chanScore);
+
+  // 4. Topic / category preferences
+  const topicSim = tokenOverlap(toks, profile.topicWeights);
+  const catVal = cat && cat !== 'trending' ? profile.categoryWeights.get(cat) || 0 : 0;
+  const catSim = catVal > 0 ? Math.min(1, catVal / (catVal + 2.0)) : 0;
+  const topicCat = Math.min(1, topicSim * 0.65 + catSim * 0.35);
+
+  // 5. Recent viewing behaviour
+  const recentTok = tokenOverlap(toks, profile.recentTokens);
+  const recentChVal = cid ? profile.recentChannelIds.get(cid) || 0 : 0;
+  const recentCh = recentChVal > 0 ? Math.min(1, recentChVal / (recentChVal + 1.5)) : 0;
+  const recentCatVal = cat && cat !== 'trending' ? profile.recentCategories.get(cat) || 0 : 0;
+  const recentCat = recentCatVal > 0 ? Math.min(1, recentCatVal / (recentCatVal + 1.5)) : 0;
+  const recentBeh = Math.min(1, recentTok * 0.55 + recentCh * 0.30 + recentCat * 0.25);
+
+  // 6. Freshness
+  let fresh = 0.15;
   if (v.publishedAt) {
     const pubMs = Date.parse(v.publishedAt);
     if (Number.isFinite(pubMs)) {
       const ageDays = Math.max(0, (now - pubMs) / 86_400_000);
-      score += Math.max(0, 12 * Math.exp(-ageDays / 14));
+      fresh = Math.exp(-ageDays / 14);
     }
   }
 
-  // 4. Down-rank already watched videos (unless partially watched short gap)
-  if (profile.completedVideoIds.has(v.id)) {
-    score -= 40;
-  } else if (profile.recentVideoIds.has(v.id)) {
-    score -= 14;
+  const w = profile.normalizedWeights;
+  const bd: ScoreBreakdown = {
+    likedSimilarity: likedSim * w.likedSimilarity * 100,
+    historySimilarity: histSim * w.historySimilarity * 100,
+    preferredChannels: chanScore * w.preferredChannels * 100,
+    topicCategory: topicCat * w.topicCategory * 100,
+    recentBehavior: recentBeh * w.recentBehavior * 100,
+    freshness: fresh * w.freshness * 100,
+    total: 0,
+  };
+  let total =
+    bd.likedSimilarity +
+    bd.historySimilarity +
+    bd.preferredChannels +
+    bd.topicCategory +
+    bd.recentBehavior +
+    bd.freshness;
+
+  // Apply skipped topic penalty
+  let skipPen = 0;
+  for (const tok of toks) skipPen += profile.skippedTopicPenalties.get(tok) || 0;
+  if (cat) skipPen += profile.skippedTopicPenalties.get(cat) || 0;
+  if (skipPen > 0) {
+    total *= Math.max(0.25, 1 - Math.min(0.75, skipPen));
   }
 
-  return score;
+  // Quality tiebreaker only when relevant
+  const relevant = likedSim > 0.05 || histSim > 0.05 || chanScore > 0.05 || topicCat > 0.05 || recentBeh > 0.05;
+  if (relevant && (v.viewsCount || 0) > 0) {
+    total += Math.min(2.5, Math.log10((v.viewsCount || 0) + 1) * 0.32);
+  }
+
+  // Penalize already completed/watched videos
+  if (profile.completedVideoIds.has(v.id)) {
+    total -= 55;
+  } else if (profile.importedVideoIds.has(v.id)) {
+    total -= 35;
+  } else if (profile.recentVideoIds.has(v.id)) {
+    const isUnfinished = profile.unfinishedVideos.some((u) => u.id === v.id);
+    total -= isUnfinished ? 4 : 18;
+  }
+
+  bd.total = total;
+  return bd;
 }
 
 /**
- * Filter feedback-hidden entries, deduplicate thumbnails/titles/IDs, and enforce channel & topic diversity.
+ * Filter feedback-hidden entries, strictly remove Shorts (unless shortsOnly=true),
+ * validate playable metadata & thumbnails, deduplicate, score, and enforce diversity.
  */
 export function rankAndDiversifyHomeFeed(
   rawItems: VideoItem[],
   profile: UserInterestProfile,
-  opts: { rerank?: boolean; maxConsecutiveCategory?: number; maxPerChannelWindow?: number } = {}
+  opts: { rerank?: boolean; maxConsecutiveCategory?: number; maxPerChannelWindow?: number; shortsOnly?: boolean } = {}
 ): VideoItem[] {
-  const { rerank = true, maxConsecutiveCategory = 2, maxPerChannelWindow = 2 } = opts;
+  const { rerank = true, maxConsecutiveCategory = 2, maxPerChannelWindow = 2, shortsOnly = false } = opts;
   const now = Date.now();
 
   const seenIds = new Set<string>();
@@ -237,7 +662,10 @@ export function rankAndDiversifyHomeFeed(
   const filtered: VideoItem[] = [];
 
   for (const item of rawItems) {
-    if (!item?.id || item.sourceType !== 'youtube') continue;
+    if (!isValidPlayableVideo(item)) continue;
+    if (item.sourceType !== 'youtube') continue;
+    if (!shortsOnly && isShortVideo(item)) continue;
+    if (shortsOnly && !isShortVideo(item)) continue;
     if (profile.hiddenVideoIds.has(item.id)) continue;
     const chId = (item.channelId || '').toLowerCase();
     const chName = (item.channelName || '').toLowerCase();
@@ -263,13 +691,12 @@ export function rankAndDiversifyHomeFeed(
     filtered.push(item);
   }
 
-  // Re-score within each slice while preserving discovery balance
   const candidates =
     rerank && profile.hasSignals
       ? filtered
           .map((v, idx) => ({
             v,
-            score: scoreCandidate(v, profile, now) - idx * 0.25,
+            score: scoreCandidateWithBreakdown(v, profile, now).total - idx * 0.15,
           }))
           .sort((a, b) => b.score - a.score)
           .map((x) => x.v)
@@ -295,7 +722,7 @@ export function rankAndDiversifyHomeFeed(
 
     const chCount = chKey ? windowChannelCount.get(chKey) || 0 : 0;
     const isTopWindow = result.length < 18;
-    const violatesChannel = Boolean(chKey) && ((lastCh === chKey) || (isTopWindow && chCount >= maxPerChannelWindow));
+    const violatesChannel = Boolean(chKey) && (lastCh === chKey || (isTopWindow && chCount >= maxPerChannelWindow));
     const violatesCategory = consecutiveCat >= maxConsecutiveCategory;
 
     if (violatesChannel || violatesCategory) {
@@ -307,7 +734,6 @@ export function rankAndDiversifyHomeFeed(
     if (chKey) windowChannelCount.set(chKey, chCount + 1);
   }
 
-  // Re-insert deferred items at the earliest position without adjacent same-channel cards
   for (const v of deferred) {
     const chKey = (v.channelId || v.channelName || '').toLowerCase();
     if (!chKey || result.length < 2) {
@@ -329,10 +755,88 @@ export function rankAndDiversifyHomeFeed(
         break;
       }
     }
-    if (!inserted) {
-      result.push(v);
-    }
+    if (!inserted) result.push(v);
   }
 
   return result;
+}
+
+/**
+ * Organizes ranked non-Short Home Feed videos into clean, conditional YouTube-style sections.
+ * Videos are placed without duplication across sections.
+ */
+export function buildHomeFeedSections(
+  videos: VideoItem[],
+  profile: UserInterestProfile
+): HomeFeedSections {
+  const used = new Set<string>();
+  const continueWatching: VideoItem[] = [];
+  for (const uv of profile.unfinishedVideos) {
+    if (isShortVideo(uv) || !isValidPlayableVideo(uv) || profile.hiddenVideoIds.has(uv.id)) continue;
+    if (used.has(uv.id)) continue;
+    used.add(uv.id);
+    continueWatching.push({ ...uv, personalizedReason: 'Continue watching' });
+    if (continueWatching.length >= 6) break;
+  }
+
+  if (!profile.hasSignals) {
+    return {
+      continueWatching,
+      fromChannels: [],
+      becauseYouWatched: null,
+      basedOnLikes: [],
+      recommended: videos.filter((v) => !used.has(v.id)),
+    };
+  }
+
+  const fromChannels: VideoItem[] = [];
+  const basedOnLikes: VideoItem[] = [];
+  const becauseItems: VideoItem[] = [];
+  const recommended: VideoItem[] = [];
+
+  for (const v of videos) {
+    if (used.has(v.id)) continue;
+    const reason = (v.personalizedReason || '').toLowerCase();
+    const cid = (v.channelId || '').toLowerCase();
+    const isSubOrWatchedCh =
+      cid && (profile.subscribedChannelIds.has(cid) || (profile.channelWeights.get(cid) || 0) >= 2.0);
+
+    if (fromChannels.length < 4 && (isSubOrWatchedCh || reason.includes('subscription') || reason.includes('channels you watch'))) {
+      used.add(v.id);
+      fromChannels.push(v);
+    } else if (basedOnLikes.length < 4 && reason.includes('liked')) {
+      used.add(v.id);
+      basedOnLikes.push(v);
+    } else if (becauseItems.length < 4 && profile.recentTopVideo && (reason.includes('because you watched') || reason.includes('watch history'))) {
+      used.add(v.id);
+      becauseItems.push(v);
+    } else {
+      recommended.push(v);
+    }
+  }
+
+  // Only surface specialized shelves when they have at least 2 relevant items so the page stays crisp.
+  if (fromChannels.length < 2) {
+    recommended.unshift(...fromChannels);
+    fromChannels.length = 0;
+  }
+  if (basedOnLikes.length < 2) {
+    recommended.unshift(...basedOnLikes);
+    basedOnLikes.length = 0;
+  }
+  if (becauseItems.length < 2) {
+    recommended.unshift(...becauseItems);
+    becauseItems.length = 0;
+  }
+
+  return {
+    continueWatching,
+    fromChannels,
+    becauseYouWatched:
+      becauseItems.length >= 2 && profile.recentTopVideo?.title
+        ? { anchorTitle: profile.recentTopVideo.title, items: becauseItems }
+        : null,
+    basedOnLikes,
+    recommended,
+  };
 }

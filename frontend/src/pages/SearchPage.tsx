@@ -17,6 +17,7 @@ import type { ChannelDetail, Playlist, VideoItem } from '../types';
 import { decodeHtmlEntities, formatSubscribers } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { useDeviceSettings } from '../utils/settings';
+import { isShortVideo, isValidPlayableVideo } from '../utils/recommendations';
 
 const POPULAR_TOPICS = ['Trending', 'Music', 'Gaming', 'Technology', 'Education', 'Programming', 'Science', 'News'];
 
@@ -159,15 +160,15 @@ export function SearchPage() {
     setSearchParams(next);
   };
 
+  const wantsShorts = duration === 'short';
   const shortResults = useMemo(
-    () => (searchType === 'all' ? videos.filter((v) => v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65)) : []),
-    [videos, searchType]
+    () => (wantsShorts ? videos.filter((v) => isShortVideo(v) && isValidPlayableVideo(v)) : []),
+    [videos, wantsShorts]
   );
-  const longVideoResults = useMemo(() => {
-    if (shortResults.length === 0) return videos;
-    const shortIds = new Set(shortResults.map((s) => s.id));
-    return videos.filter((v) => !shortIds.has(v.id));
-  }, [videos, shortResults]);
+  const longVideoResults = useMemo(
+    () => videos.filter((v) => !isShortVideo(v) && isValidPlayableVideo(v)),
+    [videos]
+  );
 
   const submitSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -592,7 +593,7 @@ export function SearchPage() {
       ) : (
         <div className="space-y-4 mt-1">
           {(() => {
-            const orderedVideos = shortResults.length === 1 ? [...shortResults, ...longVideoResults] : longVideoResults;
+            const orderedVideos = wantsShorts ? [] : longVideoResults;
             const visibleChannels = searchType === 'channel' ? channels : channels.slice(0, 1);
             const renderChannelCard = (ch: ChannelDetail) => (
               <Link
@@ -629,7 +630,7 @@ export function SearchPage() {
                   </div>
                 )}
                 {visibleChannels.map(renderChannelCard)}
-                {shortResults.length >= 2 && <ShortsShelf videos={shortResults} title="Shorts" onDownload={setDownloadVideo} />}
+                {wantsShorts && shortResults.length > 0 && <ShortsShelf videos={shortResults} title="Shorts" onDownload={setDownloadVideo} />}
                 {playlists.length > 0 && (
                   <div className="py-2 border-y border-black/[0.06] dark:border-white/[0.08] flex flex-col gap-2">
                     {playlists.map((pl) => (
