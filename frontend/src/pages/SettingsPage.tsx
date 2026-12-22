@@ -600,13 +600,13 @@ export function SettingsPage() {
             ) : legalModal === 'privacy' ? (
               <div className="text-xs text-[#606060] dark:text-[#cccccc] space-y-2 leading-relaxed">
                 <p>
-                  TubePlus uses Google OAuth 2.0 (`openid`, `email`, `profile`) to authenticate your account and optionally requests read-only YouTube access (`youtube.readonly`) to display your channel metadata, playlists, and subscriptions.
+                  TubePlus uses Google OAuth 2.0 (<code>openid</code>, <code>email</code>, <code>profile</code>) to authenticate your account and read-only YouTube access (<code>youtube.readonly</code>) to display your channel metadata, playlists, and subscriptions.
                 </p>
                 <p>
-                  Your Google Client Secret is stored exclusively on the backend server and is never included in the Android APK or web client. Your watch history, TubePlus playlists, likes, and saved videos are isolated to your authenticated user ID.
+                  Your Google Client Secret stays strictly on the backend server. Plaintext YouTube OAuth tokens are never returned in API JSON; the stateless backend encrypts connection cookies/headers with AES-256-GCM. Local watch history and caches are stored in browser IndexedDB.
                 </p>
                 <p>
-                  You can disconnect your YouTube channel or permanently delete your TubePlus account at any time from Profile & Security, or revoke access directly in{' '}
+                  You can disconnect your YouTube channel or delete your TubePlus account from Profile &amp; Security, or revoke access at{' '}
                   <a
                     href="https://myaccount.google.com/permissions"
                     target="_blank"
@@ -615,15 +615,14 @@ export function SettingsPage() {
                   >
                     Google Account Permissions
                   </a>
-                  . See the{' '}
-                  <a
-                    href="https://policies.google.com/privacy"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  . Read the full{' '}
+                  <Link
+                    to="/privacy"
+                    onClick={() => setLegalModal(null)}
                     className="text-blue-500 hover:underline"
                   >
-                    Google Privacy Policy
-                  </a>
+                    Privacy Policy
+                  </Link>
                   .
                 </p>
               </div>

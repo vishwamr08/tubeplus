@@ -11,6 +11,7 @@ import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
+import { PublicAboutBanner, PublicAboutFooter } from '../components/PublicAboutFooter';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useDeviceSettings } from '../utils/settings';
@@ -677,6 +678,10 @@ export function HomePage({
         </div>
       )}
 
+      {!user && !authLoading && (
+        <PublicAboutBanner onSignIn={() => void signInWithGoogle('/')} />
+      )}
+
       {undoBanner && (
         <div
           role="status"
@@ -899,6 +904,8 @@ export function HomePage({
           </div>
         )}
       </div>
+
+      <PublicAboutFooter />
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
       <DownloadModal

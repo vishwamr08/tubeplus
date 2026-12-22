@@ -650,7 +650,7 @@ describe('TubePlus Platform UI', () => {
     await waitFor(() => {
       expect(homeSpy).toHaveBeenCalledWith(expect.objectContaining({ category: 'Music' }));
     });
-    expect(screen.queryByText(/YouTube Data API v3/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/YouTube Data API v3/i)).toBeInTheDocument();
     unmount();
 
     renderWithProviders(

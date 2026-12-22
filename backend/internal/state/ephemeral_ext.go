@@ -65,6 +65,7 @@ func (s *EphemeralStore) DeleteUserAccount(_ context.Context, userID string) err
 	}
 	delete(s.userPrefs, userID)
 	delete(s.ytConnections, userID)
+	delete(s.dpConnections, userID)
 	delete(s.history, userID)
 	delete(s.watchLater, userID)
 	delete(s.likes, userID)
@@ -73,6 +74,10 @@ func (s *EphemeralStore) DeleteUserAccount(_ context.Context, userID string) err
 	delete(s.commentLikes, userID)
 	delete(s.notifications, userID)
 	delete(s.searchHistory, userID)
+	delete(s.downloads, userID)
+	delete(s.recFeedback, userID)
+	delete(s.importedHistory, userID)
+	delete(s.recoveryReports, userID)
 	for plID, pl := range s.playlists {
 		if pl.UserID == userID {
 			delete(s.playlists, plID)

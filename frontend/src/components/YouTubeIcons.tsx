@@ -11,32 +11,6 @@ export function YouTubeMenuIcon({ className = 'w-6 h-6' }: { className?: string 
   );
 }
 
-export function YouTubeLogoMark({ className = 'w-[29px] h-[20px]' }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 29 20" fill="none" aria-hidden="true">
-      <path
-        d="M27.97 3.124a3.512 3.512 0 0 0-2.473-2.487C23.314.05 14.5.05 14.5.05s-8.814 0-10.997.587A3.512 3.512 0 0 0 1.03 3.124C.443 5.318.443 10 .443 10s0 4.682.587 6.876a3.512 3.512 0 0 0 2.473 2.487C5.686 19.95 14.5 19.95 14.5 19.95s8.814 0 10.997-.587a3.512 3.512 0 0 0 2.473-2.487c.587-2.194.587-6.876.587-6.876s0-4.682-.587-6.876Z"
-        fill="#FF0033"
-      />
-      <path d="M11.688 14.273 19.01 10l-7.322-4.273v8.546Z" fill="#FFFFFF" />
-    </svg>
-  );
-}
-
-export function YouTubeWordmark({ className = '' }: { className?: string }) {
-  return (
-    <span className={`inline-flex items-center gap-1 select-none ${className}`}>
-      <YouTubeLogoMark className="w-[29px] h-[20px] shrink-0" />
-      <span
-        className="text-[20px] font-bold leading-none tracking-[-0.045em] text-[#0f0f0f] dark:text-white"
-        style={{ fontFamily: "'Roboto Condensed', 'Roboto', Arial, sans-serif" }}
-      >
-        YouTube
-      </span>
-    </span>
-  );
-}
-
 export function YouTubeVerifiedIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

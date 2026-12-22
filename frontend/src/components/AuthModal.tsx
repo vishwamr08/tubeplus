@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Loader2, ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { YouTubeLogoMark } from './YouTubeIcons';
+import { TubePlusLogoMark } from './TubePlusBrand';
 
 export function AuthModal() {
   const {
@@ -45,10 +45,10 @@ export function AuthModal() {
           <X className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-2 mb-5">
-          <YouTubeLogoMark className="w-[30px] h-[21px]" />
-          <span className="text-[19px] font-semibold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
-            TubePlus
+        <div className="flex items-center gap-2.5 mb-5">
+          <TubePlusLogoMark className="w-8 h-8" />
+          <span className="text-[20px] font-bold tracking-[-0.03em] text-[#0f0f0f] dark:text-[#f1f1f1]">
+            Tube<span className="text-[#0284c7] dark:text-[#38bdf8]">Plus</span>
           </span>
         </div>
 

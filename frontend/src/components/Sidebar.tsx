@@ -29,9 +29,9 @@ import {
   YouTubeShortsIcon,
   YouTubeSubscriptionsIcon,
   YouTubeWatchLaterIcon,
-  YouTubeWordmark,
   YouTubeYourVideosIcon,
 } from './YouTubeIcons';
+import { TubePlusWordmark } from './TubePlusBrand';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -248,13 +248,15 @@ export function Sidebar({
         </NavLink>
       </div>
 
-      <div className="px-3 py-3 text-[12px] text-[#606060] dark:text-[#717171] space-y-2">
-        <div className="flex flex-wrap gap-x-2 gap-y-0.5 font-medium">
-          <Link to="/privacy" onClick={closeOnNav ? onCloseMobile : undefined} className="hover:underline">Privacy</Link>
+      <div className="px-3 py-3 text-[12px] text-[#606060] dark:text-[#999999] space-y-2">
+        <div className="flex flex-wrap gap-x-2.5 gap-y-1 font-medium">
+          <Link to="/privacy" onClick={closeOnNav ? onCloseMobile : undefined} className="hover:underline">Privacy Policy</Link>
           <Link to="/terms" onClick={closeOnNav ? onCloseMobile : undefined} className="hover:underline">Terms</Link>
           <Link to="/settings" onClick={closeOnNav ? onCloseMobile : undefined} className="hover:underline">Settings</Link>
         </div>
-        <div className="text-[12px] text-[#909090] dark:text-[#717171]">© 2026 Google LLC</div>
+        <div className="text-[11px] text-[#707070] dark:text-[#888888] leading-snug">
+          © 2026 TubePlus • Independent app, not affiliated with Google LLC or YouTube.
+        </div>
       </div>
     </div>
   );
@@ -344,8 +346,8 @@ export function Sidebar({
                 >
                   <YouTubeMenuIcon className="w-6 h-6" />
                 </button>
-                <Link to="/" onClick={onCloseMobile} className="flex items-center">
-                  <YouTubeWordmark />
+                <Link to="/" onClick={onCloseMobile} className="flex items-center" aria-label="TubePlus Home">
+                  <TubePlusWordmark compact />
                 </Link>
               </div>
               <button

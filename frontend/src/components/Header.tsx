@@ -27,7 +27,8 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { formatRelativeTime } from '../utils/format';
 import { SearchBar } from './SearchBar';
-import { YouTubeCastIcon, YouTubeMenuIcon, YouTubeWordmark } from './YouTubeIcons';
+import { YouTubeCastIcon, YouTubeMenuIcon } from './YouTubeIcons';
+import { TubePlusWordmark } from './TubePlusBrand';
 import { CastSheet } from './CastSheet';
 
 interface HeaderProps {
@@ -266,7 +267,7 @@ export function Header({
         </div>
       ) : (
         <>
-          {/* Left: Desktop Guide menu + YouTube-style Brand Wordmark (mobile hides hamburger to match YouTube Android) */}
+          {/* Left: Desktop Guide menu + Original TubePlus Brand Wordmark */}
           <div className="flex items-center gap-0.5 sm:gap-2 shrink-0 h-12 md:h-14">
             <button
               type="button"
@@ -286,9 +287,9 @@ export function Header({
                 }
               }}
               className="flex items-center min-h-[40px] px-1 sm:px-1.5 py-1 rounded-lg"
-              aria-label="YouTube Home"
+              aria-label="TubePlus Home"
             >
-              <YouTubeWordmark />
+              <TubePlusWordmark />
             </Link>
           </div>
 

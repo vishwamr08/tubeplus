@@ -23,7 +23,6 @@ import {
 } from 'lucide-react';
 import type { CategoryItem } from '../types';
 import { BottomSheet } from './BottomSheet';
-import { YouTubeLogoMark } from './YouTubeIcons';
 
 interface CategoryBarProps {
   categories: CategoryItem[];
@@ -338,9 +337,6 @@ export function CategoryBar({
                 );
               })}
             </div>
-          </div>
-          <div className="hidden">
-            <YouTubeLogoMark />
           </div>
         </div>
       </BottomSheet>

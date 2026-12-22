@@ -1,7 +1,7 @@
 {
   "name": "TubePlus",
   "short_name": "TubePlus",
-  "description": "YouTube-only video discovery, official IFrame playback, Watch Together, and Creator Studio.",
+  "description": "Independent video discovery, official YouTube IFrame playback, Shorts, subscriptions, library, and watch history.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
