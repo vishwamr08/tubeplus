@@ -5,13 +5,14 @@ import {
 } from './historyDates';
 
 export const HISTORY_DB_NAME = 'tubeplus_watch_history_v2';
-export const HISTORY_DB_VERSION = 1;
+export const HISTORY_DB_VERSION = 2;
 
 export const STORE_WATCH_EVENTS = 'watch_events';
 export const STORE_VIDEO_METADATA = 'video_metadata';
 export const STORE_RECOVERY_RUNS = 'recovery_runs';
 export const STORE_IMPORT_JOBS = 'import_jobs';
 export const STORE_METADATA_CACHE = 'metadata_cache';
+export const STORE_ACCOUNT_CHECKPOINTS = 'account_checkpoints';
 
 export const LOCAL_HISTORY_DB_UPDATED_EVENT = 'tubeplus-local-history-db-updated';
 export const HISTORY_BROADCAST_CHANNEL = 'tubeplus-history-sync-v1';
@@ -30,11 +31,20 @@ function getBroadcastChannel(): BroadcastChannel | null {
 }
 
 export type VideoAvailability = 'available' | 'unavailable' | 'deleted' | 'private';
-export type HistoryEventSource = 'chrome_extension' | 'google_takeout' | 'tubeplus' | 'recovery_json' | 'backup';
+export type HistoryMetadataStatus = 'complete' | 'partial' | 'pending' | 'unavailable';
+export type HistoryDuplicateStatus = 'unique' | 'repeated_watch' | 'merged_duplicate';
+export type HistoryEventSource =
+  | 'tubeplus'
+  | 'tubeplus_account'
+  | 'google_data_portability'
+  | 'google_takeout'
+  | 'chrome_extension'
+  | 'recovery_json'
+  | 'backup';
 
 export interface LocalWatchEvent {
   eventId: string;
-  videoId: string; // normalized yt_<id> or missing_<hash>
+  videoId: string; // normalized yt_<id>, own_<id>, or missing_<hash>
   sourceId: string; // raw YouTube video ID
   videoUrl: string;
   title: string;
@@ -47,15 +57,58 @@ export interface LocalWatchEvent {
   durationText: string;
   watchedAt: string | null; // ISO UTC when known, null when section/unknown
   watchedAtMs: number; // 0 when unknown (for IndexedDB indexing/sorting)
+  lastWatchedAt?: string | null; // updated during active TubePlus playback sessions
   dateLabel: string; // original source heading / date label
   timestampPrecision: TimestampPrecision;
   availability: VideoAvailability;
   source: HistoryEventSource | string;
+  watchSource?: string; // tubeplus_player | tubeplus_shorts | google_data_portability | google_takeout | legacy_chrome_extension | ...
+  recoverySource?: string; // tubeplus_playback | tubeplus_account_api | google_data_portability | local_indexeddb_migration | ...
+  metadataStatus?: HistoryMetadataStatus;
+  duplicateStatus?: HistoryDuplicateStatus;
+  positionSeconds?: number;
+  watchDurationSeconds?: number;
+  completionPercent?: number;
+  completed?: boolean;
+  watchSessionId?: string;
   accountKey?: string;
   recoveryRunId?: string;
   positionIndex?: number;
   importedAt: string;
   isShort?: boolean;
+}
+
+export interface SourceCheckSummary {
+  id: string;
+  name: string;
+  status: string;
+  itemCount?: number;
+  reason: string;
+  checkedAt: string;
+}
+
+export interface AccountCheckpoint {
+  accountKey: string;
+  userId?: string;
+  email?: string;
+  channelId?: string;
+  channelTitle?: string;
+  lastRunId?: string;
+  lastRunAt?: string | null;
+  lastSuccessfulAt?: string | null;
+  lastCheckpoint?: string | null;
+  importsResumeOffset?: number;
+  dataPortabilityJobId?: string | null;
+  dataPortabilityState?: string | null;
+  status: 'idle' | 'running' | 'completed' | 'partial' | 'unavailable' | 'interrupted' | 'error' | 'paused';
+  sourcesChecked: Record<string, SourceCheckSummary>;
+  totalEvents: number;
+  uniqueVideos: number;
+  repeatedWatches: number;
+  duplicatesSkipped: number;
+  lastError?: string | null;
+  interrupted?: boolean;
+  updatedAt: string;
 }
 
 export interface LocalVideoMetadata {
@@ -77,14 +130,20 @@ export interface LocalVideoMetadata {
 export interface LocalRecoveryRunRecord {
   runId: string;
   source: string;
-  status: 'in_progress' | 'paused' | 'completed' | 'failed';
+  accountKey?: string;
+  status: 'in_progress' | 'paused' | 'completed' | 'failed' | 'interrupted' | 'history_paused' | 'rate_limited' | 'signed_out' | 'empty';
+  coverageStatus?: string;
   startedAt: string;
   updatedAt: string;
   completedAt?: string;
   lastCheckpoint?: string;
+  discoveredCount?: number;
   importedCount: number;
   duplicatesSkipped: number;
   failedCount: number;
+  oldestWatchedAt?: string | null;
+  newestWatchedAt?: string | null;
+  error?: string | null;
   note?: string;
 }
 
@@ -113,6 +172,8 @@ export interface LocalHistoryQueryOptions {
   q?: string;
   availability?: 'all' | VideoAvailability;
   source?: 'all' | string;
+  channel?: 'all' | string;
+  type?: 'all' | 'videos' | 'shorts';
   accountKey?: 'all' | string;
   sort?: 'newest' | 'oldest';
   offset?: number;
@@ -143,6 +204,11 @@ export interface LocalHistoryReport {
   lastSyncAt: string | null;
   lastCheckpoint: string | null;
   completionStatus: string;
+  coverageStatus?: string;
+  discoveredCount?: number;
+  importedCount?: number;
+  accounts?: string[];
+  channels?: Array<{ name: string; count: number }>;
   failedImports: number;
   duplicatesSkipped: number;
   sources: Record<string, number>;
@@ -180,6 +246,16 @@ export interface RawHistoryEventInput {
   timestampPrecision?: string;
   availability?: string;
   source?: string;
+  watchSource?: string;
+  recoverySource?: string;
+  metadataStatus?: HistoryMetadataStatus;
+  duplicateStatus?: HistoryDuplicateStatus;
+  positionSeconds?: number;
+  watchDurationSeconds?: number;
+  completionPercent?: number;
+  completed?: boolean;
+  lastWatchedAt?: string | null;
+  watchSessionId?: string;
   accountKey?: string;
   recoveryRunId?: string;
   positionIndex?: number;
@@ -194,6 +270,7 @@ const memFallback = {
   runs: new Map<string, LocalRecoveryRunRecord>(),
   jobs: new Map<string, LocalImportJobRecord>(),
   cache: new Map<string, LocalMetadataCacheEntry>(),
+  checkpoints: new Map<string, AccountCheckpoint>(),
 };
 
 let dbInstancePromise: Promise<IDBDatabase | null> | null = null;
@@ -221,6 +298,8 @@ export function resetMemoryHistoryDbForTests(): void {
   memFallback.runs.clear();
   memFallback.jobs.clear();
   memFallback.cache.clear();
+  memFallback.checkpoints.clear();
+  personalizationCacheByScope.clear();
 }
 
 export function openLocalHistoryDB(): Promise<IDBDatabase | null> {
@@ -232,6 +311,7 @@ export function openLocalHistoryDB(): Promise<IDBDatabase | null> {
       const req = indexedDB.open(HISTORY_DB_NAME, HISTORY_DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
+        const tx = req.transaction;
         if (!db.objectStoreNames.contains(STORE_WATCH_EVENTS)) {
           const store = db.createObjectStore(STORE_WATCH_EVENTS, { keyPath: 'eventId' });
           store.createIndex('videoId', 'videoId', { unique: false });
@@ -240,6 +320,12 @@ export function openLocalHistoryDB(): Promise<IDBDatabase | null> {
           store.createIndex('availability', 'availability', { unique: false });
           store.createIndex('source', 'source', { unique: false });
           store.createIndex('recoveryRunId', 'recoveryRunId', { unique: false });
+          store.createIndex('accountKey', 'accountKey', { unique: false });
+        } else if (tx) {
+          const store = tx.objectStore(STORE_WATCH_EVENTS);
+          if (!store.indexNames.contains('accountKey')) {
+            store.createIndex('accountKey', 'accountKey', { unique: false });
+          }
         }
         if (!db.objectStoreNames.contains(STORE_VIDEO_METADATA)) {
           db.createObjectStore(STORE_VIDEO_METADATA, { keyPath: 'videoId' });
@@ -252,6 +338,9 @@ export function openLocalHistoryDB(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains(STORE_METADATA_CACHE)) {
           db.createObjectStore(STORE_METADATA_CACHE, { keyPath: 'cacheKey' });
+        }
+        if (!db.objectStoreNames.contains(STORE_ACCOUNT_CHECKPOINTS)) {
+          db.createObjectStore(STORE_ACCOUNT_CHECKPOINTS, { keyPath: 'accountKey' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -386,7 +475,20 @@ export function normalizeHistoryEvent(
   }
 
   const source = (raw.source || fallbackSource || 'recovery_json').trim();
-  const explicitKey = (raw.eventId || raw.eventKey || '').trim();
+  const explicitKey = (raw.eventId || raw.eventKey || raw.watchSessionId || '').trim();
+  const isOwn = (raw.videoId || '').startsWith('own_');
+  const videoId = isOwn
+    ? (raw.videoId || '').trim()
+    : sourceId.startsWith('yt_')
+    ? sourceId
+    : `yt_${sourceId}`;
+  const isMissing = !isOwn && sourceId.startsWith('missing_');
+  const videoUrl = isOwn
+    ? vUrl
+    : vUrl || (isMissing ? '' : `https://www.youtube.com/watch?v=${sourceId}`);
+  const thumbnailUrl =
+    (raw.thumbnailUrl || '').trim() ||
+    (!isOwn && !isMissing && availability === 'available' ? `https://i.ytimg.com/vi/${sourceId}/mqdefault.jpg` : '');
   const eventId = explicitKey
     ? `evt_${stableHashHex(`${source}|exp|${explicitKey}`)}`
     : `evt_${stableHashHex(`${source}|${videoId}|${parsedDate.iso || ''}|${parsedDate.label}|${raw.positionIndex ?? ''}|${availability}`)}`;
@@ -398,11 +500,42 @@ export function normalizeHistoryEvent(
       : parseDurationTextToSeconds(durationText);
 
   const channelUrl = (raw.channelUrl || '').trim();
+  const channelName = (raw.channelName || raw.channel || '').trim();
   let channelId = (raw.channelId || '').trim();
   if (!channelId && channelUrl) {
     const m = /\/channel\/(UC[A-Za-z0-9_-]+)/.exec(channelUrl);
     if (m) channelId = `yt_${m[1]}`;
   }
+  const hasRealTitle = Boolean(title && !title.startsWith('[') && !title.startsWith('YouTube video ('));
+  const metadataStatus: HistoryMetadataStatus =
+    raw.metadataStatus ||
+    (availability !== 'available'
+      ? 'unavailable'
+      : hasRealTitle && channelName && thumbnailUrl && durationSeconds > 0
+      ? 'complete'
+      : hasRealTitle && (channelName || thumbnailUrl)
+      ? 'partial'
+      : 'pending');
+  const defaultWatchSource =
+    raw.watchSource ||
+    (source === 'tubeplus'
+      ? raw.isShort || videoUrl.includes('/shorts/')
+        ? 'tubeplus_shorts'
+        : 'tubeplus_player'
+      : source === 'chrome_extension'
+      ? 'legacy_chrome_extension'
+      : source);
+  const defaultRecoverySource =
+    raw.recoverySource ||
+    (source === 'tubeplus'
+      ? 'tubeplus_playback'
+      : source === 'tubeplus_account'
+      ? 'tubeplus_account_api'
+      : source === 'google_data_portability'
+      ? 'google_data_portability'
+      : source === 'google_takeout'
+      ? 'google_takeout_fallback'
+      : source);
 
   return {
     eventId,
@@ -411,7 +544,7 @@ export function normalizeHistoryEvent(
     videoUrl,
     title,
     thumbnailUrl,
-    channelName: (raw.channelName || raw.channel || '').trim(),
+    channelName,
     channelId,
     channelUrl,
     channelAvatar: (raw.channelAvatar || '').trim(),
@@ -419,10 +552,20 @@ export function normalizeHistoryEvent(
     durationText,
     watchedAt: parsedDate.iso,
     watchedAtMs: parsedDate.ms ?? 0,
+    lastWatchedAt: raw.lastWatchedAt ?? parsedDate.iso,
     dateLabel: parsedDate.label || (raw.dateLabel || '').trim(),
     timestampPrecision: precision,
     availability,
     source,
+    watchSource: defaultWatchSource,
+    recoverySource: defaultRecoverySource,
+    metadataStatus,
+    duplicateStatus: raw.duplicateStatus || 'unique',
+    positionSeconds: raw.positionSeconds,
+    watchDurationSeconds: raw.watchDurationSeconds,
+    completionPercent: raw.completionPercent,
+    completed: raw.completed,
+    watchSessionId: raw.watchSessionId,
     accountKey: (raw.accountKey || '').trim() || undefined,
     recoveryRunId: raw.recoveryRunId,
     positionIndex: raw.positionIndex,
@@ -461,6 +604,138 @@ function putBatchInStore<T>(db: IDBDatabase, storeName: string, items: T[]): Pro
   });
 }
 
+function localDayKey(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function precisionRank(p?: string): number {
+  if (p === 'exact') return 3;
+  if (p === 'date') return 2;
+  if (p === 'section') return 1;
+  return 0;
+}
+
+function getRecordsByIds(db: IDBDatabase, storeName: string, ids: string[]): Promise<Map<string, LocalWatchEvent>> {
+  const map = new Map<string, LocalWatchEvent>();
+  if (!ids.length) return Promise.resolve(map);
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      for (const id of ids) {
+        const req = store.get(id);
+        req.onsuccess = () => {
+          if (req.result) map.set(id, req.result as LocalWatchEvent);
+        };
+      }
+      tx.oncomplete = () => resolve(map);
+      tx.onerror = () => resolve(map);
+    } catch {
+      resolve(map);
+    }
+  });
+}
+
+function getRecoveryRunById(runId: string): Promise<LocalRecoveryRunRecord | null> {
+  return openLocalHistoryDB().then((db) => {
+    if (!db) return memFallback.runs.get(runId) || null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_RECOVERY_RUNS, 'readonly');
+        const req = tx.objectStore(STORE_RECOVERY_RUNS).get(runId);
+        req.onsuccess = () => resolve((req.result as LocalRecoveryRunRecord) || null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+}
+
+function getExactChromeWatchCountsByDay(db: IDBDatabase | null): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  const tally = (rows: LocalWatchEvent[]) => {
+    for (const ev of rows) {
+      if (
+        ev.source === 'chrome_extension' &&
+        ev.timestampPrecision === 'exact' &&
+        ev.watchedAtMs > 0 &&
+        ev.videoId &&
+        !ev.sourceId.startsWith('missing_')
+      ) {
+        const k = `${ev.accountKey || ''}::${ev.videoId}::${localDayKey(ev.watchedAtMs)}`;
+        counts.set(k, (counts.get(k) || 0) + 1);
+      }
+    }
+    return counts;
+  };
+  if (!db) return Promise.resolve(tally(Array.from(memFallback.events.values())));
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_WATCH_EVENTS, 'readonly');
+      const idx = tx.objectStore(STORE_WATCH_EVENTS).index('source');
+      const req = idx.getAll('chrome_extension');
+      req.onsuccess = () => resolve(tally(Array.isArray(req.result) ? (req.result as LocalWatchEvent[]) : []));
+      req.onerror = () => resolve(counts);
+    } catch {
+      resolve(counts);
+    }
+  });
+}
+
+function mergeHydratedEvent(prev: LocalWatchEvent, incoming: LocalWatchEvent): LocalWatchEvent | null {
+  const prevTitleMissing = !prev.title || prev.title.startsWith('[') || prev.title.startsWith('YouTube video (');
+  const nextTitleBetter = Boolean(incoming.title && !incoming.title.startsWith('[') && !incoming.title.startsWith('YouTube video ('));
+  const nextTitle = prevTitleMissing && nextTitleBetter ? incoming.title : prev.title;
+  const nextThumb = prev.thumbnailUrl || incoming.thumbnailUrl;
+  const nextChannel = prev.channelName || incoming.channelName;
+  const nextChannelId = prev.channelId || incoming.channelId;
+  const nextChannelUrl = prev.channelUrl || incoming.channelUrl;
+  const nextAvatar = prev.channelAvatar || incoming.channelAvatar;
+  const nextDur = prev.durationSeconds || incoming.durationSeconds;
+  const nextDurText = prev.durationText || incoming.durationText;
+  const nextShort = prev.isShort || incoming.isShort;
+  const nextAccount = prev.accountKey || incoming.accountKey;
+  const incomingBetterTime =
+    incoming.watchedAtMs > 0 && precisionRank(incoming.timestampPrecision) > precisionRank(prev.timestampPrecision);
+  const nextWatchedAt = incomingBetterTime ? incoming.watchedAt : prev.watchedAt;
+  const nextWatchedAtMs = incomingBetterTime ? incoming.watchedAtMs : prev.watchedAtMs;
+  const nextPrecision = incomingBetterTime ? incoming.timestampPrecision : prev.timestampPrecision;
+
+  const changed =
+    nextTitle !== prev.title ||
+    nextThumb !== prev.thumbnailUrl ||
+    nextChannel !== prev.channelName ||
+    nextChannelId !== prev.channelId ||
+    nextChannelUrl !== prev.channelUrl ||
+    nextAvatar !== prev.channelAvatar ||
+    nextDur !== prev.durationSeconds ||
+    nextDurText !== prev.durationText ||
+    nextShort !== prev.isShort ||
+    nextAccount !== prev.accountKey ||
+    nextWatchedAt !== prev.watchedAt ||
+    nextPrecision !== prev.timestampPrecision;
+
+  if (!changed) return null;
+  return {
+    ...prev,
+    title: nextTitle,
+    thumbnailUrl: nextThumb,
+    channelName: nextChannel,
+    channelId: nextChannelId,
+    channelUrl: nextChannelUrl,
+    channelAvatar: nextAvatar,
+    durationSeconds: nextDur,
+    durationText: nextDurText,
+    isShort: nextShort,
+    accountKey: nextAccount,
+    watchedAt: nextWatchedAt,
+    watchedAtMs: nextWatchedAtMs,
+    timestampPrecision: nextPrecision,
+  };
+}
+
 export async function upsertWatchEventsBatch(
   rawEvents: RawHistoryEventInput[],
   opts: {
@@ -468,11 +743,18 @@ export async function upsertWatchEventsBatch(
     runId?: string;
     jobId?: string;
     filename?: string;
+    accountKey?: string;
+    coverageStatus?: string;
+    discoveredCount?: number;
+    lastCheckpoint?: string;
+    status?: LocalRecoveryRunRecord['status'];
+    error?: string | null;
     onProgress?: (done: number, total: number) => void;
     chunkSize?: number;
   } = {},
 ): Promise<{
   added: number;
+  updated: number;
   duplicatesSkipped: number;
   failed: number;
   totalProcessed: number;
@@ -501,27 +783,79 @@ export async function upsertWatchEventsBatch(
     for (const k of memFallback.events.keys()) existingIds.add(k);
   }
 
+  // Only load exact watch:: counts when batch contains hist:: date-only entries
+  const hasHistDateOnly = rawEvents.some(
+    (r) =>
+      typeof r?.eventKey === 'string' &&
+      r.eventKey.startsWith('hist::') &&
+      r.timestampPrecision !== 'exact',
+  );
+  const exactWatchBudget = hasHistDateOnly ? await getExactChromeWatchCountsByDay(db) : new Map<string, number>();
+
   let added = 0;
+  let updated = 0;
   let duplicatesSkipped = 0;
   let failed = 0;
+  let earliestMs = Infinity;
+  let latestMs = -Infinity;
   const toInsert: LocalWatchEvent[] = [];
+  const toInsertById = new Map<string, LocalWatchEvent>();
+  const collidingIncoming: LocalWatchEvent[] = [];
   const metaMap = new Map<string, LocalVideoMetadata>();
 
   for (let i = 0; i < rawEvents.length; i++) {
+    const raw = rawEvents[i];
     const norm = normalizeHistoryEvent(
-      { ...rawEvents[i], recoveryRunId: rawEvents[i].recoveryRunId || runId },
+      { ...raw, recoveryRunId: raw.recoveryRunId || runId, accountKey: raw.accountKey || opts.accountKey },
       source,
     );
     if (!norm) {
       failed++;
       continue;
     }
+
+    if (norm.watchedAtMs > 0) {
+      if (norm.watchedAtMs < earliestMs) earliestMs = norm.watchedAtMs;
+      if (norm.watchedAtMs > latestMs) latestMs = norm.watchedAtMs;
+    }
+
+    // Same-day cross-source reconciliation: if live watch:: capture already recorded this exact
+    // watch, don't create a duplicate date-only card from a subsequent history page scan.
+    if (
+      !existingIds.has(norm.eventId) &&
+      typeof raw.eventKey === 'string' &&
+      raw.eventKey.startsWith('hist::') &&
+      norm.timestampPrecision === 'date' &&
+      norm.watchedAtMs > 0 &&
+      !norm.sourceId.startsWith('missing_')
+    ) {
+      const dayKey = `${norm.accountKey || ''}::${norm.videoId}::${localDayKey(norm.watchedAtMs)}`;
+      const remaining = exactWatchBudget.get(dayKey) || 0;
+      if (remaining > 0) {
+        exactWatchBudget.set(dayKey, remaining - 1);
+        duplicatesSkipped++;
+        continue;
+      }
+    }
+
     if (existingIds.has(norm.eventId)) {
       duplicatesSkipped++;
+      const inBatch = toInsertById.get(norm.eventId);
+      if (inBatch) {
+        const merged = mergeHydratedEvent(inBatch, norm);
+        if (merged) {
+          Object.assign(inBatch, merged);
+          updated++;
+        }
+      } else {
+        collidingIncoming.push(norm);
+      }
       continue;
     }
+
     existingIds.add(norm.eventId);
     toInsert.push(norm);
+    toInsertById.set(norm.eventId, norm);
     added++;
 
     if (norm.availability === 'available' && !norm.sourceId.startsWith('missing_')) {
@@ -543,33 +877,89 @@ export async function upsertWatchEventsBatch(
     }
   }
 
+  // Merge improved metadata into already-stored records on dedup hit
+  const toUpdate: LocalWatchEvent[] = [];
+  if (collidingIncoming.length > 0) {
+    const collidingIds = Array.from(new Set(collidingIncoming.map((e) => e.eventId)));
+    const existingMap = db
+      ? await getRecordsByIds(db, STORE_WATCH_EVENTS, collidingIds)
+      : new Map<string, LocalWatchEvent>(
+          collidingIds
+            .map((id) => [id, memFallback.events.get(id)] as const)
+            .filter((pair): pair is [string, LocalWatchEvent] => Boolean(pair[1])),
+        );
+    for (const incoming of collidingIncoming) {
+      const prev = existingMap.get(incoming.eventId);
+      if (!prev) continue;
+      const merged = mergeHydratedEvent(prev, incoming);
+      if (merged) {
+        existingMap.set(incoming.eventId, merged);
+        toUpdate.push(merged);
+        updated++;
+      }
+    }
+  }
+
+  const allWrites = toUpdate.length > 0 ? [...toInsert, ...toUpdate] : toInsert;
   if (db) {
-    for (let i = 0; i < toInsert.length; i += chunkSize) {
-      const slice = toInsert.slice(i, i + chunkSize);
+    for (let i = 0; i < allWrites.length; i += chunkSize) {
+      const slice = allWrites.slice(i, i + chunkSize);
       await putBatchInStore(db, STORE_WATCH_EVENTS, slice);
-      opts.onProgress?.(Math.min(i + slice.length, toInsert.length), toInsert.length);
+      opts.onProgress?.(Math.min(i + slice.length, allWrites.length), allWrites.length);
     }
     const metaList = Array.from(metaMap.values());
     if (metaList.length > 0) {
       await putBatchInStore(db, STORE_VIDEO_METADATA, metaList);
     }
   } else {
-    for (const ev of toInsert) memFallback.events.set(ev.eventId, ev);
+    for (const ev of allWrites) memFallback.events.set(ev.eventId, ev);
     for (const [k, m] of metaMap) memFallback.metadata.set(k, m);
-    opts.onProgress?.(toInsert.length, toInsert.length);
+    opts.onProgress?.(allWrites.length, allWrites.length);
   }
+
+  const prevRun = await getRecoveryRunById(runId);
+  const batchOldest = Number.isFinite(earliestMs) ? new Date(earliestMs).toISOString() : null;
+  const batchNewest = Number.isFinite(latestMs) ? new Date(latestMs).toISOString() : null;
+  const mergedOldest =
+    prevRun?.oldestWatchedAt && batchOldest
+      ? Date.parse(prevRun.oldestWatchedAt) <= Date.parse(batchOldest)
+        ? prevRun.oldestWatchedAt
+        : batchOldest
+      : prevRun?.oldestWatchedAt || batchOldest;
+  const mergedNewest =
+    prevRun?.newestWatchedAt && batchNewest
+      ? Date.parse(prevRun.newestWatchedAt) >= Date.parse(batchNewest)
+        ? prevRun.newestWatchedAt
+        : batchNewest
+      : prevRun?.newestWatchedAt || batchNewest;
+
+  const derivedStatus =
+    opts.status ||
+    (opts.coverageStatus === 'partial' ? 'in_progress' : 'completed');
+  const totalImported = (prevRun?.importedCount || 0) + added;
+  const totalDup = (prevRun?.duplicatesSkipped || 0) + duplicatesSkipped;
+  const totalFailed = (prevRun?.failedCount || 0) + failed;
 
   const runRec: LocalRecoveryRunRecord = {
     runId,
     source,
-    status: 'completed',
-    startedAt: nowIso,
+    accountKey: opts.accountKey || prevRun?.accountKey,
+    status: derivedStatus,
+    coverageStatus: opts.coverageStatus || prevRun?.coverageStatus || (derivedStatus === 'completed' ? 'accessible_complete' : 'partial'),
+    startedAt: prevRun?.startedAt || nowIso,
     updatedAt: nowIso,
-    completedAt: nowIso,
-    lastCheckpoint: `imported:${added}`,
-    importedCount: added,
-    duplicatesSkipped,
-    failedCount: failed,
+    completedAt: derivedStatus === 'completed' ? nowIso : prevRun?.completedAt,
+    lastCheckpoint: opts.lastCheckpoint || `imported:${totalImported}`,
+    discoveredCount:
+      opts.discoveredCount !== undefined
+        ? Math.max(opts.discoveredCount, prevRun?.discoveredCount || 0, totalImported)
+        : Math.max(prevRun?.discoveredCount || 0, totalImported),
+    importedCount: totalImported,
+    duplicatesSkipped: totalDup,
+    failedCount: totalFailed,
+    oldestWatchedAt: mergedOldest,
+    newestWatchedAt: mergedNewest,
+    error: opts.error !== undefined ? opts.error : prevRun?.error ?? null,
   };
   await saveRecoveryRun(runRec);
 
@@ -590,7 +980,7 @@ export async function upsertWatchEventsBatch(
   }
 
   emitHistoryDbUpdated();
-  return { added, duplicatesSkipped, failed, totalProcessed: rawEvents.length, runId };
+  return { added, updated, duplicatesSkipped, failed, totalProcessed: rawEvents.length, runId };
 }
 
 export async function saveRecoveryRun(run: LocalRecoveryRunRecord): Promise<void> {
@@ -756,6 +1146,7 @@ export async function getLocalHistoryReport(): Promise<LocalHistoryReport> {
     : Array.from(memFallback.jobs.values());
 
   const uniqueSet = new Set<string>();
+  const accountSet = new Set<string>();
   let deletedCount = 0;
   let privateCount = 0;
   let unavailableCount = 0;
@@ -769,6 +1160,7 @@ export async function getLocalHistoryReport(): Promise<LocalHistoryReport> {
 
   for (const ev of events) {
     if (ev.videoId) uniqueSet.add(ev.videoId);
+    if (ev.accountKey) accountSet.add(ev.accountKey);
     if (ev.availability === 'deleted') deletedCount++;
     else if (ev.availability === 'private') privateCount++;
     else if (ev.availability === 'unavailable') unavailableCount++;
@@ -785,11 +1177,10 @@ export async function getLocalHistoryReport(): Promise<LocalHistoryReport> {
     sources[ev.source] = (sources[ev.source] || 0) + 1;
   }
 
-  runs.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  runs.sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
   const latestRun = runs[0];
   const failedImports = jobs.reduce((sum, j) => sum + (j.failedRecords || 0), 0);
-  const duplicatesSkipped =
-    runs.reduce((sum, r) => sum + (r.duplicatesSkipped || 0), 0);
+  const duplicatesSkipped = runs.reduce((sum, r) => sum + (r.duplicatesSkipped || 0), 0);
 
   return {
     totalEvents: events.length,
@@ -807,6 +1198,10 @@ export async function getLocalHistoryReport(): Promise<LocalHistoryReport> {
     lastSyncAt: latestRun?.updatedAt || null,
     lastCheckpoint: latestRun?.lastCheckpoint || null,
     completionStatus: latestRun?.status || (events.length > 0 ? 'completed' : 'idle'),
+    coverageStatus: latestRun?.coverageStatus,
+    discoveredCount: latestRun?.discoveredCount,
+    importedCount: latestRun?.importedCount,
+    accounts: Array.from(accountSet).sort(),
     failedImports,
     duplicatesSkipped,
     sources,

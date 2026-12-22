@@ -3,61 +3,81 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TubePlus History Recovery</title>
+    <title>TubePlus Automatic History Recovery</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <main class="wrap">
-      <h1>TubePlus History Recovery</h1>
-      <p class="sub">
-        Click <strong>Start / Resume</strong> on your YouTube History tab to recover accessible watch activity. No Google passwords or session cookies are accessed.
-      </p>
+      <header class="hdr">
+        <div>
+          <h1>TubePlus Auto History Recovery</h1>
+          <p class="sub">v2.1.0 • Local IndexedDB • Zero passwords or cookies</p>
+        </div>
+        <span id="stateBadge" class="badge">Checking</span>
+      </header>
 
-      <div class="btn-row">
-        <button id="startBtn" class="primary">Start / Resume</button>
-        <button id="pauseBtn" disabled>Pause</button>
-        <button id="stopBtn" disabled>Stop</button>
-      </div>
-
-      <section class="stats" aria-live="polite">
-        <div class="stat"><span class="k">Status</span><strong id="statusVal">Idle</strong></div>
-        <div class="stat"><span class="k">Events</span><strong id="eventsVal">0</strong></div>
-        <div class="stat"><span class="k">Unique</span><strong id="uniqueVal">0</strong></div>
-        <div class="stat"><span class="k">Repeated</span><strong id="repeatedVal">0</strong></div>
-        <div class="stat"><span class="k">Deleted</span><strong id="deletedVal">0</strong></div>
-        <div class="stat"><span class="k">Private</span><strong id="privateVal">0</strong></div>
-        <div class="stat"><span class="k">Unavailable</span><strong id="unavailVal">0</strong></div>
-        <div class="stat"><span class="k">Scrolls</span><strong id="scrollsVal">0</strong></div>
+      <section id="authCard" class="auth-card hidden">
+        <p class="auth-copy">
+          Authorize once to let TubePlus detect your signed-in YouTube session, open YouTube History automatically, recover accessible records into IndexedDB, resume from checkpoints, and sync newly watched videos.
+        </p>
+        <button id="authorizeBtn" class="primary full">Enable Automatic History Recovery</button>
       </section>
 
-      <div class="divider"></div>
-      <div class="section-title">1. Local Transfer (No Backend Required)</div>
-      <div class="btn-row-2">
-        <button id="exportBtn" class="secondary" disabled>Export Recovery JSON</button>
-        <button id="copyJsonBtn" class="secondary" disabled>Copy JSON</button>
+      <section class="status-grid" aria-live="polite">
+        <div class="stat"><span class="k">Account</span><strong id="accountVal">Checking…</strong></div>
+        <div class="stat"><span class="k">Recovery started</span><strong id="startedVal">—</strong></div>
+        <div class="stat"><span class="k">Discovered</span><strong id="discoveredVal">0</strong></div>
+        <div class="stat"><span class="k">Imported</span><strong id="importedVal">0</strong></div>
+        <div class="stat"><span class="k">Duplicates skipped</span><strong id="dupVal">0</strong></div>
+        <div class="stat"><span class="k">Queued</span><strong id="queuedVal">0</strong></div>
+        <div class="stat span-2"><span class="k">Last checkpoint</span><strong id="checkpointVal">—</strong></div>
+      </section>
+
+      <div class="progress-wrap">
+        <div class="progress-head">
+          <span id="progressLabel">Idle</span>
+          <span id="scrollsLabel">0 scrolls</span>
+        </div>
+        <div class="progress">
+          <div id="recoveryBar" class="bar"></div>
+        </div>
       </div>
 
-      <div class="divider"></div>
-      <div class="section-title">2. Sync to TubePlus (Optional)</div>
-      <label class="field">
-        <span>Backend URL</span>
-        <input id="backendUrl" type="url" value="https://tubeplus-backend.onrender.com" placeholder="https://tubeplus-backend.onrender.com" />
-      </label>
-      <label class="field">
-        <span>TubePlus Sync Token (JWT)</span>
-        <input id="syncToken" type="password" placeholder="Paste from TubePlus → History" />
-      </label>
-      <label class="toggle-row">
-        <input id="autoSyncToggle" type="checkbox" checked />
-        <span>Auto-sync to TubePlus after extraction finishes (when configured)</span>
-      </label>
-      <button id="syncBtn" class="primary" disabled>Sync Batches to TubePlus</button>
-      <div id="syncProgress" class="progress hidden">
-        <div id="syncBar" class="bar"></div>
-      </div>
-
-      <button id="clearBtn" class="ghost">Clear Local Extension Cache</button>
+      <p id="limitNote" class="note hidden"></p>
       <div id="msg" class="msg"></div>
+
+      <div class="btn-row">
+        <button id="pauseBtn" class="secondary" disabled>Pause</button>
+        <button id="resumeBtn" class="primary" disabled>Resume</button>
+        <button id="revokeBtn" class="ghost" disabled>Revoke</button>
+      </div>
+
+      <details class="advanced">
+        <summary>Advanced &amp; Manual Fallback</summary>
+        <div class="adv-body">
+          <p class="sub">
+            Not needed for automatic recovery. Kept only as optional backup/export or backend sync.
+          </p>
+          <div class="btn-row-2">
+            <button id="exportBtn" class="secondary" disabled>Export JSON</button>
+            <button id="copyJsonBtn" class="secondary" disabled>Copy JSON</button>
+          </div>
+          <label class="field">
+            <span>Optional Backend URL</span>
+            <input id="backendUrl" type="url" value="https://tubeplus-backend.onrender.com" placeholder="https://tubeplus-backend.onrender.com" />
+          </label>
+          <label class="field">
+            <span>Optional Sync Token (JWT)</span>
+            <input id="syncToken" type="password" placeholder="Optional backend sync token" />
+          </label>
+          <label class="toggle-row">
+            <input id="autoSyncToggle" type="checkbox" checked />
+            <span>Mirror synced batches to backend when configured</span>
+          </label>
+          <button id="syncBtn" class="secondary full" disabled>Sync Cached Batches to Backend</button>
+          <button id="clearBtn" class="ghost full">Clear Local Extension Cache</button>
+        </div>
+      </details>
     </main>
     <script src="popup.js"></script>
   </body>

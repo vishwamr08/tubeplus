@@ -1,20 +1,25 @@
-# TubePlus Automatic YouTube History Sync (Manifest V3 v2.0.0)
+# TubePlus Automatic YouTube History Recovery & Sync (MV3 v2.1.0)
 
-Fully automatic, local-first YouTube ↔ TubePlus watch history synchronization using **IndexedDB** + **BroadcastChannel** + **MV3 Service Worker** — with **no Google passwords**, **no `cookies` permission**, and **no recurring manual JSON export/import**.
+Authorized, fully automated recovery and live synchronization of accessible signed-in YouTube watch history into **TubePlus IndexedDB** — with **no manual YouTube History browsing**, **no manual scrolling**, **no repeated sync clicks**, **no `cookies` permission**, and **no passwords**.
 
-## How Automatic Sync Works (One-Time Setup)
+## One-Time Setup
 1. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked** → select `extension/youtube-history-recovery`.
-2. That's it! From then on:
-   - Whenever you watch a video on `www.youtube.com/watch?v=*`, `/shorts/*`, `/live/*`, or `m.youtube.com`, `content.js` automatically captures the event (with year-safe timestamp, title, thumbnail, channel, duration, and non-PII account hash) and sends it to `background.js`.
-   - Whenever you visit `www.youtube.com/feed/history` or `m.youtube.com/feed/history`, `content.js` automatically scans visible entries, observes dynamically loaded cards, and resumes historical backfill with checkpoints in `chrome.storage.local`.
-   - `background.js` immediately pushes new events to **all open TubePlus tabs** via `tubeplus_bridge.js` (`< 1s` target local latency!) — TubePlus writes them straight into **IndexedDB** and updates the UI across every open tab without refreshing!
-   - If no TubePlus tab is open, events stay queued in `chrome.storage.local` and flush automatically the instant any TubePlus tab opens (with `chrome.alarms` retries across service-worker suspension and browser restarts).
-   - If you sign out or switch YouTube accounts, the extension automatically detects the change and separates events by non-PII `accountKey`.
+2. Click **Enable Automatic History Recovery** once — either inside the extension popup or inside TubePlus **History**.
 
-## Security Guarantees
-- Zero `cookies` permission; zero password access; zero bypassing of authentication or access controls.
-- Content scripts run **only** on `youtube.com` and explicitly configured TubePlus origins (`localhost:5173/4173`, `127.0.0.1:5173/4173`, `*.vercel.app`, `tubeplus-frontend.onrender.com`).
-- Manual **Export Recovery JSON**, **Copy JSON**, **Google Takeout**, and optional **Backend Sync** remain available as fallbacks.
+## What Happens Automatically After Authorization
+1. **Session detection**: Detects whether the browser has an eligible signed-in YouTube session (desktop `www.youtube.com` / `youtube.com` or mobile `m.youtube.com`) without touching cookies or session tokens.
+2. **Controlled History tab**: Opens or reuses a **single** background `https://www.youtube.com/feed/history` tab (`active: false`). Never opens duplicate tabs, and closes only tabs opened by the extension itself when finished.
+3. **Automated scrolling & pagination**: Navigates accessible historical entries with instant background-safe scrolling, container scrolling, continuation button clicking, and rate-limited retries with backoff.
+4. **Extraction & deduplication**: Extracts video IDs, titles, channels, avatars, thumbnails, durations, availability (`available`, `deleted`, `private`, `unavailable`), and year-safe watch timestamps using stable occurrence-based keys (preserving repeated watches while preventing shift duplicates).
+5. **IndexedDB ingestion**: Streams delta batches through `tubeplus_bridge.js` directly into TubePlus `tubeplus_watch_history_v2` IndexedDB and updates open TubePlus tabs via `BroadcastChannel`.
+6. **Checkpoints & resumption**: Persists per-account checkpoints in `chrome.storage.local` and automatically resumes interrupted recovery across browser restarts, service worker termination, tab closures, and account switches.
+7. **Live sync & incremental catch-up**: Continuously captures newly watched videos on `/watch`, `/shorts/*`, and `/live/*` and runs lightweight periodic incremental checks for watches made on other devices.
+8. **Honest reporting**: Distinguishes `accessible_complete`, `partial`, `history_paused`, `empty`, `signed_out`, `rate_limited`, and `error` — never falsely reporting 100% recovery when records are inaccessible.
 
-## Android-Compatible Workflow
-- Load unpacked in **Kiwi Browser** / **Edge Mobile** on `m.youtube.com`, **OR** use **Export Recovery JSON** / **Google Takeout** inside TubePlus mobile **History**.
+## Known YouTube Restrictions
+- Records that YouTube does not expose on `/feed/history` (deleted/private metadata, watches recorded while Watch History was paused, or older entries YouTube stops paginating) cannot be retrieved.
+- If YouTube shows a CAPTCHA or rate-limit challenge, recovery pauses safely and never attempts to bypass it.
+- Chrome permissions remain strictly limited to `activeTab`, `scripting`, `storage`, `alarms`, `tabs`, and YouTube / TubePlus host origins.
+
+## Manual Fallback
+Optional **Export JSON**, **Copy JSON**, **Google Takeout**, and **Backend Sync** remain available under **Advanced & Manual Fallback** for offline migration or non-extension devices.

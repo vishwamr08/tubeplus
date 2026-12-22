@@ -5,13 +5,27 @@ const BATCH_SIZE = 200;
 
 const $ = (id) => document.getElementById(id);
 let currentState = null;
+let currentStatus = null;
 let syncInProgress = false;
-let lastAutoSyncedSig = '';
 
 function setMsg(text, isErr = false) {
   const el = $('msg');
   el.textContent = text || '';
   el.classList.toggle('err', Boolean(isErr));
+}
+
+function fmtTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '—';
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function fmtDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '—';
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 function getSyncConfig() {
@@ -21,79 +35,161 @@ function getSyncConfig() {
   return { backendUrl, syncToken, autoSync };
 }
 
-function isSyncConfigured(cfg = getSyncConfig()) {
-  return /^https?:\/\//i.test(cfg.backendUrl) && Boolean(cfg.syncToken);
-}
-
 async function saveConfig() {
   const cfg = getSyncConfig();
   await chrome.storage.local.set({ [CONFIG_KEY]: cfg });
   return cfg;
 }
 
-function stateSyncSignature(st) {
-  if (!st || !st.entries?.length) return '';
-  return `${st.runId || 'run'}::${st.entries.length}::${st.status || ''}::${st.updatedAt || ''}`;
+function formatStateLabel(status) {
+  if (!status) return 'Checking';
+  if (!status.authorized) return 'Needs auth';
+  if (status.userPaused) return 'Paused';
+  switch (status.recoveryState || status.state) {
+    case 'running':
+    case 'starting':
+    case 'recovering':
+      return status.recoveryMode === 'incremental' ? 'Updating' : 'Recovering';
+    case 'completed':
+      return status.coverageStatus === 'accessible_complete' ? 'Accessible done' : 'Partial';
+    case 'history_paused':
+      return 'YT paused';
+    case 'empty':
+      return 'Empty';
+    case 'signed_out':
+      return 'Signed out';
+    case 'rate_limited':
+      return 'Rate limited';
+    case 'interrupted':
+    case 'resuming':
+      return 'Resuming';
+    case 'error':
+      return 'Error';
+    default:
+      return status.state === 'syncing' ? 'Syncing' : 'Active';
+  }
+}
+
+function renderStatus(status, queuedOverride) {
+  currentStatus = status || null;
+  if (!status) return;
+
+  const badge = $('stateBadge');
+  badge.textContent = formatStateLabel(status);
+  badge.className = 'badge';
+  if (!status.authorized) badge.classList.add('warn');
+  else if (status.recoveryState === 'error' || status.recoveryState === 'signed_out' || status.recoveryState === 'rate_limited') badge.classList.add('err');
+  else if (status.recoveryState === 'completed' && status.coverageStatus === 'accessible_complete') badge.classList.add('ok');
+  else if (status.recoveryState === 'running' || status.recoveryState === 'starting') badge.classList.add('live');
+
+  $('authCard').classList.toggle('hidden', Boolean(status.authorized));
+  $('pauseBtn').disabled = !status.authorized || Boolean(status.userPaused);
+  $('resumeBtn').disabled = !status.authorized || (!status.userPaused && (status.recoveryState === 'running' || status.recoveryState === 'starting'));
+  $('revokeBtn').disabled = !status.authorized;
+
+  if (status.signedIn === true) {
+    $('accountVal').textContent = status.accountKey ? `Signed in (${status.accountKey.slice(0, 11)})` : 'Signed in';
+  } else if (status.signedIn === false) {
+    $('accountVal').textContent = 'Signed out';
+  } else {
+    $('accountVal').textContent = 'Checking session…';
+  }
+
+  $('startedVal').textContent = status.recoveryStartedAt ? fmtDateTime(status.recoveryStartedAt) : 'Not started';
+  $('discoveredVal').textContent = Number(status.discoveredCount || 0).toLocaleString();
+  $('importedVal').textContent = Number(status.importedCount ?? status.totalSynced ?? 0).toLocaleString();
+  $('dupVal').textContent = Number(status.duplicatesSkipped || 0).toLocaleString();
+  $('queuedVal').textContent = String(queuedOverride ?? status.queuedEvents ?? 0);
+  $('checkpointVal').textContent = status.lastCheckpoint
+    ? `${status.lastCheckpoint}${status.lastCheckpointAt ? ` (${fmtTime(status.lastCheckpointAt)})` : ''}`
+    : '—';
+  $('scrollsLabel').textContent = `${Number(status.scrollCount || 0).toLocaleString()} scrolls`;
+
+  const bar = $('recoveryBar');
+  bar.className = 'bar';
+  let progressLabel = 'Waiting for authorized YouTube session';
+  if (!status.authorized) {
+    bar.style.width = '0%';
+    progressLabel = 'Awaiting one-time authorization';
+  } else if (status.userPaused) {
+    bar.style.width = status.discoveredCount > 0 ? '45%' : '0%';
+    bar.classList.add('warn');
+    progressLabel = 'Paused by user (checkpoint saved)';
+  } else if (status.recoveryState === 'running' || status.recoveryState === 'starting') {
+    bar.style.width = '60%';
+    bar.classList.add('indeterminate');
+    progressLabel =
+      status.recoveryMode === 'incremental'
+        ? 'Checking YouTube History for newer watches…'
+        : 'Scanning accessible history (total unknown by YouTube)…';
+  } else if (status.recoveryState === 'completed' && status.coverageStatus === 'accessible_complete') {
+    bar.style.width = '100%';
+    bar.classList.add('ok');
+    progressLabel = status.recoveryCompletedAt
+      ? `Accessible history reached at ${fmtTime(status.recoveryCompletedAt)}`
+      : 'Accessible history reached';
+  } else if (status.recoveryState === 'interrupted') {
+    bar.style.width = '50%';
+    bar.classList.add('warn');
+    progressLabel = status.nextRetryAt
+      ? `Partial — auto-resuming at ${fmtTime(status.nextRetryAt)}`
+      : 'Partial — ready to resume from checkpoint';
+  } else if (status.recoveryState === 'history_paused') {
+    bar.style.width = '20%';
+    bar.classList.add('warn');
+    progressLabel = 'YouTube watch history is paused';
+  } else if (status.recoveryState === 'rate_limited') {
+    bar.style.width = '35%';
+    bar.classList.add('err');
+    progressLabel = status.nextRetryAt
+      ? `Rate limited — retrying after ${fmtTime(status.nextRetryAt)}`
+      : 'Rate limited — paused safely';
+  } else if (status.recoveryState === 'signed_out') {
+    bar.style.width = '0%';
+    bar.classList.add('err');
+    progressLabel = 'Signed out of YouTube';
+  } else if (status.recoveryState === 'empty') {
+    bar.style.width = '100%';
+    progressLabel = 'No accessible history entries returned';
+  } else if (status.recoveryState === 'error') {
+    bar.style.width = '25%';
+    bar.classList.add('err');
+    progressLabel = 'Recovery error — retry scheduled';
+  }
+  $('progressLabel').textContent = progressLabel;
+
+  const limitEl = $('limitNote');
+  if (status.youtubeLimitNote) {
+    limitEl.textContent = status.youtubeLimitNote;
+    limitEl.classList.remove('hidden');
+  } else {
+    limitEl.classList.add('hidden');
+  }
+
+  if (status.lastError) {
+    setMsg(status.lastError, true);
+  } else if (status.lastSyncAt) {
+    const lat = typeof status.lastLatencyMs === 'number' ? ` (${status.lastLatencyMs}ms)` : '';
+    setMsg(`Last IndexedDB sync at ${fmtTime(status.lastSyncAt)}${lat}.`);
+  } else {
+    setMsg('');
+  }
 }
 
 function renderState(st) {
   currentState = st || null;
-  const stats = st?.stats || { totalEvents: 0, uniqueVideos: 0, repeatedViews: 0, deleted: 0, privateCount: 0, unavailable: 0 };
-  const isScanning = st?.status === 'scanning';
-  const statusLabel = st?.status
-    ? st.surface && isScanning
-      ? `${st.status} (${st.surface})`
-      : st.status
-    : 'Idle';
-  $('statusVal').textContent = statusLabel;
-  $('eventsVal').textContent = String(stats.totalEvents || 0);
-  $('uniqueVal').textContent = String(stats.uniqueVideos || 0);
-  $('repeatedVal').textContent = String(stats.repeatedViews || 0);
-  $('deletedVal').textContent = String(stats.deleted || 0);
-  $('privateVal').textContent = String(stats.privateCount || 0);
-  $('unavailVal').textContent = String(stats.unavailable || 0);
-  $('scrollsVal').textContent = String(st?.scrollCount || 0);
-
-  $('startBtn').disabled = isScanning;
-  $('pauseBtn').disabled = !isScanning;
-  $('stopBtn').disabled = !isScanning;
-  $('exportBtn').disabled = !(st?.entries?.length > 0);
-  $('copyJsonBtn').disabled = !(st?.entries?.length > 0);
-  $('syncBtn').disabled = syncInProgress || !(st?.entries?.length > 0);
-
-  if (st?.status === 'error' && st.error) {
-    setMsg(st.error, true);
-  }
+  const hasEntries = Boolean(st?.entries?.length > 0);
+  $('exportBtn').disabled = !hasEntries;
+  $('copyJsonBtn').disabled = !hasEntries;
+  $('syncBtn').disabled = syncInProgress || !hasEntries;
 }
 
-async function getActiveYouTubeHistoryTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab || !tab.id || !tab.url) {
-    throw new Error('No active browser tab found. Open https://www.youtube.com/feed/history and try again.');
-  }
-  let parsed;
-  try {
-    parsed = new URL(tab.url);
-  } catch {
-    throw new Error('Open https://www.youtube.com/feed/history or https://m.youtube.com/feed/history first.');
-  }
-  const host = parsed.hostname.toLowerCase();
-  const isYouTubeHost = host === 'www.youtube.com' || host === 'youtube.com' || host === 'm.youtube.com';
-  const isHistoryPath = /^\/feed\/history(?:\/|$)/i.test(parsed.pathname);
-  if (!isYouTubeHost || !isHistoryPath) {
-    throw new Error('Open https://www.youtube.com/feed/history (desktop) or https://m.youtube.com/feed/history (mobile) first.');
-  }
-  return tab;
-}
-
-async function ensureContentScript(tabId) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
-}
-
-async function sendTabMessage(type, payload = {}) {
-  const tab = await getActiveYouTubeHistoryTab();
-  await ensureContentScript(tab.id);
-  return chrome.tabs.sendMessage(tab.id, { type, ...payload });
+function refreshStatus() {
+  chrome.runtime.sendMessage({ type: 'TUBEPLUS_GET_STATUS' }, (res) => {
+    if (chrome.runtime.lastError || !res) return;
+    if (res.state) renderState(res.state);
+    if (res.status) renderStatus(res.status, res.queuedEvents);
+  });
 }
 
 async function postWithRetry(url, token, body, maxAttempts = 4) {
@@ -109,16 +205,10 @@ async function postWithRetry(url, token, body, maxAttempts = 4) {
         },
         body: JSON.stringify(body),
       });
-      if (res.status === 401) {
-        throw new Error('TubePlus token rejected (401). Copy a fresh sync token from History.');
-      }
-      if (res.status >= 500 || res.status === 429) {
-        throw new Error(`Server returned HTTP ${res.status}, retrying...`);
-      }
+      if (res.status === 401) throw new Error('TubePlus token rejected (401).');
+      if (res.status >= 500 || res.status === 429) throw new Error(`HTTP ${res.status}`);
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `HTTP ${res.status}`);
-      }
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       return data;
     } catch (err) {
       lastErr = err;
@@ -128,115 +218,58 @@ async function postWithRetry(url, token, body, maxAttempts = 4) {
   throw lastErr || new Error('Request failed after retries.');
 }
 
-async function runBatchSync({ isAuto = false } = {}) {
+async function runManualBackendSync() {
   const entries = currentState?.entries || [];
   if (!entries.length || syncInProgress) return;
   const cfg = await saveConfig();
-  if (!/^https?:\/\//i.test(cfg.backendUrl)) {
-    if (!isAuto) setMsg('Enter a valid http(s) TubePlus backend URL.', true);
+  if (!/^https?:\/\//i.test(cfg.backendUrl) || !cfg.syncToken) {
+    setMsg('Enter a valid backend URL and sync token first.', true);
     return;
   }
-  if (!cfg.syncToken) {
-    if (!isAuto) setMsg('Paste your TubePlus Sync Token (from History) first.', true);
-    return;
-  }
-
-  const sig = stateSyncSignature(currentState);
   syncInProgress = true;
-  const prog = $('syncProgress');
-  const bar = $('syncBar');
-  prog.classList.remove('hidden');
-  bar.style.width = '5%';
   $('syncBtn').disabled = true;
-  setMsg(isAuto ? 'Extraction completed. Auto-syncing batches to TubePlus...' : 'Starting TubePlus sync...');
-
   try {
     const startRep = await postWithRetry(`${cfg.backendUrl}/api/user/history/recovery/start`, cfg.syncToken, {
       runId: currentState.runId,
       source: 'chrome_extension',
     });
     const runId = startRep.runId || currentState.runId;
-    let latest = startRep;
     const totalBatches = Math.ceil(entries.length / BATCH_SIZE);
-
+    let latest = startRep;
     for (let i = 0; i < totalBatches; i++) {
-      const chunk = entries.slice(i * BATCH_SIZE, (i + 1) * BATCH_SIZE);
-      const isFinal = i === totalBatches - 1;
       latest = await postWithRetry(`${cfg.backendUrl}/api/user/history/recovery/batch`, cfg.syncToken, {
         runId,
         source: 'chrome_extension',
         batchIndex: i,
         resumeCursor: `batch:${i}`,
-        isFinal,
-        entries: chunk,
+        isFinal: i === totalBatches - 1,
+        entries: entries.slice(i * BATCH_SIZE, (i + 1) * BATCH_SIZE),
       });
-      const pct = Math.round(((i + 1) / totalBatches) * 100);
-      bar.style.width = `${pct}%`;
-      setMsg(`Synced batch ${i + 1}/${totalBatches} (+${latest.newEventsAdded} added, ${latest.repeatedViewsKept} repeated kept)`);
     }
-
-    lastAutoSyncedSig = sig;
-    await chrome.storage.local.set({
-      [SYNC_META_KEY]: { lastSyncedSig: sig, syncedAt: new Date().toISOString() },
-    });
-    setMsg(`Done! ${latest.totalStoredEvents} events (${latest.uniqueVideos} unique, ${latest.repeatedViewsKept} repeated kept, ${latest.duplicatesSkipped} duplicate events skipped).`);
+    setMsg(`Mirrored ${latest.totalStoredEvents} events to backend.`);
   } catch (err) {
-    setMsg(`Sync failed: ${err.message}`, true);
+    setMsg(`Backend sync failed: ${err.message}`, true);
   } finally {
     syncInProgress = false;
     renderState(currentState);
   }
 }
 
-async function maybeAutoSync(st) {
-  if (!st || st.status !== 'completed' || !st.entries?.length || syncInProgress) return;
-  const cfg = getSyncConfig();
-  if (!cfg.autoSync || !isSyncConfigured(cfg)) return;
-  const sig = stateSyncSignature(st);
-  if (!sig || sig === lastAutoSyncedSig) return;
-  await runBatchSync({ isAuto: true });
-}
-
 async function init() {
-  const stored = await chrome.storage.local.get([STATE_KEY, CONFIG_KEY, SYNC_META_KEY]);
+  const stored = await chrome.storage.local.get([STATE_KEY, CONFIG_KEY]);
   if (stored[CONFIG_KEY]) {
     if (stored[CONFIG_KEY].backendUrl) $('backendUrl').value = stored[CONFIG_KEY].backendUrl;
     if (stored[CONFIG_KEY].syncToken) $('syncToken').value = stored[CONFIG_KEY].syncToken;
-    if (typeof stored[CONFIG_KEY].autoSync === 'boolean') {
-      $('autoSyncToggle').checked = stored[CONFIG_KEY].autoSync;
-    }
-  }
-  if (stored[SYNC_META_KEY]?.lastSyncedSig) {
-    lastAutoSyncedSig = stored[SYNC_META_KEY].lastSyncedSig;
+    if (typeof stored[CONFIG_KEY].autoSync === 'boolean') $('autoSyncToggle').checked = stored[CONFIG_KEY].autoSync;
   }
   renderState(stored[STATE_KEY]);
-
-  // Ask MV3 background service worker for live queue & sync latency status
-  chrome.runtime.sendMessage({ type: 'TUBEPLUS_GET_STATUS' }, (res) => {
-    if (chrome.runtime.lastError || !res?.status) return;
-    const s = res.status;
-    if (res.state) renderState(res.state);
-    if (s.state === 'signed_out') {
-      setMsg(s.lastError || 'Signed out of YouTube. Sign in to resume automatic sync.', true);
-    } else if (res.queuedEvents > 0) {
-      setMsg(`Auto-sync queued: ${res.queuedEvents} event(s) waiting for an open TubePlus tab.`);
-    } else if (s.lastSyncAt) {
-      const lat = typeof s.lastLatencyMs === 'number' ? ` (${s.lastLatencyMs}ms)` : '';
-      setMsg(`Auto-synced at ${new Date(s.lastSyncAt).toLocaleTimeString()}${lat}.`);
-    }
-  });
-
-  if (stored[STATE_KEY]?.status === 'completed') {
-    void maybeAutoSync(stored[STATE_KEY]);
-  }
+  refreshStatus();
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type === 'RECOVERY_PROGRESS' && msg.state) {
-      const prevStatus = currentState?.status;
+    if (msg?.type === 'AUTO_STATUS_UPDATED' && msg.status) {
+      renderStatus(msg.status);
+    } else if (msg?.type === 'RECOVERY_PROGRESS' && msg.state) {
       renderState(msg.state);
-      if (prevStatus !== 'completed' && msg.state.status === 'completed') {
-        void maybeAutoSync(msg.state);
-      }
     }
   });
 
@@ -246,34 +279,29 @@ async function init() {
     });
   });
 
-  $('startBtn').addEventListener('click', async () => {
-    try {
-      setMsg('Starting YouTube Watch History recovery...');
-      const res = await sendTabMessage('RECOVERY_START', { opts: { maxIdleScrolls: 10, scrollDelayMs: 1600 } });
-      if (!res?.ok) throw new Error(res?.error || 'Could not start recovery.');
-      const modeLabel = res.surface === 'mobile' ? 'mobile YouTube' : 'desktop YouTube';
-      setMsg(`Scanning visible ${modeLabel} watch history and loading older entries...`);
-    } catch (err) {
-      setMsg(err.message, true);
-    }
+  $('authorizeBtn').addEventListener('click', () => {
+    setMsg('Authorizing and detecting YouTube session…');
+    chrome.runtime.sendMessage({ type: 'TUBEPLUS_AUTHORIZE_AUTO_RECOVERY', source: 'popup' }, () => {
+      refreshStatus();
+    });
   });
 
-  $('pauseBtn').addEventListener('click', async () => {
-    try {
-      await sendTabMessage('RECOVERY_PAUSE');
-      setMsg('Paused. Click Start / Resume to continue from your saved checkpoint.');
-    } catch (err) {
-      setMsg(err.message, true);
-    }
+  $('pauseBtn').addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'TUBEPLUS_PAUSE_AUTO_RECOVERY' }, () => {
+      refreshStatus();
+    });
   });
 
-  $('stopBtn').addEventListener('click', async () => {
-    try {
-      await sendTabMessage('RECOVERY_STOP');
-      setMsg('Stopped. Captured events remain saved locally for export or sync.');
-    } catch (err) {
-      setMsg(err.message, true);
-    }
+  $('resumeBtn').addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'TUBEPLUS_RESUME_AUTO_RECOVERY' }, () => {
+      refreshStatus();
+    });
+  });
+
+  $('revokeBtn').addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'TUBEPLUS_REVOKE_AUTO_RECOVERY' }, () => {
+      refreshStatus();
+    });
   });
 
   $('exportBtn').addEventListener('click', () => {
@@ -293,7 +321,7 @@ async function init() {
     a.download = `tubeplus-watch-history-recovery-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setMsg(`Exported ${currentState.entries.length} events locally.`);
+    setMsg(`Exported ${currentState.entries.length} cached events.`);
   });
 
   $('copyJsonBtn').addEventListener('click', async () => {
@@ -308,23 +336,20 @@ async function init() {
     };
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload));
-      setMsg(`Copied ${currentState.entries.length} events! Open TubePlus History → Paste / Import JSON.`);
+      setMsg(`Copied ${currentState.entries.length} cached events.`);
     } catch {
-      setMsg('Clipboard blocked — use Export Recovery JSON instead.', true);
+      setMsg('Clipboard blocked — use Export JSON instead.', true);
     }
   });
 
-  $('syncBtn').addEventListener('click', async () => {
-    await runBatchSync({ isAuto: false });
+  $('syncBtn').addEventListener('click', () => {
+    void runManualBackendSync();
   });
 
   $('clearBtn').addEventListener('click', async () => {
     await chrome.storage.local.remove([STATE_KEY, SYNC_META_KEY]);
-    lastAutoSyncedSig = '';
     renderState(null);
-    $('syncProgress').classList.add('hidden');
-    $('syncBar').style.width = '0%';
-    setMsg('Cleared local extension cache.');
+    setMsg('Cleared local extension preview cache.');
   });
 }
 

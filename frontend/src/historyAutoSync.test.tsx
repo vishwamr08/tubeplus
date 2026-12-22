@@ -237,4 +237,160 @@ describe('Automatic Watch History Sync Bridge', () => {
     expect(p95).toBeLessThan(1000);
     expect(max).toBeLessThan(1000);
   });
+
+  it('merges hydrated metadata on dedup hit, reconciles watch:: with hist:: same-day, and accumulates runId stats', async () => {
+    const { upsertWatchEventsBatch } = await import('./utils/historyDb');
+    // 1. Live watch:: event initially arrives without channelName/duration
+    const first = await upsertWatchEventsBatch(
+      [
+        {
+          eventKey: 'watch::acct_h::vidHydrate1::2026-12-22T07:00',
+          videoId: 'vidHydrate1',
+          title: 'YouTube video (vidHydrate1)',
+          watchedAt: '2026-12-22T07:00:15.000Z',
+          dateLabel: 'Today',
+          timestampPrecision: 'exact',
+          accountKey: 'acct_h',
+        },
+      ],
+      { source: 'chrome_extension', runId: 'run_shared_1', coverageStatus: 'partial', discoveredCount: 1 },
+    );
+    expect(first.added).toBe(1);
+
+    // 2. Retry fires with real metadata -> updates existing row without adding duplicate!
+    const retry = await upsertWatchEventsBatch(
+      [
+        {
+          eventKey: 'watch::acct_h::vidHydrate1::2026-12-22T07:00',
+          videoId: 'vidHydrate1',
+          title: 'Real Hydrated Title',
+          channelName: 'Hydrated Channel',
+          durationSeconds: 420,
+          watchedAt: '2026-12-22T07:00:00.000Z',
+          dateLabel: 'Today',
+          timestampPrecision: 'exact',
+          accountKey: 'acct_h',
+        },
+      ],
+      { source: 'chrome_extension', runId: 'run_shared_1', coverageStatus: 'partial', discoveredCount: 2 },
+    );
+    expect(retry.added).toBe(0);
+    expect(retry.updated).toBe(1);
+    expect(retry.duplicatesSkipped).toBe(1);
+
+    // 3. History scan sees vidHydrate1 TWICE today: 1st matches watch::, 2nd is kept as repeated watch!
+    const histScan = await upsertWatchEventsBatch(
+      [
+        {
+          eventKey: 'hist::acct_h::2026-12-22::yt_vidHydrate1::0',
+          videoId: 'yt_vidHydrate1',
+          title: 'Real Hydrated Title',
+          watchedAt: '2026-12-22T00:00:00.000Z',
+          dateLabel: 'Today',
+          timestampPrecision: 'date',
+          accountKey: 'acct_h',
+        },
+        {
+          eventKey: 'hist::acct_h::2026-12-22::yt_vidHydrate1::1',
+          videoId: 'yt_vidHydrate1',
+          title: 'Real Hydrated Title',
+          watchedAt: '2026-12-22T00:00:00.000Z',
+          dateLabel: 'Today',
+          timestampPrecision: 'date',
+          accountKey: 'acct_h',
+        },
+      ],
+      { source: 'chrome_extension', runId: 'run_shared_1', coverageStatus: 'accessible_complete', discoveredCount: 3 },
+    );
+    expect(histScan.added).toBe(1);
+    expect(histScan.duplicatesSkipped).toBe(1);
+
+    const rows = await queryLocalHistory({ q: 'Real Hydrated Title' });
+    expect(rows.totalMatched).toBe(2);
+    expect(rows.items[0].channelName).toBe('Hydrated Channel');
+    expect(rows.items[0].durationSeconds).toBe(420);
+
+    const rep = await getLocalHistoryReport();
+    expect(rep.importedCount).toBe(2);
+    expect(rep.duplicatesSkipped).toBe(2);
+    expect(rep.discoveredCount).toBe(3);
+    expect(rep.coverageStatus).toBe('accessible_complete');
+    expect(rep.accounts).toEqual(['acct_h']);
+  });
+
+  it('renders automatic recovery status panel with one-time auth and all 8 status metrics honestly', async () => {
+    render(
+      <MemoryRouter initialEntries={['/history']}>
+        <ToastProvider>
+          <LocalHistoryLibrary />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+
+    window.postMessage(
+      {
+        source: EXTENSION_BRIDGE_SOURCE,
+        type: 'BRIDGE_CONNECTED',
+        version: '2.1.0',
+        status: {
+          state: 'awaiting_auth',
+          authorized: false,
+          signedIn: true,
+          accountKey: 'acct_abc123',
+          queuedEvents: 0,
+        },
+      },
+      window.location.origin,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Enable Automatic Recovery/i })).toBeInTheDocument();
+      expect(screen.getByText(/Signed in \(acct_abc123\)/i)).toBeInTheDocument();
+    });
+
+    const authMsgs: string[] = [];
+    window.addEventListener('message', (e) => {
+      if (e.data?.source === 'tubeplus-web-app' && e.data?.type) authMsgs.push(e.data.type);
+    });
+    screen.getByRole('button', { name: /Enable Automatic Recovery/i }).click();
+    await waitFor(() => {
+      expect(authMsgs).toContain('TUBEPLUS_AUTHORIZE_AUTO_RECOVERY');
+    });
+
+    // Transition to active recovery status with real metrics & honest limit note
+    window.postMessage(
+      {
+        source: EXTENSION_BRIDGE_SOURCE,
+        type: 'SYNC_STATUS',
+        version: '2.1.0',
+        status: {
+          state: 'recovering',
+          authorized: true,
+          signedIn: true,
+          accountKey: 'acct_abc123',
+          recoveryState: 'running',
+          recoveryMode: 'full',
+          coverageStatus: 'partial',
+          recoveryStartedAt: '2026-12-22T07:00:00.000Z',
+          discoveredCount: 120,
+          importedCount: 95,
+          duplicatesSkipped: 15,
+          scrollCount: 8,
+          queuedEvents: 10,
+          lastCheckpoint: 'scroll:8 • Dec 12',
+          lastCheckpointAt: '2026-12-22T07:01:00.000Z',
+          youtubeLimitNote: 'Recovery is partial because YouTube has not finished returning accessible history yet.',
+        },
+      },
+      window.location.origin,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('120')).toBeInTheDocument();
+      expect(screen.getByText('95')).toBeInTheDocument();
+      expect(screen.getByText('15')).toBeInTheDocument();
+      expect(screen.getByText(/scroll:8 • Dec 12/i)).toBeInTheDocument();
+      expect(screen.getByText(/total not exposed by YouTube/i)).toBeInTheDocument();
+    });
+  });
 });

@@ -1606,10 +1606,10 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                 {ENABLE_YOUTUBE_HISTORY_IMPORT && (
                   <div className="pt-3 border-t border-black/10 dark:border-white/10 space-y-2">
                     <div className="text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                      Import YouTube History (Google Takeout)
+                      Manual Fallback Import (Optional)
                     </div>
                     <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-                      Upload <code className="font-mono">watch-history.json</code>, <code className="font-mono">watch-history.html</code>, or a Takeout <code className="font-mono">.zip</code> to import watch history separately from TubePlus playback history.
+                      Not required when automatic extension recovery is authorized. You can still upload <code className="font-mono">watch-history.json</code>, <code className="font-mono">watch-history.html</code>, or a Takeout <code className="font-mono">.zip</code> if needed.
                     </p>
                     <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer hover:opacity-90">
                       <Download className="w-3.5 h-3.5" />

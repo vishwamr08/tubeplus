@@ -42,8 +42,11 @@ import {
 } from '../utils/historyDates';
 import { enrichMissingHistoryMetadata } from '../utils/historyMetadata';
 import {
+  authorizeAutoRecovery,
   getAutoSyncStatus,
-  requestExtensionFlush,
+  pauseAutoRecovery,
+  resumeAutoRecovery,
+  revokeAutoRecovery,
   SYNC_STATUS_EVENT,
   type AutoSyncStatusSnapshot,
 } from '../utils/historySyncBridge';
@@ -370,14 +373,112 @@ export function LocalHistoryLibrary({
   }, [report]);
 
   const accountOptions = useMemo(() => {
-    const accts = new Set<string>();
+    const accts = new Set<string>(report?.accounts || []);
     for (const ev of items) {
       if (ev.accountKey) accts.add(ev.accountKey);
     }
     return accts.size > 1 ? ['all', ...Array.from(accts).sort()] : [];
-  }, [items]);
+  }, [items, report?.accounts]);
 
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  const showAutoRecoveryPanel =
+    syncStatus.extensionConnected ||
+    Boolean(syncStatus.authorized) ||
+    Boolean(syncStatus.recoveryStartedAt) ||
+    (syncStatus.discoveredCount || 0) > 0 ||
+    syncStatus.state === 'signed_out' ||
+    syncStatus.state === 'rate_limited' ||
+    syncStatus.state === 'history_paused' ||
+    syncStatus.state === 'error';
+
+  const effectiveDiscovered = Math.max(syncStatus.discoveredCount || 0, report?.discoveredCount || 0);
+  const effectiveImported = Math.max(syncStatus.importedCount || 0, report?.importedCount || 0);
+  const effectiveDupSkipped = Math.max(syncStatus.duplicatesSkipped || 0, report?.duplicatesSkipped || 0);
+  const effectiveCheckpoint = syncStatus.lastCheckpoint || report?.lastCheckpoint || null;
+  const effectiveCheckpointAt = syncStatus.lastCheckpointAt || report?.lastSyncAt || null;
+
+  const recoveryPhase = (() => {
+    if (!syncStatus.extensionConnected && !syncStatus.recoveryStartedAt) {
+      return { label: 'Extension disconnected', tone: 'neutral' as const, barWidth: '0%', animated: false };
+    }
+    if (syncStatus.authorized === false && syncStatus.extensionConnected) {
+      return { label: 'Awaiting one-time authorization', tone: 'warn' as const, barWidth: '0%', animated: false };
+    }
+    if (syncStatus.userPaused) {
+      return { label: 'Paused by user (checkpoint saved)', tone: 'warn' as const, barWidth: effectiveDiscovered > 0 ? '45%' : '0%', animated: false };
+    }
+    switch (syncStatus.recoveryState || syncStatus.state) {
+      case 'running':
+      case 'starting':
+      case 'recovering':
+        return {
+          label:
+            syncStatus.recoveryMode === 'incremental'
+              ? 'Checking automatically for newer watches'
+              : 'Recovering accessible history automatically (total not exposed by YouTube)',
+          tone: 'live' as const,
+          barWidth: '65%',
+          animated: true,
+        };
+      case 'completed':
+        return syncStatus.coverageStatus === 'accessible_complete'
+          ? {
+              label: 'Accessible history reached (unexposed/deleted items may remain unavailable)',
+              tone: 'ok' as const,
+              barWidth: '100%',
+              animated: false,
+            }
+          : {
+              label: 'Partial recovery — older entries still pending',
+              tone: 'warn' as const,
+              barWidth: '55%',
+              animated: false,
+            };
+      case 'interrupted':
+      case 'resuming':
+        return {
+          label: syncStatus.nextRetryAt
+            ? `Partial — resuming automatically at ${new Date(syncStatus.nextRetryAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+            : 'Partial — resuming automatically from checkpoint',
+          tone: 'warn' as const,
+          barWidth: '50%',
+          animated: false,
+        };
+      case 'history_paused':
+        return { label: 'YouTube Watch History is paused for this account', tone: 'warn' as const, barWidth: '20%', animated: false };
+      case 'empty':
+        return { label: 'Signed in — no accessible history entries returned', tone: 'neutral' as const, barWidth: '100%', animated: false };
+      case 'signed_out':
+        return { label: 'Signed out of YouTube — waiting for sign-in', tone: 'err' as const, barWidth: '0%', animated: false };
+      case 'rate_limited':
+        return {
+          label: syncStatus.nextRetryAt
+            ? `Rate limited by YouTube — retrying after ${new Date(syncStatus.nextRetryAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+            : 'Rate limited by YouTube — paused safely',
+          tone: 'err' as const,
+          barWidth: '35%',
+          animated: false,
+        };
+      case 'error':
+        return { label: 'Recovery error — retry scheduled', tone: 'err' as const, barWidth: '25%', animated: false };
+      default:
+        return { label: 'Monitoring signed-in YouTube session automatically', tone: 'ok' as const, barWidth: totalEvents > 0 ? '100%' : '15%', animated: false };
+    }
+  })();
+
+  const accountSummary =
+    syncStatus.signedIn === true
+      ? syncStatus.accountState === 'switched'
+        ? `Switched (${syncStatus.accountKey || 'active'})`
+        : syncStatus.accountKey
+        ? `Signed in (${syncStatus.accountKey})`
+        : 'Signed in'
+      : syncStatus.signedIn === false
+      ? 'Signed out'
+      : syncStatus.extensionConnected
+      ? 'Checking session…'
+      : 'Not detected';
 
   return (
     <div className="space-y-4">
@@ -400,6 +501,22 @@ export function LocalHistoryLibrary({
               <span className="px-2 py-0.5 rounded-full bg-[#065fd4]/15 text-[#065fd4] dark:text-[#3ea6ff] text-[10px] font-semibold">
                 Syncing live...
               </span>
+            ) : syncStatus.state === 'recovering' || syncStatus.recoveryState === 'running' || syncStatus.recoveryState === 'starting' ? (
+              <span className="px-2 py-0.5 rounded-full bg-[#065fd4]/15 text-[#065fd4] dark:text-[#3ea6ff] text-[10px] font-semibold">
+                Recovering automatically…
+              </span>
+            ) : syncStatus.state === 'awaiting_auth' || (syncStatus.extensionConnected && syncStatus.authorized === false) ? (
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
+                Authorization needed
+              </span>
+            ) : syncStatus.state === 'rate_limited' || syncStatus.recoveryState === 'rate_limited' ? (
+              <span className="px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300 text-[10px] font-semibold">
+                YouTube rate limited
+              </span>
+            ) : syncStatus.state === 'history_paused' || syncStatus.recoveryState === 'history_paused' ? (
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
+                YT history paused
+              </span>
             ) : syncStatus.extensionConnected ? (
               <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
                 Auto-sync active
@@ -414,18 +531,6 @@ export function LocalHistoryLibrary({
             {syncStatus.queuedEvents > 0 ? ` • ${syncStatus.queuedEvents} queued` : ''}
             {syncStatus.lastSyncAt ? ` • Synced ${new Date(syncStatus.lastSyncAt).toLocaleTimeString()}` : ''}
           </p>
-          {syncStatus.state === 'signed_out' && syncStatus.lastError && (
-            <p className="text-[11px] text-red-600 dark:text-red-300 mt-0.5">{syncStatus.lastError}</p>
-          )}
-          {syncStatus.extensionConnected && syncStatus.queuedEvents > 0 && (
-            <button
-              type="button"
-              onClick={requestExtensionFlush}
-              className="text-[11px] text-[#065fd4] dark:text-[#3ea6ff] underline mt-0.5"
-            >
-              Sync {syncStatus.queuedEvents} queued event(s) now
-            </button>
-          )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {totalEvents > 0 && (
@@ -450,6 +555,149 @@ export function LocalHistoryLibrary({
           </button>
         </div>
       </div>
+
+      {/* Automatic YouTube History Recovery Status Panel */}
+      {showAutoRecoveryPanel && (
+        <section
+          aria-label="Automatic YouTube history recovery status"
+          className="rounded-xl border border-black/10 dark:border-white/10 bg-[#f9f9f9] dark:bg-[#181818] p-3.5 space-y-3 text-xs"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-0.5 min-w-0">
+              <div className="font-semibold text-[13px] text-[#0f0f0f] dark:text-[#f1f1f1]">
+                Automatic YouTube History Recovery
+              </div>
+              <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">
+                {recoveryPhase.label}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {syncStatus.extensionConnected && syncStatus.authorized === false ? (
+                <button
+                  type="button"
+                  onClick={() => authorizeAutoRecovery()}
+                  className="px-3.5 py-1.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-[11px] font-semibold hover:opacity-90"
+                >
+                  Enable Automatic Recovery
+                </button>
+              ) : syncStatus.authorized ? (
+                <>
+                  {syncStatus.userPaused ? (
+                    <button
+                      type="button"
+                      onClick={() => resumeAutoRecovery(false)}
+                      className="px-3 py-1 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-[11px] font-medium"
+                    >
+                      Resume
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => pauseAutoRecovery()}
+                      className="px-3 py-1 rounded-full bg-[#e5e5e5] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[11px] font-medium"
+                    >
+                      Pause
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => revokeAutoRecovery()}
+                    className="px-2.5 py-1 rounded-full text-[11px] text-[#606060] dark:text-[#aaaaaa] hover:text-red-500"
+                  >
+                    Revoke
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="h-1.5 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+            <div
+              className={`h-full transition-all duration-300 ${
+                recoveryPhase.tone === 'ok'
+                  ? 'bg-emerald-500'
+                  : recoveryPhase.tone === 'warn'
+                  ? 'bg-amber-500'
+                  : recoveryPhase.tone === 'err'
+                  ? 'bg-red-500'
+                  : recoveryPhase.tone === 'live'
+                  ? 'bg-[#3ea6ff]'
+                  : 'bg-[#888888]'
+              } ${recoveryPhase.animated ? 'animate-pulse' : ''}`}
+              style={{ width: recoveryPhase.barWidth }}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+              <div className="text-[#606060] dark:text-[#aaaaaa]">Account</div>
+              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1] block truncate">{accountSummary}</strong>
+            </div>
+            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+              <div className="text-[#606060] dark:text-[#aaaaaa]">Recovery started</div>
+              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1] block truncate">
+                {syncStatus.recoveryStartedAt
+                  ? new Date(syncStatus.recoveryStartedAt).toLocaleString([], {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })
+                  : 'Not started'}
+              </strong>
+            </div>
+            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+              <div className="text-[#606060] dark:text-[#aaaaaa]">Entries discovered</div>
+              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">{effectiveDiscovered.toLocaleString()}</strong>
+            </div>
+            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+              <div className="text-[#606060] dark:text-[#aaaaaa]">Entries imported</div>
+              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">{effectiveImported.toLocaleString()}</strong>
+            </div>
+            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+              <div className="text-[#606060] dark:text-[#aaaaaa]">Duplicates skipped</div>
+              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">{effectiveDupSkipped.toLocaleString()}</strong>
+            </div>
+            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+              <div className="text-[#606060] dark:text-[#aaaaaa]">Scrolls / Queue</div>
+              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">
+                {(syncStatus.scrollCount || 0).toLocaleString()} • {syncStatus.queuedEvents} queued
+              </strong>
+            </div>
+            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2 col-span-2">
+              <div className="text-[#606060] dark:text-[#aaaaaa]">Last checkpoint</div>
+              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1] block truncate">
+                {effectiveCheckpoint
+                  ? `${effectiveCheckpoint}${
+                      effectiveCheckpointAt
+                        ? ` (${new Date(effectiveCheckpointAt).toLocaleTimeString([], {
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          })})`
+                        : ''
+                    }`
+                  : '—'}
+              </strong>
+            </div>
+          </div>
+
+          {syncStatus.extensionConnected && syncStatus.authorized === false && (
+            <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
+              Authorize once to let the installed TubePlus extension detect your signed-in YouTube session, open YouTube History automatically, extract accessible entries into IndexedDB, resume from checkpoints, and sync newly watched videos. Zero passwords or cookies are accessed.
+            </p>
+          )}
+          {syncStatus.youtubeLimitNote && (
+            <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
+              {syncStatus.youtubeLimitNote}
+            </p>
+          )}
+          {syncStatus.lastError && (
+            <p role="alert" className="text-[11px] text-red-600 dark:text-red-300 leading-relaxed">
+              {syncStatus.lastError}
+            </p>
+          )}
+        </section>
+      )}
 
       {/* Collapsible Import / Backup / Recovery Report Panel */}
       {toolsExpanded && (
@@ -657,7 +905,9 @@ export function LocalHistoryLibrary({
             No local watch history imported yet
           </p>
           <p className="max-w-md mx-auto leading-relaxed">
-            Import a Chrome Extension Recovery JSON, paste copied extension JSON, or upload a Google Takeout ZIP/JSON/HTML archive. Everything stays persisted locally in IndexedDB — no database required.
+            {syncStatus.extensionConnected
+              ? 'Automatic recovery is ready above. Authorize once to recover your accessible YouTube watch history directly into IndexedDB without opening history pages or uploading files.'
+              : 'Install the TubePlus Chrome extension and authorize once for fully automatic YouTube history recovery into IndexedDB. Optional Takeout/JSON imports remain under Import & Report.'}
           </p>
           <button
             type="button"

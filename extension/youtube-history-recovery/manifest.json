@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "TubePlus Automatic YouTube History Sync",
-  "version": "2.0.1",
-  "description": "Automatic, sub-second local sync of accessible signed-in YouTube watch history to TubePlus IndexedDB (no passwords, no cookie export).",
+  "version": "2.1.0",
+  "description": "Authorized, fully automated recovery and live sync of accessible signed-in YouTube watch history to TubePlus IndexedDB (no passwords, no cookie export).",
   "permissions": ["activeTab", "scripting", "storage", "alarms", "tabs"],
   "host_permissions": [
     "https://www.youtube.com/*",
