@@ -30,8 +30,13 @@ import { DownloadModal } from '../components/DownloadModal';
 import { BottomSheet } from '../components/BottomSheet';
 import { CastSheet } from '../components/CastSheet';
 import { LocalHistoryLibrary } from '../components/LocalHistoryLibrary';
-import { upsertWatchEventsBatch } from '../utils/historyDb';
-import type { ImportedWatchHistoryEntry, ImportedWatchHistorySummary, VideoItem } from '../types';
+import {
+  clearAllLocalHistory,
+  refreshHistoryPersonalizationCache,
+  upsertWatchEventsBatch,
+} from '../utils/historyDb';
+import { deriveAccountKey, triggerStandaloneRecovery } from '../utils/historyRecoveryCoordinator';
+import type { ImportedWatchHistorySummary, VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
@@ -39,7 +44,6 @@ import { useDeviceSettings } from '../utils/settings';
 import { formatBytes, formatDuration, formatViews, resolveMediaUrl } from '../utils/format';
 import {
   clearTakeoutArchive,
-  deleteTakeoutArchiveItem,
   getIDBValue,
   HISTORY_CHANGED_EVENT,
   IDB_HYDRATED_EVENT,
@@ -89,9 +93,6 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const [historyFilter, setHistoryFilter] = useState('');
   const [debouncedHistoryFilter, setDebouncedHistoryFilter] = useState('');
   const [historyTypeFilter, setHistoryTypeFilter] = useState<'all' | 'videos' | 'shorts'>('all');
-  const [historyViewMode, setHistoryViewMode] = useState<'separate' | 'merged'>('separate');
-  const [extraImportedItems, setExtraImportedItems] = useState<ImportedWatchHistoryEntry[]>([]);
-  const [loadingMoreImported, setLoadingMoreImported] = useState(false);
   const [takeoutError, setTakeoutError] = useState<string | null>(null);
   const [takeoutStatusLabel, setTakeoutStatusLabel] = useState<string | null>(null);
   const [castOpen, setCastOpen] = useState(false);
@@ -112,7 +113,6 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
 
   useEffect(() => {
     setVisibleLimit(24);
-    setExtraImportedItems([]);
   }, [section, historyFilter, historyTypeFilter]);
 
   useEffect(() => {
@@ -217,124 +217,83 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     enabled: ENABLE_YOUTUBE_HISTORY_IMPORT && section === 'history',
   });
 
-  // Gated by central ENABLE_YOUTUBE_HISTORY_IMPORT feature flag.
-  const historyYouTubeSyncQ = useQuery({
-    queryKey: ['history-youtube-status', user?.id],
-    queryFn: api.getHistoryYouTubeStatus,
-    enabled: ENABLE_YOUTUBE_HISTORY_IMPORT && Boolean(user) && section === 'history',
-    staleTime: 60_000,
-  });
+  // Mirror backend TubePlus history & previously stored imports into local IndexedDB so
+  // LocalHistoryLibrary is the single unified, deduplicated timeline on /history.
+  useEffect(() => {
+    if (section !== 'history') return;
+    const items = historyQ.data?.items || [];
+    if (items.length === 0) return;
+    const acctKey = deriveAccountKey(user);
+    void upsertWatchEventsBatch(
+      items.map((v) => ({
+        eventKey: `tp_acct::${user?.id || 'guest'}::${v.id}::${v.watchedAt || ''}`,
+        videoId: v.id,
+        sourceId: v.sourceId || v.id.replace(/^(yt_|own_)/, ''),
+        title: v.title,
+        channelName: v.channelName,
+        channelId: v.channelId,
+        channelAvatar: v.channelAvatar,
+        thumbnailUrl: v.thumbnailUrl,
+        videoUrl:
+          v.sourceUrl ||
+          (v.sourceType === 'youtube' ? `https://www.youtube.com/watch?v=${v.sourceId || v.id.replace(/^yt_/, '')}` : ''),
+        durationSeconds: v.durationSeconds,
+        positionSeconds: v.watchProgressSeconds,
+        watchDurationSeconds: v.watchDurationSeconds,
+        completionPercent: v.completionPercent,
+        completed: v.completed,
+        watchedAt: v.watchedAt || null,
+        lastWatchedAt: v.watchedAt || null,
+        timestampPrecision: v.watchedAt ? 'exact' : 'unknown',
+        availability: 'available',
+        source: 'tubeplus',
+        watchSource: v.isShort ? 'tubeplus_shorts' : 'tubeplus_player',
+        recoverySource: 'tubeplus_account_api',
+        accountKey: acctKey,
+        isShort: v.isShort,
+      })),
+      { source: 'tubeplus', accountKey: acctKey },
+    ).then(() => refreshHistoryPersonalizationCache(acctKey));
+  }, [section, historyQ.data?.items, user]);
 
-  const recoveryReportQ = useQuery({
-    queryKey: ['history-recovery-report', user?.id],
-    queryFn: api.getHistoryRecoveryReport,
-    enabled: ENABLE_YOUTUBE_HISTORY_IMPORT && Boolean(user) && section === 'history',
-    staleTime: 30_000,
-  });
-
-  const recoveryJsonImportMutation = useMutation({
-    mutationFn: async (file: File) => {
-      if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
-        throw new Error('YouTube watch-history import is temporarily disabled.');
-      }
-      if (!file || file.size === 0) {
-        throw new Error('Selected recovery JSON file is empty.');
-      }
-      setTakeoutError(null);
-      setTakeoutStatusLabel(`Saving recovery JSON ${file.name} locally & syncing...`);
-      const text = await file.text();
-      const parsed = JSON.parse(text.replace(/^\uFEFF/, '')) as {
-        runId?: string;
-        source?: string;
-        entries?: Array<Record<string, unknown>>;
-        items?: Array<Record<string, unknown>>;
-      };
-      const entries = Array.isArray(parsed)
-        ? (parsed as Array<Record<string, unknown>>)
-        : Array.isArray(parsed.entries)
-        ? parsed.entries
-        : Array.isArray(parsed.items)
-        ? parsed.items
-        : [];
-      if (!entries.length) {
-        throw new Error('Recovery JSON contains no watch-history entries.');
-      }
-      const source = Array.isArray(parsed) ? 'recovery_json' : parsed.source || 'chrome_extension';
-      const runId = Array.isArray(parsed) ? undefined : parsed.runId;
-      // Always persist into local IndexedDB first (zero database dependency)
-      const localRes = await upsertWatchEventsBatch(entries, {
-        source,
-        runId,
-        filename: file.name,
-      });
-      if (!user) {
-        return {
-          runId: localRes.runId,
-          source,
-          status: 'completed',
-          startedAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          batchesReceived: 1,
-          lastBatchIndex: 0,
-          totalReceived: entries.length,
-          newEventsAdded: localRes.added,
-          duplicatesSkipped: localRes.duplicatesSkipped,
-          repeatedViewsKept: 0,
-          unavailableCount: 0,
-          deletedCount: 0,
-          privateCount: 0,
-          missingTimeCount: 0,
-          totalStoredEvents: localRes.added,
-          uniqueVideos: localRes.added,
-          persistenceMode: 'indexeddb',
-        };
-      }
-      return api.importRecoveryJSON({
-        runId,
-        source,
-        entries,
-      });
-    },
-    onSuccess: (report) => {
-      setTakeoutStatusLabel(null);
-      setTakeoutError(null);
-      qc.setQueryData(['history-recovery-report', user?.id], {
-        report,
-        enabled: true,
-        persistenceMode: report.persistenceMode,
-      });
-      void qc.invalidateQueries({ queryKey: ['imported-history'] });
-      void qc.invalidateQueries({ queryKey: ['history-youtube-status'] });
-      showToast(
-        `Recovered ${report.newEventsAdded.toLocaleString()} new events (${report.repeatedViewsKept.toLocaleString()} repeated kept, ${report.duplicatesSkipped.toLocaleString()} duplicates skipped)`,
-      );
-    },
-    onError: (err) => {
-      setTakeoutStatusLabel(null);
-      const msg = err instanceof Error ? err.message : 'Failed importing recovery JSON';
-      setTakeoutError(msg);
-      showToast(msg);
-    },
-  });
+  useEffect(() => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT || section !== 'history') return;
+    const items = importedHistoryQ.data?.items || [];
+    if (items.length === 0) return;
+    const acctKey = deriveAccountKey(user);
+    void upsertWatchEventsBatch(
+      items.map((item) => ({
+        eventKey: item.eventKey || item.id || `acct_imp::${item.videoId}::${item.watchedAt || item.dateLabel || ''}`,
+        videoId: item.videoId,
+        sourceId: item.sourceId,
+        title: item.title,
+        videoUrl: item.videoUrl,
+        channelName: item.channelName,
+        channelId: item.channelId,
+        channelUrl: item.channelUrl,
+        watchedAt: item.watchedAt || null,
+        dateLabel: item.dateLabel,
+        timestampPrecision: item.timestampPrecision,
+        availability: item.availability,
+        source: item.source || 'google_takeout',
+        recoverySource: 'tubeplus_account_imports',
+        accountKey: acctKey,
+      })),
+      { source: items[0]?.source || 'google_takeout', accountKey: acctKey },
+    ).then(() => refreshHistoryPersonalizationCache(acctKey));
+  }, [section, importedHistoryQ.data?.items, user]);
 
   const refreshHistorySyncMutation = useMutation({
     mutationFn: async () => {
-      if (ENABLE_YOUTUBE_HISTORY_IMPORT) {
-        const [ytStatus] = await Promise.all([
-          user ? api.refreshHistorySync() : Promise.resolve(null),
-          historyQ.refetch(),
-          importedHistoryQ.refetch(),
-        ]);
-        return ytStatus;
-      }
-      await historyQ.refetch();
+      await Promise.all([
+        triggerStandaloneRecovery('manual', { user }),
+        historyQ.refetch(),
+        ENABLE_YOUTUBE_HISTORY_IMPORT ? importedHistoryQ.refetch() : Promise.resolve(null),
+      ]);
       return null;
     },
-    onSuccess: (ytStatus) => {
-      if (ytStatus) {
-        qc.setQueryData(['history-youtube-status', user?.id], ytStatus);
-      }
-      showToast(ENABLE_YOUTUBE_HISTORY_IMPORT ? 'Watch history synced' : 'Watch history updated');
+    onSuccess: () => {
+      showToast('Watch history checked');
     },
     onError: (err) => showToast(err instanceof Error ? err.message : 'Unable to refresh watch history'),
   });
@@ -404,11 +363,22 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     onSuccess: (summary) => {
       setTakeoutStatusLabel(null);
       setTakeoutError(null);
-      setExtraImportedItems([]);
       setIDBValue(`takeout_history::${takeoutScope}`, {
         ...summary,
         items: (summary.items || []).slice(0, 200),
       });
+      const acctKey = deriveAccountKey(user);
+      if (summary.items?.length) {
+        void upsertWatchEventsBatch(
+          summary.items.map((item) => ({
+            ...item,
+            source: item.source || 'google_takeout',
+            recoverySource: 'google_takeout_fallback',
+            accountKey: acctKey,
+          })),
+          { source: 'google_takeout', accountKey: acctKey },
+        ).then(() => refreshHistoryPersonalizationCache(acctKey));
+      }
       try {
         sessionStorage.setItem('tubeplus_home_force_refresh', '1');
       } catch {
@@ -446,7 +416,6 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       return { ok: true };
     },
     onSuccess: () => {
-      setExtraImportedItems([]);
       const emptySummary: ImportedWatchHistorySummary = { source: 'google_takeout', count: 0, items: [] };
       setIDBValue(`takeout_history::${takeoutScope}`, emptySummary);
       qc.setQueryData(['imported-history', user?.id, '', 'all'], emptySummary);
@@ -550,9 +519,16 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   });
 
   const clearHistoryMutation = useMutation({
-    mutationFn: api.clearHistory,
+    mutationFn: async () => {
+      await clearAllLocalHistory();
+      if (user) {
+        await api.clearHistory();
+      }
+      return { ok: true };
+    },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['history'] });
+      void qc.invalidateQueries({ queryKey: ['home'] });
       showToast('Watch history cleared');
     },
     onError: () => showToast('Could not clear watch history'),
@@ -913,50 +889,6 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     createPlaylistMutation.mutate(newPlTitle.trim());
   };
 
-  const filteredHistory = useMemo(() => {
-    const q = historyFilter.trim().toLowerCase();
-    return allHistory.filter((v) => {
-      if (historyTypeFilter === 'shorts' && !v.isShort && !(v.durationSeconds > 0 && v.durationSeconds <= 65)) {
-        return false;
-      }
-      if (historyTypeFilter === 'videos' && (v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65))) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        v.title.toLowerCase().includes(q) ||
-        v.channelName.toLowerCase().includes(q)
-      );
-    });
-  }, [allHistory, historyFilter, historyTypeFilter]);
-
-  const groupedHistory = useMemo(() => {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const yesterdayStart = new Date(todayStart);
-    yesterdayStart.setDate(yesterdayStart.getDate() - 1);
-
-    const todayItems: VideoItem[] = [];
-    const yesterdayItems: VideoItem[] = [];
-    const olderItems: VideoItem[] = [];
-
-    for (const v of filteredHistory.slice(0, visibleLimit)) {
-      const ts = v.watchedAt ? Date.parse(v.watchedAt) : NaN;
-      if (!Number.isFinite(ts) || ts >= todayStart.getTime()) {
-        todayItems.push(v);
-      } else if (ts >= yesterdayStart.getTime()) {
-        yesterdayItems.push(v);
-      } else {
-        olderItems.push(v);
-      }
-    }
-    const groups: Array<{ label: string; items: VideoItem[] }> = [];
-    if (todayItems.length > 0) groups.push({ label: 'Today', items: todayItems });
-    if (yesterdayItems.length > 0) groups.push({ label: 'Yesterday', items: yesterdayItems });
-    if (olderItems.length > 0) groups.push({ label: 'Older', items: olderItems });
-    return groups;
-  }, [filteredHistory, visibleLimit]);
-
   const sectionMobileTitle =
     section === 'history'
       ? 'History'
@@ -1150,417 +1082,32 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                   </div>
                 )}
 
-                {ENABLE_YOUTUBE_HISTORY_IMPORT && user && historyYouTubeSyncQ.isError && (
-                  <div className="hidden lg:flex rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs items-center justify-between gap-2">
-                    <span className="text-amber-700 dark:text-amber-300">Unable to check YouTube API history sync status right now.</span>
+                {historyQ.isError && (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs flex items-center justify-between gap-2">
+                    <span className="text-amber-700 dark:text-amber-300">
+                      Couldn&apos;t refresh remote account history — showing local IndexedDB records.
+                    </span>
                     <button
                       type="button"
-                      onClick={() => void historyYouTubeSyncQ.refetch()}
+                      onClick={() => void historyQ.refetch()}
                       className="px-3 py-1 rounded-full bg-amber-500 text-black font-medium shrink-0"
                     >
                       Retry
                     </button>
                   </div>
                 )}
-                {ENABLE_YOUTUBE_HISTORY_IMPORT && user && historyYouTubeSyncQ.data && (
-                  <div className="hidden lg:block rounded-xl border border-black/10 dark:border-white/10 bg-[#f9f9f9] dark:bg-[#181818] p-3 text-xs space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                        {historyYouTubeSyncQ.data.connected
-                          ? `YouTube Account (${historyYouTubeSyncQ.data.channelHandle || historyYouTubeSyncQ.data.channelTitle || 'Connected'})`
-                          : 'Google Account Sync'}
-                      </span>
-                      <span className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">
-                        Checked {new Date(historyYouTubeSyncQ.data.checkedAt).toLocaleTimeString()}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-                      {historyYouTubeSyncQ.data.apiWatchHistoryReason}
-                    </p>
-                    {historyYouTubeSyncQ.data.connected && historyYouTubeSyncQ.data.apiWatchLaterReason && (
-                      <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-                        {historyYouTubeSyncQ.data.apiWatchLaterReason}
-                      </p>
-                    )}
-                    {historyYouTubeSyncQ.data.reconnectNeeded && (
-                      <Link
-                        to="/profile"
-                        className="inline-block mt-1 px-3 py-1 rounded-full bg-[#065fd4] text-white text-[11px] font-medium"
-                      >
-                        Reconnect Google Account
-                      </Link>
-                    )}
-                  </div>
-                )}
 
-                {/* History Filter Chips + View Mode */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-                    {([
-                      { id: 'all', label: 'All' },
-                      { id: 'videos', label: 'Videos' },
-                      { id: 'shorts', label: 'Shorts' },
-                    ] as const).map((chip) => (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        onClick={() => setHistoryTypeFilter(chip.id)}
-                        className={`px-3.5 h-8 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors ${
-                          historyTypeFilter === chip.id
-                            ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
-                            : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1]'
-                        }`}
-                      >
-                        {chip.label}
-                      </button>
-                    ))}
-                  </div>
-                  {ENABLE_YOUTUBE_HISTORY_IMPORT && (importedHistoryQ.data?.count ?? 0) > 0 && allHistory.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setHistoryViewMode((m) => (m === 'separate' ? 'merged' : 'separate'))}
-                      className="shrink-0 px-3 h-8 rounded-[8px] text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]"
-                    >
-                      {historyViewMode === 'merged' ? 'Merged view' : 'Merge all'}
-                    </button>
-                  )}
-                </div>
-
-                {shortsHistory.length > 0 && historyTypeFilter !== 'videos' && (
-                  <ShortsShelf videos={shortsHistory.slice(0, 12)} title="Shorts" layout="strip" onDownload={setDownloadVideo} />
-                )}
-
-                {historyQ.isLoading ? (
-                  <div className="py-6 flex items-center gap-2 text-sm text-[#606060] dark:text-[#aaaaaa]">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Loading watch history...</span>
-                  </div>
-                ) : historyQ.isError ? (
-                  <div className="py-4 space-y-2">
-                    <p className="text-sm text-[#606060] dark:text-[#aaaaaa]">Couldn&apos;t load watch history.</p>
-                    <button
-                      type="button"
-                      onClick={() => void historyQ.refetch()}
-                      className="px-4 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                ) : filteredHistory.length === 0 ? (
-                  <div className="text-sm text-[#606060] dark:text-[#aaaaaa] py-6">
-                    {allHistory.length === 0 ? 'Videos you watch will appear here.' : 'No matching history items.'}
-                  </div>
-                ) : (
-                  <div className="space-y-6">
-                    {groupedHistory.map((group) => (
-                      <div key={group.label} className="space-y-3">
-                        <h2 className="text-[17px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">{group.label}</h2>
-                        <div className="space-y-3">
-                          {group.items.map((v) => (
-                            <div key={`hist-${v.id}`} className="flex items-start gap-2">
-                              <div className="flex-1 min-w-0">
-                                <VideoCard video={v} layout="responsive-compact" onSaveToPlaylist={setPlaylistVideo} onDownload={setDownloadVideo} />
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => deleteHistoryItemMutation.mutate(v.id)}
-                                className="hidden md:inline-flex p-2 rounded-full hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#888] hover:text-red-500 shrink-0"
-                                title="Remove from history"
-                                aria-label="Remove from history"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                    {filteredHistory.length > visibleLimit && <div ref={librarySentinelRef} className="h-4" />}
-                  </div>
-                )}
-
-                {ENABLE_YOUTUBE_HISTORY_IMPORT && (
-                  <LocalHistoryLibrary
-                    onImportTakeoutFile={(file) => takeoutImportMutation.mutate(file)}
-                    takeoutPending={takeoutImportMutation.isPending}
-                  />
-                )}
-
-                {ENABLE_YOUTUBE_HISTORY_IMPORT && user && historyYouTubeSyncQ.data && (historyYouTubeSyncQ.data.apiWatchHistoryItems?.length ?? 0) > 0 && (
-                  <div className="pt-4 border-t border-black/10 dark:border-white/10 space-y-3">
-                    <h2 className="text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                      Synced from YouTube Data API
-                    </h2>
-                    <div className="space-y-3">
-                      {(historyYouTubeSyncQ.data.apiWatchHistoryItems || []).map((v) => (
-                        <VideoCard
-                          key={`yt-api-hist-${v.id}`}
-                          video={v}
-                          layout="responsive-compact"
-                          onSaveToPlaylist={setPlaylistVideo}
-                          onDownload={setDownloadVideo}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {ENABLE_YOUTUBE_HISTORY_IMPORT && (() => {
-                  const baseImported = importedHistoryQ.data?.items || [];
-                  const combinedRaw = extraImportedItems.length > 0 ? [...baseImported, ...extraImportedItems] : baseImported;
-                  const seenIds = new Set<string>();
-                  const mergedNativeIds = new Set(allHistory.map((v) => v.id));
-                  const importedList: ImportedWatchHistoryEntry[] = [];
-                  for (const item of combinedRaw) {
-                    const dedupeKey = item.eventKey || item.id || item.videoId;
-                    if (seenIds.has(dedupeKey)) continue;
-                    if (historyViewMode === 'merged' && mergedNativeIds.has(item.videoId)) continue;
-                    seenIds.add(dedupeKey);
-                    importedList.push(item);
-                  }
-                  const qLower = historyFilter.trim().toLowerCase();
-                  const filteredImported = importedList.filter((entry) => {
-                    const isShortEntry = Boolean(entry.videoUrl?.toLowerCase().includes('/shorts/') || entry.title?.toLowerCase().includes('#shorts'));
-                    if (historyTypeFilter === 'shorts' && !isShortEntry) return false;
-                    if (historyTypeFilter === 'videos' && isShortEntry) return false;
-                    if (qLower && !(importedHistoryQ.data?.totalMatched !== undefined)) {
-                      return (
-                        entry.title.toLowerCase().includes(qLower) ||
-                        (entry.channelName || '').toLowerCase().includes(qLower)
-                      );
-                    }
-                    return true;
-                  });
-                  const totalImportedCount = importedHistoryQ.data?.count ?? 0;
-                  const totalParsedCount = importedHistoryQ.data?.totalParsed ?? totalImportedCount;
-                  const totalMatched = importedHistoryQ.data?.totalMatched ?? filteredImported.length;
-                  const canLoadMoreImported =
-                    (importedHistoryQ.data?.hasMore || importedList.length < totalMatched) && !loadingMoreImported;
-
-                  if (totalImportedCount <= 0 && !importedHistoryQ.isLoading) {
-                    return null;
-                  }
-                  if (importedHistoryQ.isLoading && totalImportedCount === 0) {
-                    return (
-                      <div className="pt-4 flex items-center gap-2 text-xs text-[#606060] dark:text-[#aaaaaa]">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Loading imported YouTube history...</span>
-                      </div>
-                    );
-                  }
-
-                  const todayMs = new Date().setHours(0, 0, 0, 0);
-                  const yesterdayMs = todayMs - 86_400_000;
-                  const weekMs = todayMs - 7 * 86_400_000;
-                  const importedGroups: Array<{ label: string; items: ImportedWatchHistoryEntry[] }> = [
-                    { label: 'Today', items: [] },
-                    { label: 'Yesterday', items: [] },
-                    { label: 'This week', items: [] },
-                    { label: 'Older', items: [] },
-                  ];
-                  for (const entry of filteredImported) {
-                    const ms = Date.parse(entry.watchedAt);
-                    if (!Number.isFinite(ms) || ms >= todayMs) importedGroups[0].items.push(entry);
-                    else if (ms >= yesterdayMs) importedGroups[1].items.push(entry);
-                    else if (ms >= weekMs) importedGroups[2].items.push(entry);
-                    else importedGroups[3].items.push(entry);
-                  }
-
-                  const handleLoadMoreImported = async () => {
-                    if (loadingMoreImported) return;
-                    setLoadingMoreImported(true);
-                    try {
-                      const nextOffset = importedList.length;
-                      if (user) {
-                        const pageRes = await api.getImportedHistory({
-                          limit: 100,
-                          offset: nextOffset,
-                          q: debouncedHistoryFilter,
-                          type: historyTypeFilter,
-                        });
-                        if (pageRes.items?.length) {
-                          setExtraImportedItems((prev) => [...prev, ...pageRes.items]);
-                        }
-                      } else {
-                        const arch = await queryTakeoutArchive(takeoutScope, {
-                          q: debouncedHistoryFilter,
-                          type: historyTypeFilter,
-                          offset: nextOffset,
-                          limit: 100,
-                        });
-                        if (arch?.items?.length) {
-                          setExtraImportedItems((prev) => [...prev, ...arch.items]);
-                        }
-                      }
-                    } finally {
-                      setLoadingMoreImported(false);
-                    }
-                  };
-
-                  const activeReport = recoveryReportQ.data?.report || importedHistoryQ.data?.latestReport || null;
-                  return (
-                    <div className="pt-6 mt-6 border-t border-black/10 dark:border-white/10 space-y-3">
-                      {activeReport && (
-                        <div className="rounded-xl border border-black/10 dark:border-white/10 bg-[#f9f9f9] dark:bg-[#181818] p-3 text-xs space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                              Recovery Report ({activeReport.source})
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full bg-black/[0.06] dark:bg-white/[0.12] text-[11px] font-medium capitalize">
-                              {activeReport.status.replace('_', ' ')}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Events:</span> <strong>{activeReport.totalStoredEvents.toLocaleString()}</strong></div>
-                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Unique:</span> <strong>{activeReport.uniqueVideos.toLocaleString()}</strong></div>
-                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Repeated kept:</span> <strong>{activeReport.repeatedViewsKept.toLocaleString()}</strong></div>
-                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Dup skipped:</span> <strong>{activeReport.duplicatesSkipped.toLocaleString()}</strong></div>
-                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Deleted:</span> <strong>{activeReport.deletedCount.toLocaleString()}</strong></div>
-                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Private:</span> <strong>{activeReport.privateCount.toLocaleString()}</strong></div>
-                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Unavailable:</span> <strong>{activeReport.unavailableCount.toLocaleString()}</strong></div>
-                            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Storage:</span> <strong className="capitalize">{activeReport.persistenceMode || 'ephemeral'}</strong></div>
-                          </div>
-                          {(activeReport.earliestWatchedAt || activeReport.latestWatchedAt) && (
-                            <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">
-                              Range: {activeReport.earliestWatchedAt ? new Date(activeReport.earliestWatchedAt).toLocaleDateString() : '—'} to {activeReport.latestWatchedAt ? new Date(activeReport.latestWatchedAt).toLocaleDateString() : '—'}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h2 className="text-[16px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                            Imported YouTube History
-                          </h2>
-                          <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-                            Source: Google Takeout
-                            {importedHistoryQ.data?.sourceEntry ? ` (${importedHistoryQ.data.sourceEntry})` : ''} • Imported{' '}
-                            {importedHistoryQ.data?.importedAt
-                              ? new Date(importedHistoryQ.data.importedAt).toLocaleDateString()
-                              : 'recently'}{' '}
-                            • {totalImportedCount.toLocaleString()} unique entries
-                            {totalParsedCount > totalImportedCount ? ` (${totalParsedCount.toLocaleString()} total plays)` : ''}
-                            {importedHistoryQ.data?.skippedCount ? ` • ${importedHistoryQ.data.skippedCount.toLocaleString()} skipped` : ''}
-                            {importedHistoryQ.data?.persistenceMode === 'ephemeral'
-                              ? ' • Cached locally (server storage is ephemeral)'
-                              : ''}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => clearImportedHistoryMutation.mutate()}
-                          disabled={clearImportedHistoryMutation.isPending}
-                          className="px-3 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.1] text-xs font-medium text-[#606060] dark:text-[#aaaaaa] hover:text-red-500"
-                        >
-                          Clear imported
-                        </button>
-                      </div>
-                      {filteredImported.length === 0 ? (
-                        <div className="text-xs text-[#606060] dark:text-[#aaaaaa]">No imported entries match this filter.</div>
-                      ) : (
-                        <div className="space-y-4">
-                          {importedGroups
-                            .filter((g) => g.items.length > 0)
-                            .map((g) => (
-                              <div key={`imp-grp-${g.label}`} className="space-y-2">
-                                <h3 className="text-[13px] font-semibold text-[#606060] dark:text-[#aaaaaa]">
-                                  {g.label}
-                                </h3>
-                                <div className="space-y-2">
-                                  {g.items.map((entry) => (
-                                    <div
-                                      key={entry.eventKey || entry.id}
-                                      className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-[#f2f2f2] dark:hover:bg-[#1f1f1f] transition-colors"
-                                    >
-                                      <Link
-                                        to={`/watch/${encodeURIComponent(entry.videoId)}`}
-                                        className="flex items-center gap-3 flex-1 min-w-0"
-                                      >
-                                        <img
-                                          src={`https://i.ytimg.com/vi/${entry.sourceId}/mqdefault.jpg`}
-                                          alt={entry.title}
-                                          loading="lazy"
-                                          className="w-28 aspect-video rounded-lg object-cover bg-[#272727] shrink-0"
-                                        />
-                                        <div className="min-w-0 flex-1">
-                                          <div className="text-sm font-medium line-clamp-2 text-[#0f0f0f] dark:text-[#f1f1f1]">
-                                            {entry.title}
-                                          </div>
-                                          <div className="text-xs text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5 flex flex-wrap items-center gap-1.5">
-                                            <span>
-                                              {entry.channelName || 'YouTube'} •{' '}
-                                              {entry.timestampPrecision === 'unknown'
-                                                ? entry.dateLabel || 'Date unknown'
-                                                : entry.timestampPrecision === 'section'
-                                                ? entry.dateLabel || 'Recovered'
-                                                : `Watched ${new Date(entry.watchedAt).toLocaleDateString()}`}
-                                            </span>
-                                            {entry.availability && entry.availability !== 'available' && (
-                                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold capitalize">
-                                                {entry.availability}
-                                              </span>
-                                            )}
-                                          </div>
-                                        </div>
-                                      </Link>
-                                      <button
-                                        type="button"
-                                        aria-label="Remove imported entry"
-                                        onClick={() => {
-                                          const deleteKey = entry.eventKey || entry.id || entry.videoId;
-                                          if (user) {
-                                            void api.deleteImportedHistoryItem(deleteKey).catch(() => {});
-                                          }
-                                          void deleteTakeoutArchiveItem(takeoutScope, deleteKey);
-                                          setExtraImportedItems((prev) => prev.filter((i) => (i.eventKey || i.id) !== (entry.eventKey || entry.id)));
-                                          const nextItems = (importedHistoryQ.data?.items || []).filter((i) => (i.eventKey || i.id) !== (entry.eventKey || entry.id));
-                                          const nextSummary: ImportedWatchHistorySummary = {
-                                            ...(importedHistoryQ.data || { source: 'google_takeout', count: 0, items: [] }),
-                                            count: Math.max(0, totalImportedCount - 1),
-                                            totalMatched: Math.max(0, totalMatched - 1),
-                                            items: nextItems,
-                                          };
-                                          setIDBValue(`takeout_history::${takeoutScope}`, {
-                                            ...nextSummary,
-                                            items: nextItems.slice(0, 200),
-                                          });
-                                          qc.setQueryData(
-                                            ['imported-history', user?.id, debouncedHistoryFilter, historyTypeFilter],
-                                            nextSummary,
-                                          );
-                                          showToast('Removed from imported history');
-                                        }}
-                                        className="p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-[#888] hover:text-red-500 shrink-0"
-                                      >
-                                        <Trash2 className="w-4 h-4" />
-                                      </button>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            ))}
-                          {(canLoadMoreImported || loadingMoreImported) && (
-                            <div className="pt-2 flex justify-center">
-                              <button
-                                type="button"
-                                onClick={() => void handleLoadMoreImported()}
-                                disabled={loadingMoreImported}
-                                className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:opacity-90 text-xs font-medium disabled:opacity-60"
-                              >
-                                {loadingMoreImported && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                                <span>
-                                  {loadingMoreImported
-                                    ? 'Loading...'
-                                    : `Load more (${(totalMatched - filteredImported.length).toLocaleString()} remaining)`}
-                                </span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
+                <LocalHistoryLibrary
+                  onImportTakeoutFile={ENABLE_YOUTUBE_HISTORY_IMPORT ? (file) => takeoutImportMutation.mutate(file) : undefined}
+                  takeoutPending={takeoutImportMutation.isPending}
+                  onDeleteTubePlusItem={(vid) => {
+                    if (user) deleteHistoryItemMutation.mutate(vid);
+                  }}
+                  externalQuery={historyFilter}
+                  externalTypeFilter={historyTypeFilter}
+                  onExternalTypeFilterChange={setHistoryTypeFilter}
+                  hideInternalSearch={true}
+                />
               </div>
 
               <aside className="hidden lg:block order-1 lg:order-2 lg:sticky lg:top-20 space-y-3 bg-[#f9f9f9] dark:bg-[#181818] lg:bg-transparent lg:dark:bg-transparent p-3 lg:p-0 rounded-xl">
@@ -1569,31 +1116,25 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                     Watch history is currently paused. New videos won&apos;t be added until you turn it back on.
                   </div>
                 )}
-                {(allHistory.length > 0 || (importedHistoryQ.data?.count ?? 0) > 0) && (
-                  <>
-                    <div className="flex items-center gap-2 border-b border-[#ccc] dark:border-[#3f3f3f] pb-2 text-sm">
-                      <Search className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-                      <input
-                        type="text"
-                        value={historyFilter}
-                        onChange={(e) => setHistoryFilter(e.target.value)}
-                        placeholder="Search watch history"
-                        aria-label="Search watch history"
-                        className="bg-transparent outline-none flex-1 min-w-0 text-sm"
-                      />
-                    </div>
-                    {allHistory.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => clearHistoryMutation.mutate()}
-                        className="w-full inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                        <span>Clear all watch history</span>
-                      </button>
-                    )}
-                  </>
-                )}
+                <div className="flex items-center gap-2 border-b border-[#ccc] dark:border-[#3f3f3f] pb-2 text-sm">
+                  <Search className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+                  <input
+                    type="text"
+                    value={historyFilter}
+                    onChange={(e) => setHistoryFilter(e.target.value)}
+                    placeholder="Search watch history"
+                    aria-label="Search watch history"
+                    className="bg-transparent outline-none flex-1 min-w-0 text-sm"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => clearHistoryMutation.mutate()}
+                  className="w-full inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-sm font-medium hover:bg-[#f2f2f2] dark:hover:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1]"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Clear all watch history</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => toggleHistoryPausedMutation.mutate(!deviceSettings.historyPaused)}
@@ -1609,7 +1150,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                       Manual Fallback Import (Optional)
                     </div>
                     <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-                      Not required when automatic extension recovery is authorized. You can still upload <code className="font-mono">watch-history.json</code>, <code className="font-mono">watch-history.html</code>, or a Takeout <code className="font-mono">.zip</code> if needed.
+                      Not required for standalone TubePlus playback tracking or automatic account sync. You can optionally upload <code className="font-mono">watch-history.json</code>, <code className="font-mono">watch-history.html</code>, or a Takeout <code className="font-mono">.zip</code> if desired.
                     </p>
                     <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer hover:opacity-90">
                       <Download className="w-3.5 h-3.5" />
@@ -1637,45 +1178,6 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                         <span>Clear saved import ({importedHistoryQ.data.count.toLocaleString()})</span>
                       </button>
                     )}
-                    <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-1.5">
-                      <div className="text-[11px] font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                        Chrome Extension Recovery
-                      </div>
-                      <label className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium cursor-pointer hover:opacity-90">
-                        <Download className="w-3.5 h-3.5" />
-                        <span>{recoveryJsonImportMutation.isPending ? 'Importing...' : 'Import Recovery JSON'}</span>
-                        <input
-                          type="file"
-                          accept=".json,.JSON,application/json"
-                          disabled={recoveryJsonImportMutation.isPending}
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            if (f) recoveryJsonImportMutation.mutate(f);
-                          }}
-                          className="sr-only"
-                        />
-                      </label>
-                      {user && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const tok = localStorage.getItem('tubeplus_auth_token') || '';
-                            if (!tok) {
-                              showToast('Sign in first to copy a TubePlus sync token.');
-                              return;
-                            }
-                            void navigator.clipboard?.writeText(tok).then(
-                              () => showToast('Copied TubePlus Sync Token (keep private; paste in extension)'),
-                              () => showToast('Could not access clipboard'),
-                            );
-                          }}
-                          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full border border-black/15 dark:border-white/15 text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/10"
-                        >
-                          <span>Copy Sync Token for Extension</span>
-                        </button>
-                      )}
-                    </div>
                   </div>
                 )}
               </aside>
@@ -2215,7 +1717,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
           </button>
           {ENABLE_YOUTUBE_HISTORY_IMPORT && (
             <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-2">
-              <div className="text-xs font-semibold">Import YouTube History (Google Takeout)</div>
+              <div className="text-xs font-semibold">Optional Fallback: Google Takeout</div>
               <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer">
                 <Download className="w-3.5 h-3.5" />
                 <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
@@ -2228,24 +1730,6 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                     e.target.value = '';
                     if (file) {
                       takeoutImportMutation.mutate(file);
-                      setHistoryControlsOpen(false);
-                    }
-                  }}
-                  className="sr-only"
-                />
-              </label>
-              <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-xs font-medium cursor-pointer">
-                <Download className="w-3.5 h-3.5" />
-                <span>{recoveryJsonImportMutation.isPending ? 'Importing...' : 'Import Recovery JSON'}</span>
-                <input
-                  type="file"
-                  accept=".json,.JSON,application/json"
-                  disabled={recoveryJsonImportMutation.isPending}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = '';
-                    if (f) {
-                      recoveryJsonImportMutation.mutate(f);
                       setHistoryControlsOpen(false);
                     }
                   }}

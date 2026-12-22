@@ -23,6 +23,7 @@ import {
   getCachedFeed,
   setCachedFeed,
 } from '../utils/indexedDb';
+import { LOCAL_HISTORY_DB_UPDATED_EVENT } from '../utils/historyDb';
 import {
   buildHomeFeedSections,
   buildUserInterestProfile,
@@ -137,10 +138,12 @@ export function HomePage({
     const bump = () => setProfileTick((n) => n + 1);
     window.addEventListener(IDB_HYDRATED_EVENT, bump);
     window.addEventListener(HISTORY_CHANGED_EVENT, bump);
+    window.addEventListener(LOCAL_HISTORY_DB_UPDATED_EVENT, bump);
     window.addEventListener(FEEDBACK_CHANGED_EVENT, bump);
     return () => {
       window.removeEventListener(IDB_HYDRATED_EVENT, bump);
       window.removeEventListener(HISTORY_CHANGED_EVENT, bump);
+      window.removeEventListener(LOCAL_HISTORY_DB_UPDATED_EVENT, bump);
       window.removeEventListener(FEEDBACK_CHANGED_EVENT, bump);
     };
   }, []);
@@ -742,7 +745,7 @@ export function HomePage({
             description={
               interestProfile.hasSignals
                 ? 'No new matching videos are available right now. Refresh or explore a topic above.'
-                : 'Watch or like a few videos, subscribe to creators, or import your YouTube history to unlock personalized recommendations.'
+                : 'Watch or like a few videos, or subscribe to creators to unlock personalized recommendations.'
             }
             action={
               <button

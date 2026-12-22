@@ -62,14 +62,18 @@ type inflightTokenRefresh struct {
 }
 
 type GoogleService struct {
-	ClientID           string
-	ClientSecret       string
-	AndroidClientID    string
-	GoogleRedirectURI  string
-	YouTubeRedirectURI string
-	AuthEndpoint       string
-	TokenEndpoint      string
-	JWKSEndpoint       string
+	ClientID                   string
+	ClientSecret               string
+	AndroidClientID            string
+	GoogleRedirectURI          string
+	YouTubeRedirectURI         string
+	DataPortabilityEnabled     bool
+	DataPortabilityRedirectURI string
+	DataPortabilityBaseURL     string
+	AuthEndpoint               string
+	TokenEndpoint              string
+	RevocationEndpoint         string
+	JWKSEndpoint               string
 	YouTubeAPIURL      string
 	YouTubeAPIBase     string
 	HTTP               *http.Client
@@ -92,9 +96,11 @@ func NewGoogleService(clientID, clientSecret, googleRedirectURI, youtubeRedirect
 		ClientSecret:       strings.TrimSpace(clientSecret),
 		GoogleRedirectURI:  strings.TrimSpace(googleRedirectURI),
 		YouTubeRedirectURI: strings.TrimSpace(youtubeRedirectURI),
-		AuthEndpoint:       "https://accounts.google.com/o/oauth2/v2/auth",
-		TokenEndpoint:      "https://oauth2.googleapis.com/token",
-		JWKSEndpoint:       "https://www.googleapis.com/oauth2/v3/certs",
+		AuthEndpoint:           "https://accounts.google.com/o/oauth2/v2/auth",
+		TokenEndpoint:          "https://oauth2.googleapis.com/token",
+		RevocationEndpoint:     "https://oauth2.googleapis.com/revoke",
+		DataPortabilityBaseURL: "https://dataportability.googleapis.com/v1",
+		JWKSEndpoint:           "https://www.googleapis.com/oauth2/v3/certs",
 		YouTubeAPIURL:      "https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,statistics&mine=true",
 		YouTubeAPIBase:     "https://www.googleapis.com/youtube/v3",
 		HTTP: &http.Client{
@@ -138,6 +144,56 @@ func (g *GoogleService) InvalidateUserHomeCache(userID string) {
 
 func (g *GoogleService) SetAndroidClientID(id string) {
 	g.AndroidClientID = strings.TrimSpace(id)
+}
+
+func (g *GoogleService) SetDataPortability(enabled bool, redirectURI string) {
+	g.DataPortabilityEnabled = enabled
+	g.DataPortabilityRedirectURI = strings.TrimRight(strings.TrimSpace(redirectURI), "/")
+}
+
+// ListGrantedScopes splits a space-delimited OAuth scope string into deduplicated clean entries.
+func ListGrantedScopes(scope string) []string {
+	parts := strings.Fields(strings.TrimSpace(scope))
+	if len(parts) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// RevokeToken calls Google's official OAuth 2.0 revocation endpoint so the user's grant is invalidated remotely.
+func (g *GoogleService) RevokeToken(ctx context.Context, token string) error {
+	tok := strings.TrimSpace(token)
+	if tok == "" {
+		return errors.New("empty token")
+	}
+	endpoint := strings.TrimSpace(g.RevocationEndpoint)
+	if endpoint == "" {
+		endpoint = "https://oauth2.googleapis.com/revoke"
+	}
+	form := url.Values{}
+	form.Set("token", tok)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := g.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("google token revocation returned HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func (g *GoogleService) Enabled() bool {
@@ -863,7 +919,7 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 		Subscriptions: []models.Channel{},
 		LastSyncedAt:  &nowSync,
 		SyncStatus: map[string]models.AccountSyncCategoryStatus{
-			"watchHistory": {Status: "local_only", Message: "YouTube Data API v3 does not expose private watch history. TubePlus records local playback and supports official Google Takeout imports."},
+			"watchHistory": {Status: "unavailable", Message: "Google deprecated YouTube Data API v3 watchHistory (HL) in 2016. Private watch history is not exposed by youtube.readonly; TubePlus tracks in-app playback locally and checks authorized Data Portability / fallback imports."},
 			"savedVideos":  {Status: "unavailable", Message: "YouTube Data API v3 restricts external access to private Watch Later (WL); TubePlus maintains your Watch Later list across sessions."},
 		},
 	}
@@ -1186,13 +1242,13 @@ func (g *GoogleService) FetchAuthorizedYouTubeDetailsWithRefresh(ctx context.Con
 			} else {
 				details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
 					Status:  "unavailable",
-					Message: fmt.Sprintf("YouTube Data API v3 playlistItems.list(watchHistory=%s) returned HTTP %d with 0 accessible items.", watchHistoryPL, whSt),
+					Message: fmt.Sprintf("YouTube Data API v3 deprecated watchHistory (%s, HTTP %d, 0 accessible items). Private YouTube watch history is not exposed via Data API v3.", watchHistoryPL, whSt),
 				}
 			}
 		} else {
 			details.SyncStatus["watchHistory"] = models.AccountSyncCategoryStatus{
 				Status:  "unavailable",
-				Message: "Official YouTube Data API v3 returned no relatedPlaylists.watchHistory ID for this account (private YouTube watch history is not exposed via Data API v3).",
+				Message: "Official YouTube Data API v3 returned no accessible relatedPlaylists.watchHistory items (deprecated in 2016; private YouTube watch history is not exposed via youtube.readonly).",
 			}
 		}
 	} else {

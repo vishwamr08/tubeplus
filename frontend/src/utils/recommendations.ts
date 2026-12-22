@@ -1,5 +1,6 @@
 import { ENABLE_YOUTUBE_HISTORY_IMPORT } from '../config/features';
 import type { ImportedWatchHistorySummary, VideoItem } from '../types';
+import { getCachedHistoryPersonalization } from './historyDb';
 import {
   getCachedSubscriptions,
   getIDBValue,
@@ -329,13 +330,24 @@ export function buildUserInterestProfile(
   const matchPipeline = (v: VideoItem) => (shortsOnly ? isShortVideo(v) : !isShortVideo(v));
 
   const history = localStore.listWatchHistory(scope).filter(matchPipeline);
-  const likes = localStore.listLikedVideos(scope).filter(matchPipeline);
+  const localLikes = localStore.listLikedVideos(scope).filter(matchPipeline);
+  const ytLikedCache = getIDBValue<{ items?: VideoItem[] }>(`ytLikedCache::${scope}`);
+  const ytLikes = (ytLikedCache?.items || []).filter(matchPipeline);
+  const seenLikeIds = new Set<string>();
+  const likes: VideoItem[] = [];
+  for (const lv of [...localLikes, ...ytLikes]) {
+    if (!lv?.id || seenLikeIds.has(lv.id)) continue;
+    seenLikeIds.add(lv.id);
+    likes.push(lv);
+  }
   const watchLater = localStore.listWatchLater(scope).filter(matchPipeline);
   const searches = localStore.listSearchHistory(scope);
   const subsCache = getCachedSubscriptions(scope);
   const takeoutSummary = !shortsOnly && ENABLE_YOUTUBE_HISTORY_IMPORT
     ? getIDBValue<ImportedWatchHistorySummary>(`takeout_history::${scope}`)
     : undefined;
+  const v2HistorySnap = getCachedHistoryPersonalization(scope === 'guest' ? 'guest' : `acct_${scope}`);
+  const v2Events = v2HistorySnap ? (shortsOnly ? v2HistorySnap.shortEvents : v2HistorySnap.normalEvents) : [];
   const feedback = listLocalRecommendationFeedback(scope);
   const persistedSkips = getIDBValue<Record<string, number>>(skippedTopicsKey(scope)) || {};
 
@@ -467,6 +479,57 @@ export function buildUserInterestProfile(
         const rw = Math.max(0.3, 0.9 - i * 0.08);
         for (const tok of tokenizeTopic(th.title)) {
           addTokenWithExpansion(recentTokens, tok, rw * 0.7);
+        }
+      }
+    }
+  }
+
+  // 5b. Recovered & locally tracked watch history from tubeplus_watch_history_v2 (strictly Shorts-separated)
+  if (v2Events.length > 0) {
+    const seenV2 = new Set<string>();
+    for (let i = 0; i < v2Events.length && i < 150; i++) {
+      const ev = v2Events[i];
+      if (!ev.videoId || ev.availability !== 'available') continue;
+      if (seenV2.has(ev.videoId)) continue;
+      seenV2.add(ev.videoId);
+      importedVideoIds.add(ev.videoId);
+      const ageDays = ev.watchedAtMs > 0 ? Math.max(0, (now - ev.watchedAtMs) / 86_400_000) : 30;
+      const recency = Math.max(0.25, Math.exp(-ageDays / 21));
+      const engMult = ev.completed || (ev.completionPercent || 0) >= 80 ? 1.6 : ev.source === 'tubeplus' ? 1.2 : 1.0;
+      const w = engMult * recency;
+      addWeight(historyChannelIds, ev.channelId, w);
+      addWeight(channelWeights, ev.channelId, w * 1.45);
+      addWeight(historyChannelNames, ev.channelName, w);
+      addWeight(channelNameWeights, ev.channelName, w * 1.25);
+      for (const tok of tokenizeTopic(ev.title)) {
+        addTokenWithExpansion(historyTokens, tok, w * 0.9);
+        addTokenWithExpansion(topicWeights, tok, w * 0.8);
+      }
+      if (i < 8) {
+        if (!recentTopVideo && ev.title?.trim() && !ev.title.startsWith('[')) {
+          recentTopVideo = {
+            id: ev.videoId,
+            sourceType: ev.videoId.startsWith('own_') ? 'own' : 'youtube',
+            sourceId: ev.sourceId,
+            title: ev.title,
+            description: '',
+            thumbnailUrl: ev.thumbnailUrl,
+            durationSeconds: ev.durationSeconds,
+            viewsCount: 0,
+            likesCount: 0,
+            publishedAt: ev.watchedAt || new Date().toISOString(),
+            channelId: ev.channelId,
+            channelName: ev.channelName,
+            channelAvatar: ev.channelAvatar,
+            category: '',
+            isShort: Boolean(ev.isShort),
+            downloadable: false,
+            status: 'ready',
+          };
+        }
+        const rw = Math.max(0.3, 1.0 - i * 0.08) * recency;
+        for (const tok of tokenizeTopic(ev.title)) {
+          addTokenWithExpansion(recentTokens, tok, rw * 0.75);
         }
       }
     }

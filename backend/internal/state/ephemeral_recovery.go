@@ -132,7 +132,7 @@ func (s *EphemeralStore) StartOrResumeRecovery(_ context.Context, userID string,
 	now := time.Now().UTC()
 	source := strings.TrimSpace(req.Source)
 	if source == "" {
-		source = "chrome_extension"
+		source = "tubeplus_account"
 	}
 	if req.RunID != "" {
 		if existing, ok := s.recoveryReports[userID]; ok && existing.RunID == req.RunID {
@@ -187,7 +187,7 @@ func (s *EphemeralStore) MergeImportedHistoryBatch(_ context.Context, userID str
 	now := time.Now().UTC()
 	source := strings.TrimSpace(req.Source)
 	if source == "" {
-		source = "chrome_extension"
+		source = "tubeplus_account"
 	}
 	runID := strings.TrimSpace(req.RunID)
 	if runID == "" {
@@ -378,7 +378,7 @@ func (s *EphemeralStore) CompleteRecovery(_ context.Context, userID string, req 
 	if !ok {
 		report = models.HistoryRecoveryReport{
 			RunID:     strings.TrimSpace(req.RunID),
-			Source:    "chrome_extension",
+			Source:    "tubeplus_account",
 			StartedAt: now,
 		}
 		if report.RunID == "" {
@@ -426,4 +426,48 @@ func (s *EphemeralStore) GetLatestRecoveryReport(_ context.Context, userID strin
 	recomputeReportStatsLocked(&report, s.importedHistory[userID].Entries)
 	cp := report
 	return &cp, nil
+}
+
+// SaveDataPortabilityConnection stores an optional Google Data Portability connection (separate from YouTube readonly).
+func (s *EphemeralStore) SaveDataPortabilityConnection(_ context.Context, conn models.DataPortabilityConnection) error {
+	if conn.UserID == "" {
+		return errors.New("userId is required")
+	}
+	s.mu.Lock()
+	if s.dpConnections == nil {
+		s.dpConnections = make(map[string]models.DataPortabilityConnection)
+	}
+	s.dpConnections[conn.UserID] = conn
+	s.mu.Unlock()
+	s.triggerAsyncSnapshot()
+	return nil
+}
+
+// GetDataPortabilityConnection returns the stored Google Data Portability connection for a user if present.
+func (s *EphemeralStore) GetDataPortabilityConnection(_ context.Context, userID string) (*models.DataPortabilityConnection, error) {
+	if userID == "" {
+		return nil, ErrNotFound
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.dpConnections == nil {
+		return nil, ErrNotFound
+	}
+	c, ok := s.dpConnections[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := c
+	return &cp, nil
+}
+
+// DeleteDataPortabilityConnection removes the stored Google Data Portability connection for a user.
+func (s *EphemeralStore) DeleteDataPortabilityConnection(_ context.Context, userID string) error {
+	s.mu.Lock()
+	if s.dpConnections != nil {
+		delete(s.dpConnections, userID)
+	}
+	s.mu.Unlock()
+	s.triggerAsyncSnapshot()
+	return nil
 }

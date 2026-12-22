@@ -40,6 +40,8 @@ import { useToast } from '../context/ToastContext';
 import { useMiniPlayer } from '../context/MiniPlayerContext';
 import { saveDeviceSettings, useDeviceSettings } from '../utils/settings';
 import { getDownloadRecord, resolveOfflinePlayableUrl, useDownloads } from '../utils/downloads';
+import { recordTubePlusWatchSession } from '../utils/historyDb';
+import { deriveAccountKey } from '../utils/historyRecoveryCoordinator';
 
 export function WatchPage() {
   const { id = '' } = useParams();
@@ -219,6 +221,7 @@ export function WatchPage() {
 
   const startedHistoryRef = useRef<string>('');
   const completedHistoryRef = useRef<string>('');
+  const watchSessionIdsRef = useRef<Map<string, string>>(new Map());
 
   const likeMutation = useMutation({
     mutationFn: () => api.toggleLike(id, video || undefined),
@@ -354,6 +357,27 @@ export function WatchPage() {
       if (startedHistoryRef.current === key) return;
       startedHistoryRef.current = key;
       const effDur = Math.floor(dur || video.durationSeconds || 0);
+      const sessionId = `${key}::${Date.now()}::${Math.random().toString(36).slice(2, 6)}`;
+      watchSessionIdsRef.current.set(key, sessionId);
+      if (!deviceSettings.historyPaused) {
+        void recordTubePlusWatchSession({
+          sessionId,
+          accountKey: deriveAccountKey(user),
+          videoId,
+          title: video.title,
+          channelName: video.channelName,
+          channelId: video.channelId,
+          channelAvatar: video.channelAvatar,
+          thumbnailUrl: video.thumbnailUrl,
+          videoUrl: video.sourceUrl,
+          durationSeconds: effDur,
+          positionSeconds: Math.floor(sec),
+          watchDurationDeltaSeconds: 1,
+          completed: false,
+          isShort: isShortVideo(video),
+          eventKind: 'start',
+        }).catch(() => {});
+      }
       void api
         .recordHistory({
           videoId,
@@ -369,7 +393,7 @@ export function WatchPage() {
         })
         .catch(() => {});
     },
-    [user?.id, video, videoId, qc]
+    [user, video, videoId, qc, deviceSettings.historyPaused]
   );
 
   const handleProgress = useCallback(
@@ -382,6 +406,30 @@ export function WatchPage() {
       const isCompleted = effDur > 0 && cleanPos / effDur >= 0.9;
       if (isCompleted) completedHistoryRef.current = key;
       if (cleanPos <= 0 && cleanDelta <= 0 && !isCompleted) return;
+      if (video && !deviceSettings.historyPaused) {
+        let sessionId = watchSessionIdsRef.current.get(key);
+        if (!sessionId) {
+          sessionId = `${key}::${Date.now()}::${Math.random().toString(36).slice(2, 6)}`;
+          watchSessionIdsRef.current.set(key, sessionId);
+        }
+        void recordTubePlusWatchSession({
+          sessionId,
+          accountKey: deriveAccountKey(user),
+          videoId,
+          title: video.title,
+          channelName: video.channelName,
+          channelId: video.channelId,
+          channelAvatar: video.channelAvatar,
+          thumbnailUrl: video.thumbnailUrl,
+          videoUrl: video.sourceUrl,
+          durationSeconds: effDur,
+          positionSeconds: cleanPos,
+          watchDurationDeltaSeconds: cleanDelta,
+          completed: isCompleted || completedHistoryRef.current === key,
+          isShort: isShortVideo(video),
+          eventKind: isCompleted ? 'complete' : 'progress',
+        }).catch(() => {});
+      }
       void api
         .recordHistory({
           videoId,
@@ -401,7 +449,7 @@ export function WatchPage() {
         })
         .catch(() => {});
     },
-    [user?.id, video, videoId, qc]
+    [user, video, videoId, qc, deviceSettings.historyPaused]
   );
 
   const handleMinimize = useCallback(

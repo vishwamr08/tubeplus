@@ -107,12 +107,27 @@ func ParseGoogleTakeoutStream(rs io.ReadSeeker, size int64, filename string) ([]
 	return res.Entries, res.TotalParsed, nil
 }
 
-// ParseGoogleTakeoutStreamDetailed streams JSON, HTML, or ZIP exports and returns rich non-PII diagnostics.
-func ParseGoogleTakeoutStreamDetailed(rs io.ReadSeeker, size int64, filename string) (*TakeoutParseResult, error) {
-	return parseTakeoutStreamWithDepth(rs, size, filename, 0)
+// ParseGoogleTakeoutFileEvents parses a disk-staged Takeout/Portability archive while preserving repeated
+// watches at distinct timestamps (deduplicating only identical videoId + watchedAt pairs).
+func ParseGoogleTakeoutFileEvents(filePath, filename string) (*TakeoutParseResult, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return parseTakeoutStreamWithDepth(f, st.Size(), filename, 0, true)
 }
 
-func parseTakeoutStreamWithDepth(rs io.ReadSeeker, size int64, filename string, depth int) (*TakeoutParseResult, error) {
+// ParseGoogleTakeoutStreamDetailed streams JSON, HTML, or ZIP exports and returns rich non-PII diagnostics.
+func ParseGoogleTakeoutStreamDetailed(rs io.ReadSeeker, size int64, filename string) (*TakeoutParseResult, error) {
+	return parseTakeoutStreamWithDepth(rs, size, filename, 0, false)
+}
+
+func parseTakeoutStreamWithDepth(rs io.ReadSeeker, size int64, filename string, depth int, preserveRepeated bool) (*TakeoutParseResult, error) {
 	if size == 0 {
 		return nil, errors.New("takeout file is empty")
 	}
@@ -128,7 +143,7 @@ func parseTakeoutStreamWithDepth(rs io.ReadSeeker, size int64, filename string, 
 			(head[2] == 0x07 && head[3] == 0x08))
 	isZip := strings.HasSuffix(lowerName, ".zip") || isZipMagic
 	if isZip {
-		res, err := parseTakeoutZIP(rs, size, depth)
+		res, err := parseTakeoutZIP(rs, size, depth, preserveRepeated)
 		if err != nil {
 			return nil, err
 		}
@@ -183,10 +198,21 @@ func parseTakeoutStreamWithDepth(rs io.ReadSeeker, size int64, filename string, 
 		if e.VideoID == "" {
 			continue
 		}
-		if _, exists := seen[e.VideoID]; exists {
+		dedupeKey := e.VideoID
+		if preserveRepeated {
+			tsKey := ""
+			if !e.WatchedAt.IsZero() {
+				tsKey = e.WatchedAt.UTC().Format(time.RFC3339)
+			}
+			dedupeKey = e.VideoID + "|" + tsKey + "|" + strings.ToLower(strings.TrimSpace(e.Title))
+			if e.EventKey == "" {
+				e.EventKey = computeRecoveryEventKey("google_data_portability", e.VideoID, tsKey, e.DateLabel, e.Availability, "")
+			}
+		}
+		if _, exists := seen[dedupeKey]; exists {
 			continue
 		}
-		seen[e.VideoID] = struct{}{}
+		seen[dedupeKey] = struct{}{}
 		deduped = append(deduped, e)
 		if len(deduped) >= maxImportedHistoryEntries {
 			break
@@ -269,7 +295,7 @@ func scoreTakeoutZIPEntry(rawName string) int {
 	return 0
 }
 
-func parseTakeoutZIP(rs io.ReadSeeker, size int64, depth int) (*TakeoutParseResult, error) {
+func parseTakeoutZIP(rs io.ReadSeeker, size int64, depth int, preserveRepeated bool) (*TakeoutParseResult, error) {
 	ra, ok := rs.(io.ReaderAt)
 	if !ok {
 		return nil, errors.New("zip stream does not support random reads")
@@ -349,7 +375,7 @@ func parseTakeoutZIP(rs io.ReadSeeker, size int64, depth int) (*TakeoutParseResu
 				_ = os.Remove(tmpPath)
 				return nil, err
 			}
-			res, pErr := parseTakeoutStreamWithDepth(tmp, written, f.Name, depth+1)
+			res, pErr := parseTakeoutStreamWithDepth(tmp, written, f.Name, depth+1, preserveRepeated)
 			_ = tmp.Close()
 			_ = os.Remove(tmpPath)
 			if pErr == nil {
@@ -394,7 +420,7 @@ func parseTakeoutZIP(rs io.ReadSeeker, size int64, depth int) (*TakeoutParseResu
 				_ = os.Remove(tmpPath)
 				return nil, err
 			}
-			res, pErr := parseTakeoutStreamWithDepth(tmp, written, nf.Name, depth+1)
+			res, pErr := parseTakeoutStreamWithDepth(tmp, written, nf.Name, depth+1, preserveRepeated)
 			_ = tmp.Close()
 			_ = os.Remove(tmpPath)
 			if pErr == nil {

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -84,16 +85,40 @@ func (s *Server) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// DeleteAccount deletes the authenticated user account and clears the session cookie.
+// DeleteAccount deletes the authenticated user account, attempts remote OAuth token revocation, and clears session cookies.
 func (s *Server) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	if s.Google != nil {
+		revCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		if conn, err := s.resolveYouTubeConnection(r, claims.UserID); err == nil && conn != nil {
+			tok := strings.TrimSpace(conn.RefreshToken)
+			if tok == "" {
+				tok = strings.TrimSpace(conn.AccessToken)
+			}
+			if tok != "" {
+				_ = s.Google.RevokeToken(revCtx, tok)
+			}
+		}
+		if dpConn, err := s.resolveDataPortabilityConnection(r, claims.UserID); err == nil && dpConn != nil {
+			if dpConn.AccessToken != "" {
+				_ = s.Google.ResetDataPortabilityAuthorization(revCtx, dpConn.AccessToken)
+			}
+			tok := strings.TrimSpace(dpConn.RefreshToken)
+			if tok == "" {
+				tok = strings.TrimSpace(dpConn.AccessToken)
+			}
+			if tok != "" {
+				_ = s.Google.RevokeToken(revCtx, tok)
+			}
+		}
+		cancel()
 		s.Google.InvalidateUserCache(claims.UserID)
 	}
 	if err := s.Store.DeleteUserAccount(r.Context(), claims.UserID); err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed deleting account")
 		return
 	}
+	s.clearDataPortabilityCookie(w)
 	s.Logout(w, r)
 }
 

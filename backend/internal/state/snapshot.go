@@ -16,6 +16,7 @@ type storeSnapshot struct {
 	UsersBySub      map[string]string                              `json:"usersBySub,omitempty"`
 	UserPrefs       map[string]models.UserPreferences              `json:"userPrefs,omitempty"`
 	YTConnections   map[string]models.YouTubeConnection            `json:"ytConnections,omitempty"`
+	DPConnections   map[string]models.DataPortabilityConnection    `json:"dpConnections,omitempty"`
 	Channels        map[string]models.Channel                      `json:"channels,omitempty"`
 	Videos          map[string]models.Video                        `json:"videos,omitempty"`
 	Comments        map[string][]models.Comment                    `json:"comments,omitempty"`
@@ -109,6 +110,9 @@ func (s *EphemeralStore) applySnapshotLocked(snap *storeSnapshot) {
 	if snap.YTConnections != nil {
 		s.ytConnections = snap.YTConnections
 	}
+	if snap.DPConnections != nil {
+		s.dpConnections = snap.DPConnections
+	}
 	if snap.Channels != nil {
 		s.channels = snap.Channels
 	}
@@ -201,6 +205,7 @@ func (s *EphemeralStore) SaveSnapshot() error {
 		UsersBySub:      s.usersBySub,
 		UserPrefs:       s.userPrefs,
 		YTConnections:   s.ytConnections,
+		DPConnections:   s.dpConnections,
 		Channels:        s.channels,
 		Videos:          s.videos,
 		Comments:        s.comments,

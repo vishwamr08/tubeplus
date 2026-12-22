@@ -2,25 +2,30 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
+  CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronUp,
-  ClipboardPaste,
   Copy,
+  Database,
   Download,
   ExternalLink,
   Info,
   Loader2,
   MoreVertical,
   Play,
+  RefreshCw,
   Search,
+  ShieldCheck,
   Square,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { api } from '../api/client';
 import { BottomSheet } from './BottomSheet';
 import {
   clearAllLocalHistory,
+  deleteAccountLocalHistory,
   deleteLocalHistoryEvent,
   deleteLocalHistoryEventsBulk,
   exportLocalHistoryBackup,
@@ -42,28 +47,30 @@ import {
 } from '../utils/historyDates';
 import { enrichMissingHistoryMetadata } from '../utils/historyMetadata';
 import {
-  authorizeAutoRecovery,
-  getAutoSyncStatus,
-  pauseAutoRecovery,
-  resumeAutoRecovery,
-  revokeAutoRecovery,
-  SYNC_STATUS_EVENT,
-  type AutoSyncStatusSnapshot,
-} from '../utils/historySyncBridge';
+  getStandaloneRecoveryStatus,
+  STANDALONE_RECOVERY_STATUS_EVENT,
+  triggerStandaloneRecovery,
+  type StandaloneRecoveryStatus,
+} from '../utils/historyRecoveryCoordinator';
 import { useToast } from '../context/ToastContext';
-import type { VideoItem } from '../types';
+import type { HistorySourceCapability, VideoItem } from '../types';
 
 const PAGE_SIZE = 40;
 
 interface LocalHistoryLibraryProps {
   onImportTakeoutFile?: (file: File) => void;
   takeoutPending?: boolean;
+  onDeleteTubePlusItem?: (videoId: string) => void;
+  externalQuery?: string;
+  externalTypeFilter?: 'all' | 'videos' | 'shorts';
+  onExternalTypeFilterChange?: (next: 'all' | 'videos' | 'shorts') => void;
+  hideInternalSearch?: boolean;
 }
 
 function toWatchVideoState(ev: LocalWatchEvent): VideoItem {
   return {
     id: ev.videoId,
-    sourceType: 'youtube',
+    sourceType: ev.videoId.startsWith('own_') ? 'own' : 'youtube',
     sourceId: ev.sourceId,
     title: ev.title,
     description: '',
@@ -76,13 +83,72 @@ function toWatchVideoState(ev: LocalWatchEvent): VideoItem {
     viewsCount: 0,
     likesCount: 0,
     publishedAt: ev.watchedAt || new Date().toISOString(),
-    playbackMethod: 'youtube_iframe',
+    playbackMethod: ev.videoId.startsWith('own_') ? 'html5' : 'youtube_iframe',
     sourceUrl: ev.videoUrl || undefined,
     isShort: Boolean(ev.isShort),
     downloadable: false,
     status: ev.availability === 'available' ? 'ready' : ev.availability,
     availabilityStatus: ev.availability === 'available' ? 'available' : ev.availability,
+    watchProgressSeconds: ev.positionSeconds,
+    watchDurationSeconds: ev.watchDurationSeconds,
+    completionPercent: ev.completionPercent,
+    completed: ev.completed,
   };
+}
+
+function formatSourceChip(source: string): string {
+  switch (source) {
+    case 'tubeplus':
+    case 'tubeplus_account':
+      return 'TubePlus';
+    case 'google_data_portability':
+      return 'Data Portability';
+    case 'google_takeout':
+      return 'Takeout';
+    case 'chrome_extension':
+      return 'Migrated extension';
+    case 'backup':
+      return 'Backup';
+    case 'recovery_json':
+      return 'Imported JSON';
+    default:
+      return source.replace(/_/g, ' ');
+  }
+}
+
+function formatCapabilityBadge(status: HistorySourceCapability['status']): {
+  label: string;
+  className: string;
+} {
+  switch (status) {
+    case 'available':
+    case 'synced':
+      return {
+        label: status === 'synced' ? 'Synced' : 'Available',
+        className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+      };
+    case 'requires_approval':
+      return {
+        label: 'Approval required',
+        className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+      };
+    case 'manual_fallback':
+      return {
+        label: 'Optional fallback',
+        className: 'bg-[#065fd4]/12 text-[#065fd4] dark:text-[#3ea6ff]',
+      };
+    case 'not_connected':
+      return {
+        label: 'Not connected',
+        className: 'bg-black/[0.06] dark:bg-white/[0.1] text-[#606060] dark:text-[#aaaaaa]',
+      };
+    case 'unavailable':
+    default:
+      return {
+        label: 'Unavailable',
+        className: 'bg-red-500/12 text-red-700 dark:text-red-300',
+      };
+  }
 }
 
 function HistoryThumb({
@@ -95,6 +161,12 @@ function HistoryThumb({
   const [imgFailed, setImgFailed] = useState(false);
   const isMissing = ev.availability !== 'available' || !ev.thumbnailUrl || imgFailed;
   const durLabel = formatDurationBadge(ev.durationSeconds, ev.durationText);
+  const progressPct =
+    ev.availability === 'available' && ev.durationSeconds > 0 && (ev.positionSeconds || 0) > 0
+      ? Math.min(100, Math.max(2, Math.round(((ev.positionSeconds || 0) / ev.durationSeconds) * 100)))
+      : ev.completed
+      ? 100
+      : 0;
 
   return (
     <button
@@ -124,6 +196,15 @@ function HistoryThumb({
           {durLabel}
         </span>
       )}
+      {progressPct > 0 && ev.availability === 'available' && (
+        <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-white/30">
+          <div
+            className="h-full bg-[#ff0000]"
+            style={{ width: `${progressPct}%` }}
+            aria-label={`Watched ${progressPct}%`}
+          />
+        </div>
+      )}
     </button>
   );
 }
@@ -131,15 +212,29 @@ function HistoryThumb({
 export function LocalHistoryLibrary({
   onImportTakeoutFile,
   takeoutPending = false,
+  onDeleteTubePlusItem,
+  externalQuery,
+  externalTypeFilter,
+  onExternalTypeFilterChange,
+  hideInternalSearch = false,
 }: LocalHistoryLibraryProps) {
   const navigate = useNavigate();
   const { showToast } = useToast();
 
-  const [query, setQuery] = useState('');
+  const [internalQuery, setInternalQuery] = useState('');
+  const [internalTypeFilter, setInternalTypeFilter] = useState<'all' | 'videos' | 'shorts'>('all');
   const [availabilityFilter, setAvailabilityFilter] = useState<'all' | VideoAvailability>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [channelFilter, setChannelFilter] = useState<string>('all');
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
+
+  const query = externalQuery !== undefined ? externalQuery : internalQuery;
+  const typeFilter = externalTypeFilter !== undefined ? externalTypeFilter : internalTypeFilter;
+  const setTypeFilter = (next: 'all' | 'videos' | 'shorts') => {
+    if (onExternalTypeFilterChange) onExternalTypeFilterChange(next);
+    else setInternalTypeFilter(next);
+  };
 
   const [items, setItems] = useState<LocalWatchEvent[]>([]);
   const [totalMatched, setTotalMatched] = useState(0);
@@ -149,19 +244,22 @@ export function LocalHistoryLibrary({
   const [loadingMore, setLoadingMore] = useState(false);
   const [report, setReport] = useState<LocalHistoryReport | null>(null);
 
+  const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [importProgress, setImportProgress] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [pasteText, setPasteText] = useState('');
+  const [dpBusy, setDpBusy] = useState(false);
 
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [confirmClearAccountOpen, setConfirmClearAccountOpen] = useState(false);
 
   const [menuEvent, setMenuEvent] = useState<LocalWatchEvent | null>(null);
   const [detailEvent, setDetailEvent] = useState<LocalWatchEvent | null>(null);
-  const [syncStatus, setSyncStatus] = useState<AutoSyncStatusSnapshot>(() => getAutoSyncStatus());
+  const [recoveryStatus, setRecoveryStatus] = useState<StandaloneRecoveryStatus>(() =>
+    getStandaloneRecoveryStatus(),
+  );
 
   const loadFirstPage = useCallback(async () => {
     setLoading(true);
@@ -171,6 +269,8 @@ export function LocalHistoryLibrary({
           q: query,
           availability: availabilityFilter,
           source: sourceFilter,
+          channel: channelFilter,
+          type: typeFilter,
           accountKey: accountFilter,
           sort: sortOrder,
           offset: 0,
@@ -189,7 +289,7 @@ export function LocalHistoryLibrary({
     } finally {
       setLoading(false);
     }
-  }, [query, availabilityFilter, sourceFilter, accountFilter, sortOrder]);
+  }, [query, availabilityFilter, sourceFilter, channelFilter, typeFilter, accountFilter, sortOrder]);
 
   useEffect(() => {
     void loadFirstPage();
@@ -199,16 +299,16 @@ export function LocalHistoryLibrary({
     const onUpdated = () => {
       void loadFirstPage();
     };
-    const onSyncStatus = (ev: Event) => {
-      const detail = (ev as CustomEvent<AutoSyncStatusSnapshot>).detail;
-      if (detail) setSyncStatus(detail);
-      else setSyncStatus(getAutoSyncStatus());
+    const onRecoveryStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<StandaloneRecoveryStatus>).detail;
+      if (detail) setRecoveryStatus(detail);
+      else setRecoveryStatus(getStandaloneRecoveryStatus());
     };
     window.addEventListener(LOCAL_HISTORY_DB_UPDATED_EVENT, onUpdated);
-    window.addEventListener(SYNC_STATUS_EVENT, onSyncStatus);
+    window.addEventListener(STANDALONE_RECOVERY_STATUS_EVENT, onRecoveryStatus);
     return () => {
       window.removeEventListener(LOCAL_HISTORY_DB_UPDATED_EVENT, onUpdated);
-      window.removeEventListener(SYNC_STATUS_EVENT, onSyncStatus);
+      window.removeEventListener(STANDALONE_RECOVERY_STATUS_EVENT, onRecoveryStatus);
     };
   }, [loadFirstPage]);
 
@@ -220,6 +320,8 @@ export function LocalHistoryLibrary({
         q: query,
         availability: availabilityFilter,
         source: sourceFilter,
+        channel: channelFilter,
+        type: typeFilter,
         accountKey: accountFilter,
         sort: sortOrder,
         offset: items.length,
@@ -252,7 +354,36 @@ export function LocalHistoryLibrary({
     });
   };
 
-  const ingestJsonObject = async (rawText: string, filename = 'recovery.json') => {
+  const handleConnectDataPortability = async () => {
+    setDpBusy(true);
+    try {
+      const res = await api.getDataPortabilityAuthUrl();
+      if (res.authUrl) {
+        window.location.assign(res.authUrl);
+      } else {
+        showToast('Google Data Portability is not enabled on this deployment.');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to start Data Portability authorization');
+    } finally {
+      setDpBusy(false);
+    }
+  };
+
+  const handleDisconnectDataPortability = async () => {
+    setDpBusy(true);
+    try {
+      await api.disconnectDataPortability();
+      showToast('Google Data Portability disconnected and revoked');
+      void triggerStandaloneRecovery('permission_change');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to disconnect Data Portability');
+    } finally {
+      setDpBusy(false);
+    }
+  };
+
+  const ingestJsonObject = async (rawText: string, filename = 'backup.json') => {
     setImportError(null);
     setImportProgress(`Parsing ${filename}...`);
     try {
@@ -270,13 +401,21 @@ export function LocalHistoryLibrary({
         parsed.format === 'tubeplus-local-history-backup'
       ) {
         const res = await restoreLocalHistoryBackup(parsed as LocalHistoryBackupPayload);
-        showToast(`Restored ${res.added.toLocaleString()} events (${res.duplicatesSkipped.toLocaleString()} duplicates skipped)`);
+        showToast(
+          `Restored ${res.added.toLocaleString()} events (${res.duplicatesSkipped.toLocaleString()} duplicates skipped)`,
+        );
         return;
       }
 
-      const obj = !Array.isArray(parsed) && parsed && typeof parsed === 'object'
-        ? (parsed as { runId?: string; source?: string; entries?: RawHistoryEventInput[]; items?: RawHistoryEventInput[] })
-        : null;
+      const obj =
+        !Array.isArray(parsed) && parsed && typeof parsed === 'object'
+          ? (parsed as {
+              runId?: string;
+              source?: string;
+              entries?: RawHistoryEventInput[];
+              items?: RawHistoryEventInput[];
+            })
+          : null;
       const rows = Array.isArray(parsed)
         ? parsed
         : Array.isArray(obj?.entries)
@@ -294,13 +433,14 @@ export function LocalHistoryLibrary({
         source,
         runId,
         filename,
-        onProgress: (done, total) => setImportProgress(`Saving locally: ${done.toLocaleString()} / ${total.toLocaleString()}...`),
+        onProgress: (done, total) =>
+          setImportProgress(`Saving locally: ${done.toLocaleString()} / ${total.toLocaleString()}...`),
       });
       showToast(
         `Saved ${res.added.toLocaleString()} local events (${res.duplicatesSkipped.toLocaleString()} identical events skipped)`,
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to parse recovery JSON.';
+      const msg = err instanceof Error ? err.message : 'Unable to parse backup JSON.';
       setImportError(msg);
       showToast(msg);
     } finally {
@@ -351,6 +491,14 @@ export function LocalHistoryLibrary({
     showToast('Cleared local watch history library');
   };
 
+  const handleConfirmClearAccount = async () => {
+    const removed = await deleteAccountLocalHistory(recoveryStatus.accountKey);
+    setSelectedIds(new Set());
+    setSelectMode(false);
+    setConfirmClearAccountOpen(false);
+    showToast(`Cleared ${removed.toLocaleString()} local record${removed === 1 ? '' : 's'} for this account`);
+  };
+
   const groupedItems = useMemo(() => {
     const groups: Array<{ label: string; items: LocalWatchEvent[] }> = [];
     const byLabel = new Map<string, LocalWatchEvent[]>();
@@ -372,6 +520,10 @@ export function LocalHistoryLibrary({
     return ['all', ...keys.sort()];
   }, [report]);
 
+  const channelOptions = useMemo(() => {
+    return report?.channels || [];
+  }, [report]);
+
   const accountOptions = useMemo(() => {
     const accts = new Set<string>(report?.accounts || []);
     for (const ev of items) {
@@ -382,154 +534,77 @@ export function LocalHistoryLibrary({
 
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
-  const showAutoRecoveryPanel =
-    syncStatus.extensionConnected ||
-    Boolean(syncStatus.authorized) ||
-    Boolean(syncStatus.recoveryStartedAt) ||
-    (syncStatus.discoveredCount || 0) > 0 ||
-    syncStatus.state === 'signed_out' ||
-    syncStatus.state === 'rate_limited' ||
-    syncStatus.state === 'history_paused' ||
-    syncStatus.state === 'error';
-
-  const effectiveDiscovered = Math.max(syncStatus.discoveredCount || 0, report?.discoveredCount || 0);
-  const effectiveImported = Math.max(syncStatus.importedCount || 0, report?.importedCount || 0);
-  const effectiveDupSkipped = Math.max(syncStatus.duplicatesSkipped || 0, report?.duplicatesSkipped || 0);
-  const effectiveCheckpoint = syncStatus.lastCheckpoint || report?.lastCheckpoint || null;
-  const effectiveCheckpointAt = syncStatus.lastCheckpointAt || report?.lastSyncAt || null;
-
-  const recoveryPhase = (() => {
-    if (!syncStatus.extensionConnected && !syncStatus.recoveryStartedAt) {
-      return { label: 'Extension disconnected', tone: 'neutral' as const, barWidth: '0%', animated: false };
+  const effectiveBadge = (() => {
+    if (isOffline || recoveryStatus.state === 'offline') {
+      return {
+        label: 'Offline',
+        className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+      };
     }
-    if (syncStatus.authorized === false && syncStatus.extensionConnected) {
-      return { label: 'Awaiting one-time authorization', tone: 'warn' as const, barWidth: '0%', animated: false };
-    }
-    if (syncStatus.userPaused) {
-      return { label: 'Paused by user (checkpoint saved)', tone: 'warn' as const, barWidth: effectiveDiscovered > 0 ? '45%' : '0%', animated: false };
-    }
-    switch (syncStatus.recoveryState || syncStatus.state) {
+    switch (recoveryStatus.state) {
       case 'running':
-      case 'starting':
-      case 'recovering':
         return {
-          label:
-            syncStatus.recoveryMode === 'incremental'
-              ? 'Checking automatically for newer watches'
-              : 'Recovering accessible history automatically (total not exposed by YouTube)',
-          tone: 'live' as const,
-          barWidth: '65%',
-          animated: true,
+          label: 'Recovering…',
+          className: 'bg-[#065fd4]/15 text-[#065fd4] dark:text-[#3ea6ff]',
         };
       case 'completed':
-        return syncStatus.coverageStatus === 'accessible_complete'
-          ? {
-              label: 'Accessible history reached (unexposed/deleted items may remain unavailable)',
-              tone: 'ok' as const,
-              barWidth: '100%',
-              animated: false,
-            }
-          : {
-              label: 'Partial recovery — older entries still pending',
-              tone: 'warn' as const,
-              barWidth: '55%',
-              animated: false,
-            };
-      case 'interrupted':
-      case 'resuming':
         return {
-          label: syncStatus.nextRetryAt
-            ? `Partial — resuming automatically at ${new Date(syncStatus.nextRetryAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-            : 'Partial — resuming automatically from checkpoint',
-          tone: 'warn' as const,
-          barWidth: '50%',
-          animated: false,
+          label: 'Up to date',
+          className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
         };
-      case 'history_paused':
-        return { label: 'YouTube Watch History is paused for this account', tone: 'warn' as const, barWidth: '20%', animated: false };
-      case 'empty':
-        return { label: 'Signed in — no accessible history entries returned', tone: 'neutral' as const, barWidth: '100%', animated: false };
-      case 'signed_out':
-        return { label: 'Signed out of YouTube — waiting for sign-in', tone: 'err' as const, barWidth: '0%', animated: false };
-      case 'rate_limited':
+      case 'partial':
+      case 'interrupted':
         return {
-          label: syncStatus.nextRetryAt
-            ? `Rate limited by YouTube — retrying after ${new Date(syncStatus.nextRetryAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-            : 'Rate limited by YouTube — paused safely',
-          tone: 'err' as const,
-          barWidth: '35%',
-          animated: false,
+          label: 'Partial — resuming automatically',
+          className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
         };
       case 'error':
-        return { label: 'Recovery error — retry scheduled', tone: 'err' as const, barWidth: '25%', animated: false };
+        return {
+          label: 'Check interrupted',
+          className: 'bg-red-500/15 text-red-700 dark:text-red-300',
+        };
+      case 'unavailable':
+        return {
+          label: 'No API watch history',
+          className: 'bg-black/[0.06] dark:bg-white/[0.1] text-[#606060] dark:text-[#aaaaaa]',
+        };
       default:
-        return { label: 'Monitoring signed-in YouTube session automatically', tone: 'ok' as const, barWidth: totalEvents > 0 ? '100%' : '15%', animated: false };
+        return {
+          label: 'Standalone mode',
+          className: 'bg-[#065fd4]/12 text-[#065fd4] dark:text-[#3ea6ff]',
+        };
     }
   })();
 
-  const accountSummary =
-    syncStatus.signedIn === true
-      ? syncStatus.accountState === 'switched'
-        ? `Switched (${syncStatus.accountKey || 'active'})`
-        : syncStatus.accountKey
-        ? `Signed in (${syncStatus.accountKey})`
-        : 'Signed in'
-      : syncStatus.signedIn === false
-      ? 'Signed out'
-      : syncStatus.extensionConnected
-      ? 'Checking session…'
-      : 'Not detected';
+  const accountSummary = recoveryStatus.userId
+    ? recoveryStatus.channelTitle
+      ? `${recoveryStatus.channelTitle}${recoveryStatus.youtubeHasReadScope ? ' (read scope granted)' : ''}`
+      : recoveryStatus.email || 'Signed in with Google'
+    : 'Guest mode (local-only)';
+
+  const lastCheckpointLabel = recoveryStatus.lastCheckpoint || report?.lastCheckpoint || '—';
+  const lastCheckpointTime = recoveryStatus.lastSuccessfulAt || report?.lastSyncAt || null;
 
   return (
     <div className="space-y-4">
       {/* Header & Local Library Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/10 dark:border-white/10">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[17px] sm:text-[18px] font-bold text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
-              Recovered Watch History
+              Watch History
             </h2>
-            {isOffline ? (
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
-                Offline
-              </span>
-            ) : syncStatus.state === 'signed_out' ? (
-              <span className="px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300 text-[10px] font-semibold">
-                YouTube signed out
-              </span>
-            ) : syncStatus.state === 'syncing' ? (
-              <span className="px-2 py-0.5 rounded-full bg-[#065fd4]/15 text-[#065fd4] dark:text-[#3ea6ff] text-[10px] font-semibold">
-                Syncing live...
-              </span>
-            ) : syncStatus.state === 'recovering' || syncStatus.recoveryState === 'running' || syncStatus.recoveryState === 'starting' ? (
-              <span className="px-2 py-0.5 rounded-full bg-[#065fd4]/15 text-[#065fd4] dark:text-[#3ea6ff] text-[10px] font-semibold">
-                Recovering automatically…
-              </span>
-            ) : syncStatus.state === 'awaiting_auth' || (syncStatus.extensionConnected && syncStatus.authorized === false) ? (
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
-                Authorization needed
-              </span>
-            ) : syncStatus.state === 'rate_limited' || syncStatus.recoveryState === 'rate_limited' ? (
-              <span className="px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300 text-[10px] font-semibold">
-                YouTube rate limited
-              </span>
-            ) : syncStatus.state === 'history_paused' || syncStatus.recoveryState === 'history_paused' ? (
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
-                YT history paused
-              </span>
-            ) : syncStatus.extensionConnected ? (
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
-                Auto-sync active
-                {typeof syncStatus.lastLatencyMs === 'number' ? ` (${syncStatus.lastLatencyMs}ms)` : ''}
-              </span>
-            ) : null}
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${effectiveBadge.className}`}>
+              {effectiveBadge.label}
+            </span>
           </div>
           <p className="text-xs text-[#606060] dark:text-[#aaaaaa]">
-            Stored locally in IndexedDB • {totalEvents.toLocaleString()} events
+            Local-first IndexedDB (<code>tubeplus_watch_history_v2</code>) • {totalEvents.toLocaleString()} events
             {report && report.uniqueVideos > 0 ? ` • ${report.uniqueVideos.toLocaleString()} unique` : ''}
-            {report && report.repeatedViews > 0 ? ` • ${report.repeatedViews.toLocaleString()} repeated` : ''}
-            {syncStatus.queuedEvents > 0 ? ` • ${syncStatus.queuedEvents} queued` : ''}
-            {syncStatus.lastSyncAt ? ` • Synced ${new Date(syncStatus.lastSyncAt).toLocaleTimeString()}` : ''}
+            {report && report.repeatedViews > 0 ? ` • ${report.repeatedViews.toLocaleString()} rewatched` : ''}
+            {lastCheckpointTime
+              ? ` • Checked ${new Date(lastCheckpointTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+              : ''}
           </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -548,187 +623,199 @@ export function LocalHistoryLibrary({
           <button
             type="button"
             onClick={() => setToolsExpanded((e) => !e)}
-            className="inline-flex items-center gap-1 px-3 h-8 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium"
+            className="inline-flex items-center gap-1 px-3 h-8 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-xs font-medium"
           >
-            <span>Import & Report</span>
+            <span>Fallback &amp; Backup</span>
             {toolsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
         </div>
       </div>
 
-      {/* Automatic YouTube History Recovery Status Panel */}
-      {showAutoRecoveryPanel && (
-        <section
-          aria-label="Automatic YouTube history recovery status"
-          className="rounded-xl border border-black/10 dark:border-white/10 bg-[#f9f9f9] dark:bg-[#181818] p-3.5 space-y-3 text-xs"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="space-y-0.5 min-w-0">
-              <div className="font-semibold text-[13px] text-[#0f0f0f] dark:text-[#f1f1f1]">
-                Automatic YouTube History Recovery
-              </div>
-              <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">
-                {recoveryPhase.label}
-              </p>
+      {/* Standalone Automatic Recovery Card */}
+      <section
+        aria-label="Standalone automatic history recovery"
+        className="rounded-xl border border-black/10 dark:border-white/10 bg-[#f9f9f9] dark:bg-[#181818] p-3.5 space-y-3 text-xs"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-0.5 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[13px] text-[#0f0f0f] dark:text-[#f1f1f1]">
+              <ShieldCheck className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
+              <span>Standalone Automatic Recovery</span>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {syncStatus.extensionConnected && syncStatus.authorized === false ? (
-                <button
-                  type="button"
-                  onClick={() => authorizeAutoRecovery()}
-                  className="px-3.5 py-1.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-[11px] font-semibold hover:opacity-90"
-                >
-                  Enable Automatic Recovery
-                </button>
-              ) : syncStatus.authorized ? (
-                <>
-                  {syncStatus.userPaused ? (
-                    <button
-                      type="button"
-                      onClick={() => resumeAutoRecovery(false)}
-                      className="px-3 py-1 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-[11px] font-medium"
-                    >
-                      Resume
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => pauseAutoRecovery()}
-                      className="px-3 py-1 rounded-full bg-[#e5e5e5] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[11px] font-medium"
-                    >
-                      Pause
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => revokeAutoRecovery()}
-                    className="px-2.5 py-1 rounded-full text-[11px] text-[#606060] dark:text-[#aaaaaa] hover:text-red-500"
-                  >
-                    Revoke
-                  </button>
-                </>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="h-1.5 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-            <div
-              className={`h-full transition-all duration-300 ${
-                recoveryPhase.tone === 'ok'
-                  ? 'bg-emerald-500'
-                  : recoveryPhase.tone === 'warn'
-                  ? 'bg-amber-500'
-                  : recoveryPhase.tone === 'err'
-                  ? 'bg-red-500'
-                  : recoveryPhase.tone === 'live'
-                  ? 'bg-[#3ea6ff]'
-                  : 'bg-[#888888]'
-              } ${recoveryPhase.animated ? 'animate-pulse' : ''}`}
-              style={{ width: recoveryPhase.barWidth }}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
-              <div className="text-[#606060] dark:text-[#aaaaaa]">Account</div>
-              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1] block truncate">{accountSummary}</strong>
-            </div>
-            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
-              <div className="text-[#606060] dark:text-[#aaaaaa]">Recovery started</div>
-              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1] block truncate">
-                {syncStatus.recoveryStartedAt
-                  ? new Date(syncStatus.recoveryStartedAt).toLocaleString([], {
-                      month: 'short',
-                      day: 'numeric',
-                      hour: 'numeric',
-                      minute: '2-digit',
-                    })
-                  : 'Not started'}
-              </strong>
-            </div>
-            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
-              <div className="text-[#606060] dark:text-[#aaaaaa]">Entries discovered</div>
-              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">{effectiveDiscovered.toLocaleString()}</strong>
-            </div>
-            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
-              <div className="text-[#606060] dark:text-[#aaaaaa]">Entries imported</div>
-              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">{effectiveImported.toLocaleString()}</strong>
-            </div>
-            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
-              <div className="text-[#606060] dark:text-[#aaaaaa]">Duplicates skipped</div>
-              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">{effectiveDupSkipped.toLocaleString()}</strong>
-            </div>
-            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
-              <div className="text-[#606060] dark:text-[#aaaaaa]">Scrolls / Queue</div>
-              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">
-                {(syncStatus.scrollCount || 0).toLocaleString()} • {syncStatus.queuedEvents} queued
-              </strong>
-            </div>
-            <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2 col-span-2">
-              <div className="text-[#606060] dark:text-[#aaaaaa]">Last checkpoint</div>
-              <strong className="text-[#0f0f0f] dark:text-[#f1f1f1] block truncate">
-                {effectiveCheckpoint
-                  ? `${effectiveCheckpoint}${
-                      effectiveCheckpointAt
-                        ? ` (${new Date(effectiveCheckpointAt).toLocaleTimeString([], {
-                            hour: 'numeric',
-                            minute: '2-digit',
-                          })})`
-                        : ''
-                    }`
-                  : '—'}
-              </strong>
-            </div>
-          </div>
-
-          {syncStatus.extensionConnected && syncStatus.authorized === false && (
             <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-              Authorize once to let the installed TubePlus extension detect your signed-in YouTube session, open YouTube History automatically, extract accessible entries into IndexedDB, resume from checkpoints, and sync newly watched videos. Zero passwords or cookies are accessed.
+              {recoveryStatus.activeStage || recoveryStatus.coverageSummary}
             </p>
-          )}
-          {syncStatus.youtubeLimitNote && (
-            <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-              {syncStatus.youtubeLimitNote}
-            </p>
-          )}
-          {syncStatus.lastError && (
-            <p role="alert" className="text-[11px] text-red-600 dark:text-red-300 leading-relaxed">
-              {syncStatus.lastError}
-            </p>
-          )}
-        </section>
-      )}
-
-      {/* Collapsible Import / Backup / Recovery Report Panel */}
-      {toolsExpanded && (
-        <div className="rounded-xl border border-black/10 dark:border-white/10 bg-[#f9f9f9] dark:bg-[#181818] p-3 space-y-3 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] font-medium cursor-pointer hover:opacity-90">
-              <Upload className="w-3.5 h-3.5" />
-              <span>Import Recovery / Backup JSON</span>
-              <input
-                type="file"
-                accept=".json,.JSON,application/json"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = '';
-                  if (f) void handleImportJsonFile(f);
-                }}
-                className="sr-only"
-              />
-            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setPasteOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium"
+              disabled={recoveryStatus.state === 'running'}
+              onClick={() => void triggerStandaloneRecovery('manual')}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[11px] font-medium hover:opacity-90 disabled:opacity-50"
             >
-              <ClipboardPaste className="w-3.5 h-3.5" />
-              <span>Paste Extension JSON</span>
+              <RefreshCw className={`w-3 h-3 ${recoveryStatus.state === 'running' ? 'animate-spin' : ''}`} />
+              <span>{recoveryStatus.state === 'running' ? 'Checking…' : 'Check now'}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setSourcesExpanded((s) => !s)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-black/15 dark:border-white/15 text-[11px] font-medium"
+            >
+              <Database className="w-3 h-3" />
+              <span>Sources ({recoveryStatus.sources.length || 0})</span>
+              {sourcesExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+          <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+            <div className="text-[#606060] dark:text-[#aaaaaa]">Account</div>
+            <strong className="text-[#0f0f0f] dark:text-[#f1f1f1] block truncate" title={accountSummary}>
+              {accountSummary}
+            </strong>
+          </div>
+          <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+            <div className="text-[#606060] dark:text-[#aaaaaa]">Total events</div>
+            <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">
+              {(report?.totalEvents ?? totalEvents).toLocaleString()}
+            </strong>
+          </div>
+          <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+            <div className="text-[#606060] dark:text-[#aaaaaa]">Unique / Repeated</div>
+            <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">
+              {(report?.uniqueVideos ?? 0).toLocaleString()} / {(report?.repeatedViews ?? 0).toLocaleString()}
+            </strong>
+          </div>
+          <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+            <div className="text-[#606060] dark:text-[#aaaaaa]">Exact timestamps</div>
+            <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">
+              {(report?.exactTimestamps ?? 0).toLocaleString()}
+            </strong>
+          </div>
+          <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+            <div className="text-[#606060] dark:text-[#aaaaaa]">Duplicates skipped</div>
+            <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">
+              {Math.max(recoveryStatus.duplicatesSkipped || 0, report?.duplicatesSkipped || 0).toLocaleString()}
+            </strong>
+          </div>
+          <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2">
+            <div className="text-[#606060] dark:text-[#aaaaaa]">Deleted / Private / Unavail.</div>
+            <strong className="text-[#0f0f0f] dark:text-[#f1f1f1]">
+              {((report?.deletedCount ?? 0) + (report?.privateCount ?? 0) + (report?.unavailableCount ?? 0)).toLocaleString()}
+            </strong>
+          </div>
+          <div className="rounded-lg bg-black/[0.03] dark:bg-white/[0.04] p-2 col-span-2">
+            <div className="text-[#606060] dark:text-[#aaaaaa]">Last checkpoint</div>
+            <strong className="text-[#0f0f0f] dark:text-[#f1f1f1] block truncate">
+              {lastCheckpointLabel}
+              {lastCheckpointTime
+                ? ` (${new Date(lastCheckpointTime).toLocaleTimeString([], {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })})`
+                : ''}
+            </strong>
+          </div>
+        </div>
+
+        {/* Optional Google Data Portability action (shown only when enabled on deployment) */}
+        {recoveryStatus.dataPortabilityEnabled && (
+          <div className="rounded-lg border border-[#065fd4]/25 bg-[#065fd4]/5 p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="space-y-0.5 min-w-0 flex-1">
+              <div className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#065fd4] dark:text-[#3ea6ff] shrink-0" />
+                <span>Google Data Portability API (EEA, UK &amp; Switzerland)</span>
+              </div>
+              <p className="text-[#606060] dark:text-[#aaaaaa]">
+                {recoveryStatus.dataPortabilityConnected
+                  ? `Connected${recoveryStatus.dataPortabilityState ? ` (${recoveryStatus.dataPortabilityState})` : ''}. TubePlus polls authorized exports automatically.`
+                  : 'Optional separate Google OAuth grant to export official YouTube My Activity archives for eligible EEA, UK, and Switzerland accounts.'}
+              </p>
+            </div>
+            {recoveryStatus.dataPortabilityConnected ? (
+              <button
+                type="button"
+                disabled={dpBusy}
+                onClick={() => void handleDisconnectDataPortability()}
+                className="px-3 py-1.5 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 font-medium disabled:opacity-50"
+              >
+                Disconnect Data Portability
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={dpBusy}
+                onClick={() => void handleConnectDataPortability()}
+                className="px-3 py-1.5 rounded-full bg-[#065fd4] text-white font-medium disabled:opacity-50"
+              >
+                Authorize Data Portability (EEA/UK/CH)
+              </button>
+            )}
+          </div>
+        )}
+
+        <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
+          {recoveryStatus.externalYouTubeNote}
+        </p>
+
+        {recoveryStatus.lastError && (
+          <p role="alert" className="text-[11px] text-red-600 dark:text-red-300 leading-relaxed">
+            {recoveryStatus.lastError}
+          </p>
+        )}
+
+        {sourcesExpanded && (
+          <div
+            aria-label="Data source capabilities matrix"
+            className="pt-2 border-t border-black/10 dark:border-white/10 space-y-2"
+          >
+            {recoveryStatus.sources.length === 0 ? (
+              <div className="text-[11px] text-[#606060] dark:text-[#aaaaaa]">
+                Source capabilities will appear once automatic check finishes.
+              </div>
+            ) : (
+              recoveryStatus.sources.map((src) => {
+                const badge = formatCapabilityBadge(src.status);
+                return (
+                  <div
+                    key={src.id}
+                    className="rounded-lg bg-white dark:bg-[#121212] border border-black/[0.06] dark:border-white/[0.08] p-2.5 space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">{src.name}</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${badge.className}`}>
+                        {badge.label}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">{src.reason}</p>
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-[#606060] dark:text-[#aaaaaa]">
+                      <span>Auth: {src.authSupported ? 'Yes' : 'No'}</span>
+                      <span>History: {src.historicalAccessible ? 'Accessible' : 'Not exposed'}</span>
+                      <span>Pagination: {src.paginationSupported ? 'Yes' : 'No'}</span>
+                      <span>Timestamps: {src.timestampsAvailable ? 'Yes' : 'No'}</span>
+                      {typeof src.itemCount === 'number' && <span>Items: {src.itemCount.toLocaleString()}</span>}
+                      {src.regionRestriction && <span>Region: {src.regionRestriction}</span>}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Collapsible Optional Fallback Import & Backup Panel */}
+      {toolsExpanded && (
+        <div className="rounded-xl border border-black/10 dark:border-white/10 bg-[#f9f9f9] dark:bg-[#181818] p-3 space-y-3 text-xs">
+          <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
+            Optional fallback only — not required for TubePlus playback tracking or automatic account sync. You can import an official Google Takeout export or restore/export a local JSON backup.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             {onImportTakeoutFile && (
-              <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium cursor-pointer">
-                <Download className="w-3.5 h-3.5" />
-                <span>{takeoutPending ? 'Importing Takeout...' : 'Import Takeout ZIP/JSON/HTML'}</span>
+              <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] font-medium cursor-pointer hover:opacity-90">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{takeoutPending ? 'Importing Takeout…' : 'Import Takeout ZIP/JSON/HTML'}</span>
                 <input
                   type="file"
                   accept=".json,.html,.htm,.zip,.JSON,.HTML,.HTM,.ZIP,application/json,text/html,application/zip,application/x-zip-compressed"
@@ -742,6 +829,20 @@ export function LocalHistoryLibrary({
                 />
               </label>
             )}
+            <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium cursor-pointer hover:opacity-90">
+              <Upload className="w-3.5 h-3.5" />
+              <span>Import Backup JSON</span>
+              <input
+                type="file"
+                accept=".json,.JSON,application/json"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) void handleImportJsonFile(f);
+                }}
+                className="sr-only"
+              />
+            </label>
             <button
               type="button"
               onClick={() => void handleExportBackup()}
@@ -757,7 +858,7 @@ export function LocalHistoryLibrary({
             <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                  Local Recovery Report (Calculated from IndexedDB)
+                  Local Storage Report (Calculated from IndexedDB)
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-black/[0.06] dark:bg-white/[0.12] capitalize text-[11px]">
                   {report.completionStatus}
@@ -783,7 +884,15 @@ export function LocalHistoryLibrary({
                 </div>
               )}
               {totalEvents > 0 && (
-                <div className="pt-1">
+                <div className="pt-1 flex flex-wrap items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAccountOpen(true)}
+                    className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400 hover:underline font-medium"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear active account history</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClearOpen(true)}
@@ -813,21 +922,42 @@ export function LocalHistoryLibrary({
         </div>
       )}
 
-      {/* Offline Search, Filter & Sort */}
+      {/* Offline Search, Channel/Type/Availability/Source/Account Filters & Sort */}
       {totalEvents > 0 && (
         <div className="space-y-2.5">
-          <div className="flex items-center gap-2 px-3 h-10 rounded-full bg-[#f2f2f2] dark:bg-[#1a1a1a]">
-            <Search className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search recovered history by title, channel, ID, or date"
-              aria-label="Search recovered watch history"
-              className="bg-transparent outline-none flex-1 min-w-0 text-[13px] text-[#0f0f0f] dark:text-[#f1f1f1] placeholder:text-[#606060] dark:placeholder:text-[#aaaaaa]"
-            />
-          </div>
+          {!hideInternalSearch && (
+            <div className="flex items-center gap-2 px-3 h-10 rounded-full bg-[#f2f2f2] dark:bg-[#1a1a1a]">
+              <Search className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] shrink-0" />
+              <input
+                type="text"
+                value={internalQuery}
+                onChange={(e) => setInternalQuery(e.target.value)}
+                placeholder="Search watch history by title, channel, ID, or date"
+                aria-label="Search watch history"
+                className="bg-transparent outline-none flex-1 min-w-0 text-[13px] text-[#0f0f0f] dark:text-[#f1f1f1] placeholder:text-[#606060] dark:placeholder:text-[#aaaaaa]"
+              />
+            </div>
+          )}
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+            {([
+              { id: 'all', label: 'All' },
+              { id: 'videos', label: 'Videos' },
+              { id: 'shorts', label: 'Shorts' },
+            ] as const).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setTypeFilter(chip.id)}
+                className={`px-3 h-8 rounded-[8px] text-[12px] font-medium whitespace-nowrap ${
+                  typeFilter === chip.id
+                    ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                    : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1]'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+            <span className="h-5 w-px bg-black/15 dark:bg-white/15 shrink-0" aria-hidden="true" />
             {(['all', 'available', 'deleted', 'private', 'unavailable'] as const).map((status) => (
               <button
                 key={status}
@@ -842,6 +972,21 @@ export function LocalHistoryLibrary({
                 {status}
               </button>
             ))}
+            {channelOptions.length > 0 && (
+              <select
+                aria-label="Filter by channel"
+                value={channelFilter}
+                onChange={(e) => setChannelFilter(e.target.value)}
+                className="h-8 px-2.5 rounded-[8px] bg-[#f2f2f2] dark:bg-[#272727] text-[12px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1] max-w-[180px] shrink-0"
+              >
+                <option value="all">All channels</option>
+                {channelOptions.map((ch) => (
+                  <option key={ch.name} value={ch.name}>
+                    {ch.name} ({ch.count})
+                  </option>
+                ))}
+              </select>
+            )}
             <select
               aria-label="Filter by source"
               value={sourceFilter}
@@ -850,13 +995,13 @@ export function LocalHistoryLibrary({
             >
               {sourceOptions.map((s) => (
                 <option key={s} value={s}>
-                  {s === 'all' ? 'All sources' : s.replace(/_/g, ' ')}
+                  {s === 'all' ? 'All sources' : formatSourceChip(s)}
                 </option>
               ))}
             </select>
             {accountOptions.length > 0 && (
               <select
-                aria-label="Filter by YouTube account"
+                aria-label="Filter by account"
                 value={accountFilter}
                 onChange={(e) => setAccountFilter(e.target.value)}
                 className="h-8 px-2.5 rounded-[8px] bg-[#f2f2f2] dark:bg-[#272727] text-[12px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1] shrink-0"
@@ -897,17 +1042,15 @@ export function LocalHistoryLibrary({
       {loading ? (
         <div className="py-8 flex items-center justify-center gap-2 text-xs text-[#606060] dark:text-[#aaaaaa]">
           <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Loading local watch history...</span>
+          <span>Loading watch history…</span>
         </div>
       ) : totalEvents === 0 ? (
         <div className="rounded-xl border border-dashed border-black/15 dark:border-white/15 p-5 text-center space-y-2 text-xs text-[#606060] dark:text-[#aaaaaa]">
           <p className="text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-            No local watch history imported yet
+            No watch history recorded yet
           </p>
           <p className="max-w-md mx-auto leading-relaxed">
-            {syncStatus.extensionConnected
-              ? 'Automatic recovery is ready above. Authorize once to recover your accessible YouTube watch history directly into IndexedDB without opening history pages or uploading files.'
-              : 'Install the TubePlus Chrome extension and authorize once for fully automatic YouTube history recovery into IndexedDB. Optional Takeout/JSON imports remain under Import & Report.'}
+            Videos and Shorts you watch inside TubePlus are saved here automatically with progress and repeated views. Google&apos;s YouTube Data API v3 does not expose private youtube.com watch history. Optional Takeout or backup JSON imports are available under Fallback &amp; Backup.
           </p>
           <button
             type="button"
@@ -915,12 +1058,12 @@ export function LocalHistoryLibrary({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] font-medium"
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>Import Watch History</span>
+            <span>Optional Fallback Import</span>
           </button>
         </div>
       ) : groupedItems.length === 0 ? (
         <div className="py-6 text-center text-xs text-[#606060] dark:text-[#aaaaaa]">
-          No local watch history entries match your search or filters.
+          No watch history entries match your search or filters.
         </div>
       ) : (
         <div className="space-y-5">
@@ -984,6 +1127,24 @@ export function LocalHistoryLibrary({
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] sm:text-[12px] text-[#606060] dark:text-[#aaaaaa]">
                           <span>{timeLabel}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.09] text-[10px] font-medium">
+                            {formatSourceChip(ev.source)}
+                          </span>
+                          {ev.isShort && (
+                            <span className="px-1.5 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.09] text-[10px] font-medium">
+                              Short
+                            </span>
+                          )}
+                          {ev.duplicateStatus === 'repeated_watch' && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#065fd4]/12 text-[#065fd4] dark:text-[#3ea6ff] text-[10px] font-semibold">
+                              Rewatched
+                            </span>
+                          )}
+                          {ev.completed && ev.availability === 'available' && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[10px] font-medium">
+                              Completed
+                            </span>
+                          )}
                           {ev.availability !== 'available' && (
                             <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold capitalize">
                               {ev.availability}
@@ -1088,9 +1249,14 @@ export function LocalHistoryLibrary({
             <button
               type="button"
               onClick={() => {
-                const id = menuEvent.eventId;
+                const ev = menuEvent;
                 setMenuEvent(null);
-                void deleteLocalHistoryEvent(id).then(() => showToast('Removed from local history'));
+                void deleteLocalHistoryEvent(ev.eventId).then(() => {
+                  if (ev.source === 'tubeplus' && onDeleteTubePlusItem) {
+                    onDeleteTubePlusItem(ev.videoId);
+                  }
+                  showToast('Removed from history');
+                });
               }}
               className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-left text-red-500"
             >
@@ -1117,7 +1283,26 @@ export function LocalHistoryLibrary({
             <div><span className="text-[#606060] dark:text-[#aaaaaa]">Original date label:</span> {detailEvent.dateLabel || '—'}</div>
             <div><span className="text-[#606060] dark:text-[#aaaaaa]">Timestamp precision:</span> {detailEvent.timestampPrecision}</div>
             <div><span className="text-[#606060] dark:text-[#aaaaaa]">Watch timestamp:</span> {detailEvent.watchedAt || 'Unknown (not fabricated)'}</div>
-            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Import source:</span> {detailEvent.source}</div>
+            {detailEvent.lastWatchedAt && (
+              <div><span className="text-[#606060] dark:text-[#aaaaaa]">Last watched at:</span> {detailEvent.lastWatchedAt}</div>
+            )}
+            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Source:</span> {formatSourceChip(detailEvent.source)} (<code>{detailEvent.source}</code>)</div>
+            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Watch source:</span> <code>{detailEvent.watchSource || 'unknown'}</code></div>
+            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Recovery source:</span> <code>{detailEvent.recoverySource || 'unknown'}</code></div>
+            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Metadata status:</span> <span className="capitalize">{detailEvent.metadataStatus || 'partial'}</span></div>
+            <div><span className="text-[#606060] dark:text-[#aaaaaa]">Duplicate status:</span> <code>{detailEvent.duplicateStatus || 'unique'}</code></div>
+            {typeof detailEvent.positionSeconds === 'number' && detailEvent.positionSeconds > 0 && (
+              <div><span className="text-[#606060] dark:text-[#aaaaaa]">Playback position:</span> {formatDurationBadge(detailEvent.positionSeconds)}</div>
+            )}
+            {typeof detailEvent.watchDurationSeconds === 'number' && detailEvent.watchDurationSeconds > 0 && (
+              <div><span className="text-[#606060] dark:text-[#aaaaaa]">Watch duration:</span> {formatDurationBadge(detailEvent.watchDurationSeconds)}</div>
+            )}
+            {typeof detailEvent.completionPercent === 'number' && detailEvent.completionPercent > 0 && (
+              <div><span className="text-[#606060] dark:text-[#aaaaaa]">Completion:</span> {detailEvent.completionPercent}%{detailEvent.completed ? ' (completed)' : ''}</div>
+            )}
+            {detailEvent.watchSessionId && (
+              <div className="break-all"><span className="text-[#606060] dark:text-[#aaaaaa]">Session ID:</span> <code>{detailEvent.watchSessionId}</code></div>
+            )}
             {detailEvent.durationSeconds > 0 && (
               <div><span className="text-[#606060] dark:text-[#aaaaaa]">Duration:</span> {formatDurationBadge(detailEvent.durationSeconds, detailEvent.durationText)}</div>
             )}
@@ -1128,36 +1313,32 @@ export function LocalHistoryLibrary({
         )}
       </BottomSheet>
 
-      {/* Paste Recovery JSON Sheet */}
+      {/* Clear Active Account Confirmation Sheet */}
       <BottomSheet
-        open={pasteOpen}
-        onClose={() => setPasteOpen(false)}
-        title="Paste Recovery JSON"
+        open={confirmClearAccountOpen}
+        onClose={() => setConfirmClearAccountOpen(false)}
+        title="Clear active account history?"
       >
         <div className="p-4 space-y-3 text-xs">
-          <p className="text-[#606060] dark:text-[#aaaaaa]">
-            Click <strong>Copy JSON</strong> in the TubePlus Chrome extension and paste below to save straight into local IndexedDB (no backend needed).
+          <p className="text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
+            This removes locally stored history and recovery checkpoints for <strong>{recoveryStatus.accountKey}</strong> from IndexedDB without affecting other accounts.
           </p>
-          <textarea
-            value={pasteText}
-            onChange={(e) => setPasteText(e.target.value)}
-            rows={6}
-            placeholder='{"source":"chrome_extension","entries":[...]}'
-            className="w-full rounded-xl border border-black/15 dark:border-white/15 bg-transparent p-2.5 font-mono text-[11px]"
-          />
-          <button
-            type="button"
-            disabled={!pasteText.trim()}
-            onClick={() => {
-              const payload = pasteText;
-              setPasteOpen(false);
-              setPasteText('');
-              void ingestJsonObject(payload, 'pasted-recovery.json');
-            }}
-            className="w-full py-2.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] font-semibold disabled:opacity-40"
-          >
-            Save to Local History
-          </button>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmClearAccountOpen(false)}
+              className="px-4 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConfirmClearAccount()}
+              className="px-4 py-2 rounded-full bg-amber-600 text-white font-semibold"
+            >
+              Clear account history
+            </button>
+          </div>
         </div>
       </BottomSheet>
 

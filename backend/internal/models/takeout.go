@@ -115,3 +115,55 @@ type HistoryRecoveryCompleteRequest struct {
 	ResumeCursor string `json:"resumeCursor,omitempty"`
 	Note         string `json:"note,omitempty"`
 }
+
+// DataPortabilityConnection stores an optional, separately authorized Google Data Portability OAuth grant
+// for EEA/UK/Switzerland users on approved Google Cloud projects. Tokens are never serialized in API JSON.
+type DataPortabilityConnection struct {
+	UserID       string     `json:"userId"`
+	Scope        string     `json:"scope"`
+	AccessType   string     `json:"accessType,omitempty"` // one_time | time_based
+	ConnectedAt  time.Time  `json:"connectedAt"`
+	LastJobID    string     `json:"lastJobId,omitempty"`
+	LastJobState string     `json:"lastJobState,omitempty"`
+	LastSyncedAt *time.Time `json:"lastSyncedAt,omitempty"`
+	AccessToken  string     `json:"-"`
+	RefreshToken string     `json:"-"`
+	TokenExpiry  time.Time  `json:"-"`
+}
+
+// HistorySourceCapability describes the real, verified status of one historical data source.
+type HistorySourceCapability struct {
+	ID                     string `json:"id"`
+	Name                   string `json:"name"`
+	Category               string `json:"category"` // official_api | account_storage | local_playback | manual_fallback | unavailable_api
+	AuthSupported          bool   `json:"authSupported"`
+	HistoricalAccessible   bool   `json:"historicalAccessible"`
+	PaginationSupported    bool   `json:"paginationSupported"`
+	TimestampsAvailable    bool   `json:"timestampsAvailable"`
+	SuitableForThirdParty  bool   `json:"suitableForThirdParty"`
+	Status                 string `json:"status"` // available | synced | partial | unavailable | manual_fallback | requires_approval | not_connected
+	RequiresSeparateOAuth  bool   `json:"requiresSeparateOAuth,omitempty"`
+	RegionRestriction      string `json:"regionRestriction,omitempty"`
+	ItemCount              int    `json:"itemCount,omitempty"`
+	Reason                 string `json:"reason"`
+	LastCheckedAt          string `json:"lastCheckedAt"`
+}
+
+// HistorySourcesResponse reports all investigated historical watch-history sources honestly.
+type HistorySourcesResponse struct {
+	GoogleAuthenticated         bool                      `json:"googleAuthenticated"`
+	GoogleEmail                 string                    `json:"googleEmail,omitempty"`
+	YouTubeConnected            bool                      `json:"youtubeConnected"`
+	YouTubeChannelTitle         string                    `json:"youtubeChannelTitle,omitempty"`
+	YouTubeChannelID            string                    `json:"youtubeChannelId,omitempty"`
+	YouTubeHasReadScope         bool                      `json:"youtubeHasReadScope"`
+	GrantedScopes               []string                  `json:"grantedScopes,omitempty"`
+	DataPortabilityEnabled      bool                      `json:"dataPortabilityEnabled"`
+	DataPortabilityConnected    bool                      `json:"dataPortabilityConnected"`
+	DataPortabilityLastJobID    string                    `json:"dataPortabilityLastJobId,omitempty"`
+	DataPortabilityLastJobState string                    `json:"dataPortabilityLastJobState,omitempty"`
+	ExternalYouTubeObservable   bool                      `json:"externalYouTubeObservable"`
+	ExternalYouTubeNote         string                    `json:"externalYouTubeNote"`
+	CheckedAt                   time.Time                 `json:"checkedAt"`
+	Sources                     []HistorySourceCapability `json:"sources"`
+}

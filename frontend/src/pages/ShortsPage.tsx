@@ -43,6 +43,8 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { decodeHtmlEntities, formatCompactCount, formatRelativeTime, formatShortRelativeTime, resolveMediaUrl } from '../utils/format';
 import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
+import { recordTubePlusWatchSession } from '../utils/historyDb';
+import { deriveAccountKey } from '../utils/historyRecoveryCoordinator';
 import {
   buildShortsInterestProfile,
   getShownVideoIds,
@@ -208,6 +210,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
   }, [safeIndex, muted, isPaused]);
 
   const recordedStartsRef = useRef<Set<string>>(new Set());
+  const shortsSessionIdsRef = useRef<Map<string, string>>(new Map());
 
   // Preload the next 2 upcoming Shorts thumbnails & next Short video metadata/buffer (skipped when Data Saver is active)
   useEffect(() => {
@@ -716,12 +719,34 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                     const key = `${user?.id || 'guest'}::${slotVideo.id}`;
                     if (recordedStartsRef.current.has(key)) return;
                     recordedStartsRef.current.add(key);
+                    const effDur = Math.floor(dur || slotVideo.durationSeconds || 0);
+                    const sessionId = `short::${key}::${Date.now()}::${Math.random().toString(36).slice(2, 6)}`;
+                    shortsSessionIdsRef.current.set(key, sessionId);
+                    if (!deviceSettings.historyPaused) {
+                      void recordTubePlusWatchSession({
+                        sessionId,
+                        accountKey: deriveAccountKey(user),
+                        videoId: slotVideo.id,
+                        title: slotVideo.title,
+                        channelName: slotVideo.channelName,
+                        channelId: slotVideo.channelId,
+                        channelAvatar: slotVideo.channelAvatar,
+                        thumbnailUrl: slotVideo.thumbnailUrl,
+                        videoUrl: slotVideo.sourceUrl || `https://www.youtube.com/shorts/${slotVideo.sourceId}`,
+                        durationSeconds: effDur,
+                        positionSeconds: Math.floor(sec),
+                        watchDurationDeltaSeconds: 1,
+                        completed: false,
+                        isShort: true,
+                        eventKind: 'start',
+                      }).catch(() => {});
+                    }
                     void api
                       .recordHistory({
                         videoId: slotVideo.id,
                         positionSeconds: Math.floor(sec),
                         watchedDurationSeconds: 1,
-                        durationSeconds: Math.floor(dur || slotVideo.durationSeconds || 0),
+                        durationSeconds: effDur,
                         completed: false,
                         video: slotVideo,
                       })
@@ -733,13 +758,39 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                     const cleanPos = Math.floor(sec);
                     const cleanDelta = Math.max(0, Math.floor(delta || 0));
                     if (cleanPos <= 0 && cleanDelta <= 0) return;
+                    const key = `${user?.id || 'guest'}::${slotVideo.id}`;
+                    const isCompleted = effDur > 0 && cleanPos / effDur >= 0.9;
+                    if (!deviceSettings.historyPaused) {
+                      let sessionId = shortsSessionIdsRef.current.get(key);
+                      if (!sessionId) {
+                        sessionId = `short::${key}::${Date.now()}::${Math.random().toString(36).slice(2, 6)}`;
+                        shortsSessionIdsRef.current.set(key, sessionId);
+                      }
+                      void recordTubePlusWatchSession({
+                        sessionId,
+                        accountKey: deriveAccountKey(user),
+                        videoId: slotVideo.id,
+                        title: slotVideo.title,
+                        channelName: slotVideo.channelName,
+                        channelId: slotVideo.channelId,
+                        channelAvatar: slotVideo.channelAvatar,
+                        thumbnailUrl: slotVideo.thumbnailUrl,
+                        videoUrl: slotVideo.sourceUrl || `https://www.youtube.com/shorts/${slotVideo.sourceId}`,
+                        durationSeconds: effDur,
+                        positionSeconds: cleanPos,
+                        watchDurationDeltaSeconds: cleanDelta,
+                        completed: isCompleted,
+                        isShort: true,
+                        eventKind: isCompleted ? 'complete' : 'progress',
+                      }).catch(() => {});
+                    }
                     void api
                       .recordHistory({
                         videoId: slotVideo.id,
                         positionSeconds: cleanPos,
                         watchedDurationSeconds: cleanDelta,
                         durationSeconds: effDur,
-                        completed: effDur > 0 && cleanPos / effDur >= 0.9,
+                        completed: isCompleted,
                         video: slotVideo,
                       })
                       .catch(() => {});

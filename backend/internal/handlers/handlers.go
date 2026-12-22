@@ -88,6 +88,7 @@ func (s *Server) Router() http.Handler {
 
 		api.Get("/youtube/search", s.YouTubeSearch)
 		api.Get("/youtube/connect/callback", s.YouTubeConnectCallback)
+		api.Get("/auth/google/data-portability/callback", s.DataPortabilityCallback)
 		api.Get("/sources/health", s.SourcesHealth)
 
 		api.Get("/recommendations", s.Recommendations)
@@ -139,7 +140,12 @@ func (s *Server) Router() http.Handler {
 			authR.Delete("/user/history/imports/{videoId}", s.DeleteImportedHistoryItem)
 			authR.Delete("/user/history/imports", s.ClearImportedHistory)
 			authR.Get("/user/history/youtube-status", s.GetHistoryYouTubeStatus)
+			authR.Get("/user/history/sources", s.GetHistorySources)
 			authR.Post("/user/history/refresh", s.RefreshHistorySync)
+			authR.Get("/auth/google/data-portability/url", s.DataPortabilityAuthURL)
+			authR.Post("/user/history/data-portability/sync", s.StartDataPortabilitySync)
+			authR.Get("/user/history/data-portability/status/{jobId}", s.GetDataPortabilityStatus)
+			authR.Delete("/user/history/data-portability", s.DisconnectDataPortability)
 			authR.Post("/user/history/recovery/start", s.StartHistoryRecovery)
 			authR.Post("/user/history/recovery/batch", s.ImportHistoryRecoveryBatch)
 			authR.Post("/user/history/recovery/complete", s.CompleteHistoryRecovery)

@@ -603,7 +603,7 @@ export function SettingsPage() {
                   TubePlus uses Google OAuth 2.0 (<code>openid</code>, <code>email</code>, <code>profile</code>) to authenticate your account and read-only YouTube access (<code>youtube.readonly</code>) to display your channel metadata, playlists, and subscriptions.
                 </p>
                 <p>
-                  Your Google Client Secret stays strictly on the backend server. Plaintext YouTube OAuth tokens are never returned in API JSON; the stateless backend encrypts connection cookies/headers with AES-256-GCM. Local watch history and caches are stored in browser IndexedDB.
+                  Your Google Client Secret stays strictly on the backend server. Plaintext YouTube OAuth tokens are never returned in API JSON; the stateless backend encrypts connection cookies/headers with AES-256-GCM. Local watch history, playback sessions, and per-account recovery checkpoints are stored in browser IndexedDB with no browser extension required.
                 </p>
                 <p>
                   You can disconnect your YouTube channel or delete your TubePlus account from Profile &amp; Security, or revoke access at{' '}

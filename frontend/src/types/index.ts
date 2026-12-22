@@ -366,10 +366,47 @@ export interface UserPreferences {
   historyPaused?: boolean;
 }
 
+export interface HistorySourceCapability {
+  id: string;
+  name: string;
+  category: 'official_api' | 'account_storage' | 'local_playback' | 'manual_fallback' | 'unavailable_api' | string;
+  authSupported: boolean;
+  historicalAccessible: boolean;
+  paginationSupported: boolean;
+  timestampsAvailable: boolean;
+  suitableForThirdParty: boolean;
+  status: 'available' | 'synced' | 'partial' | 'unavailable' | 'manual_fallback' | 'requires_approval' | 'not_connected' | string;
+  requiresSeparateOAuth?: boolean;
+  regionRestriction?: string;
+  itemCount?: number;
+  reason: string;
+  lastCheckedAt: string;
+}
+
+export interface HistorySourcesResponse {
+  googleAuthenticated: boolean;
+  googleEmail?: string;
+  youtubeConnected: boolean;
+  youtubeChannelTitle?: string;
+  youtubeChannelId?: string;
+  youtubeHasReadScope: boolean;
+  grantedScopes?: string[];
+  dataPortabilityEnabled: boolean;
+  dataPortabilityConnected: boolean;
+  dataPortabilityLastJobId?: string;
+  dataPortabilityLastJobState?: string;
+  externalYouTubeObservable: boolean;
+  externalYouTubeNote: string;
+  checkedAt: string;
+  sources: HistorySourceCapability[];
+}
+
 export interface AuthResponse {
   token: string;
   user: UserProfile;
   youtubeConnected?: boolean;
+  youtubeHasReadScope?: boolean;
+  grantedScopes?: string[];
   youtubeChannel?: YouTubeConnection;
   youtubePermissionNote?: string;
   youtubeSyncToken?: string;

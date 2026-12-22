@@ -457,12 +457,6 @@ export function normalizeHistoryEvent(
       : '[Unavailable video]');
 
   const sourceId = rawSourceId || `missing_${stableHashHex(`${availability}|${title}|${raw.dateLabel || ''}|${raw.eventKey || raw.eventId || ''}`)}`;
-  const videoId = sourceId.startsWith('yt_') ? sourceId : `yt_${sourceId}`;
-  const isMissing = sourceId.startsWith('missing_');
-  const videoUrl = vUrl || (isMissing ? '' : `https://www.youtube.com/watch?v=${sourceId}`);
-  const thumbnailUrl =
-    (raw.thumbnailUrl || '').trim() ||
-    (!isMissing && availability === 'available' ? `https://i.ytimg.com/vi/${sourceId}/mqdefault.jpg` : '');
 
   const parsedDate = parseYouTubeDate(raw.watchedAt, raw.dateLabel, referenceDate);
   let precision: TimestampPrecision = parsedDate.precision;
@@ -979,7 +973,9 @@ export async function upsertWatchEventsBatch(
     });
   }
 
-  emitHistoryDbUpdated();
+  if (added > 0 || updated > 0) {
+    emitHistoryDbUpdated();
+  }
   return { added, updated, duplicatesSkipped, failed, totalProcessed: rawEvents.length, runId };
 }
 
@@ -1030,6 +1026,8 @@ export async function queryLocalHistory(
   const q = (opts.q || '').trim().toLowerCase();
   const avail = opts.availability || 'all';
   const src = opts.source || 'all';
+  const ch = (opts.channel || 'all').trim().toLowerCase();
+  const kind = opts.type || 'all';
   const acct = opts.accountKey || 'all';
   const sortMode = opts.sort || 'newest';
   const offset = Math.max(0, opts.offset || 0);
@@ -1039,6 +1037,9 @@ export async function queryLocalHistory(
     if (avail !== 'all' && ev.availability !== avail) return false;
     if (src !== 'all' && ev.source !== src) return false;
     if (acct !== 'all' && (ev.accountKey || '') !== acct) return false;
+    if (ch && ch !== 'all' && (ev.channelName || '').trim().toLowerCase() !== ch) return false;
+    if (kind === 'shorts' && !ev.isShort) return false;
+    if (kind === 'videos' && ev.isShort) return false;
     if (q) {
       const hitTitle = ev.title.toLowerCase().includes(q);
       const hitCh = ev.channelName.toLowerCase().includes(q);
@@ -1085,6 +1086,7 @@ export async function deleteLocalHistoryEvent(eventId: string): Promise<void> {
   } else {
     memFallback.events.delete(eventId);
   }
+  personalizationCacheByScope.clear();
   emitHistoryDbUpdated();
 }
 
@@ -1106,6 +1108,7 @@ export async function deleteLocalHistoryEventsBulk(eventIds: string[]): Promise<
   } else {
     for (const id of eventIds) memFallback.events.delete(id);
   }
+  personalizationCacheByScope.clear();
   emitHistoryDbUpdated();
 }
 
@@ -1115,12 +1118,13 @@ export async function clearAllLocalHistory(): Promise<void> {
     await new Promise<void>((resolve) => {
       try {
         const tx = db.transaction(
-          [STORE_WATCH_EVENTS, STORE_RECOVERY_RUNS, STORE_IMPORT_JOBS],
+          [STORE_WATCH_EVENTS, STORE_RECOVERY_RUNS, STORE_IMPORT_JOBS, STORE_ACCOUNT_CHECKPOINTS],
           'readwrite',
         );
         tx.objectStore(STORE_WATCH_EVENTS).clear();
         tx.objectStore(STORE_RECOVERY_RUNS).clear();
         tx.objectStore(STORE_IMPORT_JOBS).clear();
+        tx.objectStore(STORE_ACCOUNT_CHECKPOINTS).clear();
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       } catch {
@@ -1131,13 +1135,19 @@ export async function clearAllLocalHistory(): Promise<void> {
     memFallback.events.clear();
     memFallback.runs.clear();
     memFallback.jobs.clear();
+    memFallback.checkpoints.clear();
   }
+  personalizationCacheByScope.clear();
   emitHistoryDbUpdated();
 }
 
-export async function getLocalHistoryReport(): Promise<LocalHistoryReport> {
+export async function getLocalHistoryReport(accountKey?: string): Promise<LocalHistoryReport> {
   const db = await openLocalHistoryDB();
-  const events = await getAllWatchEvents();
+  const allEvents = await getAllWatchEvents();
+  const events =
+    accountKey && accountKey !== 'all'
+      ? allEvents.filter((e) => (e.accountKey || '') === accountKey)
+      : allEvents;
   const runs = db
     ? await getAllFromStore<LocalRecoveryRunRecord>(db, STORE_RECOVERY_RUNS)
     : Array.from(memFallback.runs.values());
@@ -1147,6 +1157,7 @@ export async function getLocalHistoryReport(): Promise<LocalHistoryReport> {
 
   const uniqueSet = new Set<string>();
   const accountSet = new Set<string>();
+  const channelCounts = new Map<string, number>();
   let deletedCount = 0;
   let privateCount = 0;
   let unavailableCount = 0;
@@ -1158,9 +1169,13 @@ export async function getLocalHistoryReport(): Promise<LocalHistoryReport> {
   let latestMs = -Infinity;
   const sources: Record<string, number> = {};
 
+  for (const ev of allEvents) {
+    if (ev.accountKey) accountSet.add(ev.accountKey);
+  }
   for (const ev of events) {
     if (ev.videoId) uniqueSet.add(ev.videoId);
-    if (ev.accountKey) accountSet.add(ev.accountKey);
+    const chName = (ev.channelName || '').trim();
+    if (chName) channelCounts.set(chName, (channelCounts.get(chName) || 0) + 1);
     if (ev.availability === 'deleted') deletedCount++;
     else if (ev.availability === 'private') privateCount++;
     else if (ev.availability === 'unavailable') unavailableCount++;
@@ -1178,9 +1193,15 @@ export async function getLocalHistoryReport(): Promise<LocalHistoryReport> {
   }
 
   runs.sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
-  const latestRun = runs[0];
+  const scopedRuns =
+    accountKey && accountKey !== 'all' ? runs.filter((r) => (r.accountKey || '') === accountKey) : runs;
+  const latestRun = scopedRuns[0] || runs[0];
   const failedImports = jobs.reduce((sum, j) => sum + (j.failedRecords || 0), 0);
-  const duplicatesSkipped = runs.reduce((sum, r) => sum + (r.duplicatesSkipped || 0), 0);
+  const duplicatesSkipped = scopedRuns.reduce((sum, r) => sum + (r.duplicatesSkipped || 0), 0);
+  const channels = Array.from(channelCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 80)
+    .map(([name, count]) => ({ name, count }));
 
   return {
     totalEvents: events.length,
@@ -1202,6 +1223,7 @@ export async function getLocalHistoryReport(): Promise<LocalHistoryReport> {
     discoveredCount: latestRun?.discoveredCount,
     importedCount: latestRun?.importedCount,
     accounts: Array.from(accountSet).sort(),
+    channels,
     failedImports,
     duplicatesSkipped,
     sources,
@@ -1347,4 +1369,280 @@ export async function getCachedVideoMetadata(videoId: string): Promise<LocalVide
     });
   }
   return memFallback.cache.get(`yt_meta::${videoId}`)?.data || null;
+}
+
+// ==================== Per-Account Checkpoints & Standalone Watch Tracking ====================
+
+export async function getAccountCheckpoint(accountKey: string): Promise<AccountCheckpoint | null> {
+  if (!accountKey) return null;
+  const db = await openLocalHistoryDB();
+  if (db) {
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_ACCOUNT_CHECKPOINTS, 'readonly');
+        const req = tx.objectStore(STORE_ACCOUNT_CHECKPOINTS).get(accountKey);
+        req.onsuccess = () => resolve((req.result as AccountCheckpoint) || null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  return memFallback.checkpoints.get(accountKey) || null;
+}
+
+export async function saveAccountCheckpoint(checkpoint: AccountCheckpoint): Promise<void> {
+  if (!checkpoint.accountKey) return;
+  const record: AccountCheckpoint = {
+    ...checkpoint,
+    updatedAt: new Date().toISOString(),
+  };
+  const db = await openLocalHistoryDB();
+  if (db) {
+    await putBatchInStore(db, STORE_ACCOUNT_CHECKPOINTS, [record]);
+  } else {
+    memFallback.checkpoints.set(record.accountKey, record);
+  }
+}
+
+export async function deleteAccountLocalHistory(accountKey: string): Promise<number> {
+  if (!accountKey) return 0;
+  const all = await getAllWatchEvents();
+  const toDelete = all.filter((e) => (e.accountKey || '') === accountKey).map((e) => e.eventId);
+  const db = await openLocalHistoryDB();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction([STORE_WATCH_EVENTS, STORE_ACCOUNT_CHECKPOINTS], 'readwrite');
+        const store = tx.objectStore(STORE_WATCH_EVENTS);
+        for (const id of toDelete) store.delete(id);
+        tx.objectStore(STORE_ACCOUNT_CHECKPOINTS).delete(accountKey);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  } else {
+    for (const id of toDelete) memFallback.events.delete(id);
+    memFallback.checkpoints.delete(accountKey);
+  }
+  personalizationCacheByScope.delete(accountKey);
+  emitHistoryDbUpdated();
+  return toDelete.length;
+}
+
+export interface TubePlusWatchSessionInput {
+  sessionId: string;
+  accountKey: string;
+  videoId: string;
+  title: string;
+  channelName?: string;
+  channelId?: string;
+  channelAvatar?: string;
+  thumbnailUrl?: string;
+  videoUrl?: string;
+  durationSeconds?: number;
+  positionSeconds?: number;
+  watchDurationDeltaSeconds?: number;
+  completed?: boolean;
+  isShort?: boolean;
+  eventKind?: 'start' | 'progress' | 'complete';
+  nowIso?: string;
+}
+
+/**
+ * Tracks videos and Shorts watched directly inside TubePlus (no extension required).
+ * Each viewing session writes/updates a single event keyed by sessionId so:
+ *   - Playback progress, watch duration, completion, and lastWatchedAt update cleanly in place
+ *   - Re-watching the same video in a new session preserves a separate repeated-watch entry
+ */
+export async function recordTubePlusWatchSession(input: TubePlusWatchSessionInput): Promise<LocalWatchEvent | null> {
+  const cleanVid = (input.videoId || '').trim();
+  const sessionId = (input.sessionId || '').trim();
+  if (!cleanVid || !sessionId) return null;
+
+  const isOwn = cleanVid.startsWith('own_');
+  const sourceId = isOwn ? cleanVid : cleanVid.replace(/^yt_/, '');
+  const normalizedVid = isOwn ? cleanVid : `yt_${sourceId}`;
+  const isShort = Boolean(input.isShort);
+  const nowIso = input.nowIso || new Date().toISOString();
+  const nowMs = Date.parse(nowIso) || Date.now();
+  const eventId = `evt_${stableHashHex(`tubeplus|session|${sessionId}`)}`;
+
+  const db = await openLocalHistoryDB();
+  let prev: LocalWatchEvent | null = null;
+  if (db) {
+    prev = await new Promise<LocalWatchEvent | null>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_WATCH_EVENTS, 'readonly');
+        const req = tx.objectStore(STORE_WATCH_EVENTS).get(eventId);
+        req.onsuccess = () => resolve((req.result as LocalWatchEvent) || null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  } else {
+    prev = memFallback.events.get(eventId) || null;
+  }
+
+  // Detect whether this video was watched in an earlier session (repeated watch marker)
+  let duplicateStatus: HistoryDuplicateStatus = prev?.duplicateStatus || 'unique';
+  if (!prev) {
+    const existingForVideo = db
+      ? await new Promise<LocalWatchEvent[]>((resolve) => {
+          try {
+            const tx = db.transaction(STORE_WATCH_EVENTS, 'readonly');
+            const req = tx.objectStore(STORE_WATCH_EVENTS).index('videoId').getAll(normalizedVid);
+            req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as LocalWatchEvent[]) : []);
+            req.onerror = () => resolve([]);
+          } catch {
+            resolve([]);
+          }
+        })
+      : Array.from(memFallback.events.values()).filter((e) => e.videoId === normalizedVid);
+    if (existingForVideo.some((e) => e.eventId !== eventId)) {
+      duplicateStatus = 'repeated_watch';
+    }
+  }
+
+  const effDur = Math.max(0, Math.floor(input.durationSeconds || prev?.durationSeconds || 0));
+  const cleanPos = Math.max(0, Math.floor(input.positionSeconds ?? prev?.positionSeconds ?? 0));
+  const deltaWatch = Math.max(0, Math.floor(input.watchDurationDeltaSeconds || 0));
+  const totalWatch = Math.max(cleanPos, (prev?.watchDurationSeconds || 0) + deltaWatch);
+  let completionPct = prev?.completionPercent || 0;
+  if (effDur > 0) {
+    const pct = Math.min(100, (Math.max(cleanPos, Math.min(effDur, totalWatch)) * 100) / effDur);
+    if (pct > completionPct) completionPct = Math.round(pct * 10) / 10;
+  }
+  const completed = Boolean(input.completed || prev?.completed || completionPct >= 90 || input.eventKind === 'complete');
+  const title = (input.title || prev?.title || 'Untitled video').trim();
+  const channelName = (input.channelName || prev?.channelName || '').trim();
+  const thumbnailUrl =
+    (input.thumbnailUrl || prev?.thumbnailUrl || '').trim() ||
+    (!isOwn ? `https://i.ytimg.com/vi/${sourceId}/mqdefault.jpg` : '');
+  const videoUrl =
+    (input.videoUrl || prev?.videoUrl || '').trim() ||
+    (!isOwn ? `https://www.youtube.com/watch?v=${sourceId}` : '');
+
+  const metadataStatus: HistoryMetadataStatus =
+    title && !title.startsWith('[') && channelName && thumbnailUrl && effDur > 0
+      ? 'complete'
+      : title && (channelName || thumbnailUrl)
+      ? 'partial'
+      : 'pending';
+
+  const next: LocalWatchEvent = {
+    eventId,
+    videoId: normalizedVid,
+    sourceId,
+    videoUrl,
+    title,
+    thumbnailUrl,
+    channelName,
+    channelId: (input.channelId || prev?.channelId || '').trim(),
+    channelUrl: prev?.channelUrl || (input.channelId ? `https://www.youtube.com/channel/${input.channelId.replace(/^yt_/, '')}` : ''),
+    channelAvatar: (input.channelAvatar || prev?.channelAvatar || '').trim(),
+    durationSeconds: effDur,
+    durationText: effDur > 0 ? formatDurationTextSimple(effDur) : prev?.durationText || '',
+    watchedAt: prev?.watchedAt || nowIso,
+    watchedAtMs: prev?.watchedAtMs || nowMs,
+    lastWatchedAt: nowIso,
+    dateLabel: prev?.dateLabel || 'Today',
+    timestampPrecision: 'exact',
+    availability: 'available',
+    source: 'tubeplus',
+    watchSource: isShort ? 'tubeplus_shorts' : 'tubeplus_player',
+    recoverySource: 'tubeplus_playback',
+    metadataStatus,
+    duplicateStatus,
+    positionSeconds: cleanPos,
+    watchDurationSeconds: totalWatch,
+    completionPercent: completed && completionPct < 90 ? 100 : completionPct,
+    completed,
+    watchSessionId: sessionId,
+    accountKey: input.accountKey || 'guest',
+    importedAt: prev?.importedAt || nowIso,
+    isShort,
+  };
+
+  if (db) {
+    await putBatchInStore(db, STORE_WATCH_EVENTS, [next]);
+  } else {
+    memFallback.events.set(next.eventId, next);
+  }
+  await refreshHistoryPersonalizationCache(next.accountKey);
+  emitHistoryDbUpdated();
+  return next;
+}
+
+function formatDurationTextSimple(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+// ==================== Personalization Snapshot Cache (Sync read for recommendations.ts) ====================
+
+export interface HistoryPersonalizationSnapshot {
+  accountKey: string;
+  normalEvents: LocalWatchEvent[];
+  shortEvents: LocalWatchEvent[];
+  updatedAt: number;
+}
+
+const personalizationCacheByScope = new Map<string, HistoryPersonalizationSnapshot>();
+
+export function getCachedHistoryPersonalization(accountKey = 'guest'): HistoryPersonalizationSnapshot | undefined {
+  const direct = personalizationCacheByScope.get(accountKey);
+  if (direct) return direct;
+  if (accountKey.startsWith('acct_')) {
+    // Match active channel-scoped cache (e.g. acct_<userId>_<channelId>) for the same authenticated user only
+    const prefix = `${accountKey}_`;
+    let best: HistoryPersonalizationSnapshot | undefined;
+    for (const [k, snap] of personalizationCacheByScope.entries()) {
+      if (k.startsWith(prefix) && (!best || snap.updatedAt > best.updatedAt)) {
+        best = snap;
+      }
+    }
+    if (best) return best;
+  }
+  if (accountKey === 'guest') {
+    return personalizationCacheByScope.get('__all__');
+  }
+  return undefined;
+}
+
+export async function refreshHistoryPersonalizationCache(accountKey?: string): Promise<HistoryPersonalizationSnapshot> {
+  const all = await getAllWatchEvents();
+  const key = accountKey || '__all__';
+  const scoped =
+    accountKey && accountKey !== 'all' && accountKey !== '__all__'
+      ? all.filter((e) => !e.accountKey || e.accountKey === accountKey)
+      : all;
+
+  scoped.sort((a, b) => (b.watchedAtMs || 0) - (a.watchedAtMs || 0));
+  const normalEvents: LocalWatchEvent[] = [];
+  const shortEvents: LocalWatchEvent[] = [];
+  for (const ev of scoped) {
+    if (ev.availability !== 'available') continue;
+    if (ev.isShort) {
+      if (shortEvents.length < 150) shortEvents.push(ev);
+    } else if (normalEvents.length < 250) {
+      normalEvents.push(ev);
+    }
+    if (normalEvents.length >= 250 && shortEvents.length >= 150) break;
+  }
+  const snap: HistoryPersonalizationSnapshot = {
+    accountKey: key,
+    normalEvents,
+    shortEvents,
+    updatedAt: Date.now(),
+  };
+  personalizationCacheByScope.set(key, snap);
+  return snap;
 }

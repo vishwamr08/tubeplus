@@ -1110,7 +1110,7 @@ describe('TubePlus Platform UI', () => {
     );
     expect(screen.getByRole('heading', { name: 'TubePlus Privacy Policy' })).toBeInTheDocument();
     expect(screen.getByText(/Google API Services User Data Policy/i)).toBeInTheDocument();
-    expect(screen.getByText(/youtube\.readonly/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/youtube\.readonly/i).length).toBeGreaterThanOrEqual(1);
     privRender.unmount();
 
     const termsRender = renderWithProviders(
@@ -1404,9 +1404,9 @@ describe('TubePlus Platform UI', () => {
     youView.unmount();
   });
 
-  it('renders 4-tab recording-aligned MobileBottomNav, removes separate YouTube connect API, and supports HomePage next-page error recovery', async () => {
+  it('renders 4-tab recording-aligned MobileBottomNav, removes separate YouTube connect API while keeping OAuth disconnect/revoke, and supports HomePage next-page error recovery', async () => {
     expect((api as Record<string, unknown>).getYouTubeConnectUrl).toBeUndefined();
-    expect((api as Record<string, unknown>).disconnectYouTube).toBeUndefined();
+    expect(typeof api.disconnectYouTube).toBe('function');
 
     const navRender = renderWithProviders(<MobileBottomNav onOpenCreate={() => {}} />);
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
@@ -1845,9 +1845,9 @@ describe('TubePlus Platform UI', () => {
     renderWithProviders(<LibraryPage section="history" />, '/history');
     await waitFor(() => {
       expect(screen.getByText('Today')).toBeInTheDocument();
-      expect(screen.getByText('Older')).toBeInTheDocument();
       expect(screen.getByText('Today Watched Tutorial')).toBeInTheDocument();
       expect(screen.getByText('Older Watched Lecture')).toBeInTheDocument();
+      expect(screen.getAllByRole('heading', { level: 3 }).length).toBeGreaterThanOrEqual(2);
     });
   });
 
@@ -1908,9 +1908,9 @@ describe('TubePlus Platform UI', () => {
 
     const histView = renderWithProviders(<LibraryPage section="history" />, '/history');
     await waitFor(() => {
-      expect(screen.getByText('Imported YouTube History')).toBeInTheDocument();
+      expect(screen.getByText('Standalone Automatic Recovery')).toBeInTheDocument();
       expect(screen.getByText('Takeout History Sample Video')).toBeInTheDocument();
-      expect(screen.getByText(/Source: Google Takeout/i)).toBeInTheDocument();
+      expect(screen.getAllByText('Takeout').length).toBeGreaterThanOrEqual(1);
     });
     histView.unmount();
   });
@@ -2062,27 +2062,27 @@ describe('TubePlus Platform UI', () => {
     });
     vi.spyOn(api, 'getHistory').mockResolvedValue({ items: [] });
     vi.spyOn(api, 'getImportedHistory').mockResolvedValue(parsed);
-    const statusSpy = vi.spyOn(api, 'getHistoryYouTubeStatus').mockResolvedValue({
-      connected: true,
-      channelHandle: '@sync_user',
-      apiWatchHistoryAvailable: false,
-      apiWatchHistoryStatus: 'unavailable',
-      apiWatchHistoryReason: 'Official YouTube Data API v3 returned no relatedPlaylists.watchHistory ID for this account.',
-      apiWatchHistoryItems: [],
-      apiWatchLaterAvailable: false,
-      apiWatchLaterItems: [],
-      nativeCount: 0,
-      takeoutCount: 1,
+    const sourcesSpy = vi.spyOn(api, 'getHistorySources').mockResolvedValue({
+      googleAuthenticated: true,
+      youtubeConnected: true,
+      youtubeHasReadScope: true,
+      youtubeChannelTitle: '@sync_user',
+      dataPortabilityEnabled: false,
+      dataPortabilityConnected: false,
+      externalYouTubeObservable: false,
+      externalYouTubeNote: 'TubePlus cannot observe future watches made on youtube.com outside TubePlus.',
       checkedAt: '2026-12-18T00:00:00Z',
+      sources: [],
     });
 
     const histView = renderWithProviders(<LibraryPage section="history" />, '/history');
     await waitFor(() => {
       expect(screen.getByLabelText('Search watch history')).toBeInTheDocument();
       expect(screen.getByText('First Watched Clip')).toBeInTheDocument();
-      expect(screen.getByText(/Official YouTube Data API v3 returned no relatedPlaylists.watchHistory ID/i)).toBeInTheDocument();
+      expect(screen.getByText(/Standalone Automatic Recovery/i)).toBeInTheDocument();
+      expect(screen.getByText(/cannot observe future watches made on youtube\.com/i)).toBeInTheDocument();
     });
-    expect(statusSpy).toHaveBeenCalled();
+    expect(sourcesSpy).toHaveBeenCalled();
     histView.unmount();
   });
 
@@ -2323,11 +2323,11 @@ describe('TubePlus Platform UI', () => {
 
     const view = renderWithProviders(<LibraryPage section="history" />, '/history');
     await waitFor(() => {
-      expect(screen.getByText(/Recovery Report \(chrome_extension\)/i)).toBeInTheDocument();
+      expect(screen.getByText('Standalone Automatic Recovery')).toBeInTheDocument();
       expect(screen.getAllByText('Repeated Watch Sample')).toHaveLength(2);
       expect(screen.getByText('[Deleted video]')).toBeInTheDocument();
-      expect(screen.getByText('deleted')).toBeInTheDocument();
-      expect(screen.getByText(/Earlier this year/i)).toBeInTheDocument();
+      expect(screen.getAllByText('deleted').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/Earlier this year/i).length).toBeGreaterThanOrEqual(1);
     });
     view.unmount();
   });

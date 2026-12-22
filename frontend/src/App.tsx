@@ -17,7 +17,7 @@ import { SubscriptionsPage } from './pages/SubscriptionsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { initNativeShell } from './native/capacitor';
 import { localStore } from './utils/localStore';
-import { initHistorySyncBridge } from './utils/historySyncBridge';
+import { initStandaloneRecoveryCoordinator } from './utils/historyRecoveryCoordinator';
 import { WifiOff } from 'lucide-react';
 
 const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
@@ -83,7 +83,7 @@ function AppShell() {
   const [inPip, setInPip] = useState(false);
 
   useEffect(() => {
-    const cleanup = initHistorySyncBridge();
+    const cleanup = initStandaloneRecoveryCoordinator();
     return cleanup;
   }, []);
 

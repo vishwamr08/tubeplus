@@ -69,7 +69,7 @@ export function AuthModal() {
           </div>
           <div className="flex items-start gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-            <span>Syncs subscriptions, playlists, liked videos, and your channel profile in one sign-in.</span>
+            <span>Syncs subscriptions, playlists, liked videos, and your channel profile in one sign-in — no browser extension required.</span>
           </div>
         </div>
 

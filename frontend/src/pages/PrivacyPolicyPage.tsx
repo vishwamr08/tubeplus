@@ -110,21 +110,24 @@ export function PrivacyPolicyPage() {
           4. Watch History Collection &amp; Processing
         </h2>
         <p>
-          Google does not expose private YouTube watch history through YouTube Data API v3 for general OAuth apps. {APP_NAME} handles watch history through three clearly separated, user-controlled mechanisms:
+          Google deprecated YouTube Data API v3&apos;s private <code>watchHistory</code> (<code>HL</code>) playlist in 2016 and does not expose private YouTube watch history through <code>youtube.readonly</code>. {APP_NAME} operates standalone with no required browser extension and handles watch history honestly through clearly separated sources:
         </p>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            <strong>In-app {APP_NAME} playback history:</strong> When you play videos inside {APP_NAME}, playback position and watched items are saved under your account (or locally in guest mode) to power History and Continue Watching. You can pause or clear watch history at any time.
+            <strong>Automatic standalone in-app playback tracking:</strong> When you watch videos or Shorts inside {APP_NAME}, playback start, progress, duration, completion, last-watched timestamp, and repeated viewing sessions are saved locally in IndexedDB (<code>tubeplus_watch_history_v2</code>) and synced to your account when signed in. {APP_NAME} cannot observe future watches made on <code>youtube.com</code> outside {APP_NAME}.
           </li>
           <li>
-            <strong>Optional Google Takeout import:</strong> You may optionally upload your own <code>watch-history.json</code>, <code>watch-history.html</code>, or Takeout <code>.zip</code> archive (up to 200 MB). Guest imports are parsed and stored locally in browser IndexedDB; signed-in imports are also processed by the backend to display imported history and inform recommendations.
+            <strong>Automatic recovery of authorized datasets &amp; legacy records:</strong> On sign-in, startup, account switch, or reconnect, {APP_NAME}&apos;s standalone recovery coordinator automatically migrates previously stored local records (including any prior local archives) and recovers authorized datasets saved to your {APP_NAME} account without requiring manual uploads or browser extensions.
           </li>
           <li>
-            <strong>Optional {APP_NAME} Chrome extension (MV3):</strong> If you separately install and explicitly authorize the {APP_NAME} extension, it reads only visible DOM elements on your signed-in YouTube pages (<code>www.youtube.com</code>, <code>youtube.com</code>, <code>m.youtube.com</code>) to recover accessible history entries and sync newly watched videos into your browser&apos;s IndexedDB. It does <strong>not</strong> request the Chrome <code>cookies</code> permission, never reads passwords or session tokens, stores only a non-PII account hash (<code>accountKey</code>), and never scrapes inaccessible endpoints.
+            <strong>Optional Google Data Portability API (EEA, UK &amp; Switzerland only):</strong> When explicitly enabled on a deployment and separately authorized via Google&apos;s isolated Data Portability OAuth scope (<code>https://www.googleapis.com/auth/dataportability.myactivity.youtube</code>), eligible accounts may request official YouTube My Activity archives. This scope is never requested during standard Sign-In and requires Google approval.
+          </li>
+          <li>
+            <strong>Optional Google Takeout fallback:</strong> You may optionally upload your own <code>watch-history.json</code>, <code>watch-history.html</code>, or Takeout <code>.zip</code> archive (up to 200 MB), or restore a local JSON backup. Exports are not required for normal standalone operation.
           </li>
         </ul>
         <p>
-          YouTube-imported and extension-synced history entries are used to display your chronological history inside {APP_NAME} and rank local recommendations.
+          Available watch history events (never fabricated timestamps or unverified entries) are used to display your chronological history inside {APP_NAME} and personalize recommendations strictly separating Shorts from normal videos.
         </p>
       </section>
 
@@ -157,13 +160,13 @@ export function PrivacyPolicyPage() {
         </h2>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            <strong>Server-side client secret:</strong> <code>GOOGLE_CLIENT_SECRET</code> is stored strictly in backend environment variables and is never embedded in the web bundle, Chrome extension, or mobile APK.
+            <strong>Server-side client secret:</strong> <code>GOOGLE_CLIENT_SECRET</code> is stored strictly in backend environment variables and is never embedded in the web bundle or mobile APK.
           </li>
           <li>
             <strong>Google ID token verification:</strong> Incoming Google ID tokens are verified against Google&apos;s published RS256 JWKS keys (<code>oauth2/v3/certs</code>), checking issuer, audience, expiration, and <code>email_verified</code>.
           </li>
           <li>
-            <strong>Encrypted stateless OAuth tokens:</strong> {APP_NAME} never exposes plaintext Google access tokens or refresh tokens in API JSON responses (<code>json:&quot;-&quot;</code>). To survive cold restarts in our database-free deployment, the backend encrypts your YouTube connection bundle using <strong>AES-256-GCM</strong> (<code>enc:v1:</code>) derived from <code>TOKEN_ENCRYPTION_KEY</code> (falling back to <code>JWT_SECRET</code>) and stores it in an <code>HttpOnly</code> cookie (<code>tubeplus_yt_conn</code>; <code>Secure</code> and <code>SameSite=None</code> in production) and an encrypted sync header (<code>X-TubePlus-YT-Token</code>) cached by the web client in <code>localStorage</code> (<code>tubeplus_yt_sync_token</code>).
+            <strong>Encrypted stateless OAuth tokens:</strong> {APP_NAME} never exposes plaintext Google access tokens or refresh tokens in API JSON responses (<code>json:&quot;-&quot;</code>). To survive cold restarts in our database-free deployment, the backend encrypts your YouTube connection bundle (and optional separate Data Portability token, when enabled) using <strong>AES-256-GCM</strong> (<code>enc:v1:</code>) derived from <code>TOKEN_ENCRYPTION_KEY</code> (falling back to <code>JWT_SECRET</code>) and stores them in <code>HttpOnly</code> cookies (<code>tubeplus_yt_conn</code> and optional <code>tubeplus_dp_conn</code>; <code>Secure</code> and <code>SameSite=None</code> in production) and an encrypted sync header (<code>X-TubePlus-YT-Token</code>) cached by the web client in <code>localStorage</code> (<code>tubeplus_yt_sync_token</code>).
           </li>
           <li>
             <strong>Application session &amp; passwords:</strong> {APP_NAME} issues HS256-signed JWT session tokens (default 7-day expiration) stored in browser <code>localStorage</code> (<code>tubeplus_auth_token</code>). Optional local email/password accounts hash passwords using bcrypt.
@@ -181,7 +184,7 @@ export function PrivacyPolicyPage() {
         </h2>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
-            <strong>Local browser storage (IndexedDB &amp; <code>localStorage</code>):</strong> Your device stores local watch history, video metadata caches, recovery run checkpoints, offline authorized media, Takeout archives, and UI preferences in browser IndexedDB databases (<code>tubeplus_watch_history_v2</code>, <code>tubeplus_local_first_v1</code>, <code>tubeplus_takeout_archive_v1</code>) and <code>localStorage</code> keys (<code>tubeplus.local.v1</code>, <code>tubeplus_settings_v1</code>, <code>tubeplus_auto_sync_status_v1</code>, <code>tubeplus_auth_token</code>, <code>tubeplus_yt_sync_token</code>).
+            <strong>Local browser storage (IndexedDB &amp; <code>localStorage</code>):</strong> Your device stores local watch history, playback sessions, video metadata caches, per-account recovery checkpoints (<code>account_checkpoints</code>), offline authorized media, Takeout archives, and UI preferences in browser IndexedDB databases (<code>tubeplus_watch_history_v2</code> schema v2, <code>tubeplus_local_first_v1</code>, <code>tubeplus_takeout_archive_v1</code>) and <code>localStorage</code> keys (<code>tubeplus.local.v1</code>, <code>tubeplus_settings_v1</code>, <code>tubeplus_standalone_recovery_status_v1</code>, <code>tubeplus_auth_token</code>, <code>tubeplus_yt_sync_token</code>).
           </li>
           <li>
             <strong>Backend runtime storage (no active Supabase/PostgreSQL database):</strong> Although legacy SQL migration files remain in the source repository, the running {APP_NAME} Go backend operates in <strong>stateless, database-free mode</strong> (<code>/api/health</code> reports <code>&quot;database&quot;:&quot;none&quot;</code>) and does <strong>not</strong> actively connect to Supabase or PostgreSQL. Active user profiles, preferences, playlists, likes, comments, subscriptions, imported history, and watch history are kept in server memory and periodically snapshotted to a local JSON file (<code>runtime_state.json</code>, mode <code>0600</code>). On free-tier Render hosting, local disk storage is ephemeral across redeploys unless object storage is configured.
@@ -230,14 +233,14 @@ export function PrivacyPolicyPage() {
             <strong>Retention:</strong> In-memory server caches expire after 5 minutes by default. {APP_NAME} JWT sessions expire after 7 days (<code>JWT_TTL_HOURS=168</code>). The encrypted <code>tubeplus_yt_conn</code> cookie has a 30-day maximum age. Account and library data remain until you delete them (or until an ephemeral server restarts without object storage configured). Local IndexedDB data stays on your device until you clear it.
           </li>
           <li>
-            <strong>Disconnect YouTube:</strong> Visit{' '}
+            <strong>Disconnect YouTube &amp; remote revocation:</strong> Visit{' '}
             <Link to="/profile?tab=youtube" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
-              Profile → Connected YouTube Channel
+              Profile → Connected Account &amp; Sync
             </Link>{' '}
-            and choose <em>Disconnect</em>. This deletes the server-stored YouTube connection record, clears the <code>tubeplus_yt_conn</code> cookie and client sync token, and invalidates cached YouTube responses.
+            and choose <em>Disconnect YouTube</em>. This attempts remote revocation of the stored OAuth token with Google (<code>oauth2.googleapis.com/revoke</code>), deletes the server-stored YouTube connection record, clears the <code>tubeplus_yt_conn</code> cookie and client sync token, and invalidates cached YouTube responses. If you connected optional Data Portability, disconnecting it calls Google&apos;s authorization reset endpoint and clears <code>tubeplus_dp_conn</code>.
           </li>
           <li>
-            <strong>Revoke Google permissions directly:</strong> Because disconnecting inside {APP_NAME} clears {APP_NAME}&apos;s stored tokens locally without making a separate remote revocation call to Google, you should also revoke access directly at{' '}
+            <strong>Revoke Google permissions directly:</strong> You can also verify or revoke access at any time at{' '}
             <a
               href="https://myaccount.google.com/permissions"
               target="_blank"
@@ -247,21 +250,21 @@ export function PrivacyPolicyPage() {
               Google Account Permissions
               <ExternalLink className="w-3 h-3" />
             </a>{' '}
-            to immediately invalidate the OAuth grant at Google.
+            to guarantee the OAuth grant is invalidated at Google.
           </li>
           <li>
             <strong>Delete your {APP_NAME} account:</strong> From{' '}
             <Link to="/profile" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
               Profile &amp; Security
             </Link>
-            , you can permanently delete your {APP_NAME} account, which removes your profile, preferences, connected YouTube record, watch history, imported history, recovery reports, downloads metadata, recommendation feedback, playlists, likes, dislikes, subscriptions, notifications, search history, and user-uploaded videos from the backend store and clears your session.
+            , you can permanently delete your {APP_NAME} account, which attempts remote OAuth token revocation and removes your profile, preferences, connected YouTube and Data Portability records, watch history, imported history, recovery reports, downloads metadata, recommendation feedback, playlists, likes, dislikes, subscriptions, notifications, search history, and user-uploaded videos from the backend store and clears your session.
           </li>
           <li>
-            <strong>Delete local device data &amp; extension authorization:</strong> Clear IndexedDB history from <em>History → Import &amp; Report → Clear all local history</em>, clear cached app data from{' '}
+            <strong>Delete local device data:</strong> Clear active-account or all IndexedDB history and checkpoints from <em>History → Fallback &amp; Backup</em>, and clear cached app data from{' '}
             <Link to="/settings" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
               Settings
             </Link>
-            , and click <em>Revoke</em> in the Chrome extension popup or History panel to stop automated recovery immediately.
+            .
           </li>
         </ul>
       </section>

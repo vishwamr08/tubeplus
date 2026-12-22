@@ -24,6 +24,7 @@ import { api, getApiBaseUrl, setCustomBackendUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
+import { setRecoveryAccountContext } from '../utils/historyRecoveryCoordinator';
 import { formatSubscribers, formatViews, resolveMediaUrl } from '../utils/format';
 import { isNativeApp } from '../native/capacitor';
 import { ChannelAvatar } from '../components/ChannelAvatar';
@@ -293,9 +294,46 @@ export function ProfilePage({
       ]) {
         void qc.invalidateQueries({ queryKey: [k] });
       }
+      setRecoveryAccountContext({
+        user,
+        youtubeConnected: true,
+        trigger: 'reconnect',
+      });
       showToast('Account data synced');
     },
     onError: (err) => showToast(err instanceof Error ? err.message : 'Sync failed'),
+  });
+
+  const disconnectYTMutation = useMutation({
+    mutationFn: api.disconnectYouTube,
+    onSuccess: (res) => {
+      for (const k of [
+        'youtube-account',
+        'youtube-account-status',
+        'youtube-account-details',
+        'youtube-subscriptions-feed',
+        'youtube-liked',
+        'youtube-liked-preview',
+        'home',
+        'home-shorts-shelf',
+        'shorts-feed',
+      ]) {
+        qc.removeQueries({ queryKey: [k] });
+      }
+      setRecoveryAccountContext({
+        user,
+        youtubeConnected: false,
+        youtubeHasReadScope: false,
+        youtubeChannel: null,
+        trigger: 'permission_change',
+      });
+      showToast(
+        res.remoteRevoked
+          ? 'YouTube disconnected and Google OAuth grant revoked'
+          : 'YouTube disconnected locally. You can also revoke access at Google Account Permissions.',
+      );
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : 'Failed to disconnect YouTube'),
   });
 
   if (!user) {
@@ -1222,15 +1260,25 @@ export function ProfilePage({
 
             <div className="flex flex-wrap gap-2">
               {ytConn && (
-                <button
-                  type="button"
-                  onClick={() => refreshYTMutation.mutate()}
-                  disabled={refreshYTMutation.isPending}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${refreshYTMutation.isPending ? 'animate-spin' : ''}`} />
-                  <span>{refreshYTMutation.isPending ? 'Syncing...' : 'Sync Account Data'}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => refreshYTMutation.mutate()}
+                    disabled={refreshYTMutation.isPending}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f]"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshYTMutation.isPending ? 'animate-spin' : ''}`} />
+                    <span>{refreshYTMutation.isPending ? 'Syncing...' : 'Sync Account Data'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => disconnectYTMutation.mutate()}
+                    disabled={disconnectYTMutation.isPending}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 disabled:opacity-60"
+                  >
+                    <span>{disconnectYTMutation.isPending ? 'Disconnecting...' : 'Disconnect YouTube'}</span>
+                  </button>
+                </>
               )}
               {(!ytConn || ytDetails?.missingScope || ytDetails?.reconnectNeeded) && (
                 <button
@@ -1306,16 +1354,16 @@ export function ProfilePage({
           {ENABLE_YOUTUBE_HISTORY_IMPORT && (
             <div className="rounded-xl border border-[#e5e5e5] dark:border-[#2e2e2e] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div>
-                <div className="font-semibold">YouTube Watch History (Google Takeout)</div>
+                <div className="font-semibold">Standalone Watch History &amp; Data Sources</div>
                 <div className="text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                  Import official Google Takeout JSON or HTML watch history exports, kept separate from TubePlus playback history.
+                  TubePlus tracks in-app watches automatically in local IndexedDB and checks supported sources without any browser extension. Private youtube.com watch history is not exposed by YouTube Data API v3.
                 </div>
               </div>
               <Link
                 to="/history"
                 className="px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] font-medium hover:opacity-90"
               >
-                Open History & Import
+                Open History
               </Link>
             </div>
           )}

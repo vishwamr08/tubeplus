@@ -7,6 +7,7 @@ import {
 import { formatDurationBadge } from './historyDates';
 
 const inFlight = new Set<string>();
+const attemptedMissingFill = new Set<string>();
 
 /**
  * Progressively enriches public metadata (duration, channel avatar, thumbnail, channelId)
@@ -26,26 +27,42 @@ export async function enrichMissingHistoryMetadata(
     if (uniqueTargets.size >= maxLookups) break;
     if (ev.availability !== 'available') continue;
     if (!ev.sourceId || ev.sourceId.startsWith('missing_')) continue;
-    if (inFlight.has(ev.videoId)) continue;
+    if (inFlight.has(ev.videoId) || attemptedMissingFill.has(ev.videoId)) continue;
     const needsMeta = !ev.durationSeconds || !ev.channelAvatar || !ev.channelName || !ev.thumbnailUrl;
     if (!needsMeta) continue;
     uniqueTargets.set(ev.videoId, ev);
   }
 
+  const addsMissingField = (
+    ev: LocalWatchEvent,
+    cand: { durationSeconds?: number; channelAvatar?: string; channelName?: string; thumbnailUrl?: string },
+  ) =>
+    Boolean(
+      (!ev.durationSeconds && cand.durationSeconds) ||
+        (!ev.channelAvatar && cand.channelAvatar) ||
+        (!ev.channelName && cand.channelName) ||
+        (!ev.thumbnailUrl && cand.thumbnailUrl),
+    );
+
   let enriched = 0;
   for (const [videoId, ev] of uniqueTargets) {
     const cached = await getCachedVideoMetadata(videoId);
-    if (cached && (cached.durationSeconds || cached.channelAvatar || cached.channelName)) {
-      await updateVideoMetadataInHistory(videoId, cached);
-      enriched++;
+    if (cached) {
+      if (addsMissingField(ev, cached)) {
+        await updateVideoMetadataInHistory(videoId, cached);
+        enriched++;
+      } else {
+        attemptedMissingFill.add(videoId);
+      }
       continue;
     }
 
     inFlight.add(videoId);
+    attemptedMissingFill.add(videoId);
     try {
       const video = await api.getVideo(videoId);
       if (video && video.id) {
-        await updateVideoMetadataInHistory(videoId, {
+        const meta = {
           sourceId: ev.sourceId,
           title: video.title || undefined,
           thumbnailUrl: video.thumbnailUrl || undefined,
@@ -55,8 +72,11 @@ export async function enrichMissingHistoryMetadata(
           durationSeconds: video.durationSeconds || undefined,
           durationText: video.durationSeconds ? formatDurationBadge(video.durationSeconds) : undefined,
           isShort: video.isShort,
-        });
-        enriched++;
+        };
+        if (addsMissingField(ev, meta)) {
+          await updateVideoMetadataInHistory(videoId, meta);
+          enriched++;
+        }
       }
     } catch {
       // Preserve extracted DOM metadata when offline or API lookup fails

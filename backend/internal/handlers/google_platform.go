@@ -75,6 +75,7 @@ func (s *Server) Logout(w http.ResponseWriter, _ *http.Request) {
 		SameSite: sameSite,
 	})
 	s.clearYouTubeConnectionCookie(w)
+	s.clearDataPortabilityCookie(w)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -230,12 +231,14 @@ func (s *Server) ExchangeOAuthCode(w http.ResponseWriter, r *http.Request) {
 		s.setYouTubeConnectionCookie(w, *ytConn)
 	}
 	resp := map[string]any{
-		"token":            tok,
-		"user":             user,
-		"youtubeConnected": ytConn != nil,
+		"token":               tok,
+		"user":                user,
+		"youtubeConnected":    ytConn != nil,
+		"youtubeHasReadScope": ytConn != nil && auth.HasYouTubeReadScope(ytConn.Scope),
 	}
 	if ytConn != nil {
 		resp["youtubeChannel"] = ytConn
+		resp["grantedScopes"] = auth.ListGrantedScopes(ytConn.Scope)
 		if syncTok := s.encodeYouTubeConnectionToken(*ytConn); syncTok != "" {
 			resp["youtubeSyncToken"] = syncTok
 		}
@@ -318,13 +321,15 @@ func (s *Server) GoogleIDTokenLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := map[string]any{
-		"token":            jwtTok,
-		"user":             user,
-		"youtubeConnected": ytConn != nil,
+		"token":               jwtTok,
+		"user":                user,
+		"youtubeConnected":    ytConn != nil,
+		"youtubeHasReadScope": ytConn != nil && auth.HasYouTubeReadScope(ytConn.Scope),
 	}
 	if ytConn != nil {
 		s.setYouTubeConnectionCookie(w, *ytConn)
 		resp["youtubeChannel"] = ytConn
+		resp["grantedScopes"] = auth.ListGrantedScopes(ytConn.Scope)
 		if syncTok := s.encodeYouTubeConnectionToken(*ytConn); syncTok != "" {
 			resp["youtubeSyncToken"] = syncTok
 		}
@@ -471,29 +476,47 @@ func (s *Server) GetYouTubeAccount(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.resolveYouTubeConnection(r, claims.UserID)
 	if err != nil || conn == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"connected":    false,
-			"googleLinked": googleLinked,
-			"hasReadScope": false,
+			"connected":     false,
+			"googleLinked":  googleLinked,
+			"hasReadScope":  false,
+			"grantedScopes": []string{},
 		})
 		return
 	}
+	tokenExpired := !conn.TokenExpiry.IsZero() && time.Now().UTC().After(conn.TokenExpiry) && strings.TrimSpace(conn.RefreshToken) == ""
 	s.setYouTubeConnectionCookie(w, *conn)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"connected":    true,
-		"googleLinked": googleLinked,
-		"hasReadScope": auth.HasYouTubeReadScope(conn.Scope),
-		"channel":      conn,
+		"connected":     true,
+		"googleLinked":  googleLinked,
+		"hasReadScope":  auth.HasYouTubeReadScope(conn.Scope),
+		"grantedScopes": auth.ListGrantedScopes(conn.Scope),
+		"tokenExpired":  tokenExpired,
+		"channel":       conn,
 	})
 }
 
 func (s *Server) DisconnectYouTube(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
+	remoteRevoked := false
 	if s.Google != nil {
+		if conn, err := s.resolveYouTubeConnection(r, claims.UserID); err == nil && conn != nil {
+			tok := strings.TrimSpace(conn.RefreshToken)
+			if tok == "" {
+				tok = strings.TrimSpace(conn.AccessToken)
+			}
+			if tok != "" {
+				revCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+				if s.Google.RevokeToken(revCtx, tok) == nil {
+					remoteRevoked = true
+				}
+				cancel()
+			}
+		}
 		s.Google.InvalidateUserCache(claims.UserID)
 	}
 	_ = s.Store.DeleteYouTubeConnection(r.Context(), claims.UserID)
 	s.clearYouTubeConnectionCookie(w)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "remoteRevoked": remoteRevoked})
 }
 
 func (s *Server) SelectYouTubeChannel(w http.ResponseWriter, r *http.Request) {

@@ -26,6 +26,7 @@ type EphemeralStore struct {
 	usersBySub      map[string]string
 	userPrefs       map[string]models.UserPreferences
 	ytConnections   map[string]models.YouTubeConnection
+	dpConnections   map[string]models.DataPortabilityConnection
 	sourceHealth    map[models.SourceType]models.SourceHealth
 	categories      []models.Category
 	channels        map[string]models.Channel
@@ -70,6 +71,7 @@ func NewEphemeralStore() *EphemeralStore {
 		usersBySub:      make(map[string]string),
 		userPrefs:       make(map[string]models.UserPreferences),
 		ytConnections:   make(map[string]models.YouTubeConnection),
+		dpConnections:   make(map[string]models.DataPortabilityConnection),
 		sourceHealth:    make(map[models.SourceType]models.SourceHealth),
 		channels:        make(map[string]models.Channel),
 		videos:          make(map[string]models.Video),

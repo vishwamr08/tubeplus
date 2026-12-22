@@ -78,6 +78,8 @@ export function AuthCallbackPage() {
         if (!active) return;
         setSession(res.token, res.user, {
           youtubeConnected: res.youtubeConnected,
+          youtubeHasReadScope: res.youtubeHasReadScope,
+          grantedScopes: res.grantedScopes,
           youtubeChannel: res.youtubeChannel,
         });
         closeAuthModal();

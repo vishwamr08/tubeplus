@@ -61,7 +61,7 @@ export function TermsPage() {
           <a href={publicUrl} className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
             {publicUrl}
           </a>
-          , its mobile client, or its optional Chrome extension, you agree to these Terms and Conditions and our{' '}
+          , or its mobile client, you agree to these Terms and Conditions and our{' '}
           <Link to="/privacy" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
             Privacy Policy
           </Link>
@@ -103,7 +103,7 @@ export function TermsPage() {
 
       <section className="space-y-2">
         <h2 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
-          3. Playback, Downloads &amp; Extension Rules
+          3. Playback, Downloads &amp; Standalone History Rules
         </h2>
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
@@ -113,7 +113,7 @@ export function TermsPage() {
             Offline downloads in {APP_NAME} apply strictly to authorized {APP_NAME} Creator uploads and explicitly permitted media. {APP_NAME} does not download YouTube streams or bypass YouTube ads, DRM, or access controls.
           </li>
           <li>
-            The optional {APP_NAME} Chrome extension operates only after your explicit authorization on your own signed-in YouTube session and never accesses passwords, cookies, or restricted endpoints.
+            {APP_NAME} operates standalone without requiring browser extensions or manual uploads. It tracks videos watched inside {APP_NAME} locally in IndexedDB and accesses only authorized official Google APIs; it never accesses passwords, cookies, or restricted endpoints and cannot observe watches on <code>youtube.com</code> outside {APP_NAME}.
           </li>
         </ul>
       </section>
@@ -143,7 +143,7 @@ export function TermsPage() {
           >
             myaccount.google.com/permissions
           </a>
-          , revoke Chrome extension authorization, or permanently delete your {APP_NAME} account at any time from{' '}
+          , or permanently delete your {APP_NAME} account at any time from{' '}
           <Link to="/profile" className="text-[#065fd4] dark:text-[#3ea6ff] hover:underline">
             Profile settings
           </Link>

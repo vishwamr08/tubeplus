@@ -26,6 +26,7 @@ import type {
   YouTubeSubscriptionsFeedResponse,
   ImportedWatchHistorySummary,
   HistoryRecoveryReport,
+  HistorySourcesResponse,
   HistoryYouTubeSyncStatus,
 } from '../types';
 
@@ -621,9 +622,19 @@ export const api = {
     }>(`/api/media/${encodeURIComponent(videoId)}/download-options`),
 
   getYouTubeAccount: () =>
-    request<{ connected: boolean; googleLinked?: boolean; hasReadScope?: boolean; channel?: YouTubeConnection }>(
-      '/api/youtube/account'
-    ),
+    request<{
+      connected: boolean;
+      googleLinked?: boolean;
+      hasReadScope?: boolean;
+      grantedScopes?: string[];
+      tokenExpired?: boolean;
+      channel?: YouTubeConnection;
+    }>('/api/youtube/account'),
+
+  disconnectYouTube: () =>
+    request<{ ok: boolean; remoteRevoked?: boolean }>('/api/youtube/connect', {
+      method: 'DELETE',
+    }),
 
   getYouTubeAccountDetails: (params: { refresh?: boolean } = {}) =>
     request<YouTubeAccountDetails>(`/api/youtube/account/details${params.refresh ? '?refresh=true' : ''}`),
@@ -653,13 +664,25 @@ export const api = {
     return request<YouTubeSubscriptionsFeedResponse>(`/api/youtube/subscriptions/feed${q ? `?${q}` : ''}`);
   },
 
-  getYouTubeLikedVideos: (params: { pageToken?: string; limit?: number; refresh?: boolean } = {}) => {
+  getYouTubeLikedVideos: async (params: { pageToken?: string; limit?: number; refresh?: boolean } = {}) => {
     const qs = new URLSearchParams();
     if (params.pageToken) qs.set('pageToken', params.pageToken);
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.refresh) qs.set('refresh', 'true');
     const q = qs.toString();
-    return request<YouTubeLikedVideosResponse>(`/api/youtube/liked${q ? `?${q}` : ''}`);
+    const res = await request<YouTubeLikedVideosResponse>(`/api/youtube/liked${q ? `?${q}` : ''}`);
+    if (!params.pageToken && res.items?.length) {
+      try {
+        const { setIDBValue } = await import('../utils/indexedDb');
+        setIDBValue(`ytLikedCache::${getLocalUserScope()}`, {
+          items: res.items.slice(0, 60),
+          updatedAt: Date.now(),
+        });
+      } catch {
+        // ignore cache errors
+      }
+    }
+    return res;
   },
 
   refreshYouTubeAccount: () => request<YouTubeAccountDetails>('/api/youtube/refresh', { method: 'POST' }),
@@ -934,6 +957,38 @@ export const api = {
     }
     return request<HistoryYouTubeSyncStatus>('/api/user/history/refresh', { method: 'POST' });
   },
+
+  getHistorySources: async () =>
+    request<HistorySourcesResponse>('/api/user/history/sources'),
+
+  getDataPortabilityAuthUrl: async () =>
+    request<{ enabled: boolean; authUrl?: string; error?: string }>(
+      `/api/auth/google/data-portability/url?redirectOrigin=${encodeURIComponent(getOAuthRedirectOrigin())}`,
+    ),
+
+  startDataPortabilitySync: async () =>
+    request<{
+      enabled: boolean;
+      connected?: boolean;
+      reconnectNeeded?: boolean;
+      archiveJobId?: string;
+      accessType?: string;
+      state: string;
+      reason?: string;
+    }>('/api/user/history/data-portability/sync', { method: 'POST' }),
+
+  getDataPortabilityStatus: async (jobId: string) =>
+    request<{
+      archiveJobId: string;
+      state: string;
+      imported: number;
+      skipped?: number;
+      entries?: ImportedWatchHistorySummary['items'];
+      hasMore?: boolean;
+    }>(`/api/user/history/data-portability/status/${encodeURIComponent(jobId)}`),
+
+  disconnectDataPortability: async () =>
+    request<{ ok: boolean; remoteRevoked?: boolean }>('/api/user/history/data-portability', { method: 'DELETE' }),
 
   getHistoryRecoveryReport: async () => {
     if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {

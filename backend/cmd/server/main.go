@@ -68,6 +68,7 @@ func main() {
 	appCache := cache.New(cfg.CacheTTL)
 	googleSvc := auth.NewGoogleService(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURI, cfg.YouTubeRedirectURI)
 	googleSvc.SetAndroidClientID(cfg.GoogleAndroidClientID)
+	googleSvc.SetDataPortability(cfg.DataPortabilityEnabled, cfg.DataPortabilityRedirectURI)
 	googleSvc.SetCache(appCache)
 	googleSvc.SetLogger(logger)
 

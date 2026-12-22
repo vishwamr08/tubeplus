@@ -131,7 +131,7 @@ export function PublicAboutFooter() {
               <span>Library &amp; Watch History</span>
             </div>
             <p className="text-[12px] leading-relaxed text-[#52525b] dark:text-[#a1a7b3]">
-              Save playlists, Watch Later items, liked videos, and a searchable watch history stored locally in browser IndexedDB (with optional Google Takeout or authorized Chrome extension recovery).
+              Save playlists, Watch Later items, liked videos, and a local-first watch history tracked automatically inside TubePlus (with no browser extension required and optional Takeout/backup fallback).
             </p>
           </div>
         </div>

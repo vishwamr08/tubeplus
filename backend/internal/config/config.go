@@ -21,9 +21,11 @@ type Config struct {
 	GoogleClientID        string
 	GoogleClientSecret    string
 	GoogleAndroidClientID string
-	GoogleRedirectURI     string
-	YouTubeRedirectURI    string
-	YouTubeAPIKey         string
+	GoogleRedirectURI          string
+	YouTubeRedirectURI         string
+	DataPortabilityEnabled     bool
+	DataPortabilityRedirectURI string
+	YouTubeAPIKey              string
 	DiscoverySyncMinutes  int
 	MediaStorageDir       string
 	MaxUploadBytes        int64
@@ -147,6 +149,16 @@ func Load() (*Config, error) {
 		ytRedirect = "https://" + strings.TrimPrefix(ytRedirect, "http://")
 	}
 
+	rawDPRedirect := strings.TrimSpace(os.Getenv("DATA_PORTABILITY_REDIRECT_URI"))
+	if env == "production" && isLocalhostURL(rawDPRedirect) && !isLocalhostURL(appBase) {
+		rawDPRedirect = ""
+	}
+	dpRedirect := strings.TrimRight(firstNonEmpty(rawDPRedirect, appBase+"/api/auth/google/data-portability/callback"), "/")
+	if env == "production" && strings.HasPrefix(dpRedirect, "http://") && !isLocalhostURL(dpRedirect) {
+		dpRedirect = "https://" + strings.TrimPrefix(dpRedirect, "http://")
+	}
+	dpEnabled := strings.EqualFold(strings.TrimSpace(os.Getenv("DATA_PORTABILITY_ENABLED")), "true") || strings.TrimSpace(os.Getenv("DATA_PORTABILITY_ENABLED")) == "1"
+
 	googleClientID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
 	if env == "production" && googleClientID != "" {
 		if !strings.HasPrefix(googleRedirect, "https://") || isLocalhostURL(googleRedirect) {
@@ -175,9 +187,11 @@ func Load() (*Config, error) {
 		GoogleClientID:        strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
 		GoogleClientSecret:    strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
 		GoogleAndroidClientID: strings.TrimSpace(os.Getenv("GOOGLE_ANDROID_CLIENT_ID")),
-		GoogleRedirectURI:     googleRedirect,
-		YouTubeRedirectURI:    ytRedirect,
-		YouTubeAPIKey:         os.Getenv("YOUTUBE_API_KEY"),
+		GoogleRedirectURI:          googleRedirect,
+		YouTubeRedirectURI:         ytRedirect,
+		DataPortabilityEnabled:     dpEnabled,
+		DataPortabilityRedirectURI: dpRedirect,
+		YouTubeAPIKey:              os.Getenv("YOUTUBE_API_KEY"),
 		DiscoverySyncMinutes:  getEnvInt("DISCOVERY_SYNC_MINUTES", 30),
 		MediaStorageDir:       getEnv("MEDIA_STORAGE_DIR", "./storage"),
 		MaxUploadBytes:        int64(maxUploadMB) * 1024 * 1024,

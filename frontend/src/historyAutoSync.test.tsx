@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from './context/ToastContext';
@@ -9,8 +9,6 @@ import {
   resetMemoryHistoryDbForTests,
 } from './utils/historyDb';
 import {
-  EXTENSION_BRIDGE_SOURCE,
-  getAutoSyncStatus,
   ingestAutoSyncBatch,
   initHistorySyncBridge,
   resetSyncBridgeForTests,
@@ -119,7 +117,7 @@ describe('Automatic Watch History Sync Bridge', () => {
     expect(onlyB.items.map((e) => e.sourceId)).toEqual(['acctBVid001']);
   });
 
-  it('updates LocalHistoryLibrary automatically via extension postMessage without manual refresh', async () => {
+  it('renders standalone LocalHistoryLibrary without extension install prompts or auth buttons', async () => {
     render(
       <MemoryRouter initialEntries={['/history']}>
         <ToastProvider>
@@ -129,73 +127,13 @@ describe('Automatic Watch History Sync Bridge', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/No local watch history imported yet/i)).toBeInTheDocument();
+      expect(screen.getByText(/No watch history recorded yet/i)).toBeInTheDocument();
+      expect(screen.getByText(/Standalone Automatic Recovery/i)).toBeInTheDocument();
     });
-
-    // Simulate MV3 bridge delivering live sync event via window.postMessage
-    const ackSpy = vi.fn();
-    window.addEventListener('message', (e) => {
-      if (e.data?.type === 'TUBEPLUS_EVENTS_ACK') ackSpy(e.data);
-    });
-
-    window.postMessage(
-      {
-        source: EXTENSION_BRIDGE_SOURCE,
-        type: 'BRIDGE_CONNECTED',
-        version: '2.0.0',
-        status: { state: 'idle', queuedEvents: 0 },
-      },
-      window.location.origin,
-    );
-
-    window.postMessage(
-      {
-        source: EXTENSION_BRIDGE_SOURCE,
-        type: 'SYNC_EVENTS',
-        syncId: 'sync_live_ui_1',
-        sentAtMs: Date.now(),
-        entries: [
-          {
-            eventKey: 'watch::acct_live::liveVid999::2026-12-20T06:40',
-            videoId: 'liveVid999',
-            title: 'Real-Time Synced Documentary',
-            channelName: 'Live Sync Studio',
-            durationText: '09:15',
-            watchedAt: '2026-12-20T06:40:00Z',
-            dateLabel: 'Today',
-            timestampPrecision: 'exact',
-            availability: 'available',
-          },
-        ],
-      },
-      window.location.origin,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText('Real-Time Synced Documentary')).toBeInTheDocument();
-      expect(screen.getByText('09:15')).toBeInTheDocument();
-      expect(screen.getByText(/Auto-sync active/i)).toBeInTheDocument();
-      expect(ackSpy).toHaveBeenCalled();
-    });
-
-    // Simulate signed-out state from extension
-    window.postMessage(
-      {
-        source: EXTENSION_BRIDGE_SOURCE,
-        type: 'SYNC_STATUS',
-        status: {
-          state: 'signed_out',
-          signedIn: false,
-          lastError: 'Signed out of YouTube. Sign in to resume automatic history sync.',
-        },
-      },
-      window.location.origin,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/YouTube signed out/i)).toBeInTheDocument();
-      expect(getAutoSyncStatus().signedIn).toBe(false);
-    });
+    expect(screen.queryByRole('button', { name: /Enable Automatic Recovery/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Paste Extension JSON/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Install the TubePlus Chrome extension/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/cannot observe future watches made on youtube\.com/i)).toBeInTheDocument();
   });
 
   it('measures real synthetic p50, p95, and max ingestion latency across 50 batches and checks midnight offsets', async () => {
@@ -318,7 +256,12 @@ describe('Automatic Watch History Sync Bridge', () => {
     expect(rep.accounts).toEqual(['acct_h']);
   });
 
-  it('renders automatic recovery status panel with one-time auth and all 8 status metrics honestly', async () => {
+  it('renders standalone automatic recovery status metrics and expands honest source matrix', async () => {
+    const {
+      resetRecoveryCoordinatorForTests,
+      STANDALONE_RECOVERY_STATUS_EVENT,
+    } = await import('./utils/historyRecoveryCoordinator');
+    resetRecoveryCoordinatorForTests();
     render(
       <MemoryRouter initialEntries={['/history']}>
         <ToastProvider>
@@ -327,70 +270,70 @@ describe('Automatic Watch History Sync Bridge', () => {
       </MemoryRouter>,
     );
 
-    window.postMessage(
-      {
-        source: EXTENSION_BRIDGE_SOURCE,
-        type: 'BRIDGE_CONNECTED',
-        version: '2.1.0',
-        status: {
-          state: 'awaiting_auth',
-          authorized: false,
-          signedIn: true,
-          accountKey: 'acct_abc123',
-          queuedEvents: 0,
+    window.dispatchEvent(
+      new CustomEvent(STANDALONE_RECOVERY_STATUS_EVENT, {
+        detail: {
+          accountKey: 'acct_standalone_1',
+          userId: 'u_sa_1',
+          email: 'sa@example.com',
+          channelTitle: 'Standalone Studio',
+          youtubeConnected: true,
+          youtubeHasReadScope: true,
+          grantedScopes: ['openid', 'email', 'profile', 'https://www.googleapis.com/auth/youtube.readonly'],
+          state: 'completed',
+          activeStage: null,
+          trigger: 'auth_success',
+          lastRunId: 'sa_run_1',
+          lastRunAt: '2026-12-22T07:00:00.000Z',
+          lastSuccessfulAt: '2026-12-22T07:01:00.000Z',
+          lastCheckpoint: 'account_history:3',
+          migratedCount: 1,
+          recoveredCount: 2,
+          duplicatesSkipped: 1,
+          enrichedCount: 0,
+          totalLocalEvents: 3,
+          uniqueVideos: 2,
+          repeatedWatches: 1,
+          dataPortabilityEnabled: false,
+          dataPortabilityConnected: false,
+          dataPortabilityJobId: null,
+          dataPortabilityState: null,
+          externalYouTubeObservable: false,
+          externalYouTubeNote:
+            'TubePlus cannot observe future watches made on youtube.com outside TubePlus because browser same-origin rules and Google APIs do not expose live YouTube watch activity.',
+          coverageSummary:
+            'Recovered all accessible supported sources (3 local events). Private youtube.com watch history is NOT exposed by YouTube Data API v3.',
+          sources: [
+            {
+              id: 'youtube_data_api_watch_history',
+              name: 'YouTube Data API v3 (watchHistory / HL)',
+              category: 'unavailable_api',
+              authSupported: true,
+              historicalAccessible: false,
+              paginationSupported: false,
+              timestampsAvailable: false,
+              suitableForThirdParty: false,
+              status: 'unavailable',
+              reason: 'Deprecated since 2016.',
+              lastCheckedAt: '2026-12-22T07:01:00.000Z',
+            },
+          ],
+          lastError: null,
+          updatedAt: '2026-12-22T07:01:00.000Z',
         },
-      },
-      window.location.origin,
+      }),
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Enable Automatic Recovery/i })).toBeInTheDocument();
-      expect(screen.getByText(/Signed in \(acct_abc123\)/i)).toBeInTheDocument();
+      expect(screen.getByText('Standalone Studio (read scope granted)')).toBeInTheDocument();
+      expect(screen.getByText(/account_history:3/i)).toBeInTheDocument();
+      expect(screen.getByText(/Up to date/i)).toBeInTheDocument();
     });
-
-    const authMsgs: string[] = [];
-    window.addEventListener('message', (e) => {
-      if (e.data?.source === 'tubeplus-web-app' && e.data?.type) authMsgs.push(e.data.type);
-    });
-    screen.getByRole('button', { name: /Enable Automatic Recovery/i }).click();
+    expect(screen.queryByRole('button', { name: /Authorize Data Portability/i })).not.toBeInTheDocument();
+    screen.getByRole('button', { name: /Sources \(1\)/i }).click();
     await waitFor(() => {
-      expect(authMsgs).toContain('TUBEPLUS_AUTHORIZE_AUTO_RECOVERY');
-    });
-
-    // Transition to active recovery status with real metrics & honest limit note
-    window.postMessage(
-      {
-        source: EXTENSION_BRIDGE_SOURCE,
-        type: 'SYNC_STATUS',
-        version: '2.1.0',
-        status: {
-          state: 'recovering',
-          authorized: true,
-          signedIn: true,
-          accountKey: 'acct_abc123',
-          recoveryState: 'running',
-          recoveryMode: 'full',
-          coverageStatus: 'partial',
-          recoveryStartedAt: '2026-12-22T07:00:00.000Z',
-          discoveredCount: 120,
-          importedCount: 95,
-          duplicatesSkipped: 15,
-          scrollCount: 8,
-          queuedEvents: 10,
-          lastCheckpoint: 'scroll:8 • Dec 12',
-          lastCheckpointAt: '2026-12-22T07:01:00.000Z',
-          youtubeLimitNote: 'Recovery is partial because YouTube has not finished returning accessible history yet.',
-        },
-      },
-      window.location.origin,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText('120')).toBeInTheDocument();
-      expect(screen.getByText('95')).toBeInTheDocument();
-      expect(screen.getByText('15')).toBeInTheDocument();
-      expect(screen.getByText(/scroll:8 • Dec 12/i)).toBeInTheDocument();
-      expect(screen.getByText(/total not exposed by YouTube/i)).toBeInTheDocument();
+      expect(screen.getByText(/YouTube Data API v3 \(watchHistory \/ HL\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Deprecated since 2016/i)).toBeInTheDocument();
     });
   });
 });

@@ -80,7 +80,7 @@ describe('Google OAuth Verification Compliance', () => {
     expect(screen.getAllByText(/Shorts/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Subscriptions/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Library & Watch History/i)).toBeInTheDocument();
-    expect(screen.getByText(/youtube\.readonly/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/youtube\.readonly/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/non-consensual intimate imagery/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByRole('link', { name: /^Privacy Policy$/i }).every((l) => l.getAttribute('href') === '/privacy')).toBe(true);
     expect(screen.getAllByRole('link', { name: /^Terms( of Service)?$/i }).every((l) => l.getAttribute('href') === '/terms')).toBe(true);
@@ -94,10 +94,10 @@ describe('Google OAuth Verification Compliance', () => {
 
     expect(screen.getByRole('heading', { name: 'TubePlus Privacy Policy' })).toBeInTheDocument();
     expect(screen.getByText(/Google API Services User Data Policy/i)).toBeInTheDocument();
-    expect(screen.getByText(/youtube\.readonly/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/youtube\.readonly/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/stateless, database-free mode/i)).toBeInTheDocument();
     expect(screen.getByText(/AES-256-GCM/i)).toBeInTheDocument();
-    expect(screen.getByText(/tubeplus_watch_history_v2/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/tubeplus_watch_history_v2/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/tubeplus_yt_conn/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/api\.groq\.com/i)).toBeInTheDocument();
     expect(screen.getAllByText(/non-consensual intimate imagery/i).length).toBeGreaterThanOrEqual(1);

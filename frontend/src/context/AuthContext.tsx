@@ -4,9 +4,12 @@ import { ApiError, api, getStoredToken, setStoredToken, setStoredYouTubeSyncToke
 import type { UserProfile, YouTubeConnection } from '../types';
 import { saveDeviceSettings, normalizeLanguage } from '../utils/settings';
 import { isNativeApp, openOAuthUrl } from '../native/capacitor';
+import { setRecoveryAccountContext } from '../utils/historyRecoveryCoordinator';
 
 interface SessionOptions {
   youtubeConnected?: boolean;
+  youtubeHasReadScope?: boolean;
+  grantedScopes?: string[];
   youtubeChannel?: YouTubeConnection;
 }
 
@@ -101,6 +104,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(profile);
       writeCachedProfile(profile);
       void syncUserPrefsToDevice();
+      setRecoveryAccountContext({
+        user: profile,
+        trigger: 'reconnect',
+      });
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setStoredToken(null);
@@ -172,10 +179,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSigningInWithGoogle(false);
     googleAuthLockRef.current = false;
     if (opts && typeof opts.youtubeConnected === 'boolean') {
+      const hasRead =
+        typeof opts.youtubeHasReadScope === 'boolean' ? opts.youtubeHasReadScope : opts.youtubeConnected;
       const accountState = {
         connected: opts.youtubeConnected,
         googleLinked: Boolean(nextUser.googleSub),
-        hasReadScope: opts.youtubeConnected,
+        hasReadScope: hasRead,
+        grantedScopes: opts.grantedScopes,
         channel: opts.youtubeChannel,
       };
       qc.setQueryData(['youtube-account'], accountState);
@@ -183,6 +193,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setAuthModalOpen(false);
     void syncUserPrefsToDevice();
+    setRecoveryAccountContext({
+      user: nextUser,
+      youtubeConnected: opts?.youtubeConnected,
+      youtubeHasReadScope: opts?.youtubeHasReadScope ?? opts?.youtubeConnected,
+      youtubeChannel: opts?.youtubeChannel ?? null,
+      trigger: switchingUser ? 'account_switch' : 'auth_success',
+    });
   };
 
   const signInWithGoogle = async (returnTo?: string) => {
@@ -231,6 +248,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setGoogleAuthError(null);
     setYoutubePermissionNote(null);
     clearUserScopedCache();
+    setRecoveryAccountContext({
+      user: null,
+      youtubeConnected: false,
+      youtubeHasReadScope: false,
+      youtubeChannel: null,
+      trigger: 'account_switch',
+    });
   };
 
   return (
