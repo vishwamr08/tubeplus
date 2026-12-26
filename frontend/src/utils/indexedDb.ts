@@ -477,9 +477,21 @@ export function replaceLocalRecommendationFeedback(scope: string, remoteItems: R
 }
 
 // Offline media Blob storage (with transparent fallback to legacy DB if present)
+const memMediaFallback = new Map<string, Blob>();
+
+export function clearMemoryMediaFallbackForTests(): void {
+  memMediaFallback.clear();
+}
+
 export async function putOfflineMediaBlob(videoId: string, blob: Blob): Promise<void> {
   const db = await openDB();
-  if (!db) throw new Error('IndexedDB unavailable');
+  if (!db) {
+    if (typeof indexedDB === 'undefined') {
+      memMediaFallback.set(videoId, blob);
+      return;
+    }
+    throw new Error('IndexedDB unavailable');
+  }
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_MEDIA, 'readwrite');
     tx.objectStore(STORE_MEDIA).put(blob, videoId);
@@ -538,6 +550,8 @@ export async function getOfflineMediaBlob(videoId: string): Promise<Blob | null>
       }
     });
     if (found) return found;
+  } else if (typeof indexedDB === 'undefined') {
+    return memMediaFallback.get(videoId) || null;
   }
   const legacy = await getLegacyOfflineMediaBlob(videoId);
   if (legacy && db) {
@@ -547,6 +561,7 @@ export async function getOfflineMediaBlob(videoId: string): Promise<Blob | null>
 }
 
 export async function deleteOfflineMediaBlob(videoId: string): Promise<void> {
+  memMediaFallback.delete(videoId);
   const db = await openDB();
   if (db) {
     await new Promise<void>((resolve) => {
@@ -578,6 +593,108 @@ export async function deleteOfflineMediaBlob(videoId: string): Promise<void> {
       // ignore
     }
   }
+}
+
+// Persistent partial download chunks & offline thumbnails (stored inside STORE_MEDIA with key prefixes)
+export async function putOfflinePartialBlob(videoId: string, blob: Blob): Promise<void> {
+  await putOfflineMediaBlob(`__partial::${videoId}`, blob);
+}
+
+export async function getOfflinePartialBlob(videoId: string): Promise<Blob | null> {
+  return getOfflineMediaBlob(`__partial::${videoId}`);
+}
+
+export async function deleteOfflinePartialBlob(videoId: string): Promise<void> {
+  await deleteOfflineMediaBlob(`__partial::${videoId}`);
+}
+
+export async function putOfflineThumbBlob(videoId: string, blob: Blob): Promise<void> {
+  await putOfflineMediaBlob(`__thumb::${videoId}`, blob);
+}
+
+export async function getOfflineThumbBlob(videoId: string): Promise<Blob | null> {
+  return getOfflineMediaBlob(`__thumb::${videoId}`);
+}
+
+export async function deleteOfflineThumbBlob(videoId: string): Promise<void> {
+  await deleteOfflineMediaBlob(`__thumb::${videoId}`);
+}
+
+// Persistent Sync Outbox for automatic retry of offline history & download mutations
+export type SyncOutboxOpType =
+  | 'history_upsert'
+  | 'history_delete'
+  | 'history_clear'
+  | 'import_delete'
+  | 'import_clear'
+  | 'download_upsert'
+  | 'download_delete';
+
+export interface SyncOutboxOp {
+  id: string;
+  type: SyncOutboxOpType;
+  scope: string;
+  dedupeKey: string;
+  payload: unknown;
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const MAX_OUTBOX_OPS = 500;
+
+export function listSyncOps(scope: string): SyncOutboxOp[] {
+  const s = normalizeScope(scope);
+  const raw = getIDBValue<SyncOutboxOp[]>(`syncOutbox::${s}`);
+  return Array.isArray(raw) ? raw : [];
+}
+
+export function enqueueSyncOp(
+  scope: string,
+  type: SyncOutboxOpType,
+  dedupeKey: string,
+  payload: unknown,
+): void {
+  const s = normalizeScope(scope);
+  const existing = listSyncOps(s);
+  const now = new Date().toISOString();
+  const next = existing.filter((op) => {
+    // Clearing history supersedes earlier pending history upserts/deletes
+    if (type === 'history_clear' && (op.type === 'history_upsert' || op.type === 'history_delete')) {
+      return false;
+    }
+    if (type === 'import_clear' && op.type === 'import_delete') {
+      return false;
+    }
+    return op.dedupeKey !== dedupeKey;
+  });
+  next.push({
+    id: `op_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    type,
+    scope: s,
+    dedupeKey,
+    payload,
+    attempts: 0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  setIDBValue(`syncOutbox::${s}`, next.slice(-MAX_OUTBOX_OPS));
+}
+
+export function removeSyncOp(scope: string, opId: string): void {
+  const s = normalizeScope(scope);
+  const next = listSyncOps(s).filter((op) => op.id !== opId);
+  setIDBValue(`syncOutbox::${s}`, next);
+}
+
+export function replaceSyncOps(scope: string, ops: SyncOutboxOp[]): void {
+  const s = normalizeScope(scope);
+  setIDBValue(`syncOutbox::${s}`, ops.slice(-MAX_OUTBOX_OPS));
+}
+
+export function clearSyncOpsForScope(scope: string): void {
+  const s = normalizeScope(scope);
+  setIDBValue(`syncOutbox::${s}`, []);
 }
 
 // Separate lazy IndexedDB archive for full Takeout watch history (supports 147,364+ entries without slowing startup)

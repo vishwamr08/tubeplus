@@ -31,7 +31,6 @@ var (
 	utf8BOM             = []byte{0xEF, 0xBB, 0xBF}
 	takeoutLinkRe       = regexp.MustCompile(`(?is)<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>(.*?)</a>`)
 	takeoutTagRe        = regexp.MustCompile(`(?s)<[^>]+>`)
-	takeoutDivOpenRe    = regexp.MustCompile(`(?is)<div\b[^>]*\bclass\s*=\s*(?:"[^"]*\bcontent-cell\b[^"]*"|'[^']*\bcontent-cell\b[^']*')[^>]*>`)
 	takeoutBrRe         = regexp.MustCompile(`(?is)<br\s*/?>`)
 	takeoutAmPmLowerRe  = regexp.MustCompile(`(?i)\b(am|pm)\b`)
 	takeoutISOPlainRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$`)
@@ -120,6 +119,25 @@ func ParseGoogleTakeoutFileEvents(filePath, filename string) (*TakeoutParseResul
 		return nil, err
 	}
 	return parseTakeoutStreamWithDepth(f, st.Size(), filename, 0, true)
+}
+
+// ParseGoogleTakeoutStreamDetailedWithOptions streams JSON, HTML, or ZIP exports with optional repeated-watch preservation.
+func ParseGoogleTakeoutStreamDetailedWithOptions(rs io.ReadSeeker, size int64, filename string, preserveRepeated bool) (*TakeoutParseResult, error) {
+	return parseTakeoutStreamWithDepth(rs, size, filename, 0, preserveRepeated)
+}
+
+// ParseGoogleTakeoutFileDetailedWithOptions parses a disk-staged Takeout file with optional repeated-watch preservation.
+func ParseGoogleTakeoutFileDetailedWithOptions(filePath, filename string, preserveRepeated bool) (*TakeoutParseResult, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return parseTakeoutStreamWithDepth(f, st.Size(), filename, 0, preserveRepeated)
 }
 
 // ParseGoogleTakeoutStreamDetailed streams JSON, HTML, or ZIP exports and returns rich non-PII diagnostics.
@@ -673,16 +691,84 @@ func parseTakeoutJSONStream(r io.Reader, importedAt time.Time) ([]models.Importe
 	return nil, skipped, errors.New("invalid Google Takeout JSON format; expected array or object containing watch history items")
 }
 
-func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.ImportedWatchHistoryEntry, int, error) {
-	reader := bufio.NewReaderSize(r, 256*1024)
-	out := make([]models.ImportedWatchHistoryEntry, 0, 1024)
-	skipped := 0
-	var carry string
+func asciiLower(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
 
-	processBody := func(body string) {
-		links := takeoutLinkRe.FindAllStringSubmatch(body, -1)
-		if len(links) == 0 {
-			return
+// indexASCIIFold finds the first index of lowerNeedle (which must already be lowercase ASCII) in haystack.
+func indexASCIIFold(haystack []byte, lowerNeedle string) int {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return 0
+	}
+	if len(haystack) < n {
+		return -1
+	}
+	first := lowerNeedle[0]
+	limit := len(haystack) - n
+	for i := 0; i <= limit; i++ {
+		if asciiLower(haystack[i]) != first {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			if asciiLower(haystack[i+j]) != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
+// findNextContentCell locates the next `<div ... class="...content-cell..." ...>` opening tag in linear time.
+func findNextContentCell(buf []byte, from int) (tagStart int, bodyStart int) {
+	pos := from
+	for pos < len(buf) {
+		rel := indexASCIIFold(buf[pos:], "<div")
+		if rel < 0 {
+			return -1, -1
+		}
+		start := pos + rel
+		// Require tag boundary after "<div"
+		afterName := start + 4
+		if afterName < len(buf) {
+			ch := buf[afterName]
+			if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != '>' {
+				pos = afterName
+				continue
+			}
+		}
+		gtRel := bytes.IndexByte(buf[afterName:], '>')
+		if gtRel < 0 {
+			// Incomplete tag at end of buffer; wait for more bytes
+			return start, -1
+		}
+		tagBytes := buf[start : afterName+gtRel+1]
+		if indexASCIIFold(tagBytes, "class") >= 0 && indexASCIIFold(tagBytes, "content-cell") >= 0 {
+			return start, afterName + gtRel + 1
+		}
+		pos = afterName + gtRel + 1
+	}
+	return -1, -1
+}
+
+func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.ImportedWatchHistoryEntry, int, error) {
+	reader := bufio.NewReaderSize(r, 512*1024)
+	out := make([]models.ImportedWatchHistoryEntry, 0, 2048)
+	skipped := 0
+
+	processBody := func(bodyBytes []byte) {
+		body := string(bodyBytes)
+		var links [][]string
+		if indexASCIIFold(bodyBytes, "<a") >= 0 {
+			links = takeoutLinkRe.FindAllStringSubmatch(body, -1)
 		}
 		videoIdx := -1
 		var videoURL, rawID, title string
@@ -696,9 +782,17 @@ func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.Importe
 			if id == "" {
 				continue
 			}
-			t := cleanTakeoutTitle(html.UnescapeString(takeoutTagRe.ReplaceAllString(lk[3], "")))
+			rawLinkText := strings.TrimSpace(html.UnescapeString(takeoutTagRe.ReplaceAllString(lk[3], "")))
+			t := cleanTakeoutTitle(rawLinkText)
 			if t == "" {
-				continue
+				avail := DetectVideoAvailability(id, rawLinkText, "")
+				if avail == "deleted" {
+					t = "[Deleted video]"
+				} else if avail == "private" {
+					t = "[Private video]"
+				} else {
+					t = "[Unavailable video]"
+				}
 			}
 			videoIdx = i
 			videoURL = u
@@ -707,73 +801,125 @@ func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.Importe
 			break
 		}
 		if videoIdx < 0 {
-			skipped++
-			return
+			// Check for removed/deleted/private placeholder text without a valid link
+			plainCheck := html.UnescapeString(takeoutTagRe.ReplaceAllString(body, " "))
+			avail := DetectVideoAvailability("", plainCheck, "")
+			if avail == "available" {
+				skipped++
+				return
+			}
+			rawID = "missing_" + strconv.Itoa(len(out))
+			title = "[Unavailable video]"
+			if avail == "deleted" {
+				title = "[Deleted video]"
+			} else if avail == "private" {
+				title = "[Private video]"
+			}
 		}
 		var chName, chURL, chID string
-		for i := videoIdx + 1; i < len(links); i++ {
-			href := links[i][1]
-			if href == "" {
-				href = links[i][2]
-			}
-			candURL := html.UnescapeString(strings.TrimSpace(href))
-			candName := strings.TrimSpace(html.UnescapeString(takeoutTagRe.ReplaceAllString(links[i][3], "")))
-			if candName != "" || candURL != "" {
-				chURL = candURL
-				chName = candName
-				chID = extractTakeoutChannelID(chURL)
-				break
+		if videoIdx >= 0 {
+			for i := videoIdx + 1; i < len(links); i++ {
+				href := links[i][1]
+				if href == "" {
+					href = links[i][2]
+				}
+				candURL := html.UnescapeString(strings.TrimSpace(href))
+				candName := strings.TrimSpace(html.UnescapeString(takeoutTagRe.ReplaceAllString(links[i][3], "")))
+				if candName != "" || candURL != "" {
+					chURL = candURL
+					chName = candName
+					chID = extractTakeoutChannelID(chURL)
+					break
+				}
 			}
 		}
 		plainText := html.UnescapeString(takeoutTagRe.ReplaceAllString(takeoutBrRe.ReplaceAllString(body, "\n"), " "))
-		watchedAt := importedAt
+		watchedAt := time.Time{}
+		precision := "unknown"
 		for _, line := range strings.Split(plainText, "\n") {
 			if parsed := parseAnyTakeoutTime(strings.TrimSpace(line)); !parsed.IsZero() {
 				watchedAt = parsed
+				precision = "exact"
 				break
 			}
 		}
+		if watchedAt.IsZero() {
+			watchedAt = importedAt
+		}
+		avail := DetectVideoAvailability(rawID, title, "")
+		if strings.HasPrefix(rawID, "missing_") {
+			if avail == "available" {
+				avail = "unavailable"
+			}
+			videoURL = ""
+		}
 		out = append(out, models.ImportedWatchHistoryEntry{
-			ID:          "takeout_" + rawID,
-			VideoID:     "yt_" + rawID,
-			SourceID:    rawID,
-			Title:       title,
-			VideoURL:    videoURL,
-			ChannelName: chName,
-			ChannelURL:  chURL,
-			ChannelID:   chID,
-			WatchedAt:   watchedAt,
-			ImportedAt:  importedAt,
-			Source:      "google_takeout",
+			ID:                 "takeout_" + rawID,
+			VideoID:            "yt_" + rawID,
+			SourceID:           rawID,
+			Title:              title,
+			VideoURL:           videoURL,
+			ChannelName:        chName,
+			ChannelURL:         chURL,
+			ChannelID:          chID,
+			WatchedAt:          watchedAt,
+			ImportedAt:         importedAt,
+			Availability:       avail,
+			TimestampPrecision: precision,
+			Source:             "google_takeout",
 		})
 	}
 
-	buf := make([]byte, 128*1024)
+	readBuf := make([]byte, 256*1024)
+	carry := make([]byte, 0, 512*1024)
 	for {
-		n, readErr := reader.Read(buf)
+		n, readErr := reader.Read(readBuf)
 		if n > 0 {
-			carry += string(buf[:n])
-			for {
-				loc := takeoutDivOpenRe.FindStringIndex(carry)
-				if loc == nil {
-					if readErr == nil && len(carry) > 512 {
-						carry = carry[len(carry)-512:]
+			carry = append(carry, readBuf[:n]...)
+			cursor := 0
+			for cursor < len(carry) {
+				tagStart, bodyStart := findNextContentCell(carry, cursor)
+				if tagStart < 0 {
+					// Keep only small tail so a "<div" split across chunk boundary is never lost
+					if readErr == nil && len(carry)-cursor > 512 {
+						cursor = len(carry) - 512
+					} else if readErr != nil {
+						cursor = len(carry)
 					}
 					break
 				}
-				bodyStart := loc[1]
-				endRel := indexCaseInsensitive(carry[bodyStart:], "</div>")
+				if bodyStart < 0 {
+					// Opening tag spans chunk boundary
+					if readErr != nil {
+						cursor = len(carry)
+					} else {
+						cursor = tagStart
+					}
+					break
+				}
+				endRel := indexASCIIFold(carry[bodyStart:], "</div>")
 				if endRel < 0 {
 					if readErr != nil {
 						processBody(carry[bodyStart:])
-						carry = ""
+						cursor = len(carry)
 					} else {
-						carry = carry[loc[0]:]
+						// Safety cap so a malformed unclosed div cannot balloon memory endlessly
+						if len(carry)-tagStart > 2<<20 {
+							processBody(carry[bodyStart:])
+							cursor = len(carry)
+						} else {
+							cursor = tagStart
+						}
 					}
 					break
 				}
 				processBody(carry[bodyStart : bodyStart+endRel])
-				carry = carry[bodyStart+endRel+6:]
+				cursor = bodyStart + endRel + 6
+			}
+			if cursor > 0 {
+				remaining := len(carry) - cursor
+				copy(carry, carry[cursor:])
+				carry = carry[:remaining]
 			}
 		}
 		if readErr != nil {
@@ -781,10 +927,6 @@ func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.Importe
 		}
 	}
 	return out, skipped, nil
-}
-
-func indexCaseInsensitive(s, lowerSub string) int {
-	return strings.Index(strings.ToLower(s), lowerSub)
 }
 
 func minInt(a, b int) int {

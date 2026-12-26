@@ -36,11 +36,15 @@ import { loadDeviceSettings, saveDeviceSettings } from '../utils/settings';
 import { localStore } from '../utils/localStore';
 import {
   addLocalRecommendationFeedback,
+  enqueueSyncOp,
   getHistoryTombstones,
   listLocalRecommendationFeedback,
+  listSyncOps,
   removeLocalRecommendationFeedback,
   replaceLocalRecommendationFeedback,
+  replaceSyncOps,
   setCachedCategories,
+  type SyncOutboxOp,
 } from '../utils/indexedDb';
 
 export function getLocalUserScope(): string {
@@ -752,7 +756,6 @@ export const api = {
         if (remAt && (!itemMs || itemMs <= Date.parse(remAt))) return false;
         return true;
       });
-      // Merge safely without wiping IndexedDB history when stateless backend restarts
       if (remoteFiltered.length > 0) {
         localStore.mergeRemoteWatchHistory(remoteFiltered, scope);
       }
@@ -764,7 +767,16 @@ export const api = {
         } else {
           const curTs = cur.watchedAt ? Date.parse(cur.watchedAt) : 0;
           const nextTs = item.watchedAt ? Date.parse(item.watchedAt) : 0;
-          byId.set(item.id, nextTs > curTs ? { ...cur, ...item } : { ...item, ...cur });
+          const winner = nextTs > curTs ? { ...cur, ...item } : { ...item, ...cur };
+          // Preserve highest saved playback position if timestamps tie or video isn't completed yet
+          const bestPos =
+            nextTs > curTs
+              ? item.watchProgressSeconds ?? cur.watchProgressSeconds
+              : Math.max(cur.watchProgressSeconds || 0, item.watchProgressSeconds || 0);
+          winner.watchProgressSeconds = bestPos;
+          winner.completed = Boolean(cur.completed || item.completed);
+          winner.completionPercent = Math.max(cur.completionPercent || 0, item.completionPercent || 0);
+          byId.set(item.id, winner);
         }
       }
       const merged = Array.from(byId.values()).sort(
@@ -783,13 +795,14 @@ export const api = {
     durationSeconds?: number;
     completed?: boolean;
     video?: VideoItem;
+    keepalive?: boolean;
   }) => {
     const settings = loadDeviceSettings();
     if (settings.historyPaused) {
       return { ok: true, paused: true };
     }
     const scope = getLocalUserScope();
-    if (!getStoredToken()) {
+    const recordLocally = () => {
       localStore.recordWatchHistory(
         payload.video || stubVideo(payload.videoId),
         payload.positionSeconds,
@@ -800,46 +813,32 @@ export const api = {
           durationSeconds: payload.durationSeconds,
         }
       );
+    };
+    // Always persist locally immediately so progress survives refresh/tab-close instantly
+    recordLocally();
+    if (!getStoredToken()) {
       return { ok: true, paused: false };
     }
+    const bodyPayload = {
+      videoId: payload.videoId,
+      positionSeconds: payload.positionSeconds,
+      watchedDurationSeconds: payload.watchedDurationSeconds || 0,
+      durationSeconds: payload.durationSeconds || payload.video?.durationSeconds || 0,
+      completed: Boolean(payload.completed),
+      video: payload.video,
+    };
     try {
       const res = await request<{ ok: boolean; paused?: boolean }>('/api/user/history', {
         method: 'POST',
-        body: JSON.stringify({
-          videoId: payload.videoId,
-          positionSeconds: payload.positionSeconds,
-          watchedDurationSeconds: payload.watchedDurationSeconds || 0,
-          durationSeconds: payload.durationSeconds || payload.video?.durationSeconds || 0,
-          completed: Boolean(payload.completed),
-          video: payload.video,
-        }),
+        body: JSON.stringify(bodyPayload),
+        keepalive: payload.keepalive ? true : undefined,
       });
       if (res.paused) {
         saveDeviceSettings({ historyPaused: true });
-      } else {
-        localStore.recordWatchHistory(
-          payload.video || stubVideo(payload.videoId),
-          payload.positionSeconds,
-          Boolean(payload.completed),
-          scope,
-          {
-            watchedDurationSeconds: payload.watchedDurationSeconds,
-            durationSeconds: payload.durationSeconds,
-          }
-        );
       }
       return res;
     } catch {
-      localStore.recordWatchHistory(
-        payload.video || stubVideo(payload.videoId),
-        payload.positionSeconds,
-        Boolean(payload.completed),
-        scope,
-        {
-          watchedDurationSeconds: payload.watchedDurationSeconds,
-          durationSeconds: payload.durationSeconds,
-        }
-      );
+      enqueueSyncOp(scope, 'history_upsert', `hist_upsert::${payload.videoId}`, bodyPayload);
       return { ok: true };
     }
   },
@@ -855,6 +854,7 @@ export const api = {
         method: 'DELETE',
       });
     } catch {
+      enqueueSyncOp(scope, 'history_clear', 'hist_clear', {});
       return { ok: true };
     }
   },
@@ -870,6 +870,7 @@ export const api = {
         method: 'DELETE',
       });
     } catch {
+      enqueueSyncOp(scope, 'history_delete', `hist_delete::${videoId}`, { videoId });
       return { ok: true };
     }
   },
@@ -999,6 +1000,33 @@ export const api = {
     );
   },
 
+  importRecoveryBatch: async (payload: {
+    runId: string;
+    source: string;
+    batchIndex: number;
+    resumeCursor?: string;
+    isFinal?: boolean;
+    entries: Array<Record<string, unknown>>;
+  }) => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      throw new ApiError('YouTube watch-history import is temporarily disabled.', 503);
+    }
+    return request<HistoryRecoveryReport>('/api/user/history/recovery/batch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  startRecoverySession: async (payload: { runId?: string; source?: string; resumeCursor?: string }) => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      throw new ApiError('YouTube watch-history import is temporarily disabled.', 503);
+    }
+    return request<HistoryRecoveryReport>('/api/user/history/recovery/start', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   importRecoveryJSON: async (payload: {
     runId?: string;
     source?: string;
@@ -1069,13 +1097,18 @@ export const api = {
   upsertDownloadRecord: async (payload: {
     videoId: string;
     title: string;
+    description?: string;
     channelId?: string;
     channelName?: string;
     thumbnailUrl?: string;
+    durationSeconds?: number;
     sourceType: VideoItem['sourceType'];
     quality: string;
     mimeType?: string;
+    filename?: string;
     fileSizeBytes: number;
+    bytesDownloaded?: number;
+    progress?: number;
     status: DownloadMetadataItem['status'];
     errorMessage?: string;
     localFileUri?: string;
@@ -1419,4 +1452,94 @@ export function getWatchTogetherWsUrl(roomCode: string): string {
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/api/ws/watch-together?room=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(token)}`;
+}
+
+let flushingOutbox = false;
+let outboxListenersAttached = false;
+
+export async function flushSyncOutbox(): Promise<{ flushed: number; remaining: number }> {
+  if (flushingOutbox || !getStoredToken()) return { flushed: 0, remaining: 0 };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { flushed: 0, remaining: listSyncOps(getLocalUserScope()).length };
+  }
+  const scope = getLocalUserScope();
+  const ops = listSyncOps(scope);
+  if (ops.length === 0) return { flushed: 0, remaining: 0 };
+
+  flushingOutbox = true;
+  let flushed = 0;
+  const remaining: SyncOutboxOp[] = [];
+  try {
+    for (const op of ops) {
+      try {
+        switch (op.type) {
+          case 'history_upsert':
+            await request('/api/user/history', {
+              method: 'POST',
+              body: JSON.stringify(op.payload),
+            });
+            break;
+          case 'history_delete': {
+            const p = op.payload as { videoId: string };
+            await request(`/api/user/history/${encodeURIComponent(p.videoId)}`, { method: 'DELETE' });
+            break;
+          }
+          case 'history_clear':
+            await request('/api/user/history', { method: 'DELETE' });
+            break;
+          case 'import_delete': {
+            const p = op.payload as { videoId: string };
+            await request(`/api/user/history/imports/${encodeURIComponent(p.videoId)}`, { method: 'DELETE' });
+            break;
+          }
+          case 'import_clear':
+            await request('/api/user/history/imports', { method: 'DELETE' });
+            break;
+          case 'download_upsert':
+            await request('/api/user/downloads', {
+              method: 'POST',
+              body: JSON.stringify(op.payload),
+            });
+            break;
+          case 'download_delete': {
+            const p = op.payload as { videoId: string };
+            await request(`/api/user/downloads/${encodeURIComponent(p.videoId)}`, { method: 'DELETE' });
+            break;
+          }
+        }
+        flushed++;
+      } catch (err) {
+        if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
+          // Drop permanently invalid requests so they don't wedge the outbox
+          continue;
+        }
+        if (op.attempts < 10) {
+          remaining.push({ ...op, attempts: op.attempts + 1, updatedAt: new Date().toISOString() });
+        }
+      }
+    }
+    replaceSyncOps(scope, remaining);
+  } finally {
+    flushingOutbox = false;
+  }
+  return { flushed, remaining: remaining.length };
+}
+
+export function initSyncOutboxListeners(): () => void {
+  if (typeof window === 'undefined' || outboxListenersAttached) return () => {};
+  outboxListenersAttached = true;
+  const trigger = () => {
+    void flushSyncOutbox();
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === 'visible') trigger();
+  };
+  window.addEventListener('online', trigger);
+  document.addEventListener('visibilitychange', onVisibility);
+  window.setTimeout(trigger, 1500);
+  return () => {
+    window.removeEventListener('online', trigger);
+    document.removeEventListener('visibilitychange', onVisibility);
+    outboxListenersAttached = false;
+  };
 }

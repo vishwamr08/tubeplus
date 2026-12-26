@@ -35,7 +35,7 @@ interface ShortsPlayerProps {
   hasPrevious: boolean;
   onPlayStateChange: (playing: boolean) => void;
   onPlaybackStart?: (currentTimeSeconds: number, durationSeconds: number) => void;
-  onProgress?: (seconds: number, duration: number, watchedDeltaSeconds?: number) => void;
+  onProgress?: (seconds: number, duration: number, watchedDeltaSeconds?: number, isFlushing?: boolean) => void;
   onTogglePause: () => void;
   onLike: () => void;
   onDislike: () => void;
@@ -263,11 +263,11 @@ export const ShortsPlayer = memo(function ShortsPlayer({
                 onPlayStateChange(playing);
               }}
               onPlaybackStart={onPlaybackStart}
-              onProgress={(sec, dur, delta) => {
+              onProgress={(sec, dur, delta, isFlushing) => {
                 if (dur > 0) {
                   setProgressPct(Math.max(0, Math.min(100, (sec / dur) * 100)));
                 }
-                onProgress?.(sec, dur, delta);
+                onProgress?.(sec, dur, delta, isFlushing);
               }}
               onNext={onNext}
             />

@@ -790,7 +790,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                       })
                       .catch(() => {});
                   }}
-                  onProgress={(sec, dur, delta) => {
+                  onProgress={(sec, dur, delta, isFlushing) => {
                     if (!slotActive) return;
                     const effDur = Math.floor(dur || slotVideo.durationSeconds || 0);
                     const cleanPos = Math.floor(sec);
@@ -830,6 +830,12 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                         durationSeconds: effDur,
                         completed: isCompleted,
                         video: slotVideo,
+                        keepalive: isFlushing,
+                      })
+                      .then(() => {
+                        if (cleanDelta > 0 || isCompleted) {
+                          void qc.invalidateQueries({ queryKey: ['history'] });
+                        }
                       })
                       .catch(() => {});
                   }}

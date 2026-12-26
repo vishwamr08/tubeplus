@@ -35,6 +35,7 @@ func (s *EphemeralStore) UpsertDownload(_ context.Context, d models.DownloadReco
 	}
 	d.UpdatedAt = now
 	s.downloads[d.UserID][d.VideoID] = d
+	s.triggerAsyncSnapshotLocked()
 	return nil
 }
 
@@ -54,9 +55,17 @@ func (s *EphemeralStore) ListDownloads(_ context.Context, userID string) ([]mode
 
 func (s *EphemeralStore) DeleteDownload(_ context.Context, userID, videoID string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	changed := false
 	if s.downloads[userID] != nil {
-		delete(s.downloads[userID], videoID)
+		if _, ok := s.downloads[userID][videoID]; ok {
+			delete(s.downloads[userID], videoID)
+			s.markSnapshotDirtyLocked()
+			changed = true
+		}
+	}
+	s.mu.Unlock()
+	if changed {
+		s.triggerAsyncSnapshot()
 	}
 	return nil
 }

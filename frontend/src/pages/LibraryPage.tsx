@@ -32,8 +32,14 @@ import { CastSheet } from '../components/CastSheet';
 import { LocalHistoryLibrary } from '../components/LocalHistoryLibrary';
 import {
   clearAllLocalHistory,
+  clearTakeoutImportCheckpoint,
+  getTakeoutImportCheckpoint,
+  loadAllExistingEventIdSet,
+  notifyHistoryDbUpdated,
   refreshHistoryPersonalizationCache,
+  saveTakeoutImportCheckpoint,
   upsertWatchEventsBatch,
+  type TakeoutImportCheckpoint,
 } from '../utils/historyDb';
 import { deriveAccountKey, triggerStandaloneRecovery } from '../utils/historyRecoveryCoordinator';
 import type { ImportedWatchHistorySummary, VideoItem } from '../types';
@@ -41,7 +47,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { useDeviceSettings } from '../utils/settings';
-import { formatBytes, formatDuration, formatViews, resolveMediaUrl } from '../utils/format';
+import { formatBytes, formatDuration, formatViews } from '../utils/format';
 import {
   clearTakeoutArchive,
   getIDBValue,
@@ -49,19 +55,35 @@ import {
   IDB_HYDRATED_EVENT,
   normalizeScope,
   queryTakeoutArchive,
-  saveTakeoutArchive,
   setIDBValue,
 } from '../utils/indexedDb';
 import { ENABLE_YOUTUBE_HISTORY_IMPORT } from '../config/features';
-import { parseGoogleTakeoutFile } from '../utils/takeoutParser';
+import { streamParseGoogleTakeoutFile, type StreamTakeoutProgress } from '../utils/takeoutParser';
 import {
+  cancelAuthorizedDownload,
+  clearAllDownloads,
+  clearFailedDownloads,
   deleteAuthorizedDownload,
+  getDownloadQueueStats,
   getDownloadStorageUsage,
   pauseAuthorizedDownload,
+  retryAuthorizedDownload,
   saveOfflineDownloadToDevice,
-  startAuthorizedDownload,
   useDownloads,
+  useOfflineThumbnailUrl,
 } from '../utils/downloads';
+
+function OfflineDownloadThumb({ videoId, thumbnailUrl, alt }: { videoId: string; thumbnailUrl?: string; alt: string }) {
+  const src = useOfflineThumbnailUrl(videoId, thumbnailUrl);
+  if (!src) {
+    return (
+      <div className="w-full h-full flex items-center justify-center text-[#888]">
+        <Play className="w-5 h-5" />
+      </div>
+    );
+  }
+  return <img src={src} alt={alt} className="w-full h-full object-cover" />;
+}
 
 interface LibraryPageProps {
   section: 'library' | 'history' | 'playlists' | 'playlist-detail' | 'your-videos' | 'watch-later' | 'liked' | 'downloads';
@@ -95,6 +117,13 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const [historyTypeFilter, setHistoryTypeFilter] = useState<'all' | 'videos' | 'shorts'>('all');
   const [takeoutError, setTakeoutError] = useState<string | null>(null);
   const [takeoutStatusLabel, setTakeoutStatusLabel] = useState<string | null>(null);
+  const [takeoutProgress, setTakeoutProgress] = useState<StreamTakeoutProgress | null>(null);
+  const [takeoutCheckpoint, setTakeoutCheckpoint] = useState<TakeoutImportCheckpoint | null>(() =>
+    getTakeoutImportCheckpoint(),
+  );
+  const takeoutAbortRef = useRef<AbortController | null>(null);
+  const [downloadFilter, setDownloadFilter] = useState<'all' | 'completed' | 'active' | 'failed'>('all');
+  const [confirmClearDownloads, setConfirmClearDownloads] = useState(false);
   const [castOpen, setCastOpen] = useState(false);
   const [historyControlsOpen, setHistoryControlsOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(24);
@@ -299,86 +328,207 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   });
 
   const takeoutImportMutation = useMutation({
-    mutationFn: async (file: File) => {
+    mutationFn: async (input: File | { file: File; resumeOffset?: number; runId?: string }) => {
       if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
         throw new Error('YouTube watch-history import is temporarily disabled.');
       }
+      const file = input instanceof File ? input : input.file;
+      const resumeOffset = input instanceof File ? 0 : Math.max(0, input.resumeOffset || 0);
       if (!file || file.size === 0) {
         throw new Error('Selected Takeout file is empty.');
       }
-      const maxUploadBytes = 200 * 1024 * 1024;
-      if (file.size > maxUploadBytes) {
-        throw new Error('Takeout file must be under 200 MB. Export only YouTube watch history (watch-history.json or watch-history.html) and try again.');
-      }
       setTakeoutError(null);
+      takeoutAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      takeoutAbortRef.current = ctrl;
+
+      const acctKey = deriveAccountKey(user);
+      const runId =
+        input instanceof File
+          ? `to_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+          : input.runId || `to_${Date.now().toString(36)}`;
       const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
       setTakeoutStatusLabel(
-        user
-          ? `Uploading and parsing ${file.name} (${sizeMb} MB)...`
-          : `Parsing ${file.name} (${sizeMb} MB) locally on this device...`,
+        `${resumeOffset > 0 ? 'Resuming' : 'Streaming'} ${file.name} (${sizeMb} MB)...`,
       );
-      if (user) {
-        const res = await api.importTakeoutHistory({ file });
-        // Cache compact summary & background archive in IndexedDB so even 147k-entry files survive Render spin-downs
-        const lowerName = file.name.toLowerCase();
-        const shouldCacheClientArchive =
-          (!lowerName.endsWith('.html') && !lowerName.endsWith('.htm') && !lowerName.endsWith('.zip')) ||
-          (lowerName.endsWith('.zip') ? file.size <= 40 * 1024 * 1024 : file.size <= 50 * 1024 * 1024);
-        if (shouldCacheClientArchive) {
-          void parseGoogleTakeoutFile(file)
-            .then(async (full) => {
-              await saveTakeoutArchive(
-                takeoutScope,
-                full.items,
-                full.importedAt || new Date().toISOString(),
-                full.totalParsed || full.count,
-              );
-              await upsertWatchEventsBatch(full.items, {
-                source: 'google_takeout',
-                filename: file.name,
-              });
-            })
-            .catch(() => {});
+
+      const sharedExistingIds = await loadAllExistingEventIdSet();
+      let savedCount = 0;
+      let syncedCount = 0;
+      let serverBatchIdx = 0;
+      let canSyncServer = Boolean(user);
+
+      if (canSyncServer) {
+        try {
+          await api.startRecoverySession({ runId, source: 'google_takeout' });
+        } catch {
+          canSyncServer = false;
         }
-        return res;
       }
-      const parsed = await parseGoogleTakeoutFile(file);
-      await saveTakeoutArchive(
-        takeoutScope,
-        parsed.items,
-        parsed.importedAt || new Date().toISOString(),
-        parsed.totalParsed || parsed.count,
-      );
-      await upsertWatchEventsBatch(parsed.items, {
-        source: 'google_takeout',
-        filename: file.name,
+
+      const streamRes = await streamParseGoogleTakeoutFile(file, {
+        startByteOffset: resumeOffset,
+        preserveRepeated: true,
+        batchSize: 1000,
+        signal: ctrl.signal,
+        onProgress: (p) => {
+          setTakeoutProgress({ ...p, savedCount, syncedCount });
+        },
+        onBatch: async (entries, meta) => {
+          const localRes = await upsertWatchEventsBatch(entries, {
+            source: 'google_takeout',
+            runId,
+            filename: file.name,
+            accountKey: acctKey,
+            coverageStatus: 'partial',
+            lastCheckpoint: `byte:${meta.bytesRead}`,
+            sharedExistingIds,
+            skipEventEmit: true,
+          });
+          savedCount += localRes.added;
+
+          const cp: TakeoutImportCheckpoint = {
+            filename: file.name,
+            fileSize: file.size,
+            bytesRead: meta.bytesRead,
+            totalBytes: meta.totalBytes,
+            parsedCount: meta.parsedCount,
+            uniqueCount: sharedExistingIds.size,
+            repeatedCount: Math.max(0, meta.parsedCount - localRes.added),
+            skippedCount: meta.skippedCount,
+            savedCount,
+            syncedCount,
+            status: 'in_progress',
+            runId,
+            format: meta.format,
+            updatedAt: new Date().toISOString(),
+          };
+          saveTakeoutImportCheckpoint(cp);
+          setTakeoutCheckpoint(cp);
+
+          // Push to Go backend in idempotent 500-event recovery batches (never chokes Render 512MB RAM!)
+          if (canSyncServer && entries.length > 0) {
+            for (let i = 0; i < entries.length; i += 500) {
+              const slice = entries.slice(i, i + 500);
+              try {
+                await api.importRecoveryBatch({
+                  runId,
+                  source: 'google_takeout',
+                  batchIndex: serverBatchIdx++,
+                  resumeCursor: `byte:${meta.bytesRead}`,
+                  isFinal: false,
+                  entries: slice.map((e) => ({
+                    eventKey: e.eventKey || e.id,
+                    videoId: e.videoId,
+                    sourceId: e.sourceId,
+                    title: e.title,
+                    videoUrl: e.videoUrl,
+                    channelName: e.channelName,
+                    channelUrl: e.channelUrl,
+                    channelId: e.channelId,
+                    watchedAt: e.watchedAt,
+                    dateLabel: e.dateLabel,
+                    availability: e.availability,
+                    timestampPrecision: e.timestampPrecision,
+                  })),
+                });
+                syncedCount += slice.length;
+              } catch {
+                // Keep importing locally; outbox/recovery can continue even if backend is offline
+                canSyncServer = false;
+                break;
+              }
+            }
+          }
+
+          setTakeoutProgress({
+            stage: 'saving',
+            bytesRead: meta.bytesRead,
+            totalBytes: meta.totalBytes,
+            parsedCount: meta.parsedCount,
+            uniqueCount: cp.uniqueCount,
+            repeatedCount: cp.repeatedCount,
+            skippedCount: meta.skippedCount,
+            savedCount,
+            syncedCount,
+            sourceEntry: meta.sourceEntry,
+            format: meta.format,
+          });
+        },
       });
+
+      if (streamRes.aborted) {
+        const pausedCp: TakeoutImportCheckpoint = {
+          filename: file.name,
+          fileSize: file.size,
+          bytesRead: streamRes.bytesRead,
+          totalBytes: streamRes.totalBytes,
+          parsedCount: streamRes.totalParsed,
+          uniqueCount: streamRes.uniqueCount,
+          repeatedCount: streamRes.repeatedCount,
+          skippedCount: streamRes.skippedCount,
+          savedCount,
+          syncedCount,
+          status: 'paused',
+          runId,
+          format: streamRes.format,
+          updatedAt: new Date().toISOString(),
+        };
+        saveTakeoutImportCheckpoint(pausedCp);
+        setTakeoutCheckpoint(pausedCp);
+        notifyHistoryDbUpdated();
+        await refreshHistoryPersonalizationCache(acctKey);
+        throw new Error('Takeout import paused — select the same file to resume from checkpoint.');
+      }
+
+      if (canSyncServer) {
+        try {
+          await api.importRecoveryBatch({
+            runId,
+            source: 'google_takeout',
+            batchIndex: serverBatchIdx,
+            resumeCursor: 'complete',
+            isFinal: true,
+            entries: [],
+          });
+        } catch {
+          // non-fatal
+        }
+      }
+
+      notifyHistoryDbUpdated();
+      await refreshHistoryPersonalizationCache(acctKey);
+      clearTakeoutImportCheckpoint();
+      setTakeoutCheckpoint(null);
+
+      const nowIso = new Date().toISOString();
       return {
-        ...parsed,
-        items: parsed.items.slice(0, 100),
-        nextOffset: Math.min(100, parsed.items.length),
-        hasMore: parsed.items.length > 100,
+        source: 'google_takeout',
+        importedAt: nowIso,
+        count: streamRes.uniqueCount,
+        uniqueVideos: streamRes.uniqueCount,
+        repeatedViews: streamRes.repeatedCount,
+        totalParsed: streamRes.totalParsed,
+        skippedCount: streamRes.skippedCount,
+        sourceEntry: streamRes.sourceEntry,
+        persistenceMode: user ? 'indexeddb+backend_batches' : 'indexeddb',
+        totalMatched: streamRes.totalParsed,
+        offset: 0,
+        nextOffset: Math.min(streamRes.sampleItems.length, 100),
+        hasMore: streamRes.totalParsed > 100,
+        items: streamRes.sampleItems.slice(0, 100),
+        topChannels: streamRes.topChannels,
       } satisfies ImportedWatchHistorySummary;
     },
     onSuccess: (summary) => {
       setTakeoutStatusLabel(null);
+      setTakeoutProgress(null);
       setTakeoutError(null);
+      takeoutAbortRef.current = null;
       setIDBValue(`takeout_history::${takeoutScope}`, {
         ...summary,
         items: (summary.items || []).slice(0, 200),
       });
-      const acctKey = deriveAccountKey(user);
-      if (summary.items?.length) {
-        void upsertWatchEventsBatch(
-          summary.items.map((item) => ({
-            ...item,
-            source: item.source || 'google_takeout',
-            recoverySource: 'google_takeout_fallback',
-            accountKey: acctKey,
-          })),
-          { source: 'google_takeout', accountKey: acctKey },
-        ).then(() => refreshHistoryPersonalizationCache(acctKey));
-      }
       try {
         sessionStorage.setItem('tubeplus_home_force_refresh', '1');
       } catch {
@@ -394,12 +544,14 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       }
       const parsedLabel =
         summary.totalParsed && summary.totalParsed > summary.count
-          ? `${summary.count.toLocaleString()} unique videos (${summary.totalParsed.toLocaleString()} total watches)`
+          ? `${summary.totalParsed.toLocaleString()} watches (${summary.count.toLocaleString()} unique videos)`
           : `${summary.count.toLocaleString()} YouTube history items`;
       showToast(`Imported ${parsedLabel} from Google Takeout`);
     },
     onError: (err) => {
       setTakeoutStatusLabel(null);
+      setTakeoutProgress(null);
+      takeoutAbortRef.current = null;
       const msg = err instanceof Error ? err.message : 'Unable to import Google Takeout watch history';
       setTakeoutError(msg);
       showToast(msg);
@@ -521,13 +673,18 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const clearHistoryMutation = useMutation({
     mutationFn: async () => {
       await clearAllLocalHistory();
+      await clearTakeoutArchive(takeoutScope);
+      clearTakeoutImportCheckpoint();
+      setTakeoutCheckpoint(null);
+      setIDBValue(`takeout_history::${takeoutScope}`, { source: 'google_takeout', count: 0, items: [] });
       if (user) {
-        await api.clearHistory();
+        await Promise.allSettled([api.clearHistory(), api.clearImportedHistory()]);
       }
       return { ok: true };
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['history'] });
+      void qc.invalidateQueries({ queryKey: ['imported-history'] });
       void qc.invalidateQueries({ queryKey: ['home'] });
       showToast('Watch history cleared');
     },
@@ -1056,13 +1213,97 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                   </div>
                 </div>
 
-                {ENABLE_YOUTUBE_HISTORY_IMPORT && takeoutStatusLabel && (
+                {ENABLE_YOUTUBE_HISTORY_IMPORT && (takeoutStatusLabel || takeoutProgress) && (
                   <div
                     role="status"
-                    className="rounded-xl border border-[#065fd4]/30 bg-[#065fd4]/10 p-3 text-xs text-[#065fd4] dark:text-[#3ea6ff] flex items-center gap-2"
+                    className="rounded-xl border border-[#065fd4]/30 bg-[#065fd4]/10 p-3 text-xs text-[#065fd4] dark:text-[#3ea6ff] space-y-2"
                   >
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                    <span>{takeoutStatusLabel}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span className="truncate font-medium">
+                          {takeoutProgress
+                            ? `Importing ${takeoutProgress.sourceEntry || 'Takeout'} • ${takeoutProgress.parsedCount.toLocaleString()} records`
+                            : takeoutStatusLabel}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => takeoutAbortRef.current?.abort()}
+                        className="px-2.5 py-1 rounded-full bg-black/10 dark:bg-white/15 font-semibold shrink-0"
+                      >
+                        Pause
+                      </button>
+                    </div>
+                    {takeoutProgress && (
+                      <>
+                        <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
+                          <div
+                            className="h-full bg-[#065fd4] dark:bg-[#3ea6ff] transition-all"
+                            style={{
+                              width: `${
+                                takeoutProgress.totalBytes > 0
+                                  ? Math.min(100, Math.round((takeoutProgress.bytesRead / takeoutProgress.totalBytes) * 100))
+                                  : 10
+                              }%`,
+                            }}
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] opacity-90">
+                          <span>
+                            {formatBytes(takeoutProgress.bytesRead)} / {formatBytes(takeoutProgress.totalBytes)}
+                          </span>
+                          <span>Unique: {takeoutProgress.uniqueCount.toLocaleString()}</span>
+                          <span>Repeated: {takeoutProgress.repeatedCount.toLocaleString()}</span>
+                          {takeoutProgress.skippedCount > 0 && (
+                            <span>Skipped: {takeoutProgress.skippedCount.toLocaleString()}</span>
+                          )}
+                          <span>Saved: {takeoutProgress.savedCount.toLocaleString()}</span>
+                          {user && <span>Synced: {takeoutProgress.syncedCount.toLocaleString()}</span>}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {ENABLE_YOUTUBE_HISTORY_IMPORT && takeoutCheckpoint && takeoutCheckpoint.status === 'paused' && !takeoutImportMutation.isPending && (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span>
+                      Paused import: <strong>{takeoutCheckpoint.filename}</strong> ({takeoutCheckpoint.parsedCount.toLocaleString()} parsed, {formatBytes(takeoutCheckpoint.bytesRead)} / {formatBytes(takeoutCheckpoint.totalBytes)}). Select the file to resume.
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <label className="px-3 py-1 rounded-full bg-amber-500 text-black font-semibold cursor-pointer">
+                        <span>Resume file</span>
+                        <input
+                          type="file"
+                          accept=".json,.html,.htm,.zip,.JSON,.HTML,.HTM,.ZIP"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) {
+                              const offset = f.name === takeoutCheckpoint.filename && f.size === takeoutCheckpoint.fileSize
+                                ? takeoutCheckpoint.bytesRead
+                                : 0;
+                              takeoutImportMutation.mutate({ file: f, resumeOffset: offset, runId: takeoutCheckpoint.runId });
+                            }
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearTakeoutImportCheckpoint();
+                          setTakeoutCheckpoint(null);
+                        }}
+                        className="underline font-medium"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -1102,6 +1343,21 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                   takeoutPending={takeoutImportMutation.isPending}
                   onDeleteTubePlusItem={(vid) => {
                     if (user) deleteHistoryItemMutation.mutate(vid);
+                  }}
+                  onDeleteImportedItem={(vid) => {
+                    if (user) void api.deleteImportedHistoryItem(vid).catch(() => {});
+                  }}
+                  onClearAllHistory={async () => {
+                    await clearTakeoutArchive(takeoutScope);
+                    clearTakeoutImportCheckpoint();
+                    setTakeoutCheckpoint(null);
+                    setIDBValue(`takeout_history::${takeoutScope}`, { source: 'google_takeout', count: 0, items: [] });
+                    if (user) {
+                      await Promise.allSettled([api.clearHistory(), api.clearImportedHistory()]);
+                    }
+                    void qc.invalidateQueries({ queryKey: ['history'] });
+                    void qc.invalidateQueries({ queryKey: ['imported-history'] });
+                    void qc.invalidateQueries({ queryKey: ['home'] });
                   }}
                   externalQuery={historyFilter}
                   externalTypeFilter={historyTypeFilter}
@@ -1457,159 +1713,263 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
             )}
           </div>
 
-          {section === 'downloads' && (
-            <div className="rounded-xl bg-[#f5f5f5] dark:bg-[#1a1a1a] px-3.5 py-2.5 space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">
-                  {formatBytes(dlStorageStats.usedBytes || downloads.reduce((acc, d) => acc + (d.totalBytes || d.bytesDownloaded || 0), 0))} used
-                </span>
-                <span className="text-[#606060] dark:text-[#aaaaaa]">
-                  {downloads.length} offline {downloads.length === 1 ? 'file' : 'files'}
-                  {dlStorageStats.availableBytes !== null ? ` • ${formatBytes(dlStorageStats.availableBytes)} free` : ''}
-                </span>
+          {section === 'downloads' && (() => {
+            const qStats = getDownloadQueueStats(user?.id);
+            return (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-[#f5f5f5] dark:bg-[#1a1a1a] px-3.5 py-2.5 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-[#0f0f0f] dark:text-[#f1f1f1]">
+                      {formatBytes(dlStorageStats.usedBytes || downloads.reduce((acc, d) => acc + (d.totalBytes || d.bytesDownloaded || 0), 0))} used
+                    </span>
+                    <span className="text-[#606060] dark:text-[#aaaaaa]">
+                      {qStats.completed} saved
+                      {qStats.active > 0 ? ` • ${qStats.active} downloading` : ''}
+                      {qStats.queued > 0 ? ` • ${qStats.queued} queued` : ''}
+                      {qStats.failed > 0 ? ` • ${qStats.failed} failed` : ''}
+                      {dlStorageStats.availableBytes !== null ? ` • ${formatBytes(dlStorageStats.availableBytes)} free` : ''}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#3ea6ff] transition-all"
+                      style={{
+                        width: `${
+                          downloads.length === 0
+                            ? 0
+                            : dlStorageStats.availableBytes && dlStorageStats.availableBytes > 0
+                            ? Math.max(4, Math.min(100, Math.round((dlStorageStats.usedBytes / (dlStorageStats.usedBytes + dlStorageStats.availableBytes)) * 100)))
+                            : 18
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </div>
+                {downloads.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                      {([
+                        { id: 'all', label: `All (${qStats.total})` },
+                        { id: 'completed', label: `Saved (${qStats.completed})` },
+                        { id: 'active', label: `Queue (${qStats.active + qStats.queued + qStats.paused})` },
+                        { id: 'failed', label: `Failed (${qStats.failed})` },
+                      ] as const).map((chip) => (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => setDownloadFilter(chip.id)}
+                          className={`px-3 h-8 rounded-[8px] text-[12px] font-medium whitespace-nowrap ${
+                            downloadFilter === chip.id
+                              ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                              : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1]'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2 text-xs">
+                      {qStats.failed > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void clearFailedDownloads(user?.id).then((n) => showToast(`Cleared ${n} failed download${n === 1 ? '' : 's'}`))}
+                          className="px-3 py-1 rounded-full bg-red-500/10 text-red-500 font-medium"
+                        >
+                          Clear failed
+                        </button>
+                      )}
+                      {confirmClearDownloads ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmClearDownloads(false);
+                              void clearAllDownloads(user?.id).then((n) => showToast(`Deleted ${n} download${n === 1 ? '' : 's'}`));
+                            }}
+                            className="px-3 py-1 rounded-full bg-red-600 text-white font-semibold"
+                          >
+                            Confirm delete all
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearDownloads(false)}
+                            className="px-2 py-1 rounded-full bg-[#f2f2f2] dark:bg-[#272727]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearDownloads(true)}
+                          className="px-3 py-1 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#606060] dark:text-[#aaaaaa] hover:text-red-500 font-medium"
+                        >
+                          Delete all
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#3ea6ff] transition-all"
-                  style={{
-                    width: `${
-                      downloads.length === 0
-                        ? 0
-                        : dlStorageStats.availableBytes && dlStorageStats.availableBytes > 0
-                        ? Math.max(4, Math.min(100, Math.round((dlStorageStats.usedBytes / (dlStorageStats.usedBytes + dlStorageStats.availableBytes)) * 100)))
-                        : 18
-                    }%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {downloads.length === 0 ? (
             <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] p-5 text-sm text-[#606060] dark:text-[#aaaaaa]">
               No offline downloads yet. Open any authorized TubePlus Creator upload and tap Download to save it for offline viewing.
             </div>
-          ) : (
-            <div className="space-y-3">
-              {(section === 'library' ? downloads.slice(0, 4) : downloads).map((dl) => (
-                <div
-                  key={dl.videoId}
-                  className="py-1 sm:p-3 sm:rounded-xl sm:border sm:border-black/[0.08] sm:dark:border-white/[0.08] sm:bg-[#f7f7f7] sm:dark:bg-[#181818] flex flex-col gap-2.5"
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <Link
-                      to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
-                      className="relative w-[152px] sm:w-40 aspect-video rounded-[8px] overflow-hidden bg-[#222] shrink-0"
-                    >
-                      {dl.thumbnailUrl ? (
-                        <img
-                          src={resolveMediaUrl(dl.thumbnailUrl)}
-                          alt={dl.title}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-[#888]">
-                          <Play className="w-5 h-5" />
-                        </div>
-                      )}
-                      {dl.durationSeconds > 0 && (
-                        <span className="absolute bottom-1.5 right-1.5 px-1.5 py-[1px] rounded-[4px] bg-black/80 text-white text-[11px] font-medium tabular-nums">
-                          {formatDuration(dl.durationSeconds)}
-                        </span>
-                      )}
-                    </Link>
-                    <div className="min-w-0 flex-1">
+          ) : (() => {
+            const baseList =
+              section === 'downloads'
+                ? downloads.filter((d) => {
+                    if (downloadFilter === 'completed') return d.status === 'completed';
+                    if (downloadFilter === 'active') return d.status === 'downloading' || d.status === 'queued' || d.status === 'paused';
+                    if (downloadFilter === 'failed') return d.status === 'failed';
+                    return true;
+                  })
+                : downloads.slice(0, 4);
+            if (baseList.length === 0) {
+              return (
+                <div className="rounded-xl border border-dashed border-black/10 dark:border-white/10 p-5 text-xs text-[#606060] dark:text-[#aaaaaa] text-center">
+                  No downloads match this filter.
+                </div>
+              );
+            }
+            return (
+              <div className="space-y-3">
+                {baseList.map((dl) => (
+                  <div
+                    key={dl.videoId}
+                    className="py-1 sm:p-3 sm:rounded-xl sm:border sm:border-black/[0.08] sm:dark:border-white/[0.08] sm:bg-[#f7f7f7] sm:dark:bg-[#181818] flex flex-col gap-2.5"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
                       <Link
                         to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
-                        className="text-[14px] font-medium leading-[19px] line-clamp-2 hover:underline text-[#0f0f0f] dark:text-[#f1f1f1]"
+                        className="relative w-[152px] sm:w-40 aspect-video rounded-[8px] overflow-hidden bg-[#222] shrink-0"
                       >
-                        {dl.title}
+                        <OfflineDownloadThumb videoId={dl.videoId} thumbnailUrl={dl.thumbnailUrl} alt={dl.title} />
+                        {dl.durationSeconds > 0 && (
+                          <span className="absolute bottom-1.5 right-1.5 px-1.5 py-[1px] rounded-[4px] bg-black/80 text-white text-[11px] font-medium tabular-nums">
+                            {formatDuration(dl.durationSeconds)}
+                          </span>
+                        )}
                       </Link>
-                      <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] mt-1 truncate">
-                        {dl.channelName} • {dl.quality} •{' '}
-                        {dl.totalBytes > 0 ? formatBytes(dl.totalBytes) : formatBytes(dl.bytesDownloaded)}
-                      </div>
-                      <div className="text-[11px] mt-0.5 text-[#3ea6ff] dark:text-[#3ea6ff]">
-                        {dl.status === 'completed'
-                          ? dl.offlineCached === false
-                            ? 'Synced — tap Save file to cache offline'
-                            : 'Ready for offline playback'
-                          : dl.status === 'downloading'
-                          ? `Downloading (${dl.progress}%)`
-                          : dl.status === 'paused'
-                          ? `Paused (${dl.progress}%)`
-                          : dl.error || 'Failed'}
+                      <div className="min-w-0 flex-1">
+                        <Link
+                          to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
+                          className="text-[14px] font-medium leading-[19px] line-clamp-2 hover:underline text-[#0f0f0f] dark:text-[#f1f1f1]"
+                        >
+                          {dl.title}
+                        </Link>
+                        <div className="text-[12px] text-[#606060] dark:text-[#aaaaaa] mt-1 truncate">
+                          {dl.channelName} • {dl.quality} •{' '}
+                          {dl.totalBytes > 0 ? formatBytes(dl.totalBytes) : formatBytes(dl.bytesDownloaded)}
+                        </div>
+                        {dl.description && (
+                          <p className="text-[11px] text-[#606060] dark:text-[#888888] line-clamp-1 mt-0.5">
+                            {dl.description}
+                          </p>
+                        )}
+                        <div className={`text-[11px] mt-0.5 ${dl.status === 'failed' ? 'text-red-500' : 'text-[#3ea6ff]'}`}>
+                          {dl.status === 'completed'
+                            ? dl.offlineCached === false
+                              ? 'Synced — tap Save file to cache offline'
+                              : 'Ready for offline playback'
+                            : dl.status === 'downloading'
+                            ? `Downloading (${dl.progress}%)${dl.speedBytesPerSec ? ` • ${formatBytes(dl.speedBytesPerSec)}/s` : ''}`
+                            : dl.status === 'queued'
+                            ? 'Queued — waiting for active download slot'
+                            : dl.status === 'paused'
+                            ? `Paused (${dl.progress}%${dl.bytesDownloaded > 0 ? ` • ${formatBytes(dl.bytesDownloaded)} saved` : ''})`
+                            : dl.error || 'Failed'}
+                        </div>
+                        {(dl.status === 'downloading' || dl.status === 'paused' || dl.status === 'failed') && (
+                          <div className="w-full max-w-xs h-1.5 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden mt-1.5">
+                            <div
+                              className={`h-full transition-all ${dl.status === 'failed' ? 'bg-red-500' : 'bg-[#ff0033]'}`}
+                              style={{ width: `${Math.max(4, dl.progress || 0)}%` }}
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {dl.status === 'completed' && (
-                      <>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {dl.status === 'completed' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void saveOfflineDownloadToDevice(dl.videoId, user?.id).then((ok) => {
+                                if (!ok) showToast('File could not be saved again');
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Save file</span>
+                          </button>
+                          <Link
+                            to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#ff0000] text-white text-xs font-medium"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                            <span>Play Offline</span>
+                          </Link>
+                        </>
+                      )}
+                      {dl.status === 'downloading' && (
+                        <button
+                          type="button"
+                          onClick={() => void pauseAuthorizedDownload(dl.videoId, user?.id)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                        >
+                          <Pause className="w-3.5 h-3.5" />
+                          <span>Pause</span>
+                        </button>
+                      )}
+                      {(dl.status === 'paused' || dl.status === 'failed') && (
                         <button
                           type="button"
                           onClick={() =>
-                            void saveOfflineDownloadToDevice(dl.videoId).then((ok) => {
-                              if (!ok) showToast('File could not be saved again');
-                            })
+                            void retryAuthorizedDownload(dl.videoId, user?.id).catch((err) =>
+                              showToast(err instanceof Error ? err.message : 'Unable to resume download'),
+                            )
                           }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] text-xs font-medium"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Save file</span>
-                        </button>
-                        <Link
-                          to={`/watch/${encodeURIComponent(dl.videoId)}?offline=1`}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#ff0000] text-white text-xs font-medium"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#065fd4] text-white text-xs font-medium"
                         >
                           <Play className="w-3.5 h-3.5" />
-                          <span>Play Offline</span>
-                        </Link>
-                      </>
-                    )}
-                    {dl.status === 'downloading' && (
+                          <span>{dl.status === 'paused' ? 'Resume' : 'Retry'}</span>
+                        </button>
+                      )}
+                      {(dl.status === 'downloading' || dl.status === 'queued' || dl.status === 'paused') && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void cancelAuthorizedDownload(dl.videoId, user?.id).then(() => showToast('Download cancelled'))
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                        >
+                          <span>Cancel</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void pauseAuthorizedDownload(dl.videoId)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
+                        onClick={async () => {
+                          await deleteAuthorizedDownload(dl.videoId, user?.id);
+                          showToast('Offline download deleted');
+                        }}
+                        className="p-2 rounded-full bg-red-500/10 text-red-500 hover:bg-red-500/20"
+                        title="Delete offline video"
+                        aria-label="Delete offline video"
                       >
-                        <Pause className="w-3.5 h-3.5" />
-                        <span>Pause</span>
+                        <Trash2 className="w-4 h-4" />
                       </button>
-                    )}
-                    {(dl.status === 'paused' || dl.status === 'failed') && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void startAuthorizedDownload(
-                            dl.video,
-                            dl.quality,
-                            dl.downloadUrl || resolveMediaUrl(dl.video.streamUrl || dl.video.mp4Url),
-                            user?.id || 'guest'
-                          ).catch((err) => showToast(err instanceof Error ? err.message : 'Unable to resume download'))
-                        }
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#065fd4] text-white text-xs font-medium"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>{dl.status === 'paused' ? 'Resume' : 'Retry'}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await deleteAuthorizedDownload(dl.videoId);
-                        showToast('Offline download deleted');
-                      }}
-                      className="p-2 rounded-full bg-red-500/10 text-red-500 hover:bg-red-500/20"
-                      title="Delete offline video"
-                      aria-label="Delete offline video"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            );
+          })()}
         </section>
       )}
 

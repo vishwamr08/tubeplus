@@ -121,7 +121,7 @@ interface VideoPlayerProps {
   initialTimeSeconds?: number;
   variant?: 'default' | 'shorts';
   onPlaybackStart?: (currentTimeSeconds: number, durationSeconds: number) => void;
-  onProgress?: (seconds: number, duration: number, watchedDeltaSeconds?: number) => void;
+  onProgress?: (seconds: number, duration: number, watchedDeltaSeconds?: number, isFlushing?: boolean) => void;
   onPlayStateChange?: (playing: boolean, currentTimeSeconds: number) => void;
   onSeeked?: (currentTimeSeconds: number) => void;
   onMinimize?: (currentTimeSeconds: number) => void;
@@ -219,6 +219,8 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
   const hlsRef = useRef<HlsType | null>(null);
   const suppressSyncEmitRef = useRef(false);
   const latestTimeRef = useRef(initialTimeSeconds || 0);
+  const latestDurationRef = useRef(video.durationSeconds || 0);
+  const initialSeekAppliedForRef = useRef('');
   const autoPlayRef = useRef(autoPlay);
   autoPlayRef.current = autoPlay;
   const lockedSourcesRef = useRef<{ key: string; hls: string; direct: string }>({ key: '', hls: '', direct: '' });
@@ -258,7 +260,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     if (!forceFlush && deltaSec < 4 && curSec < 4) return;
     pendingWatchedMsRef.current = Math.max(0, pendingWatchedMsRef.current - deltaSec * 1000);
     lastProgressReportMsRef.current = now;
-    onProgressRef.current?.(curSec, durSec, deltaSec);
+    onProgressRef.current?.(curSec, durSec, deltaSec, forceFlush);
   };
 
   useEffect(() => {
@@ -533,9 +535,37 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     setYtFallbackIframe(false);
     setPlaying(false);
     latestTimeRef.current = initialTimeSeconds || 0;
+    latestDurationRef.current = video.durationSeconds || 0;
+    initialSeekAppliedForRef.current = '';
     setCurrentTime(initialTimeSeconds || 0);
     setDuration(video.durationSeconds || 0);
   }, [video.id, isYouTube, video.availabilityStatus]);
+
+  // Apply asynchronously resolved resume position once before the user has progressed past 2s
+  useEffect(() => {
+    if (!initialTimeSeconds || initialTimeSeconds <= 2) return;
+    if (initialSeekAppliedForRef.current === video.id) return;
+    if (latestTimeRef.current > 2) {
+      initialSeekAppliedForRef.current = video.id;
+      return;
+    }
+    latestTimeRef.current = initialTimeSeconds;
+    setCurrentTime(initialTimeSeconds);
+    if (isYouTube && ytReadyRef.current && ytPlayerRef.current) {
+      try {
+        ytPlayerRef.current.seekTo?.(initialTimeSeconds, true);
+        initialSeekAppliedForRef.current = video.id;
+      } catch {
+        // ignore unready iframe
+      }
+    } else if (!isYouTube && videoRef.current && videoRef.current.readyState >= 1) {
+      const dur = videoRef.current.duration || 0;
+      if (dur === 0 || initialTimeSeconds < dur - 2) {
+        videoRef.current.currentTime = initialTimeSeconds;
+        initialSeekAppliedForRef.current = video.id;
+      }
+    }
+  }, [initialTimeSeconds, video.id, isYouTube]);
 
   // Network offline / online auto-recovery
   useEffect(() => {
@@ -632,7 +662,18 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
               iframe.className = 'w-full h-full border-0 relative z-0';
             }
             const d = e.target.getDuration();
-            if (d > 0) setDuration(d);
+            if (d > 0) {
+              latestDurationRef.current = d;
+              setDuration(d);
+            }
+            if (latestTimeRef.current > 2 && initialSeekAppliedForRef.current !== video.id && (d === 0 || latestTimeRef.current < d - 2)) {
+              try {
+                e.target.seekTo?.(latestTimeRef.current, true);
+                initialSeekAppliedForRef.current = video.id;
+              } catch {
+                // ignore
+              }
+            }
             try {
               const lvls = e.target.getAvailableQualityLevels?.() || [];
               if (deviceSettings.dataSaverEnabled && lvls.includes('medium')) {
@@ -665,8 +706,11 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
                 const cur = ytPlayerRef.current.getCurrentTime();
                 const dur = ytPlayerRef.current.getDuration() || video.durationSeconds;
                 latestTimeRef.current = cur;
+                if (dur > 0) {
+                  latestDurationRef.current = dur;
+                  setDuration(dur);
+                }
                 setCurrentTime(cur);
-                if (dur > 0) setDuration(dur);
                 if (state === 1) {
                   markRealPlaybackActive(cur, dur);
                   accumulateAndMaybeReport(cur, dur, false);
@@ -748,22 +792,24 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     }
 
     const handlePageHide = () => {
-      accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
+      accumulateAndMaybeReport(latestTimeRef.current, latestDurationRef.current || video.durationSeconds || 0, true);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
+        accumulateAndMaybeReport(latestTimeRef.current, latestDurationRef.current || video.durationSeconds || 0, true);
       }
     };
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       destroyed = true;
       ytReadyRef.current = false;
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
+      accumulateAndMaybeReport(latestTimeRef.current, latestDurationRef.current || video.durationSeconds || 0, true);
       window.clearInterval(progressTimer);
       window.clearInterval(readyPoll);
       window.clearTimeout(loadTimeout);
@@ -918,21 +964,23 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     }
 
     const handlePageHide = () => {
-      accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
+      accumulateAndMaybeReport(latestTimeRef.current, latestDurationRef.current || video.durationSeconds || 0, true);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
+        accumulateAndMaybeReport(latestTimeRef.current, latestDurationRef.current || video.durationSeconds || 0, true);
       }
     };
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       cancelled = true;
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      accumulateAndMaybeReport(latestTimeRef.current, duration || video.durationSeconds || 0, true);
+      accumulateAndMaybeReport(latestTimeRef.current, latestDurationRef.current || video.durationSeconds || 0, true);
       hlsRef.current?.destroy();
       hlsRef.current = null;
     };
@@ -1399,7 +1447,10 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
         onWaiting={() => setMediaLoading(true)}
         onLoadedMetadata={() => {
           setMediaLoading(false);
-          if (videoRef.current?.duration) setDuration(videoRef.current.duration);
+          if (videoRef.current?.duration) {
+            latestDurationRef.current = videoRef.current.duration;
+            setDuration(videoRef.current.duration);
+          }
         }}
         onCanPlay={() => setMediaLoading(false)}
         onPlay={() => {
@@ -1437,7 +1488,10 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
           if (!el) return;
           latestTimeRef.current = el.currentTime;
           setCurrentTime(el.currentTime);
-          if (el.duration) setDuration(el.duration);
+          if (el.duration) {
+            latestDurationRef.current = el.duration;
+            setDuration(el.duration);
+          }
           if (!el.paused && !el.ended && el.currentTime > 0.25) {
             markRealPlaybackActive(el.currentTime, el.duration || video.durationSeconds || 0);
             accumulateAndMaybeReport(el.currentTime, el.duration || video.durationSeconds || 0, false);

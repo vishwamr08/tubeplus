@@ -76,8 +76,9 @@ func (s *EphemeralStore) EnableSnapshot(filePath string) error {
 	return nil
 }
 
-// triggerAsyncSnapshot requests an out-of-band snapshot save without blocking HTTP handlers.
-func (s *EphemeralStore) triggerAsyncSnapshot() {
+// triggerAsyncSnapshotLocked requests an out-of-band snapshot save while the caller holds s.mu.
+func (s *EphemeralStore) triggerAsyncSnapshotLocked() {
+	s.snapSeq++
 	if s.triggerSnapCh == nil {
 		return
 	}
@@ -85,6 +86,13 @@ func (s *EphemeralStore) triggerAsyncSnapshot() {
 	case s.triggerSnapCh <- struct{}{}:
 	default:
 	}
+}
+
+// triggerAsyncSnapshot requests an out-of-band snapshot save without blocking HTTP handlers.
+func (s *EphemeralStore) triggerAsyncSnapshot() {
+	s.mu.Lock()
+	s.triggerAsyncSnapshotLocked()
+	s.mu.Unlock()
 }
 
 // SetRemoteSnapshotSave registers an optional callback invoked after a changed snapshot is written locally.
@@ -163,10 +171,16 @@ func (s *EphemeralStore) applySnapshotLocked(snap *storeSnapshot) {
 	}
 	if snap.ImportedHistory != nil {
 		s.importedHistory = snap.ImportedHistory
+		s.importedKeys = make(map[string]map[string]struct{}, len(snap.ImportedHistory))
+		s.importedStats = make(map[string]importedHistoryCachedStats, len(snap.ImportedHistory))
 	}
 	if snap.RecoveryReports != nil {
 		s.recoveryReports = snap.RecoveryReports
 	}
+}
+
+func (s *EphemeralStore) markSnapshotDirtyLocked() {
+	s.snapSeq++
 }
 
 // LoadSnapshotBytes hydrates runtime state from serialized snapshot JSON bytes.
@@ -195,7 +209,9 @@ func (s *EphemeralStore) SaveSnapshot() error {
 	saveRemoteFn := s.saveRemoteFn
 	prevHash := s.lastSnapHash
 	hasHash := s.hasSnapHash
-	if path == "" {
+	seq := s.snapSeq
+	lastSavedSeq := s.lastSavedSeq
+	if path == "" || (hasHash && seq == lastSavedSeq) {
 		s.mu.RUnlock()
 		return nil
 	}
@@ -232,6 +248,11 @@ func (s *EphemeralStore) SaveSnapshot() error {
 	}
 	hash := sha256.Sum256(raw)
 	if hasHash && hash == prevHash {
+		s.mu.Lock()
+		if seq > s.lastSavedSeq {
+			s.lastSavedSeq = seq
+		}
+		s.mu.Unlock()
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -247,6 +268,9 @@ func (s *EphemeralStore) SaveSnapshot() error {
 	s.mu.Lock()
 	s.lastSnapHash = hash
 	s.hasSnapHash = true
+	if seq > s.lastSavedSeq {
+		s.lastSavedSeq = seq
+	}
 	s.mu.Unlock()
 	if saveRemoteFn != nil {
 		return saveRemoteFn(path)

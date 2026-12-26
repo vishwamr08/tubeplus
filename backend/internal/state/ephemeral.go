@@ -49,14 +49,30 @@ type EphemeralStore struct {
 	downloads       map[string]map[string]models.DownloadRecord
 	recFeedback     map[string][]models.RecommendationFeedback
 	importedHistory map[string]models.ImportedWatchHistoryRecord
+	importedKeys    map[string]map[string]struct{}
+	importedStats   map[string]importedHistoryCachedStats
 	recoveryReports map[string]models.HistoryRecoveryReport
 	snapshotPath    string
+	snapSeq         uint64
+	lastSavedSeq    uint64
 	stopSnapshot    chan struct{}
 	triggerSnapCh   chan struct{}
 	snapWriteMu     sync.Mutex
 	lastSnapHash    [32]byte
 	hasSnapHash     bool
 	saveRemoteFn    func(string) error
+}
+
+type importedHistoryCachedStats struct {
+	uniqueVideos     int
+	unavailableCount int
+	deletedCount     int
+	privateCount     int
+	missingTimeCount int
+	earliest         *time.Time
+	latest           *time.Time
+	topChannels      []string
+	entryCount       int
 }
 
 type passwordResetEntry struct {
@@ -92,6 +108,8 @@ func NewEphemeralStore() *EphemeralStore {
 		downloads:       make(map[string]map[string]models.DownloadRecord),
 		recFeedback:     make(map[string][]models.RecommendationFeedback),
 		importedHistory: make(map[string]models.ImportedWatchHistoryRecord),
+		importedKeys:    make(map[string]map[string]struct{}),
+		importedStats:   make(map[string]importedHistoryCachedStats),
 		triggerSnapCh:   make(chan struct{}, 1),
 	}
 	s.seed()
@@ -669,7 +687,9 @@ func (s *EphemeralStore) RecordWatchHistoryWithStats(_ context.Context, userID, 
 	}
 	shouldSnap := !exists || completed
 	if shouldSnap {
-		s.triggerAsyncSnapshot()
+		s.triggerAsyncSnapshotLocked()
+	} else {
+		s.markSnapshotDirtyLocked()
 	}
 	return nil
 }
@@ -708,6 +728,7 @@ func (s *EphemeralStore) ListWatchHistory(_ context.Context, userID string) ([]m
 func (s *EphemeralStore) ClearWatchHistory(_ context.Context, userID string) error {
 	s.mu.Lock()
 	delete(s.history, userID)
+	s.markSnapshotDirtyLocked()
 	s.mu.Unlock()
 	s.triggerAsyncSnapshot()
 	return nil

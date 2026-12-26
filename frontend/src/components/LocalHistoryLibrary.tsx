@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
@@ -61,6 +61,8 @@ interface LocalHistoryLibraryProps {
   onImportTakeoutFile?: (file: File) => void;
   takeoutPending?: boolean;
   onDeleteTubePlusItem?: (videoId: string) => void;
+  onDeleteImportedItem?: (videoId: string) => void;
+  onClearAllHistory?: () => Promise<void> | void;
   externalQuery?: string;
   externalTypeFilter?: 'all' | 'videos' | 'shorts';
   onExternalTypeFilterChange?: (next: 'all' | 'videos' | 'shorts') => void;
@@ -213,6 +215,8 @@ export function LocalHistoryLibrary({
   onImportTakeoutFile,
   takeoutPending = false,
   onDeleteTubePlusItem,
+  onDeleteImportedItem,
+  onClearAllHistory,
   externalQuery,
   externalTypeFilter,
   onExternalTypeFilterChange,
@@ -224,10 +228,13 @@ export function LocalHistoryLibrary({
   const [internalQuery, setInternalQuery] = useState('');
   const [internalTypeFilter, setInternalTypeFilter] = useState<'all' | 'videos' | 'shorts'>('all');
   const [availabilityFilter, setAvailabilityFilter] = useState<'all' | VideoAvailability>('all');
+  const [dateGroupFilter, setDateGroupFilter] = useState<'all' | 'today' | 'yesterday' | 'week' | 'older'>('all');
+  const [uniqueOnly, setUniqueOnly] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [channelFilter, setChannelFilter] = useState<string>('all');
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const query = externalQuery !== undefined ? externalQuery : internalQuery;
   const typeFilter = externalTypeFilter !== undefined ? externalTypeFilter : internalTypeFilter;
@@ -268,6 +275,8 @@ export function LocalHistoryLibrary({
         queryLocalHistory({
           q: query,
           availability: availabilityFilter,
+          dateGroup: dateGroupFilter,
+          uniqueOnly,
           source: sourceFilter,
           channel: channelFilter,
           type: typeFilter,
@@ -289,7 +298,7 @@ export function LocalHistoryLibrary({
     } finally {
       setLoading(false);
     }
-  }, [query, availabilityFilter, sourceFilter, channelFilter, typeFilter, accountFilter, sortOrder]);
+  }, [query, availabilityFilter, dateGroupFilter, uniqueOnly, sourceFilter, channelFilter, typeFilter, accountFilter, sortOrder]);
 
   useEffect(() => {
     void loadFirstPage();
@@ -312,13 +321,15 @@ export function LocalHistoryLibrary({
     };
   }, [loadFirstPage]);
 
-  const handleLoadMore = async () => {
+  const handleLoadMore = useCallback(async () => {
     if (loadingMore || !hasMore) return;
     setLoadingMore(true);
     try {
       const res = await queryLocalHistory({
         q: query,
         availability: availabilityFilter,
+        dateGroup: dateGroupFilter,
+        uniqueOnly,
         source: sourceFilter,
         channel: channelFilter,
         type: typeFilter,
@@ -342,7 +353,22 @@ export function LocalHistoryLibrary({
     } finally {
       setLoadingMore(false);
     }
-  };
+  }, [loadingMore, hasMore, query, availabilityFilter, dateGroupFilter, uniqueOnly, sourceFilter, channelFilter, typeFilter, accountFilter, sortOrder, items.length]);
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          void handleLoadMore();
+        }
+      },
+      { rootMargin: '400px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, handleLoadMore]);
 
   const handleOpenWatch = (ev: LocalWatchEvent) => {
     if (ev.sourceId.startsWith('missing_') || !ev.videoId) {
@@ -476,8 +502,18 @@ export function LocalHistoryLibrary({
 
   const handleDeleteSelected = async () => {
     if (selectedIds.size === 0) return;
-    const count = selectedIds.size;
-    await deleteLocalHistoryEventsBulk(Array.from(selectedIds));
+    const ids = Array.from(selectedIds);
+    const idSet = new Set(ids);
+    const targets = items.filter((e) => idSet.has(e.eventId));
+    const count = ids.length;
+    await deleteLocalHistoryEventsBulk(ids);
+    for (const ev of targets) {
+      if (ev.source === 'tubeplus' && onDeleteTubePlusItem) {
+        onDeleteTubePlusItem(ev.videoId);
+      } else if (ev.source !== 'tubeplus' && onDeleteImportedItem) {
+        onDeleteImportedItem(ev.eventId || ev.videoId);
+      }
+    }
     setSelectedIds(new Set());
     setSelectMode(false);
     showToast(`Removed ${count.toLocaleString()} selected event${count === 1 ? '' : 's'}`);
@@ -485,10 +521,13 @@ export function LocalHistoryLibrary({
 
   const handleConfirmClearAll = async () => {
     await clearAllLocalHistory();
+    if (onClearAllHistory) {
+      await onClearAllHistory();
+    }
     setSelectedIds(new Set());
     setSelectMode(false);
     setConfirmClearOpen(false);
-    showToast('Cleared local watch history library');
+    showToast('Cleared watch history');
   };
 
   const handleConfirmClearAccount = async () => {
@@ -503,7 +542,8 @@ export function LocalHistoryLibrary({
     const groups: Array<{ label: string; items: LocalWatchEvent[] }> = [];
     const byLabel = new Map<string, LocalWatchEvent[]>();
     for (const ev of items) {
-      const label = getHistoryDateGroupLabel(ev.watchedAt, ev.dateLabel, ev.timestampPrecision);
+      const tsForGroup = sortOrder === 'newest' ? ev.lastWatchedAt || ev.watchedAt : ev.watchedAt;
+      const label = getHistoryDateGroupLabel(tsForGroup, ev.dateLabel, ev.timestampPrecision);
       let arr = byLabel.get(label);
       if (!arr) {
         arr = [];
@@ -513,7 +553,7 @@ export function LocalHistoryLibrary({
       arr.push(ev);
     }
     return groups;
-  }, [items]);
+  }, [items, sortOrder]);
 
   const sourceOptions = useMemo(() => {
     const keys = Object.keys(report?.sources || {});
@@ -958,6 +998,39 @@ export function LocalHistoryLibrary({
               </button>
             ))}
             <span className="h-5 w-px bg-black/15 dark:bg-white/15 shrink-0" aria-hidden="true" />
+            {([
+              { id: 'all', label: 'All dates' },
+              { id: 'today', label: 'Today only' },
+              { id: 'yesterday', label: 'Yesterday' },
+              { id: 'week', label: 'This week' },
+              { id: 'older', label: 'Older' },
+            ] as const).map((dc) => (
+              <button
+                key={dc.id}
+                type="button"
+                onClick={() => setDateGroupFilter(dc.id)}
+                className={`px-3 h-8 rounded-[8px] text-[12px] font-medium whitespace-nowrap ${
+                  dateGroupFilter === dc.id
+                    ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                    : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1]'
+                }`}
+              >
+                {dc.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setUniqueOnly((u) => !u)}
+              aria-pressed={uniqueOnly}
+              className={`px-3 h-8 rounded-[8px] text-[12px] font-medium whitespace-nowrap shrink-0 ${
+                uniqueOnly
+                  ? 'bg-[#065fd4] text-white dark:bg-[#3ea6ff] dark:text-[#0f0f0f]'
+                  : 'bg-[#f2f2f2] text-[#0f0f0f] dark:bg-[#272727] dark:text-[#f1f1f1]'
+              }`}
+            >
+              Unique only
+            </button>
+            <span className="h-5 w-px bg-black/15 dark:bg-white/15 shrink-0" aria-hidden="true" />
             {(['all', 'available', 'deleted', 'private', 'unavailable'] as const).map((status) => (
               <button
                 key={status}
@@ -1076,10 +1149,18 @@ export function LocalHistoryLibrary({
                 {group.items.map((ev) => {
                   const selected = selectedIds.has(ev.eventId);
                   const timeLabel = formatHistoryEventTimeLabel(
-                    ev.watchedAt,
+                    sortOrder === 'newest' ? ev.lastWatchedAt || ev.watchedAt : ev.watchedAt,
                     ev.dateLabel,
                     ev.timestampPrecision,
                   );
+                  const resumePos =
+                    !ev.completed &&
+                    ev.availability === 'available' &&
+                    typeof ev.positionSeconds === 'number' &&
+                    ev.positionSeconds >= 5 &&
+                    (ev.durationSeconds === 0 || ev.positionSeconds < ev.durationSeconds - 5)
+                      ? ev.positionSeconds
+                      : 0;
                   return (
                     <article
                       key={ev.eventId}
@@ -1145,6 +1226,15 @@ export function LocalHistoryLibrary({
                               Completed
                             </span>
                           )}
+                          {resumePos > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenWatch(ev)}
+                              className="px-1.5 py-0.5 rounded bg-[#ff0033]/12 text-[#ff0033] text-[10px] font-semibold hover:underline"
+                            >
+                              Resume {formatDurationBadge(resumePos)}
+                            </button>
+                          )}
                           {ev.availability !== 'available' && (
                             <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold capitalize">
                               {ev.availability}
@@ -1168,7 +1258,7 @@ export function LocalHistoryLibrary({
           ))}
 
           {hasMore && (
-            <div className="pt-2 flex justify-center">
+            <div ref={sentinelRef} className="pt-2 flex justify-center">
               <button
                 type="button"
                 onClick={() => void handleLoadMore()}
@@ -1254,6 +1344,8 @@ export function LocalHistoryLibrary({
                 void deleteLocalHistoryEvent(ev.eventId).then(() => {
                   if (ev.source === 'tubeplus' && onDeleteTubePlusItem) {
                     onDeleteTubePlusItem(ev.videoId);
+                  } else if (ev.source !== 'tubeplus' && onDeleteImportedItem) {
+                    onDeleteImportedItem(ev.eventId || ev.videoId);
                   }
                   showToast('Removed from history');
                 });

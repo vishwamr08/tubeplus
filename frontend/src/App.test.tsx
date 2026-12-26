@@ -1666,7 +1666,7 @@ describe('TubePlus Platform UI', () => {
           download: 'Creator Studio Sample Upload.mp4',
         },
       ]);
-      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(fetchSpy.mock.calls.filter(([u]) => String(u).includes('/download'))).toHaveLength(3);
       expect(upsertSpy).toHaveBeenCalled();
     } finally {
       HTMLAnchorElement.prototype.click = origClick;

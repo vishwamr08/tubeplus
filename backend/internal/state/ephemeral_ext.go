@@ -77,7 +77,10 @@ func (s *EphemeralStore) DeleteUserAccount(_ context.Context, userID string) err
 	delete(s.downloads, userID)
 	delete(s.recFeedback, userID)
 	delete(s.importedHistory, userID)
+	delete(s.importedKeys, userID)
+	delete(s.importedStats, userID)
 	delete(s.recoveryReports, userID)
+	s.markSnapshotDirtyLocked()
 	for plID, pl := range s.playlists {
 		if pl.UserID == userID {
 			delete(s.playlists, plID)
@@ -296,6 +299,7 @@ func (s *EphemeralStore) DeleteWatchHistoryItem(_ context.Context, userID, video
 	if m, ok := s.history[userID]; ok {
 		delete(m, videoID)
 	}
+	s.markSnapshotDirtyLocked()
 	s.mu.Unlock()
 	s.triggerAsyncSnapshot()
 	return nil

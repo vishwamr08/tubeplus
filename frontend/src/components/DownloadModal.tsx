@@ -238,12 +238,18 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                   {existing.status === 'downloading' && (
                     <button
                       type="button"
-                      onClick={() => void pauseAuthorizedDownload(video.id)}
+                      onClick={() => void pauseAuthorizedDownload(video.id, user?.id)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
                     >
                       <Pause className="w-3.5 h-3.5" />
                       <span>Pause</span>
                     </button>
+                  )}
+                  {existing.status === 'queued' && (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-[#065fd4] dark:text-[#3ea6ff] font-medium">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Queued — starts automatically when a slot opens</span>
+                    </span>
                   )}
                   {(existing.status === 'paused' || existing.status === 'failed') && (
                     <button
@@ -256,11 +262,11 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                       <span>{starting ? 'Retrying...' : existing.status === 'paused' ? 'Resume' : 'Retry'}</span>
                     </button>
                   )}
-                  {(existing.status === 'downloading' || existing.status === 'paused') && (
+                  {(existing.status === 'downloading' || existing.status === 'queued' || existing.status === 'paused') && (
                     <button
                       type="button"
                       onClick={async () => {
-                        await cancelAuthorizedDownload(video.id);
+                        await cancelAuthorizedDownload(video.id, user?.id);
                         showToast('Download cancelled');
                       }}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-xs font-medium"
@@ -288,7 +294,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                       )}
                       <button
                         type="button"
-                        onClick={() => void saveOfflineDownloadToDevice(video.id).then((ok) => {
+                        onClick={() => void saveOfflineDownloadToDevice(video.id, user?.id).then((ok) => {
                           if (ok) showToast(existing.filename ? `Saved "${existing.filename}"` : 'Saved to device');
                           else showToast('File could not be saved again');
                         })}
@@ -310,7 +316,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
                   <button
                     type="button"
                     onClick={async () => {
-                      await deleteAuthorizedDownload(video.id);
+                      await deleteAuthorizedDownload(video.id, user?.id);
                       showToast('Download deleted');
                     }}
                     className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-red-500/10 text-red-500 text-xs font-medium"

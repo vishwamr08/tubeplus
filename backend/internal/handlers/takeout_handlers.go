@@ -120,7 +120,8 @@ func (s *Server) ImportTakeoutHistory(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = tmp.Close()
-		parseRes, parseErr = state.ParseGoogleTakeoutFileDetailed(tmpPath, filename)
+		preserveRepeated := r.URL.Query().Get("preserveRepeated") == "true" || r.URL.Query().Get("preserveRepeated") == "1"
+		parseRes, parseErr = state.ParseGoogleTakeoutFileDetailedWithOptions(tmpPath, filename, preserveRepeated)
 	} else {
 		var req struct {
 			Content  string `json:"content"`
@@ -138,7 +139,8 @@ func (s *Server) ImportTakeoutHistory(w http.ResponseWriter, r *http.Request) {
 		rawBytes := []byte(req.Content)
 		uploadBytes = int64(len(rawBytes))
 		filenameExt = strings.ToLower(filepath.Ext(req.Filename))
-		parseRes, parseErr = state.ParseGoogleTakeoutStreamDetailed(strings.NewReader(req.Content), uploadBytes, req.Filename)
+		preserveRepeated := r.URL.Query().Get("preserveRepeated") == "true" || r.URL.Query().Get("preserveRepeated") == "1"
+		parseRes, parseErr = state.ParseGoogleTakeoutStreamDetailedWithOptions(strings.NewReader(req.Content), uploadBytes, req.Filename, preserveRepeated)
 	}
 
 	if parseErr != nil {

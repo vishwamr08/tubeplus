@@ -43,9 +43,92 @@ func (s *EphemeralStore) SaveImportedHistoryWithMeta(_ context.Context, userID, 
 		TotalParsed: totalParsed,
 		Entries:     copied,
 	}
+	if s.importedKeys != nil {
+		delete(s.importedKeys, userID)
+	}
+	if s.importedStats != nil {
+		s.importedStats[userID] = computeImportedStatsLocked(copied)
+	}
+	s.markSnapshotDirtyLocked()
 	s.mu.Unlock()
 	s.triggerAsyncSnapshot()
 	return nil
+}
+
+func computeImportedStatsLocked(entries []models.ImportedWatchHistoryEntry) importedHistoryCachedStats {
+	chFreq := make(map[string]int)
+	sampleLimit := len(entries)
+	if sampleLimit > 15000 {
+		sampleLimit = 15000
+	}
+	for _, e := range entries[:sampleLimit] {
+		if ch := strings.TrimSpace(e.ChannelName); ch != "" {
+			chFreq[ch]++
+		}
+	}
+	type chCount struct {
+		name  string
+		count int
+	}
+	chList := make([]chCount, 0, len(chFreq))
+	for name, cnt := range chFreq {
+		chList = append(chList, chCount{name: name, count: cnt})
+	}
+	sort.Slice(chList, func(i, j int) bool {
+		if chList[i].count != chList[j].count {
+			return chList[i].count > chList[j].count
+		}
+		return chList[i].name < chList[j].name
+	})
+	topChannels := make([]string, 0, 8)
+	for i := 0; i < len(chList) && i < 8; i++ {
+		topChannels = append(topChannels, chList[i].name)
+	}
+
+	seenVideos := make(map[string]struct{}, len(entries))
+	unavailCount := 0
+	deletedCount := 0
+	privateCount := 0
+	missingTime := 0
+	var earliest *time.Time
+	var latest *time.Time
+	for _, e := range entries {
+		if e.VideoID != "" {
+			seenVideos[e.VideoID] = struct{}{}
+		}
+		switch DetectVideoAvailability(e.SourceID, e.Title, e.Availability) {
+		case "deleted":
+			deletedCount++
+		case "private":
+			privateCount++
+		case "unavailable":
+			unavailCount++
+		}
+		if e.TimestampPrecision == "unknown" || e.WatchedAt.IsZero() {
+			missingTime++
+		} else {
+			t := e.WatchedAt.UTC()
+			if earliest == nil || t.Before(*earliest) {
+				tc := t
+				earliest = &tc
+			}
+			if latest == nil || t.After(*latest) {
+				tc := t
+				latest = &tc
+			}
+		}
+	}
+	return importedHistoryCachedStats{
+		uniqueVideos:     len(seenVideos),
+		unavailableCount: unavailCount,
+		deletedCount:     deletedCount,
+		privateCount:     privateCount,
+		missingTimeCount: missingTime,
+		earliest:         earliest,
+		latest:           latest,
+		topChannels:      topChannels,
+		entryCount:       len(entries),
+	}
 }
 
 func (s *EphemeralStore) GetImportedHistory(ctx context.Context, userID string, limit int) (*models.ImportedWatchHistorySummary, error) {
@@ -149,36 +232,6 @@ func (s *EphemeralStore) QueryImportedHistory(_ context.Context, userID, query, 
 		}
 	}
 
-	// Compute top channels bounded across up to 15,000 most recent entries for O(1) snappy response
-	chFreq := make(map[string]int)
-	sampleLimit := len(rec.Entries)
-	if sampleLimit > 15000 {
-		sampleLimit = 15000
-	}
-	for _, e := range rec.Entries[:sampleLimit] {
-		if ch := strings.TrimSpace(e.ChannelName); ch != "" {
-			chFreq[ch]++
-		}
-	}
-	type chCount struct {
-		name  string
-		count int
-	}
-	chList := make([]chCount, 0, len(chFreq))
-	for name, cnt := range chFreq {
-		chList = append(chList, chCount{name: name, count: cnt})
-	}
-	sort.Slice(chList, func(i, j int) bool {
-		if chList[i].count != chList[j].count {
-			return chList[i].count > chList[j].count
-		}
-		return chList[i].name < chList[j].name
-	})
-	topChannels := make([]string, 0, 8)
-	for i := 0; i < len(chList) && i < 8; i++ {
-		topChannels = append(topChannels, chList[i].name)
-	}
-
 	importedAt := rec.ImportedAt
 	nextOffset := offset + len(items)
 	hasMore := nextOffset < totalMatched
@@ -186,47 +239,38 @@ func (s *EphemeralStore) QueryImportedHistory(_ context.Context, userID, query, 
 	if totalParsed < len(rec.Entries) {
 		totalParsed = len(rec.Entries)
 	}
-	seenVideos := make(map[string]struct{}, len(rec.Entries))
-	unavailCount := 0
-	deletedCount := 0
-	privateCount := 0
-	for _, e := range rec.Entries {
-		if e.VideoID != "" {
-			seenVideos[e.VideoID] = struct{}{}
-		}
-		switch DetectVideoAvailability(e.SourceID, e.Title, e.Availability) {
-		case "deleted":
-			deletedCount++
-		case "private":
-			privateCount++
-		case "unavailable":
-			unavailCount++
-		}
+	stats, hasStats := s.importedStats[userID]
+	if !hasStats || stats.entryCount != len(rec.Entries) {
+		stats = computeImportedStatsLocked(rec.Entries)
 	}
 	var latestRep *models.HistoryRecoveryReport
 	if s.recoveryReports != nil {
 		if rep, exists := s.recoveryReports[userID]; exists {
 			rc := rep
-			recomputeReportStatsLocked(&rc, rec.Entries)
+			applyStatsToReport(&rc, stats)
 			latestRep = &rc
 		}
+	}
+	topCh := stats.topChannels
+	if topCh == nil {
+		topCh = []string{}
 	}
 	return &models.ImportedWatchHistorySummary{
 		Source:           rec.Source,
 		ImportedAt:       &importedAt,
 		Count:            len(rec.Entries),
-		UniqueVideos:     len(seenVideos),
-		RepeatedViews:    maxInt(0, len(rec.Entries)-len(seenVideos)),
-		UnavailableCount: unavailCount,
-		DeletedCount:     deletedCount,
-		PrivateCount:     privateCount,
+		UniqueVideos:     stats.uniqueVideos,
+		RepeatedViews:    maxInt(0, len(rec.Entries)-stats.uniqueVideos),
+		UnavailableCount: stats.unavailableCount,
+		DeletedCount:     stats.deletedCount,
+		PrivateCount:     stats.privateCount,
 		TotalParsed:      totalParsed,
 		TotalMatched:     totalMatched,
 		Offset:           offset,
 		NextOffset:       nextOffset,
 		HasMore:          hasMore,
 		Items:            items,
-		TopChannels:      topChannels,
+		TopChannels:      topCh,
 		LatestReport:     latestRep,
 	}, nil
 }
@@ -236,15 +280,23 @@ func (s *EphemeralStore) DeleteImportedHistoryItem(_ context.Context, userID, vi
 	if s.importedHistory != nil {
 		if rec, ok := s.importedHistory[userID]; ok {
 			trimmedID := strings.TrimSpace(videoID)
-			filtered := rec.Entries[:0]
+			rawTarget := strings.TrimPrefix(trimmedID, "yt_")
+			filtered := make([]models.ImportedWatchHistoryEntry, 0, len(rec.Entries))
 			for _, e := range rec.Entries {
-				if e.EventKey == trimmedID || e.ID == trimmedID || e.VideoID == trimmedID || e.SourceID == strings.TrimPrefix(trimmedID, "yt_") {
+				if e.EventKey == trimmedID || e.ID == trimmedID || e.VideoID == trimmedID || (rawTarget != "" && e.SourceID == rawTarget) {
 					continue
 				}
 				filtered = append(filtered, e)
 			}
 			rec.Entries = filtered
 			s.importedHistory[userID] = rec
+			if s.importedKeys != nil {
+				delete(s.importedKeys, userID)
+			}
+			if s.importedStats != nil {
+				s.importedStats[userID] = computeImportedStatsLocked(filtered)
+			}
+			s.markSnapshotDirtyLocked()
 		}
 	}
 	s.mu.Unlock()
@@ -257,6 +309,13 @@ func (s *EphemeralStore) ClearImportedHistory(_ context.Context, userID string) 
 	if s.importedHistory != nil {
 		delete(s.importedHistory, userID)
 	}
+	if s.importedKeys != nil {
+		delete(s.importedKeys, userID)
+	}
+	if s.importedStats != nil {
+		delete(s.importedStats, userID)
+	}
+	s.markSnapshotDirtyLocked()
 	s.mu.Unlock()
 	s.triggerAsyncSnapshot()
 	return nil

@@ -67,49 +67,20 @@ func entryCanonicalEventKey(e models.ImportedWatchHistoryEntry) string {
 	return computeRecoveryEventKey(e.Source, e.VideoID, tsKey, e.DateLabel, e.Availability, "")
 }
 
+func applyStatsToReport(report *models.HistoryRecoveryReport, stats importedHistoryCachedStats) {
+	report.TotalStoredEvents = stats.entryCount
+	report.UniqueVideos = stats.uniqueVideos
+	report.RepeatedViewsKept = maxInt(0, stats.entryCount-stats.uniqueVideos)
+	report.UnavailableCount = stats.unavailableCount
+	report.DeletedCount = stats.deletedCount
+	report.PrivateCount = stats.privateCount
+	report.MissingTimeCount = stats.missingTimeCount
+	report.EarliestWatchedAt = stats.earliest
+	report.LatestWatchedAt = stats.latest
+}
+
 func recomputeReportStatsLocked(report *models.HistoryRecoveryReport, entries []models.ImportedWatchHistoryEntry) {
-	seenVideos := make(map[string]struct{}, len(entries))
-	unavail := 0
-	deleted := 0
-	private := 0
-	missingTime := 0
-	var earliest *time.Time
-	var latest *time.Time
-	for _, e := range entries {
-		if e.VideoID != "" {
-			seenVideos[e.VideoID] = struct{}{}
-		}
-		switch DetectVideoAvailability(e.SourceID, e.Title, e.Availability) {
-		case "deleted":
-			deleted++
-		case "private":
-			private++
-		case "unavailable":
-			unavail++
-		}
-		if e.TimestampPrecision == "unknown" || e.WatchedAt.IsZero() {
-			missingTime++
-		} else {
-			t := e.WatchedAt.UTC()
-			if earliest == nil || t.Before(*earliest) {
-				tc := t
-				earliest = &tc
-			}
-			if latest == nil || t.After(*latest) {
-				tc := t
-				latest = &tc
-			}
-		}
-	}
-	report.TotalStoredEvents = len(entries)
-	report.UniqueVideos = len(seenVideos)
-	report.RepeatedViewsKept = maxInt(0, len(entries)-len(seenVideos))
-	report.UnavailableCount = unavail
-	report.DeletedCount = deleted
-	report.PrivateCount = private
-	report.MissingTimeCount = missingTime
-	report.EarliestWatchedAt = earliest
-	report.LatestWatchedAt = latest
+	applyStatsToReport(report, computeImportedStatsLocked(entries))
 }
 
 func maxInt(a, b int) int {
@@ -214,13 +185,26 @@ func (s *EphemeralStore) MergeImportedHistoryBatch(_ context.Context, userID str
 	}
 
 	rec := s.importedHistory[userID]
-	existingKeys := make(map[string]struct{}, len(rec.Entries)+len(req.Entries))
-	for _, e := range rec.Entries {
-		existingKeys[entryCanonicalEventKey(e)] = struct{}{}
+	if s.importedKeys == nil {
+		s.importedKeys = make(map[string]map[string]struct{})
+	}
+	existingKeys, hasKeyCache := s.importedKeys[userID]
+	if !hasKeyCache {
+		existingKeys = make(map[string]struct{}, len(rec.Entries)+len(req.Entries))
+		for _, e := range rec.Entries {
+			existingKeys[entryCanonicalEventKey(e)] = struct{}{}
+		}
+		s.importedKeys[userID] = existingKeys
 	}
 
 	added := 0
 	dups := 0
+	needsSort := false
+	lastIdxTime := time.Time{}
+	hasEntries := len(rec.Entries) > 0
+	if hasEntries {
+		lastIdxTime = rec.Entries[len(rec.Entries)-1].WatchedAt
+	}
 	for _, in := range req.Entries {
 		vURL := strings.TrimSpace(in.VideoURL)
 		rawID := strings.TrimPrefix(strings.TrimSpace(in.VideoID), "yt_")
@@ -320,22 +304,40 @@ func (s *EphemeralStore) MergeImportedHistoryBatch(_ context.Context, userID str
 			RecoveryRunID:      runID,
 			Source:             source,
 		})
+		if hasEntries && !needsSort {
+			if (!watchedAt.IsZero() && lastIdxTime.IsZero()) || (!watchedAt.IsZero() && !lastIdxTime.IsZero() && watchedAt.After(lastIdxTime)) {
+				needsSort = true
+			}
+		}
+		hasEntries = true
+		lastIdxTime = watchedAt
 		added++
 		if len(rec.Entries) >= maxImportedHistoryEntries {
 			break
 		}
 	}
 
-	sort.SliceStable(rec.Entries, func(i, j int) bool {
-		if rec.Entries[i].WatchedAt.IsZero() != rec.Entries[j].WatchedAt.IsZero() {
-			return !rec.Entries[i].WatchedAt.IsZero()
-		}
-		return rec.Entries[i].WatchedAt.After(rec.Entries[j].WatchedAt)
-	})
+	if added > 0 && needsSort {
+		sort.SliceStable(rec.Entries, func(i, j int) bool {
+			if rec.Entries[i].WatchedAt.IsZero() != rec.Entries[j].WatchedAt.IsZero() {
+				return !rec.Entries[i].WatchedAt.IsZero()
+			}
+			return rec.Entries[i].WatchedAt.After(rec.Entries[j].WatchedAt)
+		})
+	}
 	rec.Source = source
 	rec.ImportedAt = now
 	rec.TotalParsed = maxInt(rec.TotalParsed+len(req.Entries), len(rec.Entries))
 	s.importedHistory[userID] = rec
+	if s.importedStats == nil {
+		s.importedStats = make(map[string]importedHistoryCachedStats)
+	}
+	if added > 0 && (req.IsFinal || len(rec.Entries) <= 10000 || req.BatchIndex%10 == 0) {
+		s.importedStats[userID] = computeImportedStatsLocked(rec.Entries)
+	} else if added > 0 {
+		delete(s.importedStats, userID)
+	}
+	s.markSnapshotDirtyLocked()
 
 	report.BatchesReceived++
 	if req.BatchIndex > report.LastBatchIndex {
@@ -355,12 +357,18 @@ func (s *EphemeralStore) MergeImportedHistoryBatch(_ context.Context, userID str
 	} else {
 		report.Status = "in_progress"
 	}
-	recomputeReportStatsLocked(&report, rec.Entries)
+	if stats, ok := s.importedStats[userID]; ok && stats.entryCount == len(rec.Entries) {
+		applyStatsToReport(&report, stats)
+	} else {
+		report.TotalStoredEvents = len(rec.Entries)
+	}
 	s.recoveryReports[userID] = report
 	cp := report
 	s.mu.Unlock()
 
-	s.triggerAsyncSnapshot()
+	if added > 0 || req.IsFinal {
+		s.triggerAsyncSnapshot()
+	}
 	return &cp, nil
 }
 

@@ -30,6 +30,7 @@ import { isShortVideo, isValidPlayableVideo } from '../utils/recommendations';
 import {
   decodeHtmlEntities,
   formatCompactCount,
+  formatDuration,
   formatRelativeTime,
   formatShortRelativeTime,
   formatSubscribers,
@@ -40,8 +41,9 @@ import { useToast } from '../context/ToastContext';
 import { useMiniPlayer } from '../context/MiniPlayerContext';
 import { saveDeviceSettings, useDeviceSettings } from '../utils/settings';
 import { getDownloadRecord, resolveOfflinePlayableUrl, useDownloads } from '../utils/downloads';
-import { recordTubePlusWatchSession } from '../utils/historyDb';
+import { getLatestWatchProgressForVideo, recordTubePlusWatchSession } from '../utils/historyDb';
 import { deriveAccountKey } from '../utils/historyRecoveryCoordinator';
+import { localStore } from '../utils/localStore';
 
 export function WatchPage() {
   const { id = '' } = useParams();
@@ -69,6 +71,8 @@ export function WatchPage() {
   const [playlistVideo, setPlaylistVideo] = useState<VideoItem | null>(null);
   const [downloadVideo, setDownloadVideo] = useState<VideoItem | null>(null);
   const [offlineSrc, setOfflineSrc] = useState<string | null>(null);
+  const [savedResumeSeconds, setSavedResumeSeconds] = useState<number>(0);
+  const resumeToastShownForRef = useRef<string>('');
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [offlineResolving, setOfflineResolving] = useState<boolean>(
     () => Boolean(offlineRecord?.status === 'completed' && (offlineMode || (typeof navigator !== 'undefined' && !navigator.onLine)))
@@ -158,6 +162,40 @@ export function WatchPage() {
 
   const video = videoQuery.data || (offlineRecord?.video ?? undefined);
 
+  // Restore saved playback position across backend, localStore, and IndexedDB history v2
+  useEffect(() => {
+    let cancelled = false;
+    setSavedResumeSeconds(0);
+    if (!id) return;
+    const localRec = localStore.listWatchHistory(user?.id).find((item) => item.id === id);
+    const localPos = localRec && !localRec.completed ? localRec.watchProgressSeconds || 0 : 0;
+    const remotePos =
+      videoQuery.data && !videoQuery.data.completed ? videoQuery.data.watchProgressSeconds || 0 : 0;
+    let bestPos = Math.max(localPos, remotePos);
+    if (bestPos > 0) {
+      setSavedResumeSeconds(bestPos);
+    }
+    void getLatestWatchProgressForVideo(id, deriveAccountKey(user))
+      .then((histRec) => {
+        if (cancelled || !histRec) return;
+        const dur = histRec.durationSeconds || videoQuery.data?.durationSeconds || offlineRecord?.durationSeconds || 0;
+        if (!histRec.completed && histRec.positionSeconds > bestPos && (dur === 0 || histRec.positionSeconds < dur - 5)) {
+          bestPos = histRec.positionSeconds;
+          setSavedResumeSeconds(bestPos);
+        }
+        if (bestPos >= 5 && resumeToastShownForRef.current !== id && (dur === 0 || bestPos < dur - 5)) {
+          resumeToastShownForRef.current = id;
+          showToast(`Resuming from ${formatDuration(bestPos)}`);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [id, user?.id, videoQuery.data?.watchProgressSeconds, videoQuery.data?.completed, videoQuery.data?.durationSeconds, offlineRecord?.durationSeconds]);
+
+  const effectiveInitialTime = Math.max(savedResumeSeconds, video?.completed ? 0 : video?.watchProgressSeconds || 0);
+
   const relatedList = useMemo(() => {
     const out: VideoItem[] = [];
     const seen = new Set<string>(video?.id ? [video.id] : []);
@@ -217,6 +255,8 @@ export function WatchPage() {
     setReplyTarget(null);
     setEditingCommentId(null);
     setRelatedFilter('all');
+    startedHistoryRef.current = '';
+    completedHistoryRef.current = '';
   }, [id]);
 
   const startedHistoryRef = useRef<string>('');
@@ -397,7 +437,7 @@ export function WatchPage() {
   );
 
   const handleProgress = useCallback(
-    (sec: number, dur: number, watchedDelta?: number) => {
+    (sec: number, dur: number, watchedDelta?: number, isFlushing?: boolean) => {
       if (!videoId) return;
       const effDur = Math.floor(dur || video?.durationSeconds || 0);
       const cleanPos = Math.floor(sec);
@@ -438,6 +478,7 @@ export function WatchPage() {
           durationSeconds: effDur,
           completed: isCompleted || completedHistoryRef.current === key,
           video,
+          keepalive: isFlushing,
         })
         .then(() => {
           if (cleanDelta > 0 || isCompleted) {
@@ -552,7 +593,7 @@ export function WatchPage() {
             ref={playerRef}
             video={video}
             offlineSrc={offlineSrc}
-            initialTimeSeconds={video.watchProgressSeconds || 0}
+            initialTimeSeconds={effectiveInitialTime}
           />
         </div>
       </div>
@@ -568,7 +609,7 @@ export function WatchPage() {
               ref={playerRef}
               video={video}
               offlineSrc={offlineSrc}
-              initialTimeSeconds={video.watchProgressSeconds || 0}
+              initialTimeSeconds={effectiveInitialTime}
               hasNext={Boolean(nextVideo)}
               hasPrevious={window.history.length > 1}
               autoplayEnabled={autoplay}
@@ -618,7 +659,7 @@ export function WatchPage() {
               ref={playerRef}
               video={video}
               offlineSrc={offlineSrc}
-              initialTimeSeconds={video.watchProgressSeconds || 0}
+              initialTimeSeconds={effectiveInitialTime}
               hasNext={Boolean(nextVideo)}
               hasPrevious={window.history.length > 1}
               autoplayEnabled={autoplay}

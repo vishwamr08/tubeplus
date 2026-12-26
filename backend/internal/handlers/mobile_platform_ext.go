@@ -74,19 +74,24 @@ func (s *Server) ListDownloadsHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Server) UpsertDownloadHandler(w http.ResponseWriter, r *http.Request) {
 	claims, _ := middleware.ClaimsFromContext(r.Context())
 	var req struct {
-		VideoID       string            `json:"videoId"`
-		Title         string            `json:"title"`
-		ChannelID     string            `json:"channelId"`
-		ChannelName   string            `json:"channelName"`
-		ThumbnailURL  string            `json:"thumbnailUrl"`
-		SourceType    models.SourceType `json:"sourceType"`
-		Quality       string            `json:"quality"`
-		MimeType      string            `json:"mimeType"`
-		FileSizeBytes int64             `json:"fileSizeBytes"`
-		Status        string            `json:"status"`
-		ErrorMessage  string            `json:"errorMessage"`
-		LocalFileURI  string            `json:"localFileUri"`
-		Video         *models.Video     `json:"video"`
+		VideoID         string            `json:"videoId"`
+		Title           string            `json:"title"`
+		Description     string            `json:"description"`
+		ChannelID       string            `json:"channelId"`
+		ChannelName     string            `json:"channelName"`
+		ThumbnailURL    string            `json:"thumbnailUrl"`
+		DurationSeconds int               `json:"durationSeconds"`
+		SourceType      models.SourceType `json:"sourceType"`
+		Quality         string            `json:"quality"`
+		MimeType        string            `json:"mimeType"`
+		Filename        string            `json:"filename"`
+		FileSizeBytes   int64             `json:"fileSizeBytes"`
+		BytesDownloaded int64             `json:"bytesDownloaded"`
+		Progress        int               `json:"progress"`
+		Status          string            `json:"status"`
+		ErrorMessage    string            `json:"errorMessage"`
+		LocalFileURI    string            `json:"localFileUri"`
+		Video           *models.Video     `json:"video"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid download payload")
@@ -102,13 +107,22 @@ func (s *Server) UpsertDownloadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Status {
-	case "", "completed", "downloading", "failed", "cancelled", "paused":
+	case "", "completed", "downloading", "queued", "failed", "cancelled", "paused":
 	default:
 		writeErr(w, http.StatusBadRequest, "invalid download status")
 		return
 	}
 	if req.Status == "" {
 		req.Status = "completed"
+	}
+	if req.Progress < 0 {
+		req.Progress = 0
+	}
+	if req.Progress > 100 {
+		req.Progress = 100
+	}
+	if req.Status == "completed" && req.Progress == 0 {
+		req.Progress = 100
 	}
 	if strings.TrimSpace(req.Quality) == "" {
 		req.Quality = "original"
@@ -121,22 +135,27 @@ func (s *Server) UpsertDownloadHandler(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UTC()
 	rec := models.DownloadRecord{
-		ID:            uuid.NewString(),
-		UserID:        claims.UserID,
-		VideoID:       req.VideoID,
-		Title:         strings.TrimSpace(req.Title),
-		ChannelID:     strings.TrimSpace(req.ChannelID),
-		ChannelName:   strings.TrimSpace(req.ChannelName),
-		ThumbnailURL:  strings.TrimSpace(req.ThumbnailURL),
-		SourceType:    req.SourceType,
-		Quality:       strings.TrimSpace(req.Quality),
-		MimeType:      strings.TrimSpace(req.MimeType),
-		FileSizeBytes: req.FileSizeBytes,
-		Status:        req.Status,
-		ErrorMessage:  strings.TrimSpace(req.ErrorMessage),
-		LocalFileURI:  strings.TrimSpace(req.LocalFileURI),
-		DownloadedAt:  now,
-		UpdatedAt:     now,
+		ID:              uuid.NewString(),
+		UserID:          claims.UserID,
+		VideoID:         req.VideoID,
+		Title:           strings.TrimSpace(req.Title),
+		Description:     strings.TrimSpace(req.Description),
+		ChannelID:       strings.TrimSpace(req.ChannelID),
+		ChannelName:     strings.TrimSpace(req.ChannelName),
+		ThumbnailURL:    strings.TrimSpace(req.ThumbnailURL),
+		DurationSeconds: req.DurationSeconds,
+		SourceType:      req.SourceType,
+		Quality:         strings.TrimSpace(req.Quality),
+		MimeType:        strings.TrimSpace(req.MimeType),
+		Filename:        strings.TrimSpace(req.Filename),
+		FileSizeBytes:   req.FileSizeBytes,
+		BytesDownloaded: req.BytesDownloaded,
+		Progress:        req.Progress,
+		Status:          req.Status,
+		ErrorMessage:    strings.TrimSpace(req.ErrorMessage),
+		LocalFileURI:    strings.TrimSpace(req.LocalFileURI),
+		DownloadedAt:    now,
+		UpdatedAt:       now,
 	}
 	if err := s.Store.UpsertDownload(r.Context(), rec); err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed saving download metadata")
