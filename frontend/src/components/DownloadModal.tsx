@@ -119,7 +119,7 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
   const canDownload = isCandidate && qualities.length > 0 && !blockedReason;
 
   const modal = (
-    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[120] isolate [transform:translateZ(0)] flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4" onClick={onClose}>
       <div
         className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#212121] border border-[#e5e5e5] dark:border-[#3f3f3f] shadow-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] relative max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
@@ -152,6 +152,13 @@ export function DownloadModal({ video, onClose, onSaveToWatchLater, onSaveToPlay
               <p className="text-xs text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
                 {blockedReason}
               </p>
+              <Link
+                to="/your-videos"
+                onClick={onClose}
+                className="inline-block text-xs font-medium text-[#065fd4] dark:text-[#3ea6ff] hover:underline"
+              >
+                Upload &amp; download your own MP4/WebM in Your videos →
+              </Link>
             </div>
 
             <div className="flex flex-col gap-2">

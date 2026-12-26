@@ -255,9 +255,9 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     const acctKey = deriveAccountKey(user);
     void upsertWatchEventsBatch(
       items.map((v) => ({
-        eventKey: `tp_acct::${user?.id || 'guest'}::${v.id}::${v.watchedAt || ''}`,
+        eventKey: `tp_acct::${user?.id || 'guest'}::${v.id}`,
         videoId: v.id,
-        sourceId: v.sourceId || v.id.replace(/^(yt_|own_)/, ''),
+        sourceId: v.id.replace(/^(yt_|own_)/, '') || v.sourceId,
         title: v.title,
         channelName: v.channelName,
         channelId: v.channelId,

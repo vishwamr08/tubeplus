@@ -275,10 +275,31 @@ const memFallback = {
   checkpoints: new Map<string, AccountCheckpoint>(),
 };
 
+function accountsShareUser(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a === 'guest' || b === 'guest') return false;
+  return a.startsWith(`${b}_`) || b.startsWith(`${a}_`);
+}
+
+function userScopePrefix(accountKey?: string): string {
+  if (!accountKey || accountKey === 'guest') return 'guest';
+  const m = /^(acct_[^_]+)/.exec(accountKey);
+  return m ? m[1] : accountKey;
+}
+
+function isTubePlusMirrorEvent(ev: { source?: string; recoverySource?: string }): boolean {
+  return (
+    ev.source === 'tubeplus' &&
+    (ev.recoverySource === 'tubeplus_account_api' || ev.recoverySource === 'local_indexeddb_migration')
+  );
+}
+
 let dbInstancePromise: Promise<IDBDatabase | null> | null = null;
 let cachedEventsList: LocalWatchEvent[] | null = null;
 let cachedEventsVersion = 0;
 let cachedReportMap = new Map<string, { version: number; report: LocalHistoryReport }>();
+let mirrorsCleanedThisSession = false;
 
 function invalidateHistoryReadCache(): void {
   cachedEventsList = null;
@@ -315,6 +336,7 @@ export function resetMemoryHistoryDbForTests(): void {
   memFallback.jobs.clear();
   memFallback.cache.clear();
   memFallback.checkpoints.clear();
+  mirrorsCleanedThisSession = false;
   invalidateHistoryReadCache();
   personalizationCacheByScope.clear();
 }
@@ -810,6 +832,44 @@ export async function upsertWatchEventsBatch(
   );
   const exactWatchBudget = hasHistDateOnly ? await getExactChromeWatchCountsByDay(db) : new Map<string, number>();
 
+  // When mirroring TubePlus account/legacy records, load existing tubeplus rows once so
+  // repeated heartbeats / "Check now" clicks update in place instead of creating duplicates.
+  const hasTubePlusMirrors = rawEvents.some(
+    (r) =>
+      (r.source || source) === 'tubeplus' &&
+      (r.recoverySource === 'tubeplus_account_api' || r.recoverySource === 'local_indexeddb_migration'),
+  );
+  const existingTpByUserVideo = new Map<string, LocalWatchEvent>();
+  if (hasTubePlusMirrors) {
+    const existingAll = db
+      ? await new Promise<LocalWatchEvent[]>((resolve) => {
+          try {
+            const tx = db.transaction(STORE_WATCH_EVENTS, 'readonly');
+            const req = tx.objectStore(STORE_WATCH_EVENTS).index('source').getAll('tubeplus');
+            req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as LocalWatchEvent[]) : []);
+            req.onerror = () => resolve([]);
+          } catch {
+            resolve([]);
+          }
+        })
+      : Array.from(memFallback.events.values()).filter((e) => e.source === 'tubeplus');
+    for (const ev of existingAll) {
+      if (!ev.videoId) continue;
+      const uKey = `${userScopePrefix(ev.accountKey)}::${ev.videoId}`;
+      const prev = existingTpByUserVideo.get(uKey);
+      if (!prev) {
+        existingTpByUserVideo.set(uKey, ev);
+      } else {
+        // Prefer live playback session over mirror, otherwise newest timestamp
+        const prevIsLive = prev.recoverySource === 'tubeplus_playback';
+        const curIsLive = ev.recoverySource === 'tubeplus_playback';
+        if ((curIsLive && !prevIsLive) || (curIsLive === prevIsLive && effectiveEventMs(ev) > effectiveEventMs(prev))) {
+          existingTpByUserVideo.set(uKey, ev);
+        }
+      }
+    }
+  }
+
   let added = 0;
   let updated = 0;
   let duplicatesSkipped = 0;
@@ -819,6 +879,7 @@ export async function upsertWatchEventsBatch(
   const toInsert: LocalWatchEvent[] = [];
   const toInsertById = new Map<string, LocalWatchEvent>();
   const collidingIncoming: LocalWatchEvent[] = [];
+  const mirrorMergedUpdates = new Map<string, LocalWatchEvent>();
   const metaMap = new Map<string, LocalVideoMetadata>();
 
   for (let i = 0; i < rawEvents.length; i++) {
@@ -854,6 +915,62 @@ export async function upsertWatchEventsBatch(
         duplicatesSkipped++;
         continue;
       }
+    }
+
+    // Reconcile TubePlus account/legacy mirror events into any existing tubeplus row for the same (user, videoId)
+    if (isTubePlusMirrorEvent(norm) && norm.videoId) {
+      const uKey = `${userScopePrefix(norm.accountKey)}::${norm.videoId}`;
+      const existingSame = existingTpByUserVideo.get(uKey);
+      if (existingSame) {
+        duplicatesSkipped++;
+        const nextPos = Math.max(existingSame.positionSeconds || 0, norm.positionSeconds || 0);
+        const nextWatchDur = Math.max(existingSame.watchDurationSeconds || 0, norm.watchDurationSeconds || 0);
+        const nextPct = Math.max(existingSame.completionPercent || 0, norm.completionPercent || 0);
+        const nextDone = Boolean(existingSame.completed || norm.completed);
+        const incomingLastMs = norm.lastWatchedAt ? Date.parse(norm.lastWatchedAt) || 0 : norm.watchedAtMs;
+        const prevLastMs = existingSame.lastWatchedAt ? Date.parse(existingSame.lastWatchedAt) || 0 : existingSame.watchedAtMs;
+        const nextLastIso = incomingLastMs > prevLastMs ? norm.lastWatchedAt || norm.watchedAt : existingSame.lastWatchedAt;
+        const nextTitle =
+          existingSame.title && !existingSame.title.startsWith('[') && existingSame.title !== 'Saved video'
+            ? existingSame.title
+            : norm.title;
+        const nextThumb = existingSame.thumbnailUrl || norm.thumbnailUrl;
+        const nextChannel = existingSame.channelName || norm.channelName;
+        const nextDur = existingSame.durationSeconds || norm.durationSeconds;
+        const changed =
+          nextPos !== (existingSame.positionSeconds || 0) ||
+          nextWatchDur !== (existingSame.watchDurationSeconds || 0) ||
+          nextPct !== (existingSame.completionPercent || 0) ||
+          nextDone !== Boolean(existingSame.completed) ||
+          nextLastIso !== existingSame.lastWatchedAt ||
+          nextTitle !== existingSame.title ||
+          nextThumb !== existingSame.thumbnailUrl ||
+          nextChannel !== existingSame.channelName ||
+          nextDur !== existingSame.durationSeconds;
+        if (changed) {
+          const merged: LocalWatchEvent = {
+            ...existingSame,
+            title: nextTitle,
+            thumbnailUrl: nextThumb,
+            channelName: nextChannel,
+            durationSeconds: nextDur,
+            positionSeconds: nextPos,
+            watchDurationSeconds: nextWatchDur,
+            completionPercent: nextPct,
+            completed: nextDone,
+            lastWatchedAt: nextLastIso,
+          };
+          existingTpByUserVideo.set(uKey, merged);
+          if (toInsertById.has(merged.eventId)) {
+            Object.assign(toInsertById.get(merged.eventId)!, merged);
+          } else {
+            mirrorMergedUpdates.set(merged.eventId, merged);
+          }
+          updated++;
+        }
+        continue;
+      }
+      existingTpByUserVideo.set(uKey, norm);
     }
 
     if (existingIds.has(norm.eventId)) {
@@ -918,7 +1035,10 @@ export async function upsertWatchEventsBatch(
     }
   }
 
-  const allWrites = toUpdate.length > 0 ? [...toInsert, ...toUpdate] : toInsert;
+  const allWrites =
+    toUpdate.length > 0 || mirrorMergedUpdates.size > 0
+      ? [...toInsert, ...toUpdate, ...Array.from(mirrorMergedUpdates.values())]
+      : toInsert;
   if (db) {
     for (let i = 0; i < allWrites.length; i += chunkSize) {
       const slice = allWrites.slice(i, i + chunkSize);
@@ -1049,7 +1169,7 @@ export async function getLatestWatchProgressForVideo(
   let bestMs = 0;
   for (const ev of all) {
     if (ev.videoId !== videoId && ev.videoId !== normId) continue;
-    if (accountKey && accountKey !== 'guest' && ev.accountKey && ev.accountKey !== accountKey && !accountKey.startsWith(ev.accountKey)) {
+    if (accountKey && accountKey !== 'guest' && ev.accountKey && !accountsShareUser(ev.accountKey, accountKey)) {
       continue;
     }
     const ms = effectiveEventMs(ev);
@@ -1106,6 +1226,79 @@ export async function getAllWatchEvents(): Promise<LocalWatchEvent[]> {
     }
     return ev;
   });
+
+  // One-time cleanup of redundant TubePlus account/legacy mirror duplicates generated by older builds
+  if (!mirrorsCleanedThisSession) {
+    mirrorsCleanedThisSession = true;
+    const liveKeys = new Set<string>();
+    const byUserVideoMirror = new Map<string, LocalWatchEvent>();
+    const toDeleteIds: string[] = [];
+    const toPutUpdates: LocalWatchEvent[] = [];
+
+    for (const ev of normalized) {
+      if (ev.source === 'tubeplus' && ev.recoverySource === 'tubeplus_playback' && ev.videoId) {
+        liveKeys.add(`${userScopePrefix(ev.accountKey)}::${ev.videoId}`);
+      }
+    }
+    const kept: LocalWatchEvent[] = [];
+    for (const ev of normalized) {
+      if (isTubePlusMirrorEvent(ev) && ev.videoId) {
+        const uKey = `${userScopePrefix(ev.accountKey)}::${ev.videoId}`;
+        if (liveKeys.has(uKey)) {
+          toDeleteIds.push(ev.eventId);
+          continue;
+        }
+        const prev = byUserVideoMirror.get(uKey);
+        if (prev) {
+          const merged: LocalWatchEvent = {
+            ...prev,
+            title: prev.title && !prev.title.startsWith('[') && prev.title !== 'Saved video' ? prev.title : ev.title,
+            thumbnailUrl: prev.thumbnailUrl || ev.thumbnailUrl,
+            channelName: prev.channelName || ev.channelName,
+            durationSeconds: prev.durationSeconds || ev.durationSeconds,
+            positionSeconds: Math.max(prev.positionSeconds || 0, ev.positionSeconds || 0),
+            watchDurationSeconds: Math.max(prev.watchDurationSeconds || 0, ev.watchDurationSeconds || 0),
+            completionPercent: Math.max(prev.completionPercent || 0, ev.completionPercent || 0),
+            completed: Boolean(prev.completed || ev.completed),
+            lastWatchedAt:
+              effectiveEventMs(ev) > effectiveEventMs(prev) ? ev.lastWatchedAt || ev.watchedAt : prev.lastWatchedAt,
+            watchedAtMs: Math.max(prev.watchedAtMs, ev.watchedAtMs),
+          };
+          byUserVideoMirror.set(uKey, merged);
+          toDeleteIds.push(ev.eventId);
+          toPutUpdates.push(merged);
+          continue;
+        }
+        byUserVideoMirror.set(uKey, ev);
+      }
+      kept.push(ev);
+    }
+
+    if (toDeleteIds.length > 0) {
+      const updatedMap = new Map(toPutUpdates.map((u) => [u.eventId, u]));
+      const cleanedList = kept.map((ev) => updatedMap.get(ev.eventId) || ev);
+      if (db) {
+        await new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(STORE_WATCH_EVENTS, 'readwrite');
+            const store = tx.objectStore(STORE_WATCH_EVENTS);
+            for (const id of toDeleteIds) store.delete(id);
+            for (const u of toPutUpdates) store.put(u);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      } else {
+        for (const id of toDeleteIds) memFallback.events.delete(id);
+        for (const u of toPutUpdates) memFallback.events.set(u.eventId, u);
+      }
+      cachedEventsList = cleanedList;
+      return cleanedList;
+    }
+  }
+
   cachedEventsList = normalized;
   return normalized;
 }

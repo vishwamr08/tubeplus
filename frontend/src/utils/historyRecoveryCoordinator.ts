@@ -306,9 +306,9 @@ export async function migrateLegacyHistoryRecords(
   const legacyLocal = localStore.listWatchHistory(scope);
   if (legacyLocal.length > 0) {
     const batch: RawHistoryEventInput[] = legacyLocal.map((v) => ({
-      eventKey: `legacy_tp::${scope}::${v.id}::${v.watchedAt || ''}`,
+      eventKey: `legacy_tp::${scope}::${v.id}`,
       videoId: v.id,
-      sourceId: v.sourceId || v.id.replace(/^(yt_|own_)/, ''),
+      sourceId: v.id.replace(/^(yt_|own_)/, '') || v.sourceId,
       title: v.title,
       channelName: v.channelName,
       channelId: v.channelId,
@@ -567,9 +567,9 @@ export async function triggerStandaloneRecovery(
           const items = histRes.items || [];
           if (items.length > 0) {
             const batch: RawHistoryEventInput[] = items.map((v) => ({
-              eventKey: `tp_acct::${user.id}::${v.id}::${v.watchedAt || ''}`,
+              eventKey: `tp_acct::${user.id}::${v.id}`,
               videoId: v.id,
-              sourceId: v.sourceId || v.id.replace(/^(yt_|own_)/, ''),
+              sourceId: v.id.replace(/^(yt_|own_)/, '') || v.sourceId,
               title: v.title,
               channelName: v.channelName,
               channelId: v.channelId,

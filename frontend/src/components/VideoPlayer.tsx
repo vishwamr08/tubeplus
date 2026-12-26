@@ -136,6 +136,7 @@ interface VideoPlayerProps {
   onToggleAutoplay?: (next: boolean) => void;
   syncLockedByGuest?: boolean;
   hideMobileTopSettings?: boolean;
+  overlayOpen?: boolean;
 }
 
 declare global {
@@ -205,6 +206,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
     autoPlay = true,
     muted: propMuted = false,
     hideMobileTopSettings = false,
+    overlayOpen = false,
   },
   ref
 ) {
@@ -1361,7 +1363,7 @@ export const VideoPlayer = memo(forwardRef<PlayerHandle, VideoPlayerProps>(funct
               <div
                 ref={ytContainerRef}
                 className={`relative z-0 w-full h-full [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:relative [&>iframe]:z-0 ${
-                  showSettings ? 'invisible md:visible' : ''
+                  overlayOpen ? 'invisible' : showSettings ? 'invisible md:visible' : ''
                 }`}
               />
               {!isShortsVariant && !ytErrorMsg && (

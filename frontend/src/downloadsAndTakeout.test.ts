@@ -26,6 +26,7 @@ import {
   queryLocalHistory,
   recordTubePlusWatchSession,
   resetMemoryHistoryDbForTests,
+  upsertWatchEventsBatch,
 } from './utils/historyDb';
 import { streamParseGoogleTakeoutFile } from './utils/takeoutParser';
 import type { VideoItem } from './types';
@@ -370,5 +371,78 @@ describe('Streaming Takeout Parser (Large HTML/JSON, Pause/Resume, Sync Outbox)'
     const res = await flushSyncOutbox();
     expect(res.remaining).toBe(0);
     expect(calls.every((c) => !c.includes('POST /api/user/history'))).toBe(true);
+  });
+
+  it('reconciles TubePlus account/legacy mirrors without duplicating watched sessions and matches channel-scoped accountKey on resume', async () => {
+    // 1. Live playback session under acct_u1
+    await recordTubePlusWatchSession({
+      sessionId: 'live_sess_dup_1',
+      accountKey: 'acct_u1',
+      videoId: 'yt_dupCheck01',
+      title: 'Palakkattu Test Song',
+      channelName: 'Sony Music',
+      durationSeconds: 180,
+      positionSeconds: 67,
+      watchDurationDeltaSeconds: 67,
+      nowIso: '2026-12-26T16:15:00.000Z',
+    });
+
+    // 2. Mirror sync #1 under acct_u1_UCxyz with newer heartbeat timestamp
+    await upsertWatchEventsBatch(
+      [
+        {
+          eventKey: 'tp_acct::u1::yt_dupCheck01',
+          videoId: 'yt_dupCheck01',
+          title: 'Palakkattu Test Song',
+          channelName: 'Sony Music',
+          durationSeconds: 180,
+          positionSeconds: 72,
+          watchedAt: '2026-12-26T16:16:00.123Z',
+          lastWatchedAt: '2026-12-26T16:16:00.123Z',
+          source: 'tubeplus',
+          recoverySource: 'tubeplus_account_api',
+          accountKey: 'acct_u1_UCxyz',
+        },
+        {
+          eventKey: 'legacy_tp::u1::yt_dupCheck01',
+          videoId: 'yt_dupCheck01',
+          title: 'Palakkattu Test Song',
+          durationSeconds: 180,
+          positionSeconds: 60,
+          watchedAt: '2026-12-26T16:14:00.000Z',
+          source: 'tubeplus',
+          recoverySource: 'local_indexeddb_migration',
+          accountKey: 'acct_u1',
+        },
+      ],
+      { source: 'tubeplus', accountKey: 'acct_u1_UCxyz' },
+    );
+
+    const rows = await queryLocalHistory({ q: 'Palakkattu Test Song' });
+    expect(rows.totalMatched).toBe(1);
+    expect(rows.items[0].positionSeconds).toBe(72);
+
+    // 3. Channel-scoped mirror-only record resolves cleanly for base acct_u1 (and never leaks to acct_u10)
+    await upsertWatchEventsBatch(
+      [
+        {
+          eventKey: 'tp_acct::u1::yt_resumeOnly1',
+          videoId: 'yt_resumeOnly1',
+          title: 'Mirror Only Video',
+          durationSeconds: 300,
+          positionSeconds: 95,
+          watchedAt: '2026-12-26T16:10:00.000Z',
+          source: 'tubeplus',
+          recoverySource: 'tubeplus_account_api',
+          accountKey: 'acct_u1_UCchannelXYZ',
+        },
+      ],
+      { source: 'tubeplus', accountKey: 'acct_u1_UCchannelXYZ' },
+    );
+
+    const resumeU1 = await getLatestWatchProgressForVideo('yt_resumeOnly1', 'acct_u1');
+    expect(resumeU1?.positionSeconds).toBe(95);
+    const resumeU10 = await getLatestWatchProgressForVideo('yt_resumeOnly1', 'acct_u10');
+    expect(resumeU10).toBeNull();
   });
 });

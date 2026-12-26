@@ -59,7 +59,7 @@ export function WatchPage() {
   const downloads = useDownloads(user?.id);
   const listId = searchParams.get('list') || '';
   const offlineMode = searchParams.get('offline') === '1';
-  const offlineRecord = useMemo(() => getDownloadRecord(id), [id, downloads]);
+  const offlineRecord = useMemo(() => getDownloadRecord(id, user?.id), [id, user?.id, downloads]);
   const [descExpanded, setDescExpanded] = useState(false);
   const [autoplay, setAutoplay] = useState(deviceSettings.autoplayEnabled);
   const [commentText, setCommentText] = useState('');
@@ -115,7 +115,7 @@ export function WatchPage() {
     let revokedUrl: string | null = null;
     if (shouldUseOfflineSource) {
       setOfflineResolving(true);
-      void resolveOfflinePlayableUrl(id)
+      void resolveOfflinePlayableUrl(id, user?.id)
         .then((url) => {
           if (cancelled) {
             if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
@@ -620,6 +620,7 @@ export function WatchPage() {
               onProgress={handleProgress}
               onMinimize={handleMinimize}
               onOpenDownload={() => setDownloadVideo(video)}
+              overlayOpen={Boolean(downloadVideo || playlistVideo)}
             />
           </div>
         </div>
@@ -627,8 +628,8 @@ export function WatchPage() {
 
       <div className={theaterMode ? 'max-w-[1754px] mx-auto px-3 sm:px-6 grid grid-cols-1 lg:grid-cols-[1fr_402px] lg:grid-rows-[auto_auto_1fr] gap-3.5 sm:gap-5 lg:gap-6' : 'contents'}>
       {!theaterMode && (
-        <div className="sticky top-0 pt-safe lg:pt-0 z-30 bg-black lg:static lg:col-start-1 lg:row-start-1 order-1 lg:order-none -mx-3 sm:mx-0">
-          <div className="lg:hidden h-10 px-1.5 flex items-center justify-between bg-black">
+        <div className="sticky top-0 pt-safe md:pt-0 z-20 bg-black md:static lg:col-start-1 lg:row-start-1 order-1 lg:order-none -mx-3 sm:mx-0">
+          <div className="md:hidden h-10 px-1.5 flex items-center justify-between bg-black">
             <button
               type="button"
               onClick={() => {
@@ -670,6 +671,7 @@ export function WatchPage() {
               onProgress={handleProgress}
               onMinimize={handleMinimize}
               onOpenDownload={() => setDownloadVideo(video)}
+              overlayOpen={Boolean(downloadVideo || playlistVideo)}
               hideMobileTopSettings
             />
           )}
