@@ -53,12 +53,12 @@ export interface RecommendationWeights {
 }
 
 export const DEFAULT_RECOMMENDATION_WEIGHTS: RecommendationWeights = {
-  likedSimilarity: 0.30,
-  historySimilarity: 0.25,
-  preferredChannels: 0.15,
-  topicCategory: 0.15,
-  recentBehavior: 0.10,
-  freshness: 0.05,
+  historySimilarity: 0.30,
+  preferredChannels: 0.25,
+  likedSimilarity: 0.20,
+  recentBehavior: 0.15,
+  topicCategory: 0.10,
+  freshness: 0.00,
 };
 
 export interface ScoreBreakdown {
@@ -167,6 +167,19 @@ export function isValidPlayableVideo(v?: Partial<VideoItem> | null): boolean {
     return false;
   }
   return true;
+}
+
+function extractVideoText(v: Pick<VideoItem, 'title' | 'description' | 'tags'>): string {
+  const title = (v.title || '').trim();
+  const desc = (v.description || '').trim().slice(0, 240);
+  let out = title;
+  if (desc && desc.toLowerCase() !== title.toLowerCase()) {
+    out += ' ' + desc;
+  }
+  if (Array.isArray(v.tags) && v.tags.length > 0) {
+    out += ' ' + v.tags.join(' ');
+  }
+  return out;
 }
 
 function tokenizeTopic(text?: string): string[] {
@@ -278,20 +291,25 @@ export function clearShownVideos(userId?: string | null, pipeline: 'normal' | 's
   setIDBValue(shownStorageKey(userId, pipeline), []);
 }
 
-// Per-user skipped topic counters stored in existing IndexedDB store.
-function skippedTopicsKey(userId?: string | null): string {
-  return `skipped_topics::${normalizeScope(userId)}`;
+// Per-user, per-pipeline skipped topic counters stored separately so Shorts skips never pollute normal Home feed ranking.
+function skippedTopicsKey(userId?: string | null, shortsOnly = false): string {
+  const scope = normalizeScope(userId);
+  return shortsOnly ? `skipped_shorts_topics::${scope}` : `skipped_topics::${scope}`;
 }
 
-export function recordSkippedTopic(topic: string, userId?: string | null): void {
+export function recordSkippedTopic(topic: string, userId?: string | null, shortsOnly = false): void {
   const tokens = tokenizeTopic(topic);
   if (tokens.length === 0) return;
-  const key = skippedTopicsKey(userId);
+  const key = skippedTopicsKey(userId, shortsOnly);
   const map = { ...(getIDBValue<Record<string, number>>(key) || {}) };
   for (const tok of tokens) {
     map[tok] = Math.min(10, (map[tok] || 0) + 1);
   }
   setIDBValue(key, map);
+}
+
+export function recordSkippedShortTopic(topic: string, userId?: string | null): void {
+  recordSkippedTopic(topic, userId, true);
 }
 
 export function buildUserInterestProfile(
@@ -349,7 +367,7 @@ export function buildUserInterestProfile(
   const v2HistorySnap = getCachedHistoryPersonalization(scope === 'guest' ? 'guest' : `acct_${scope}`);
   const v2Events = v2HistorySnap ? (shortsOnly ? v2HistorySnap.shortEvents : v2HistorySnap.normalEvents) : [];
   const feedback = listLocalRecommendationFeedback(scope);
-  const persistedSkips = getIDBValue<Record<string, number>>(skippedTopicsKey(scope)) || {};
+  const persistedSkips = getIDBValue<Record<string, number>>(skippedTopicsKey(scope, shortsOnly)) || {};
 
   for (const [tok, count] of Object.entries(persistedSkips)) {
     if (count > 0) addWeight(skippedTopicPenalties, tok, count * 0.18);
@@ -377,7 +395,7 @@ export function buildUserInterestProfile(
     addWeight(channelWeights, v.channelId, w * 2.2);
     addWeight(likedChannelNames, v.channelName, w);
     addWeight(channelNameWeights, v.channelName, w * 1.8);
-    for (const tok of tokenizeTopic(`${v.title} ${(v.tags || []).join(' ')}`)) {
+    for (const tok of tokenizeTopic(extractVideoText(v))) {
       addTokenWithExpansion(likedTokens, tok, w);
       addTokenWithExpansion(topicWeights, tok, w * 1.2);
     }
@@ -402,16 +420,18 @@ export function buildUserInterestProfile(
       recentVideoIds.add(v.id);
     }
 
-    if (isSkipped) {
-      for (const tok of tokenizeTopic(`${v.title} ${(v.tags || []).join(' ')}`)) {
-        addWeight(skippedTopicPenalties, tok, 0.22);
+    if (isSkipped || v.dislikedByMe) {
+      for (const tok of tokenizeTopic(extractVideoText(v))) {
+        addWeight(skippedTopicPenalties, tok, v.dislikedByMe ? 0.35 : 0.22);
       }
-      addWeight(skippedTopicPenalties, v.category, 0.12);
+      addWeight(skippedTopicPenalties, v.category, v.dislikedByMe ? 0.2 : 0.12);
       continue;
     }
 
     const engMult = isCompleted || completion >= 80 || (v.watchDurationSeconds || 0) >= 180 ? 1.8 : completion >= 35 ? 1.25 : 1.0;
-    const w = engMult * recency;
+    const prevChCount = v.channelId ? (historyChannelIds.get(v.channelId.trim().toLowerCase()) || 0) : 0;
+    const repeatBoost = prevChCount > 0 ? Math.min(1.6, 1 + 0.12 * prevChCount) : 1;
+    const w = engMult * recency * repeatBoost;
     const cat = (v.category || '').trim().toLowerCase();
     if (cat && cat !== 'trending') {
       addWeight(historyCategories, cat, w);
@@ -421,7 +441,7 @@ export function buildUserInterestProfile(
     addWeight(channelWeights, v.channelId, w * 1.8);
     addWeight(historyChannelNames, v.channelName, w);
     addWeight(channelNameWeights, v.channelName, w * 1.4);
-    for (const tok of tokenizeTopic(`${v.title} ${(v.tags || []).join(' ')}`)) {
+    for (const tok of tokenizeTopic(extractVideoText(v))) {
       addTokenWithExpansion(historyTokens, tok, w);
       addTokenWithExpansion(topicWeights, tok, w * 0.95);
     }
@@ -431,7 +451,7 @@ export function buildUserInterestProfile(
       const rw = Math.max(0.4, 1.3 - i * 0.1) * engMult;
       if (cat && cat !== 'trending') addWeight(recentCategories, cat, rw);
       addWeight(recentChannelIds, v.channelId, rw);
-      for (const tok of tokenizeTopic(`${v.title} ${(v.tags || []).join(' ')}`)) {
+      for (const tok of tokenizeTopic(extractVideoText(v))) {
         addTokenWithExpansion(recentTokens, tok, rw);
       }
     }
@@ -607,7 +627,7 @@ export function scoreCandidateWithBreakdown(
   profile: UserInterestProfile,
   now = Date.now()
 ): ScoreBreakdown {
-  const toks = tokenizeTopic(`${v.title} ${(v.tags || []).join(' ')}`);
+  const toks = tokenizeTopic(extractVideoText(v));
   const cat = (v.category || '').trim().toLowerCase();
   const cid = (v.channelId || '').trim().toLowerCase();
   const cname = (v.channelName || '').trim().toLowerCase();
@@ -678,6 +698,13 @@ export function scoreCandidateWithBreakdown(
     bd.recentBehavior +
     bd.freshness;
 
+  const relevant = likedSim > 0.05 || histSim > 0.05 || chanScore > 0.05 || topicCat > 0.05 || recentBeh > 0.05;
+  if (w.freshness === 0 && relevant) {
+    const freshBoost = fresh * 6.0;
+    bd.freshness = freshBoost;
+    total += freshBoost;
+  }
+
   // Apply skipped topic penalty
   let skipPen = 0;
   for (const tok of toks) skipPen += profile.skippedTopicPenalties.get(tok) || 0;
@@ -687,9 +714,12 @@ export function scoreCandidateWithBreakdown(
   }
 
   // Quality tiebreaker only when relevant
-  const relevant = likedSim > 0.05 || histSim > 0.05 || chanScore > 0.05 || topicCat > 0.05 || recentBeh > 0.05;
   if (relevant && (v.viewsCount || 0) > 0) {
     total += Math.min(2.5, Math.log10((v.viewsCount || 0) + 1) * 0.32);
+  }
+
+  if (v.dislikedByMe) {
+    total -= 120;
   }
 
   // Penalize already completed/watched videos
@@ -729,6 +759,7 @@ export function rankAndDiversifyHomeFeed(
     if (item.sourceType !== 'youtube') continue;
     if (!shortsOnly && isShortVideo(item)) continue;
     if (shortsOnly && !isShortVideo(item)) continue;
+    if (item.dislikedByMe) continue;
     if (profile.hiddenVideoIds.has(item.id)) continue;
     const chId = (item.channelId || '').toLowerCase();
     const chName = (item.channelName || '').toLowerCase();

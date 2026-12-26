@@ -11,6 +11,7 @@ import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
 import { resolveMediaUrl } from '../utils/format';
+import { isShortVideo } from '../utils/recommendations';
 import type { VideoItem } from '../types';
 
 export function LikedVideosPage() {
@@ -82,8 +83,8 @@ export function LikedVideosPage() {
   const filteredYtItems = useMemo(() => {
     if (typeFilter === 'all') return ytItems;
     return ytItems.filter((v) => {
-      const isShort = v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65);
-      return typeFilter === 'shorts' ? isShort : !isShort;
+      const short = isShortVideo(v);
+      return typeFilter === 'shorts' ? short : !short;
     });
   }, [ytItems, typeFilter]);
 

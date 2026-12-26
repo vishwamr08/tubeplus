@@ -60,6 +60,39 @@ type UploadParams struct {
 	IsPublic    bool
 	File        multipart.File
 	Header      *multipart.FileHeader
+	ThumbFile   multipart.File
+	ThumbHeader *multipart.FileHeader
+}
+
+const maxThumbnailBytes = 5 * 1024 * 1024
+
+func validateAndSaveThumbnail(file multipart.File, header *multipart.FileHeader, destPath string) (string, error) {
+	if header == nil || header.Size <= 0 || header.Size > maxThumbnailBytes {
+		return "", fmt.Errorf("thumbnail must be between 1 byte and 5 MB")
+	}
+	head := make([]byte, 512)
+	n, err := file.Read(head)
+	if err != nil && err != io.EOF {
+		return "", fmt.Errorf("failed reading thumbnail header: %w", err)
+	}
+	sniffed := http.DetectContentType(head[:n])
+	if sniffed != "image/jpeg" && sniffed != "image/png" && sniffed != "image/webp" {
+		return "", fmt.Errorf("unsupported thumbnail format %q; allowed: JPEG, PNG, WebP", sniffed)
+	}
+	if seeker, ok := file.(io.Seeker); ok {
+		_, _ = seeker.Seek(0, io.SeekStart)
+	}
+	dst, err := os.Create(destPath)
+	if err != nil {
+		return "", fmt.Errorf("failed creating thumbnail file: %w", err)
+	}
+	written, copyErr := io.Copy(dst, io.LimitReader(file, maxThumbnailBytes+1))
+	closeErr := dst.Close()
+	if copyErr != nil || closeErr != nil || written > maxThumbnailBytes {
+		_ = os.Remove(destPath)
+		return "", fmt.Errorf("failed saving thumbnail file")
+	}
+	return sniffed, nil
 }
 
 // ValidateMediaSignature inspects container magic bytes (ISO BMFF ftyp / EBML) alongside detected MIME.
@@ -185,6 +218,19 @@ func (p *Pipeline) ProcessUpload(ctx context.Context, params UploadParams) (*mod
 		_ = p.obj.PutFile(ctx, "originals/"+videoID+ext, origPath, mimeType)
 	}
 
+	if params.ThumbFile != nil && params.ThumbHeader != nil {
+		thumbPath := filepath.Join(p.cfg.MediaStorageDir, "thumbs", videoID+".jpg")
+		if thumbMime, tErr := validateAndSaveThumbnail(params.ThumbFile, params.ThumbHeader, thumbPath); tErr != nil {
+			_ = os.Remove(origPath)
+			return nil, tErr
+		} else {
+			video.LocalThumbPath = thumbPath
+			if p.obj != nil && p.obj.Mode() != "local" {
+				_ = p.obj.PutFile(ctx, "thumbs/"+videoID+".jpg", thumbPath, thumbMime)
+			}
+		}
+	}
+
 	if err := p.store.UpsertVideo(ctx, video); err != nil {
 		return nil, err
 	}
@@ -249,13 +295,15 @@ func (p *Pipeline) transcodeAsync(video models.Video, origPath string) {
 
 	thumbPath := filepath.Join(p.cfg.MediaStorageDir, "thumbs", video.ID+".jpg")
 	if _, err := exec.LookPath(p.cfg.FFmpegPath); err == nil {
-		cmd := exec.CommandContext(ctx, p.cfg.FFmpegPath,
-			"-y", "-ss", "00:00:01", "-i", origPath, "-vframes", "1", "-q:v", "2", thumbPath,
-		)
-		if err := cmd.Run(); err == nil {
-			video.LocalThumbPath = thumbPath
-			if p.obj != nil && p.obj.Mode() != "local" {
-				_ = p.obj.PutFile(ctx, "thumbs/"+video.ID+".jpg", thumbPath, "image/jpeg")
+		if video.LocalThumbPath == "" {
+			cmd := exec.CommandContext(ctx, p.cfg.FFmpegPath,
+				"-y", "-ss", "00:00:01", "-i", origPath, "-vframes", "1", "-q:v", "2", thumbPath,
+			)
+			if err := cmd.Run(); err == nil {
+				video.LocalThumbPath = thumbPath
+				if p.obj != nil && p.obj.Mode() != "local" {
+					_ = p.obj.PutFile(ctx, "thumbs/"+video.ID+".jpg", thumbPath, "image/jpeg")
+				}
 			}
 		}
 

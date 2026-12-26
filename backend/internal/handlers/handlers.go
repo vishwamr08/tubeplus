@@ -393,7 +393,20 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		if shortItems == nil {
 			shortItems = []models.Video{}
 		}
-		// Apply independent Shorts ranking & exclude tracking when signed in
+		// Apply independent Shorts ranking, feedback blocking & exclude tracking
+		if userID != "" {
+			blockedVideos, blockedChannels := s.recommendationFeedbackSets(ctx, userID)
+			if len(blockedVideos) > 0 || len(blockedChannels) > 0 {
+				filtered := make([]models.Video, 0, len(shortItems))
+				for _, sv := range shortItems {
+					if blockedVideos[sv.ID] || (sv.ChannelID != "" && blockedChannels[sv.ChannelID]) {
+						continue
+					}
+					filtered = append(filtered, sv)
+				}
+				shortItems = filtered
+			}
+		}
 		shortsExclude := parseExcludeIDs(r.URL.Query().Get("exclude"))
 		if len(shortsExclude) > 0 {
 			if unseenShorts := filterExcludedVideos(shortItems, shortsExclude); len(unseenShorts) > 0 {
@@ -444,7 +457,9 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 				outItems = outItems[:limit]
 			}
 			feedSource := "tubeplus_personalized"
-			if pRes.ChannelTitle != "" {
+			if pRes.IsFallback {
+				feedSource = "fallback_popular"
+			} else if pRes.ChannelTitle != "" {
 				feedSource = "youtube_personalized"
 			}
 			writeJSON(w, http.StatusOK, models.PaginatedVideos{
@@ -455,7 +470,8 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 				HasMore:       pRes.NextPageToken != "",
 				NextPageToken: pRes.NextPageToken,
 				SourcesActive: s.sourcesStatus(),
-				Personalized:  true,
+				Personalized:  !pRes.IsFallback,
+				IsFallback:    pRes.IsFallback,
 				FeedSource:    feedSource,
 				ChannelTitle:  pRes.ChannelTitle,
 				ActivityCheck: pRes.ActivityCheck,
@@ -802,7 +818,8 @@ func (s *Server) Home(w http.ResponseWriter, r *http.Request) {
 		PrevPageToken: prevPageToken,
 		SourcesActive: s.sourcesStatus(),
 		Personalized:  false,
-		FeedSource:    "youtube_discovery",
+		IsFallback:    true,
+		FeedSource:    "fallback_popular",
 	})
 }
 
@@ -1657,6 +1674,7 @@ func (s *Server) ClearHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "failed clearing history")
 		return
 	}
+	s.invalidateUserHomeCache(claims.UserID)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -1822,7 +1840,7 @@ func (s *Server) GetSubscriptions(w http.ResponseWriter, r *http.Request) {
 					if full, err := s.YT.FetchChannel(r.Context(), strings.TrimPrefix(cid, "yt_")); err == nil && full != nil {
 						mu.Lock()
 						for _, v := range full.Videos {
-							if !seen[v.ID] {
+							if !seen[v.ID] && !models.IsShortVideo(v) && models.IsValidPlayableVideo(v) {
 								seen[v.ID] = true
 								videos = append(videos, v)
 							}
@@ -1838,6 +1856,13 @@ func (s *Server) GetSubscriptions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	filteredVideos := make([]models.Video, 0, len(videos))
+	for _, v := range videos {
+		if !models.IsShortVideo(v) {
+			filteredVideos = append(filteredVideos, v)
+		}
+	}
+	videos = filteredVideos
 	if channels == nil {
 		channels = []models.Channel{}
 	}
@@ -2090,7 +2115,7 @@ func (s *Server) UploadMedia(w http.ResponseWriter, r *http.Request) {
 	}
 
 	isPublic := r.FormValue("isPublic") != "false"
-	video, err := s.Media.ProcessUpload(r.Context(), media.UploadParams{
+	params := media.UploadParams{
 		User:        *u,
 		Title:       title,
 		Description: r.FormValue("description"),
@@ -2100,7 +2125,13 @@ func (s *Server) UploadMedia(w http.ResponseWriter, r *http.Request) {
 		IsPublic:    isPublic,
 		File:        file,
 		Header:      header,
-	})
+	}
+	if thumbFile, thumbHeader, tErr := r.FormFile("thumbnail"); tErr == nil {
+		defer thumbFile.Close()
+		params.ThumbFile = thumbFile
+		params.ThumbHeader = thumbHeader
+	}
+	video, err := s.Media.ProcessUpload(r.Context(), params)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -2656,6 +2687,14 @@ func (s *Server) ServeThumb(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path, err := s.Streaming.ResolveThumbnailFile(id); err == nil {
+		if f, oErr := os.Open(path); oErr == nil {
+			head := make([]byte, 512)
+			n, _ := f.Read(head)
+			_ = f.Close()
+			if n > 0 {
+				w.Header().Set("Content-Type", http.DetectContentType(head[:n]))
+			}
+		}
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		http.ServeFile(w, r, path)
 		return

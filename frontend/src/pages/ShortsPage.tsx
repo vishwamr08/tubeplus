@@ -43,7 +43,12 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { decodeHtmlEntities, formatCompactCount, formatRelativeTime, formatShortRelativeTime, resolveMediaUrl } from '../utils/format';
 import { optimizeThumbnailUrl, useDeviceSettings } from '../utils/settings';
-import { recordTubePlusWatchSession } from '../utils/historyDb';
+import {
+  FEEDBACK_CHANGED_EVENT,
+  HISTORY_CHANGED_EVENT,
+  IDB_HYDRATED_EVENT,
+} from '../utils/indexedDb';
+import { LOCAL_HISTORY_DB_UPDATED_EVENT, recordTubePlusWatchSession } from '../utils/historyDb';
 import { deriveAccountKey } from '../utils/historyRecoveryCoordinator';
 import {
   buildShortsInterestProfile,
@@ -52,6 +57,7 @@ import {
   isValidPlayableVideo,
   rankAndDiversifyHomeFeed,
   recordShownVideos,
+  recordSkippedShortTopic,
 } from '../utils/recommendations';
 import type { VideoItem } from '../types';
 
@@ -104,8 +110,11 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [dislikedIds, setDislikedIds] = useState<Record<string, boolean>>({});
   const [subIds, setSubIds] = useState<Record<string, boolean>>({});
+  const [profileTick, setProfileTick] = useState(0);
   const playerRef = useRef<PlayerHandle | null>(null);
   const manualPausedRef = useRef(initialState.paused);
+  const shortViewedAtRef = useRef<number>(Date.now());
+  const shortInteractedRef = useRef<boolean>(false);
   const touchStartYRef = useRef<number | null>(null);
   const dragRafRef = useRef<number | null>(null);
   const pendingDragYRef = useRef(0);
@@ -121,7 +130,21 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
 
   const batchLimit = deviceSettings.dataSaverEnabled ? 10 : 20;
 
-  const shortsProfile = useMemo(() => buildShortsInterestProfile(user?.id), [user?.id]);
+  useEffect(() => {
+    const bump = () => setProfileTick((n) => n + 1);
+    window.addEventListener(IDB_HYDRATED_EVENT, bump);
+    window.addEventListener(HISTORY_CHANGED_EVENT, bump);
+    window.addEventListener(LOCAL_HISTORY_DB_UPDATED_EVENT, bump);
+    window.addEventListener(FEEDBACK_CHANGED_EVENT, bump);
+    return () => {
+      window.removeEventListener(IDB_HYDRATED_EVENT, bump);
+      window.removeEventListener(HISTORY_CHANGED_EVENT, bump);
+      window.removeEventListener(LOCAL_HISTORY_DB_UPDATED_EVENT, bump);
+      window.removeEventListener(FEEDBACK_CHANGED_EVENT, bump);
+    };
+  }, []);
+
+  const shortsProfile = useMemo(() => buildShortsInterestProfile(user?.id), [user?.id, profileTick]);
 
   const shortsQuery = useInfiniteQuery({
     queryKey: ['shorts-feed', user?.id ?? 'anon', batchLimit],
@@ -196,6 +219,8 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
     setMoreOpen(false);
     setDescriptionOpen(false);
     setContextMenuOpen(false);
+    shortViewedAtRef.current = Date.now();
+    shortInteractedRef.current = false;
   }, [safeIndex]);
 
   useEffect(() => {
@@ -346,6 +371,19 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
         }
         return;
       }
+      // Track quick-swiped/skipped Shorts separately from normal Home feed preferences.
+      const prevShort = shorts[safeIndex];
+      const dwellMs = Date.now() - shortViewedAtRef.current;
+      if (
+        nextIdx > safeIndex &&
+        prevShort &&
+        dwellMs > 0 &&
+        dwellMs < 2000 &&
+        !shortInteractedRef.current &&
+        !manualPausedRef.current
+      ) {
+        recordSkippedShortTopic(`${prevShort.title || ''} ${prevShort.category || ''}`, user?.id);
+      }
       setActiveIndex(nextIdx);
       setCommentsOpen(false);
       setDescriptionOpen(false);
@@ -355,7 +393,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
       setIsPaused(false);
       setDragOffsetY(0);
     },
-    [shorts.length, shortsQuery.hasNextPage, shortsQuery.isFetchingNextPage, shortsQuery.fetchNextPage]
+    [shorts, safeIndex, user?.id, shortsQuery.hasNextPage, shortsQuery.isFetchingNextPage, shortsQuery.fetchNextPage]
   );
 
   const handleTogglePause = useCallback(() => {
@@ -546,7 +584,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
 
   return (
     <div
-      className="min-h-[calc(100dvh-3.5rem)] pb-[calc(49px+env(safe-area-inset-bottom,0px))] md:pb-4 flex flex-col items-center justify-start md:justify-center px-0 md:px-4 pt-0 md:py-3 select-none overscroll-contain touch-none md:touch-auto bg-black md:bg-transparent"
+      className="min-h-[calc(100dvh-3.5rem)] pb-[calc(57px+env(safe-area-inset-bottom,0px))] md:pb-4 flex flex-col items-center justify-start md:justify-center px-0 md:px-4 pt-0 md:py-3 select-none overscroll-contain touch-none md:touch-auto bg-black md:bg-transparent"
       onTouchStart={(e) => {
         if (anySheetOpen || moreOpen) return;
         touchStartYRef.current = e.touches[0]?.clientY ?? null;
@@ -666,7 +704,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
           className={`relative md:h-[min(calc(100dvh-88px),860px)] md:w-[calc(min(calc(100dvh-88px),860px)*9/16+80px)] overflow-hidden transition-all duration-200 bg-black md:bg-transparent isolate ${
             commentsOpen
               ? 'h-[30dvh] w-[calc(30dvh*9/16)] mx-auto md:mx-0 md:h-[min(calc(100dvh-88px),860px)]'
-              : 'w-full h-[calc(100dvh-49px-env(safe-area-inset-bottom,0px))]'
+              : 'w-full h-[calc(100dvh-57px-env(safe-area-inset-bottom,0px))]'
           }`}
         >
           {(deviceSettings.dataSaverEnabled
@@ -801,6 +839,7 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                       openAuthModal();
                       return;
                     }
+                    shortInteractedRef.current = true;
                     likeMutation.mutate(slotVideo);
                   }}
                   onDislike={() => {
@@ -808,10 +847,17 @@ export function ShortsPage({ isTabActive = true }: { isTabActive?: boolean } = {
                       openAuthModal();
                       return;
                     }
+                    shortInteractedRef.current = true;
                     dislikeMutation.mutate(slotVideo.id);
                   }}
-                  onOpenDescription={() => setDescriptionOpen(true)}
-                  onOpenComments={() => setCommentsOpen(true)}
+                  onOpenDescription={() => {
+                    shortInteractedRef.current = true;
+                    setDescriptionOpen(true);
+                  }}
+                  onOpenComments={() => {
+                    shortInteractedRef.current = true;
+                    setCommentsOpen(true);
+                  }}
                   onOpenContextMenu={() => setContextMenuOpen(true)}
                   onWatchLater={() => {
                     if (!user) {

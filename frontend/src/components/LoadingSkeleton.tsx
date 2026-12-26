@@ -105,8 +105,8 @@ export function WatchPageSkeleton() {
 
 export function ShortsSkeleton() {
   return (
-    <div className="min-h-[calc(100dvh-48px-env(safe-area-inset-bottom))] md:min-h-[calc(100dvh-3.5rem)] flex items-center justify-center px-0 md:px-4 py-0 md:py-6 bg-black md:bg-transparent">
-      <div className="w-full h-[calc(100dvh-48px-env(safe-area-inset-bottom))] md:w-[405px] md:h-[min(860px,calc(100dvh-5.5rem))] md:aspect-[9/16] rounded-none md:rounded-xl bg-[#111111] md:bg-[#181818] animate-pulse flex flex-col items-center justify-center text-white/80 gap-2.5 md:border md:border-white/10">
+    <div className="min-h-[calc(100dvh-56px-env(safe-area-inset-bottom))] md:min-h-[calc(100dvh-3.5rem)] flex items-center justify-center px-0 md:px-4 py-0 md:py-6 bg-black md:bg-transparent">
+      <div className="w-full h-[calc(100dvh-56px-env(safe-area-inset-bottom))] md:w-[405px] md:h-[min(860px,calc(100dvh-5.5rem))] md:aspect-[9/16] rounded-none md:rounded-xl bg-[#111111] md:bg-[#181818] animate-pulse flex flex-col items-center justify-center text-white/80 gap-2.5 md:border md:border-white/10">
         <div className="w-11 h-11 rounded-full bg-[#ff0033]/15 flex items-center justify-center">
           <YouTubeShortsIcon filled className="w-5 h-5 text-[#ff0033]" />
         </div>

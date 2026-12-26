@@ -182,7 +182,7 @@ export function SearchPage() {
   if (!q.trim()) {
     const recents = searchHistoryQ.data?.items || [];
     return (
-      <div className="max-w-3xl mx-auto px-3 sm:px-6 pt-2 pb-16 md:pb-12 space-y-5">
+      <div className="max-w-3xl mx-auto px-3 sm:px-6 pt-2 pb-24 md:pb-12 space-y-5">
         {/* Inline YouTube Mobile Search Input Bar (48px matching m.youtube.com) */}
         <form onSubmit={submitSearch} className="md:hidden sticky top-0 pt-safe z-30 yt-frosted-header min-h-[48px] -mx-3 px-2 flex items-center gap-1.5 border-b border-black/[0.08] dark:border-white/[0.08]">
           <button
@@ -200,7 +200,7 @@ export function SearchPage() {
               enterKeyHint="search"
               value={draftQuery}
               onChange={(e) => setDraftQuery(e.target.value)}
-              placeholder="Search YouTube"
+              placeholder="Search TubePlus"
               aria-label="Search TubePlus"
               className="flex-1 min-w-0 bg-transparent text-sm outline-none text-[#0f0f0f] dark:text-[#f1f1f1]"
             />
@@ -283,7 +283,7 @@ export function SearchPage() {
   }
 
   return (
-    <div className="max-w-[1096px] mx-auto px-3 sm:px-6 pt-1 sm:py-4 pb-16 md:pb-12">
+    <div className="max-w-[1096px] mx-auto px-3 sm:px-6 pt-1 sm:py-4 pb-24 md:pb-12">
       {/* Single 48px Mobile Search Header (matches m.youtube.com mobile topbar) */}
       <form
         onSubmit={submitSearch}
@@ -304,7 +304,7 @@ export function SearchPage() {
             enterKeyHint="search"
             value={draftQuery}
             onChange={(e) => setDraftQuery(e.target.value)}
-            placeholder="Search YouTube"
+            placeholder="Search TubePlus"
             aria-label="Search TubePlus"
             className="flex-1 min-w-0 bg-transparent text-sm outline-none text-[#0f0f0f] dark:text-[#f1f1f1]"
           />

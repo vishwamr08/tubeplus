@@ -66,7 +66,7 @@ export function MiniPlayerDock() {
   if (!miniVideo || miniVideo.sourceType === 'youtube') return null;
 
   return (
-    <div className="fixed bottom-16 inset-x-3 md:inset-x-auto md:bottom-4 md:right-4 z-50 md:w-80 rounded-xl overflow-hidden bg-[#181818] text-white shadow-2xl border border-white/10">
+    <div className="fixed bottom-[calc(64px+env(safe-area-inset-bottom,0px))] inset-x-3 md:inset-x-auto md:bottom-4 md:right-4 z-50 md:w-80 rounded-xl overflow-hidden bg-[#181818] text-white shadow-2xl border border-white/10">
       <div className="relative aspect-video bg-black">
         <video
           ref={videoRef}

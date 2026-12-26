@@ -39,7 +39,7 @@ export function TermsPage() {
 
       <header className="space-y-3 border-b border-[#e5e5e5] dark:border-[#2e2e2e] pb-5">
         <TubePlusWordmark compact />
-        <div className="inline-flex items-center gap-2 text-[#0284c7] dark:text-[#38bdf8] font-semibold text-xs uppercase tracking-wider">
+        <div className="inline-flex items-center gap-2 text-[#065fd4] dark:text-[#3ea6ff] font-semibold text-xs uppercase tracking-wider">
           <FileText className="w-4 h-4" />
           <span>Terms of Service</span>
         </div>

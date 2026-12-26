@@ -909,7 +909,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const creatorDash = creatorDashQ.data;
 
   return (
-    <div className="px-3 sm:px-6 pt-0 sm:pt-3 pb-20 md:pb-12 max-w-[1284px] mx-auto space-y-6">
+    <div className="px-3 sm:px-6 pt-0 sm:pt-3 pb-24 md:pb-12 max-w-[1284px] mx-auto space-y-6">
       {/* Mobile YouTube Subpage Top Navigation Bar (matches Recording 01:28 frame_00089s.png) */}
       <div className="md:hidden sticky top-0 pt-safe z-30 -mx-3 px-2 h-12 flex items-center justify-between gap-2 yt-frosted-header">
         <div className="flex items-center gap-1 min-w-0">
@@ -1277,9 +1277,7 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       {(section === 'library' || section === 'your-videos') && (
         <section className="space-y-6">
           <div className="flex items-center justify-between gap-2">
-            <h1 className="text-[18px] sm:text-xl font-bold">
-              {section === 'your-videos' ? 'Your videos' : 'Your videos'}
-            </h1>
+            <h1 className="text-[18px] sm:text-xl font-bold">Your videos</h1>
             {section === 'library' && (
               <Link
                 to="/your-videos"

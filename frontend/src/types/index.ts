@@ -442,6 +442,7 @@ export interface PaginatedVideosResponse {
   source?: string;
   sourcesActive?: SourcesStatus;
   personalized?: boolean;
+  isFallback?: boolean;
   feedSource?: string;
   channelTitle?: string;
   activityCheck?: YouTubeActivityCheck;

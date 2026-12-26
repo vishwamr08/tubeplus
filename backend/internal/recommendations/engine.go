@@ -23,12 +23,12 @@ type Weights struct {
 
 func DefaultWeights() Weights {
 	return Weights{
-		LikedSimilarity:   0.30,
-		HistorySimilarity: 0.25,
-		PreferredChannels: 0.15,
-		TopicCategory:     0.15,
-		RecentBehavior:    0.10,
-		Freshness:         0.05,
+		HistorySimilarity: 0.30,
+		PreferredChannels: 0.25,
+		LikedSimilarity:   0.20,
+		RecentBehavior:    0.15,
+		TopicCategory:     0.10,
+		Freshness:         0.00,
 	}
 }
 
@@ -130,25 +130,40 @@ var stopWords = map[string]bool{
 
 // topicClusters maps concepts to closely related terms so watching one topic boosts related videos.
 var topicClusters = map[string][]string{
-	"programming":  {"coding", "software", "developer", "engineering", "algorithm", "backend", "frontend", "golang", "python", "javascript", "typescript", "react", "rust", "java", "cpp", "api", "database", "docker", "kubernetes", "git", "linux", "systems"},
-	"coding":       {"programming", "software", "developer", "code", "algorithm", "python", "javascript", "typescript", "golang", "rust"},
-	"golang":       {"programming", "backend", "concurrency", "microservices", "systems", "api", "software", "docker", "kubernetes"},
-	"python":       {"programming", "coding", "django", "flask", "fastapi", "machine", "learning", "data", "science", "automation"},
-	"javascript":   {"typescript", "react", "nodejs", "frontend", "webdev", "programming", "coding", "css", "html"},
-	"typescript":   {"javascript", "react", "nodejs", "frontend", "webdev", "programming", "coding"},
-	"react":        {"javascript", "typescript", "frontend", "nextjs", "webdev", "hooks", "programming"},
-	"kubernetes":   {"docker", "devops", "cloud", "microservices", "linux", "programming", "systems"},
-	"docker":       {"kubernetes", "devops", "containers", "cloud", "linux", "backend"},
-	"education":    {"tutorial", "course", "lecture", "explained", "learning", "science", "physics", "math", "mathematics", "history", "biology", "chemistry", "documentary", "university", "academy", "guide", "lesson"},
-	"tutorial":     {"guide", "course", "education", "learn", "learning", "walkthrough", "lesson", "explained"},
-	"science":      {"physics", "space", "astronomy", "biology", "chemistry", "math", "education", "documentary", "quantum", "research", "explained"},
-	"physics":      {"science", "quantum", "space", "astronomy", "math", "education", "explained"},
-	"technology":   {"tech", "software", "hardware", "ai", "programming", "computer", "engineering", "gadgets", "linux"},
-	"gaming":       {"gameplay", "esports", "walkthrough", "review", "minecraft", "speedrun", "gamer"},
-	"music":        {"song", "album", "concert", "guitar", "piano", "audio", "mix", "acoustic", "beats"},
-	"finance":      {"investing", "stocks", "economics", "market", "money", "business", "crypto"},
-	"fitness":      {"workout", "training", "health", "exercise", "gym", "running", "nutrition"},
-	"cooking":      {"recipe", "food", "kitchen", "baking", "chef", "meal"},
+	"programming": {"coding", "software", "developer", "engineering", "algorithm", "backend", "frontend", "golang", "python", "javascript", "typescript", "react", "rust", "java", "cpp", "api", "database", "docker", "kubernetes", "git", "linux", "systems"},
+	"coding":      {"programming", "software", "developer", "code", "algorithm", "python", "javascript", "typescript", "golang", "rust"},
+	"golang":      {"programming", "backend", "concurrency", "microservices", "systems", "api", "software", "docker", "kubernetes"},
+	"python":      {"programming", "coding", "django", "flask", "fastapi", "machine", "learning", "data", "science", "automation"},
+	"javascript":  {"typescript", "react", "nodejs", "frontend", "webdev", "programming", "coding", "css", "html"},
+	"typescript":  {"javascript", "react", "nodejs", "frontend", "webdev", "programming", "coding"},
+	"react":       {"javascript", "typescript", "frontend", "nextjs", "webdev", "hooks", "programming"},
+	"kubernetes":  {"docker", "devops", "cloud", "microservices", "linux", "programming", "systems"},
+	"docker":      {"kubernetes", "devops", "containers", "cloud", "linux", "backend"},
+	"education":   {"tutorial", "course", "lecture", "explained", "learning", "science", "physics", "math", "mathematics", "history", "biology", "chemistry", "documentary", "university", "academy", "guide", "lesson"},
+	"tutorial":    {"guide", "course", "education", "learn", "learning", "walkthrough", "lesson", "explained"},
+	"science":     {"physics", "space", "astronomy", "biology", "chemistry", "math", "education", "documentary", "quantum", "research", "explained"},
+	"physics":     {"science", "quantum", "space", "astronomy", "math", "education", "explained"},
+	"technology":  {"tech", "software", "hardware", "ai", "programming", "computer", "engineering", "gadgets", "linux"},
+	"gaming":      {"gameplay", "esports", "walkthrough", "review", "minecraft", "speedrun", "gamer"},
+	"music":       {"song", "album", "concert", "guitar", "piano", "audio", "mix", "acoustic", "beats"},
+	"finance":     {"investing", "stocks", "economics", "market", "money", "business", "crypto"},
+	"fitness":     {"workout", "training", "health", "exercise", "gym", "running", "nutrition"},
+	"cooking":     {"recipe", "food", "kitchen", "baking", "chef", "meal"},
+}
+
+func extractVideoText(v models.Video) string {
+	desc := strings.TrimSpace(v.Description)
+	if len(desc) > 240 {
+		desc = desc[:240]
+	}
+	parts := v.Title
+	if desc != "" && !strings.EqualFold(desc, strings.TrimSpace(v.Title)) {
+		parts += " " + desc
+	}
+	if len(v.Tags) > 0 {
+		parts += " " + strings.Join(v.Tags, " ")
+	}
+	return parts
 }
 
 // ExtractTopicTokens extracts meaningful lowercase tokens (length >= 2 for tech tokens like "go"/"ai"/"c").
@@ -312,7 +327,7 @@ func BuildProfile(sig Signals, base Weights) Profile {
 			p.ChannelNameScore[cname] += w * 1.8
 			p.ChannelNameFreq[cname]++
 		}
-		for _, tok := range ExtractTopicTokens(lv.Title + " " + strings.Join(lv.Tags, " ")) {
+		for _, tok := range ExtractTopicTokens(extractVideoText(lv)) {
 			addWeightedTokenWithExpansion(p.LikedTokens, tok, w)
 			addWeightedTokenWithExpansion(p.TopicWeights, tok, w*1.2)
 		}
@@ -344,17 +359,27 @@ func BuildProfile(sig Signals, base Weights) Profile {
 			recency = math.Max(0.25, math.Exp(-ageDays/14.0))
 		}
 
-		if isSkipped {
-			for _, tok := range ExtractTopicTokens(hv.Title + " " + strings.Join(hv.Tags, " ")) {
-				p.SkippedTopicPen[tok] += 0.22
+		if isSkipped || hv.DislikedByMe {
+			pen := 0.22
+			catPen := 0.12
+			if hv.DislikedByMe {
+				pen = 0.35
+				catPen = 0.20
+			}
+			for _, tok := range ExtractTopicTokens(extractVideoText(hv)) {
+				p.SkippedTopicPen[tok] += pen
 			}
 			if cat := normKey(hv.Category); cat != "" {
-				p.SkippedTopicPen[cat] += 0.12
+				p.SkippedTopicPen[cat] += catPen
 			}
 			continue
 		}
 
+		// Boost repeated viewing patterns modestly without runaway dominance
 		w := engMult * recency
+		if cid := normChanID(hv.ChannelID); cid != "" && p.ChannelFreq[cid] >= 1 {
+			w *= math.Min(1.6, 1.0+0.12*float64(p.ChannelFreq[cid]))
+		}
 		if cat := normKey(hv.Category); cat != "" && cat != "trending" {
 			p.HistoryCat[cat] += w
 			p.CategoryWeights[cat] += w * 1.1
@@ -369,7 +394,7 @@ func BuildProfile(sig Signals, base Weights) Profile {
 			p.ChannelNameScore[cname] += w * 1.4
 			p.ChannelNameFreq[cname]++
 		}
-		for _, tok := range ExtractTopicTokens(hv.Title + " " + strings.Join(hv.Tags, " ")) {
+		for _, tok := range ExtractTopicTokens(extractVideoText(hv)) {
 			addWeightedTokenWithExpansion(p.HistoryTokens, tok, w)
 			addWeightedTokenWithExpansion(p.TopicWeights, tok, w*0.95)
 		}
@@ -390,7 +415,7 @@ func BuildProfile(sig Signals, base Weights) Profile {
 			if cid := normChanID(hv.ChannelID); cid != "" {
 				p.RecentChannels[cid] += rw
 			}
-			for _, tok := range ExtractTopicTokens(hv.Title + " " + strings.Join(hv.Tags, " ")) {
+			for _, tok := range ExtractTopicTokens(extractVideoText(hv)) {
 				addWeightedTokenWithExpansion(p.RecentTokens, tok, rw)
 			}
 		}
@@ -589,7 +614,7 @@ func ScoreVideo(v models.Video, p Profile, now time.Time) (float64, ScoreBreakdo
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	toks := ExtractTopicTokens(v.Title + " " + strings.Join(v.Tags, " "))
+	toks := ExtractTopicTokens(extractVideoText(v))
 	cat := normKey(v.Category)
 	cid := normChanID(v.ChannelID)
 	cname := normChanName(v.ChannelName)
@@ -669,7 +694,7 @@ func ScoreVideo(v models.Video, p Profile, now time.Time) (float64, ScoreBreakdo
 	}
 	recentBeh := math.Min(1.0, recentTok*0.55+recentCh*0.30+recentCat*0.25)
 
-	// 6. Freshness (0..1)
+	// 6. Freshness (0..1): applied via configurable weight or gentle boost for new relevant uploads
 	fresh := freshnessScore(v.PublishedAt, now)
 
 	w := p.Normalized
@@ -682,6 +707,12 @@ func ScoreVideo(v models.Video, p Profile, now time.Time) (float64, ScoreBreakdo
 		Freshness:         fresh * w.Freshness * 100.0,
 	}
 	total := bd.LikedSimilarity + bd.HistorySimilarity + bd.PreferredChannels + bd.TopicCategory + bd.RecentBehavior + bd.Freshness
+	// Give new uploads from matching interests/subscriptions an appropriate priority boost even when Freshness weight is 0.
+	if w.Freshness == 0 && (likedSim > 0.05 || histSim > 0.05 || chanScore > 0.05 || topicCat > 0.05 || recentBeh > 0.05) {
+		freshBoost := fresh * 6.0
+		bd.Freshness = freshBoost
+		total += freshBoost
+	}
 
 	// Gradually penalize repeatedly skipped topics
 	skipPen := 0.0
@@ -765,10 +796,19 @@ func buildReason(v models.Video, p Profile, bd ScoreBreakdown) string {
 		reason = "From channels you watch"
 	}
 	if bd.TopicCategory > maxVal {
+		maxVal = bd.TopicCategory
 		if v.Category != "" && !strings.EqualFold(v.Category, "Trending") {
 			reason = "Matches your interest: " + v.Category
 		} else {
 			reason = "Matches your interests"
+		}
+	}
+	if bd.RecentBehavior > maxVal {
+		maxVal = bd.RecentBehavior
+		if len(p.SearchTerms) > 0 {
+			reason = "Related to your recent searches"
+		} else {
+			reason = "Similar to videos you watched"
 		}
 	}
 	if maxVal <= 0.1 {

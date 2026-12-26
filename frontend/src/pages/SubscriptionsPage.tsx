@@ -13,6 +13,7 @@ import { DownloadModal } from '../components/DownloadModal';
 import type { ChannelDetail, VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { isShortVideo, isValidPlayableVideo } from '../utils/recommendations';
 
 type SubSortOption = 'relevance' | 'alphabetical' | 'recent';
 type SubTabOption = 'videos' | 'channels';
@@ -141,7 +142,9 @@ export function SubscriptionsPage({ isTabActive = true }: { isTabActive?: boolea
     const now = Date.now();
     for (const pg of ytSubFeedQuery.data?.pages || []) {
       for (const v of pg.items || []) {
-        if (seen.has(v.id)) continue;
+        if (!v?.id || seen.has(v.id)) continue;
+        // Strict Shorts separation: normal subscription feed shows landscape videos only
+        if (isShortVideo(v) || !isValidPlayableVideo(v)) continue;
         seen.add(v.id);
         const ageHours = (now - new Date(v.publishedAt).getTime()) / 3_600_000;
         out.push({
@@ -211,10 +214,12 @@ export function SubscriptionsPage({ isTabActive = true }: { isTabActive?: boolea
   }
 
   const localChannels = subsQuery.data?.channels || [];
-  const localVideos = subsQuery.data?.videos || [];
+  const localVideos = (subsQuery.data?.videos || []).filter(
+    (v) => v?.id && !isShortVideo(v) && isValidPlayableVideo(v)
+  );
 
   return (
-    <div className="max-w-[2000px] mx-auto sm:px-6 pt-3 pb-20 md:pb-12 space-y-4 sm:space-y-6">
+    <div className="max-w-[2000px] mx-auto sm:px-6 pt-3 pb-24 md:pb-12 space-y-4 sm:space-y-6">
       {/* Header + Controls (desktop full toolbar; mobile keeps clean chipbar + optional search toggle matching Recording 02:09) */}
       <div className="px-3 sm:px-0 hidden sm:flex sm:items-center justify-between gap-2">
         <div>

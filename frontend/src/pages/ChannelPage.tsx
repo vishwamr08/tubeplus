@@ -19,6 +19,7 @@ import type { Playlist, VideoItem } from '../types';
 import { decodeHtmlEntities, formatSubscribers, formatViews, getSourceLabel } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { isShortVideo } from '../utils/recommendations';
 
 export function ChannelPage() {
   const { id = '' } = useParams();
@@ -176,11 +177,12 @@ export function ChannelPage() {
     return <div className="py-16 text-center text-[#606060]">Channel not found.</div>;
   }
 
-  const featured = allVideos[0];
-  const channelShorts = allVideos.filter((v) => v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65));
+  const featured = allVideos.find((v) => !isShortVideo(v));
+  const channelNormalVideos = allVideos.filter((v) => !isShortVideo(v));
+  const channelShorts = allVideos.filter((v) => isShortVideo(v));
 
   return (
-    <div className="max-w-[1284px] mx-auto px-3 sm:px-6 pb-20 md:pb-12">
+    <div className="max-w-[1284px] mx-auto px-3 sm:px-6 pb-24 md:pb-12">
       {/* Mobile YouTube Channel Top Navigation Bar (matches Recording 00:49) */}
       <div className="md:hidden sticky top-0 pt-safe z-30 -mx-3 px-2 min-h-[48px] flex items-center justify-between gap-2 yt-frosted-header">
         <div className="flex items-center gap-1 min-w-0">
@@ -282,12 +284,12 @@ export function ChannelPage() {
                 </button>
               )}
             </div>
-            {allVideos.length === 0 ? (
+            {channelNormalVideos.length === 0 ? (
               <div className="text-sm text-[#606060] dark:text-[#aaaaaa]">No videos available for this channel yet.</div>
             ) : (
               <div className="-mx-3 sm:mx-0">
                 <VideoGrid
-                  videos={allVideos.slice(0, 12)}
+                  videos={channelNormalVideos.slice(0, 12)}
                   onSaveToPlaylist={setPlaylistVideo}
                   onDownload={setDownloadVideo}
                 />

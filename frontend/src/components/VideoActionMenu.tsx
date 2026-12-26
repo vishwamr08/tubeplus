@@ -1,7 +1,7 @@
 import React, { memo } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { Ban, Bookmark, Clock, Download, EyeOff, ListPlus, Play, Tv } from 'lucide-react';
+import { Ban, Bookmark, Clock, Download, EyeOff, ListPlus, Play, ThumbsUp, Tv } from 'lucide-react';
 import type { VideoItem } from '../types';
 import { YouTubeShareIcon } from './YouTubeIcons';
 
@@ -10,6 +10,8 @@ interface VideoActionMenuProps {
   open: boolean;
   onClose: () => void;
   onWatchLater: (e: React.MouseEvent) => void;
+  onLike?: (e: React.MouseEvent) => void;
+  isLiked?: boolean;
   onSaveToPlaylist?: (e: React.MouseEvent) => void;
   onDownload?: (e: React.MouseEvent) => void;
   onNotInterested?: (e: React.MouseEvent) => void;
@@ -26,6 +28,8 @@ export const VideoActionMenu = memo(function VideoActionMenu({
   open,
   onClose,
   onWatchLater,
+  onLike,
+  isLiked = false,
   onSaveToPlaylist,
   onDownload,
   onNotInterested,
@@ -51,6 +55,12 @@ export const VideoActionMenu = memo(function VideoActionMenu({
           <Play className="w-5 h-5 sm:w-4 sm:h-4 shrink-0" />
           <span>Play in Shorts</span>
         </Link>
+      )}
+      {onLike && (
+        <button type="button" onClick={onLike} className={itemClass}>
+          <ThumbsUp className="w-5 h-5 sm:w-4 sm:h-4 shrink-0" fill={isLiked ? 'currentColor' : 'none'} />
+          <span>{isLiked ? 'Remove like' : 'Like video'}</span>
+        </button>
       )}
       <button type="button" onClick={onWatchLater} className={itemClass}>
         {video.inWatchLater ? (

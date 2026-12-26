@@ -4,6 +4,7 @@ import { VideoCard } from './VideoCard';
 
 interface VideoGridProps {
   videos: VideoItem[];
+  showReason?: boolean;
   onSaveToPlaylist?: (video: VideoItem) => void;
   onDownload?: (video: VideoItem) => void;
   onNotInterested?: (video: VideoItem) => void;
@@ -12,6 +13,7 @@ interface VideoGridProps {
 
 export const VideoGrid = memo(function VideoGrid({
   videos,
+  showReason = false,
   onSaveToPlaylist,
   onDownload,
   onNotInterested,
@@ -24,6 +26,7 @@ export const VideoGrid = memo(function VideoGrid({
           key={v.id}
           video={v}
           eager={idx < 4}
+          showReason={showReason}
           onSaveToPlaylist={onSaveToPlaylist}
           onDownload={onDownload}
           onNotInterested={onNotInterested}

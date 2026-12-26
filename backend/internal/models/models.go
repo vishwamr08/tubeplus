@@ -341,6 +341,7 @@ type PaginatedVideos struct {
 	PrevPageToken string                `json:"prevPageToken,omitempty"`
 	SourcesActive SourcesStatus         `json:"sourcesActive"`
 	Personalized  bool                  `json:"personalized,omitempty"`
+	IsFallback    bool                  `json:"isFallback,omitempty"`
 	FeedSource    string                `json:"feedSource,omitempty"`
 	ChannelTitle  string                `json:"channelTitle,omitempty"`
 	ActivityCheck *YouTubeActivityCheck `json:"activityCheck,omitempty"`

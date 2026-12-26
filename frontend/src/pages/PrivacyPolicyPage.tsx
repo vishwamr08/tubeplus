@@ -39,7 +39,7 @@ export function PrivacyPolicyPage() {
 
       <header className="space-y-3 border-b border-[#e5e5e5] dark:border-[#2e2e2e] pb-5">
         <TubePlusWordmark compact />
-        <div className="inline-flex items-center gap-2 text-[#0284c7] dark:text-[#38bdf8] font-semibold text-xs uppercase tracking-wider">
+        <div className="inline-flex items-center gap-2 text-[#065fd4] dark:text-[#3ea6ff] font-semibold text-xs uppercase tracking-wider">
           <Shield className="w-4 h-4" />
           <span>Privacy Policy</span>
         </div>
@@ -135,7 +135,7 @@ export function PrivacyPolicyPage() {
         <h2 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
           5. Google API Limited Use &amp; AI Safety Disclosure
         </h2>
-        <p className="rounded-xl border border-[#0284c7]/30 bg-[#0284c7]/5 dark:bg-[#0284c7]/10 p-4 text-xs leading-relaxed">
+        <p className="rounded-xl border border-[#065fd4]/30 bg-[#065fd4]/5 dark:bg-[#3ea6ff]/10 p-4 text-xs leading-relaxed">
           {APP_NAME}&apos;s use and transfer to any other app of information received from Google APIs will adhere to the{' '}
           <a
             href="https://developers.google.com/terms/api-services-user-data-policy"
@@ -155,7 +155,7 @@ export function PrivacyPolicyPage() {
 
       <section className="space-y-3">
         <h2 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center gap-2">
-          <Lock className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+          <Lock className="w-4 h-4 text-[#065fd4] dark:text-[#3ea6ff]" />
           <span>6. OAuth Authorization, Token Handling &amp; Security</span>
         </h2>
         <ul className="list-disc pl-5 space-y-1.5">
@@ -179,7 +179,7 @@ export function PrivacyPolicyPage() {
 
       <section className="space-y-3">
         <h2 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center gap-2">
-          <Database className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8]" />
+          <Database className="w-4 h-4 text-[#065fd4] dark:text-[#3ea6ff]" />
           <span>7. Local IndexedDB, Backend Storage &amp; Database Status</span>
         </h2>
         <ul className="list-disc pl-5 space-y-1.5">
@@ -187,7 +187,7 @@ export function PrivacyPolicyPage() {
             <strong>Local browser storage (IndexedDB &amp; <code>localStorage</code>):</strong> Your device stores local watch history, playback sessions, video metadata caches, per-account recovery checkpoints (<code>account_checkpoints</code>), offline authorized media, Takeout archives, and UI preferences in browser IndexedDB databases (<code>tubeplus_watch_history_v2</code> schema v2, <code>tubeplus_local_first_v1</code>, <code>tubeplus_takeout_archive_v1</code>) and <code>localStorage</code> keys (<code>tubeplus.local.v1</code>, <code>tubeplus_settings_v1</code>, <code>tubeplus_standalone_recovery_status_v1</code>, <code>tubeplus_auth_token</code>, <code>tubeplus_yt_sync_token</code>).
           </li>
           <li>
-            <strong>Backend runtime storage (no active Supabase/PostgreSQL database):</strong> Although legacy SQL migration files remain in the source repository, the running {APP_NAME} Go backend operates in <strong>stateless, database-free mode</strong> (<code>/api/health</code> reports <code>&quot;database&quot;:&quot;none&quot;</code>) and does <strong>not</strong> actively connect to Supabase or PostgreSQL. Active user profiles, preferences, playlists, likes, comments, subscriptions, imported history, and watch history are kept in server memory and periodically snapshotted to a local JSON file (<code>runtime_state.json</code>, mode <code>0600</code>). On free-tier Render hosting, local disk storage is ephemeral across redeploys unless object storage is configured.
+            <strong>Backend runtime storage (no active Supabase/PostgreSQL database):</strong> The running {APP_NAME} Go backend operates in <strong>stateless, database-free mode</strong> (<code>/api/health</code> reports <code>&quot;database&quot;:&quot;none&quot;</code>) and does <strong>not</strong> actively connect to Supabase or PostgreSQL. Active user profiles, preferences, playlists, likes, comments, subscriptions, imported history, and watch history are kept in server memory and periodically snapshotted to a local JSON file (<code>runtime_state.json</code>, mode <code>0600</code>). On free-tier Render hosting, local disk storage is ephemeral across redeploys unless object storage is configured.
           </li>
           <li>
             <strong>Optional Cloudflare R2 / S3-compatible object storage:</strong> When the deployment operator configures <code>R2_*</code> or <code>S3_*</code> environment variables, uploaded Creator videos/HLS segments and the backend state snapshot (<code>state/runtime_state.json</code>) are stored in that bucket.

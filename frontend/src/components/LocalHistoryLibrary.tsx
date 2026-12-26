@@ -639,7 +639,7 @@ export function LocalHistoryLibrary({
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="space-y-0.5 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[13px] text-[#0f0f0f] dark:text-[#f1f1f1]">
-              <ShieldCheck className="w-4 h-4 text-[#0284c7] dark:text-[#38bdf8] shrink-0" />
+              <ShieldCheck className="w-4 h-4 text-[#065fd4] dark:text-[#3ea6ff] shrink-0" />
               <span>Standalone Automatic Recovery</span>
             </div>
             <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">

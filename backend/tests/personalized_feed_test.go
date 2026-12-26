@@ -265,3 +265,48 @@ func TestRecommendationsEmptyHistoryNoRandomFallbackAndStrictShortsExclusion(t *
 		}
 	}
 }
+
+func TestRecommendationDescriptionSignalsAndConfiguredWeights(t *testing.T) {
+	w := recommendations.DefaultWeights()
+	if math.Abs(w.HistorySimilarity-0.30) > 1e-6 ||
+		math.Abs(w.PreferredChannels-0.25) > 1e-6 ||
+		math.Abs(w.LikedSimilarity-0.20) > 1e-6 ||
+		math.Abs(w.RecentBehavior-0.15) > 1e-6 ||
+		math.Abs(w.TopicCategory-0.10) > 1e-6 {
+		t.Fatalf("unexpected default recommendation weights: %+v", w)
+	}
+
+	now := time.Now().UTC()
+	liked := makeVid("yt_liked_desc", "Deep Dive Episode 4", "ch_sys", "Sys Talks", "Technology", 900, false, 10000, 10)
+	liked.Description = "Understanding Raft distributed consensus and Kubernetes etcd internals"
+	candMatch := makeVid("yt_match_desc", "Reliable Cluster Operations", "ch_ops", "Ops Lab", "Technology", 800, false, 5000, 2)
+	candMatch.Description = "Hands-on Kubernetes Raft consensus debugging walkthrough"
+	candUnrelated := makeVid("yt_unrel", "Morning Yoga Flow", "ch_fit", "Fit Studio", "Fitness", 600, false, 5000000, 1)
+	candUnrelated.Description = "Easy stretching routine for beginners"
+
+	ranked := recommendations.RankNormalVideos([]models.Video{candUnrelated, candMatch}, recommendations.Signals{
+		Liked: []models.Video{liked},
+		Now:   now,
+	}, w, false)
+	if len(ranked) < 2 || ranked[0].Video.ID != "yt_match_desc" {
+		t.Fatalf("expected description-matched video ranked first, got %+v", ranked)
+	}
+}
+
+func TestRecommendationDislikePenaltyAndShortsFeedbackFilter(t *testing.T) {
+	now := time.Now().UTC()
+	disliked := makeVid("yt_hist_dislike", "Cryptocurrency Trading Signals", "ch_c", "Crypto Bro", "Finance", 600, false, 10000, 2)
+	disliked.DislikedByMe = true
+	candCrypto := makeVid("yt_cand_crypto", "Cryptocurrency Market Signals Today", "ch_c2", "Coin News", "Finance", 600, false, 100000, 1)
+	candGo := makeVid("yt_cand_go", "Go Concurrency Patterns", "ch_g", "Go Lab", "Programming", 600, false, 5000, 1)
+	likedGo := makeVid("yt_liked_go", "Go Channels Tutorial", "ch_g", "Go Lab", "Programming", 700, false, 12000, 5)
+
+	ranked := recommendations.RankNormalVideos([]models.Video{candCrypto, candGo}, recommendations.Signals{
+		History: []models.Video{disliked},
+		Liked:   []models.Video{likedGo},
+		Now:     now,
+	}, recommendations.DefaultWeights(), false)
+	if len(ranked) == 0 || ranked[0].Video.ID != "yt_cand_go" {
+		t.Fatalf("expected liked Go video ranked above disliked topic, got %+v", ranked)
+	}
+}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeftRight,
@@ -25,7 +25,7 @@ import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import { formatRelativeTime } from '../utils/format';
+import { formatRelativeTime, resolveMediaUrl } from '../utils/format';
 import { SearchBar } from './SearchBar';
 import { YouTubeCastIcon, YouTubeMenuIcon } from './YouTubeIcons';
 import { TubePlusWordmark } from './TubePlusBrand';
@@ -43,6 +43,7 @@ export function Header({
   hideOnMobile = false,
 }: HeaderProps) {
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(searchParams.get('q') || '');
@@ -312,7 +313,7 @@ export function Header({
             />
           </div>
 
-          {/* Right: Desktop Cast/Create + Notifications + Search (mobile matches Recording 00:00: Bell 9+ & Search only) */}
+          {/* Right: Create, Notifications, Search, and Profile Avatar (consistent YouTube mobile & desktop layout) */}
           <div className="flex items-center gap-0.5 sm:gap-2 shrink-0 h-12 md:h-14">
             <button
               type="button"
@@ -329,12 +330,12 @@ export function Header({
                 <button
                   type="button"
                   onClick={onOpenUpload}
-                  className="hidden md:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 text-[14px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1] transition-colors"
+                  className="inline-flex items-center justify-center gap-1.5 w-9 h-9 md:w-auto md:h-9 md:px-3.5 rounded-full md:bg-black/5 md:dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 text-[14px] font-medium text-[#0f0f0f] dark:text-[#f1f1f1] transition-colors shrink-0"
                   aria-label="Create or upload video"
                   title="Create"
                 >
-                  <Plus className="w-5 h-5" />
-                  <span>Create</span>
+                  <Plus className="w-[22px] h-[22px] md:w-5 md:h-5" />
+                  <span className="hidden md:inline">Create</span>
                 </button>
 
                 <div ref={notifRef} className="relative">
@@ -345,7 +346,7 @@ export function Header({
                     aria-label="Notifications"
                     title="Notifications"
                   >
-                    <Bell className="w-[21px] h-[21px] md:w-[22px] md:h-[22px]" />
+                    <Bell className="w-[20px] h-[20px] md:w-[22px] md:h-[22px]" />
                     {unreadCount > 0 && (
                       <span className="absolute top-0.5 right-0 min-w-[16px] h-[16px] px-1 rounded-full bg-[#cc0000] text-white text-[9.5px] font-bold flex items-center justify-center ring-[1.5px] ring-white dark:ring-[#0f0f0f] leading-none">
                         {unreadCount > 9 ? '9+' : unreadCount}
@@ -429,17 +430,17 @@ export function Header({
                   <Search className="w-[21px] h-[21px]" />
                 </button>
 
-                {/* Signed-in Avatar Menu (Desktop only; mobile accesses account via You bottom tab matching Reference 00:00) */}
-                <div ref={userMenuRef} className="relative hidden md:block">
+                {/* Signed-in Profile Avatar Menu (visible on both mobile & desktop) */}
+                <div ref={userMenuRef} className="relative">
                   <button
                     type="button"
                     onClick={() => setUserMenuOpen((p) => !p)}
-                    className="w-9 h-9 md:w-10 md:h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+                    className="w-9 h-9 md:w-10 md:h-10 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
                     aria-label="Account menu"
                   >
                     {user.avatarUrl && !avatarError ? (
                       <img
-                        src={user.avatarUrl}
+                        src={resolveMediaUrl(user.avatarUrl)}
                         alt={user.displayName || user.username}
                         className="w-7 h-7 md:w-8 md:h-8 rounded-full object-cover"
                         onError={() => setAvatarError(true)}
@@ -456,7 +457,7 @@ export function Header({
                       <div className="px-4 py-3 border-b border-black/10 dark:border-white/10 flex items-center gap-3">
                         {user.avatarUrl && !avatarError ? (
                           <img
-                            src={user.avatarUrl}
+                            src={resolveMediaUrl(user.avatarUrl)}
                             alt={user.displayName || user.username}
                             className="w-10 h-10 rounded-full object-cover shrink-0"
                             onError={() => setAvatarError(true)}
@@ -595,18 +596,27 @@ export function Header({
                 </div>
               </>
             ) : (
-              /* Signed-out: Search + 3-dot theme/settings menu + Single Sign-In entry point */
+              /* Signed-out: Create, Search, 3-dot theme/settings menu, and Sign-In */
               <div className="flex items-center gap-0.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenUpload}
+                  className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+                  aria-label="Create or upload video"
+                  title="Create"
+                >
+                  <Plus className="w-[21px] h-[21px]" />
+                </button>
                 <button
                   type="button"
                   onClick={() => {
                     setMobileSearchOpen(true);
                     setSearchFocused(true);
                   }}
-                  className="md:hidden w-9 h-9 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10"
+                  className="md:hidden w-9 h-9 flex items-center justify-center rounded-full text-[#0f0f0f] dark:text-[#f1f1f1] hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
                   aria-label="Search"
                 >
-                  <Search className="w-[21px] h-[21px]" />
+                  <Search className="w-[20px] h-[20px]" />
                 </button>
                 <div ref={userMenuRef} className="relative">
                   <button

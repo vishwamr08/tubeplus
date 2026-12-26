@@ -139,13 +139,18 @@ describe('Automatic Watch History Sync Bridge', () => {
   it('measures real synthetic p50, p95, and max ingestion latency across 50 batches and checks midnight offsets', async () => {
     const { parseYouTubeDate, getHistoryDateGroupLabel } = await import('./utils/historyDates');
     // Midnight timezone offsets
-    const istMidnight = parseYouTubeDate('2026-12-20T00:15:00+05:30', '', new Date(2026, 11, 20, 12, 0, 0));
+    const refDate = new Date(2026, 11, 20, 12, 0, 0);
+    const istMidnight = parseYouTubeDate('2026-12-20T00:15:00+05:30', '', refDate);
     expect(istMidnight.precision).toBe('exact');
     expect(istMidnight.iso).toBe('2026-12-19T18:45:00.000Z');
-    const negOffset = parseYouTubeDate('2026-12-19T23:55:00-05:00', '', new Date(2026, 11, 20, 12, 0, 0));
+    const negOffset = parseYouTubeDate('2026-12-19T23:55:00-05:00', '', refDate);
     expect(negOffset.precision).toBe('exact');
     expect(negOffset.iso).toBe('2026-12-20T04:55:00.000Z');
-    expect(getHistoryDateGroupLabel('2026-12-20T00:15:00+05:30', '', 'exact', new Date(2026, 11, 20, 12, 0, 0))).toBe('Today');
+    const istLocal = new Date(istMidnight.ms!);
+    const istSameDayRef = new Date(istLocal.getFullYear(), istLocal.getMonth(), istLocal.getDate(), 12, 0, 0);
+    const istNextDayRef = new Date(istLocal.getFullYear(), istLocal.getMonth(), istLocal.getDate() + 1, 12, 0, 0);
+    expect(getHistoryDateGroupLabel('2026-12-20T00:15:00+05:30', '', 'exact', istSameDayRef)).toBe('Today');
+    expect(getHistoryDateGroupLabel('2026-12-20T00:15:00+05:30', '', 'exact', istNextDayRef)).toBe('Yesterday');
 
     const samples: number[] = [];
     for (let i = 0; i < 50; i++) {

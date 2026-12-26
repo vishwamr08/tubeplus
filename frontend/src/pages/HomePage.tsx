@@ -11,7 +11,6 @@ import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { SaveToPlaylistModal } from '../components/SaveToPlaylistModal';
 import { DownloadModal } from '../components/DownloadModal';
-import { PublicAboutBanner, PublicAboutFooter } from '../components/PublicAboutFooter';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useDeviceSettings } from '../utils/settings';
@@ -286,7 +285,7 @@ export function HomePage({
 
   const homeSubsChannelsQuery = useQuery({
     queryKey: ['home-subs-channels', user?.id],
-    queryFn: () => api.getYouTubeSubscriptionsFeed({ page: 1, limit: 15 }),
+    queryFn: () => api.getYouTubeSubscriptionsFeed({ page: 1, limit: 15, channelsOnly: true }),
     enabled: Boolean(user) && isSubsChip,
     staleTime: 3 * 60_000,
   });
@@ -599,7 +598,7 @@ export function HomePage({
 
   return (
     <div
-      className="pb-20 md:pb-12"
+      className="pb-24 md:pb-12"
       onTouchStart={(e) => {
         if (e.touches.length === 1) startPullGesture(e.touches[0].clientY);
       }}
@@ -679,10 +678,6 @@ export function HomePage({
             </button>
           </div>
         </div>
-      )}
-
-      {!user && !authLoading && (
-        <PublicAboutBanner onSignIn={() => void signInWithGoogle('/')} />
       )}
 
       {undoBanner && (
@@ -858,6 +853,7 @@ export function HomePage({
                 )}
                 <VideoGrid
                   videos={sections.recommended}
+                  showReason={isMainFeedTab && interestProfile.hasSignals}
                   onSaveToPlaylist={handleSaveToPlaylist}
                   onDownload={handleOpenDownload}
                   onNotInterested={handleNotInterested}
@@ -907,8 +903,6 @@ export function HomePage({
           </div>
         )}
       </div>
-
-      <PublicAboutFooter />
 
       <SaveToPlaylistModal video={playlistVideo} onClose={() => setPlaylistVideo(null)} />
       <DownloadModal

@@ -271,7 +271,9 @@ describe('TubePlus Platform UI', () => {
     });
     expect(screen.queryByText('Leaked Non-YouTube Clip')).not.toBeInTheDocument();
     expect(screen.queryByText('Creator Studio Sample Upload')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Technology' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Education' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Entertainment' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sports' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'News' })).toBeInTheDocument();
@@ -452,12 +454,13 @@ describe('TubePlus Platform UI', () => {
     });
   });
 
-  it('renders MobileBottomNav with 4 recording-aligned icon tabs and validates HTTPS backend overrides and Render media URLs', () => {
+  it('renders MobileBottomNav with 5 YouTube-style tabs and validates HTTPS backend overrides and Render media URLs', () => {
     renderWithProviders(<MobileBottomNav onOpenCreate={() => {}} />, '/shorts');
     expect(screen.getByRole('navigation', { name: /mobile bottom navigation/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
 
     expect(() => setCustomBackendUrl('http://insecure.example.com')).toThrow(/https/i);
@@ -649,8 +652,9 @@ describe('TubePlus Platform UI', () => {
 
     await waitFor(() => {
       expect(homeSpy).toHaveBeenCalledWith(expect.objectContaining({ category: 'Music' }));
+      expect(screen.getByText('Live Acoustic Guitar Session')).toBeInTheDocument();
     });
-    expect(screen.getByText(/YouTube Data API v3/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Music' })).toHaveAttribute('data-selected', 'true');
     unmount();
 
     renderWithProviders(
@@ -1404,7 +1408,7 @@ describe('TubePlus Platform UI', () => {
     youView.unmount();
   });
 
-  it('renders 4-tab recording-aligned MobileBottomNav, removes separate YouTube connect API while keeping OAuth disconnect/revoke, and supports HomePage next-page error recovery', async () => {
+  it('renders 5-tab YouTube-style MobileBottomNav, removes separate YouTube connect API while keeping OAuth disconnect/revoke, and supports HomePage next-page error recovery', async () => {
     expect((api as Record<string, unknown>).getYouTubeConnectUrl).toBeUndefined();
     expect(typeof api.disconnectYouTube).toBe('function');
 
@@ -1412,6 +1416,7 @@ describe('TubePlus Platform UI', () => {
     expect(screen.getByRole('link', { name: 'Home' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Shorts' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Subscriptions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'You' })).toBeInTheDocument();
     navRender.unmount();
 

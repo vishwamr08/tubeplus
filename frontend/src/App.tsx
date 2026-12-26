@@ -199,7 +199,13 @@ function AppShell() {
       {!inPip && (
         <Header
           onToggleSidebar={handleToggleSidebar}
-          onOpenUpload={() => setUploadOpen(true)}
+          onOpenUpload={() => {
+            if (!user) {
+              openAuthModal();
+              return;
+            }
+            setUploadOpen(true);
+          }}
           hideOnMobile={hideMobileHeader}
         />
       )}

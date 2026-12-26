@@ -62,7 +62,7 @@ describe('Google OAuth Verification Compliance', () => {
     expect(screen.getByText(/© 2026 TubePlus • Independent app, not affiliated with Google LLC or YouTube\./i)).toBeInTheDocument();
   });
 
-  it('exposes complete public homepage overview, Google data disclosures, legal links, and safety statement when signed out', async () => {
+  it('keeps the restored YouTube-style HomePage uncluttered while legal links remain accessible via Sidebar', async () => {
     vi.spyOn(api, 'getCategories').mockResolvedValue({ items: [] });
     vi.spyOn(api, 'getHome').mockResolvedValue({
       items: [],
@@ -72,21 +72,20 @@ describe('Google OAuth Verification Compliance', () => {
       hasMore: false,
     });
 
-    renderApp(<HomePage />, '/');
+    renderApp(
+      <>
+        <Sidebar collapsed={false} mobileOpen={false} onCloseMobile={() => {}} />
+        <HomePage />
+      </>,
+      '/',
+    );
 
     await waitFor(() => {
-      expect(screen.getByText(/Discovery & Playback/i)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Privacy Policy$/i })).toHaveAttribute('href', '/privacy');
     });
-    expect(screen.getAllByText(/Shorts/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText(/Subscriptions/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Library & Watch History/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/youtube\.readonly/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText(/non-consensual intimate imagery/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByRole('link', { name: /^Privacy Policy$/i }).every((l) => l.getAttribute('href') === '/privacy')).toBe(true);
-    expect(screen.getAllByRole('link', { name: /^Terms( of Service)?$/i }).every((l) => l.getAttribute('href') === '/terms')).toBe(true);
-    expect(screen.getByRole('link', { name: /Google Privacy Policy/i })).toHaveAttribute('href', 'https://policies.google.com/privacy');
-    expect(screen.getByRole('link', { name: /YouTube Terms of Service/i })).toHaveAttribute('href', 'https://www.youtube.com/t/terms');
-    expect(screen.getByRole('link', { name: /vishwamr948@gmail\.com/i })).toHaveAttribute('href', 'mailto:vishwamr948@gmail.com');
+    expect(screen.getByRole('link', { name: /^Terms$/i })).toHaveAttribute('href', '/terms');
+    expect(screen.queryByRole('region', { name: /About TubePlus/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/TubePlus product overview and Google API disclosures/i)).not.toBeInTheDocument();
   });
 
   it('publishes accurate implementation-verified Privacy Policy disclosures (no false Supabase claim)', () => {

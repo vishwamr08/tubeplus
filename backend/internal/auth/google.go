@@ -74,11 +74,11 @@ type GoogleService struct {
 	TokenEndpoint              string
 	RevocationEndpoint         string
 	JWKSEndpoint               string
-	YouTubeAPIURL      string
-	YouTubeAPIBase     string
-	HTTP               *http.Client
-	cache              *cache.Cache
-	logger             *slog.Logger
+	YouTubeAPIURL              string
+	YouTubeAPIBase             string
+	HTTP                       *http.Client
+	cache                      *cache.Cache
+	logger                     *slog.Logger
 
 	mu        sync.Mutex
 	states    map[string]oauthPendingState
@@ -92,17 +92,17 @@ type GoogleService struct {
 
 func NewGoogleService(clientID, clientSecret, googleRedirectURI, youtubeRedirectURI string) *GoogleService {
 	return &GoogleService{
-		ClientID:           strings.TrimSpace(clientID),
-		ClientSecret:       strings.TrimSpace(clientSecret),
-		GoogleRedirectURI:  strings.TrimSpace(googleRedirectURI),
-		YouTubeRedirectURI: strings.TrimSpace(youtubeRedirectURI),
+		ClientID:               strings.TrimSpace(clientID),
+		ClientSecret:           strings.TrimSpace(clientSecret),
+		GoogleRedirectURI:      strings.TrimSpace(googleRedirectURI),
+		YouTubeRedirectURI:     strings.TrimSpace(youtubeRedirectURI),
 		AuthEndpoint:           "https://accounts.google.com/o/oauth2/v2/auth",
 		TokenEndpoint:          "https://oauth2.googleapis.com/token",
 		RevocationEndpoint:     "https://oauth2.googleapis.com/revoke",
 		DataPortabilityBaseURL: "https://dataportability.googleapis.com/v1",
 		JWKSEndpoint:           "https://www.googleapis.com/oauth2/v3/certs",
-		YouTubeAPIURL:      "https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,statistics&mine=true",
-		YouTubeAPIBase:     "https://www.googleapis.com/youtube/v3",
+		YouTubeAPIURL:          "https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,statistics&mine=true",
+		YouTubeAPIBase:         "https://www.googleapis.com/youtube/v3",
 		HTTP: &http.Client{
 			Timeout: 10 * time.Second,
 			Transport: &http.Transport{

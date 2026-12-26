@@ -133,20 +133,20 @@ type DataPortabilityConnection struct {
 
 // HistorySourceCapability describes the real, verified status of one historical data source.
 type HistorySourceCapability struct {
-	ID                     string `json:"id"`
-	Name                   string `json:"name"`
-	Category               string `json:"category"` // official_api | account_storage | local_playback | manual_fallback | unavailable_api
-	AuthSupported          bool   `json:"authSupported"`
-	HistoricalAccessible   bool   `json:"historicalAccessible"`
-	PaginationSupported    bool   `json:"paginationSupported"`
-	TimestampsAvailable    bool   `json:"timestampsAvailable"`
-	SuitableForThirdParty  bool   `json:"suitableForThirdParty"`
-	Status                 string `json:"status"` // available | synced | partial | unavailable | manual_fallback | requires_approval | not_connected
-	RequiresSeparateOAuth  bool   `json:"requiresSeparateOAuth,omitempty"`
-	RegionRestriction      string `json:"regionRestriction,omitempty"`
-	ItemCount              int    `json:"itemCount,omitempty"`
-	Reason                 string `json:"reason"`
-	LastCheckedAt          string `json:"lastCheckedAt"`
+	ID                    string `json:"id"`
+	Name                  string `json:"name"`
+	Category              string `json:"category"` // official_api | account_storage | local_playback | manual_fallback | unavailable_api
+	AuthSupported         bool   `json:"authSupported"`
+	HistoricalAccessible  bool   `json:"historicalAccessible"`
+	PaginationSupported   bool   `json:"paginationSupported"`
+	TimestampsAvailable   bool   `json:"timestampsAvailable"`
+	SuitableForThirdParty bool   `json:"suitableForThirdParty"`
+	Status                string `json:"status"` // available | synced | partial | unavailable | manual_fallback | requires_approval | not_connected
+	RequiresSeparateOAuth bool   `json:"requiresSeparateOAuth,omitempty"`
+	RegionRestriction     string `json:"regionRestriction,omitempty"`
+	ItemCount             int    `json:"itemCount,omitempty"`
+	Reason                string `json:"reason"`
+	LastCheckedAt         string `json:"lastCheckedAt"`
 }
 
 // HistorySourcesResponse reports all investigated historical watch-history sources honestly.

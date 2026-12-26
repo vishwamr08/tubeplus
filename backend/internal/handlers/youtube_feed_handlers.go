@@ -357,6 +357,10 @@ func (s *Server) GetYouTubeSubscriptionsFeed(w http.ResponseWriter, r *http.Requ
 
 	filteredVideos := make([]models.Video, 0, len(allVideos))
 	for _, v := range allVideos {
+		// Strict Shorts separation: never mix Shorts into the standard subscription feed
+		if !models.IsValidPlayableVideo(v) || models.IsShortVideo(v) {
+			continue
+		}
 		if !matchesFilter(v) {
 			continue
 		}
@@ -413,6 +417,7 @@ type personalizedFeedResult struct {
 	FailedSources []string
 	FeedBreakdown map[string]int
 	EndOfFeed     bool
+	IsFallback    bool
 }
 
 type cachedHomePool struct {
@@ -554,6 +559,7 @@ func (s *Server) buildPersonalizedHomeFeedWithOptions(ctx context.Context, w htt
 			}
 			pageItems := filtered[:end]
 			s.recordShownIDs(userID, "normal", pageItems)
+			poolPersonalizedCount := pool.Breakdown["subscriptions"] + pool.Breakdown["liked_related"] + pool.Breakdown["interests"]
 			return &personalizedFeedResult{
 				Items:         pageItems,
 				ActivityCheck: pool.ActivityCheck,
@@ -563,6 +569,7 @@ func (s *Server) buildPersonalizedHomeFeedWithOptions(ctx context.Context, w htt
 				FailedSources: pool.FailedSources,
 				FeedBreakdown: pool.Breakdown,
 				EndOfFeed:     nextTok == "",
+				IsFallback:    poolPersonalizedCount == 0,
 			}
 		}
 	}
@@ -946,9 +953,10 @@ func (s *Server) buildPersonalizedHomeFeedWithOptions(ctx context.Context, w htt
 				}
 			}(likedSeedQuery)
 		}
-		// On explicit refresh, also rotate into secondary interest seeds from the user's weighted profile
+		// On explicit refresh, also rotate into up to 2 secondary interest seeds from the user's weighted profile
 		// so refreshing fetches genuinely new relevant videos rather than reshuffling the same batch.
-		var refreshExtraPop *youtube.SearchResponse
+		var refreshExtraPops []*youtube.SearchResponse
+		var refreshExtraMu sync.Mutex
 		if forceRefresh {
 			var allLikedSeed []models.Video
 			if likedRes != nil {
@@ -965,9 +973,11 @@ func (s *Server) buildPersonalizedHomeFeedWithOptions(ctx context.Context, w htt
 				SearchHistory:        searchHist,
 				TopicHints:           topicHints,
 			}, recommendations.DefaultWeights())
-			extraSeeds := recommendations.TopSeedQueries(seedProfile, 4)
+			extraSeeds := recommendations.TopSeedQueries(seedProfile, 5)
+			addedSeeds := 0
 			for _, es := range extraSeeds {
 				if !strings.EqualFold(es, interestSeedQuery) && !strings.EqualFold(es, likedSeedQuery) {
+					addedSeeds++
 					interestWG.Add(1)
 					go func(q string) {
 						defer interestWG.Done()
@@ -977,16 +987,20 @@ func (s *Server) buildPersonalizedHomeFeedWithOptions(ctx context.Context, w htt
 							Order:      "relevance",
 							MaxResults: 12,
 							Embeddable: true,
-						}); err == nil {
-							refreshExtraPop = r
+						}); err == nil && r != nil {
+							refreshExtraMu.Lock()
+							refreshExtraPops = append(refreshExtraPops, r)
+							refreshExtraMu.Unlock()
 						}
 					}(es)
-					break
+					if addedSeeds >= 2 {
+						break
+					}
 				}
 			}
 		}
 		interestWG.Wait()
-		if refreshExtraPop != nil {
+		for _, refreshExtraPop := range refreshExtraPops {
 			for _, v := range refreshExtraPop.Videos {
 				v.PersonalizedReason = "Recommended based on your interests"
 				addCandidate(v, "interests")
@@ -1078,7 +1092,8 @@ func (s *Server) buildPersonalizedHomeFeedWithOptions(ctx context.Context, w htt
 		allLiked = append(allLiked, likedRes.Items...)
 	}
 	allLiked = append(allLiked, localLiked...)
-	ranked := rankForYouVideosWithSignals(candidates, subChannelSet, prefCats, likedChannelWeights, likedCatWeights, hist, importedHist, userPls, allLiked, watchLater, searchHist, blockedVideos, blockedChannels)
+	personalizedCount := breakdown["subscriptions"] + breakdown["liked_related"] + breakdown["interests"]
+	ranked := rankForYouVideosWithHints(candidates, subChannelSet, prefCats, likedChannelWeights, likedCatWeights, hist, importedHist, userPls, allLiked, watchLater, searchHist, topicHints, blockedVideos, blockedChannels)
 	ranked = filterAndDiversifyFeed(ranked, blockedVideos, blockedChannels)
 
 	// On explicit refresh, prioritize unseen relevant videos instead of repeating the previous batch.
@@ -1137,6 +1152,7 @@ func (s *Server) buildPersonalizedHomeFeedWithOptions(ctx context.Context, w htt
 		FailedSources: failedSources,
 		FeedBreakdown: breakdown,
 		EndOfFeed:     nextTok == "",
+		IsFallback:    personalizedCount == 0,
 	}
 }
 
@@ -1426,6 +1442,40 @@ func rankForYouVideosWithSignals(
 	blockedVideos map[string]bool,
 	blockedChannels map[string]bool,
 ) []models.Video {
+	return rankForYouVideosWithHints(
+		candidates,
+		subChannels,
+		prefCategories,
+		likedChannelWeights,
+		likedCatWeights,
+		history,
+		importedHistory,
+		playlists,
+		liked,
+		watchLater,
+		searchHistory,
+		nil,
+		blockedVideos,
+		blockedChannels,
+	)
+}
+
+func rankForYouVideosWithHints(
+	candidates []models.Video,
+	subChannels map[string]bool,
+	prefCategories []string,
+	likedChannelWeights map[string]float64,
+	likedCatWeights map[string]float64,
+	history []models.Video,
+	importedHistory *models.ImportedWatchHistorySummary,
+	playlists []models.Playlist,
+	liked []models.Video,
+	watchLater []models.Video,
+	searchHistory []models.SearchHistoryItem,
+	topicHints []string,
+	blockedVideos map[string]bool,
+	blockedChannels map[string]bool,
+) []models.Video {
 	_ = likedChannelWeights
 	_ = likedCatWeights
 	sig := recommendations.Signals{
@@ -1437,6 +1487,7 @@ func rankForYouVideosWithSignals(
 		SubscribedChannelIDs: subChannels,
 		PreferredCategories:  prefCategories,
 		SearchHistory:        searchHistory,
+		TopicHints:           topicHints,
 		BlockedVideoIDs:      blockedVideos,
 		BlockedChannelIDs:    blockedChannels,
 	}
@@ -1579,19 +1630,32 @@ func (s *Server) buildPersonalizedShortCandidates(ctx context.Context, w http.Re
 		}
 	}
 
-	// Rank Shorts strictly with independent Shorts history and likes signals
+	// Rank Shorts strictly with independent Shorts history, likes, subscriptions, search, and feedback signals
 	hist, _ := s.Store.ListWatchHistory(ctx, userID)
 	liked, _ := s.Store.ListLikedVideos(ctx, userID)
+	searchHist, _ := s.Store.ListSearchHistory(ctx, userID, 10)
+	localChans, _, _ := s.Store.ListSubscriptions(ctx, userID)
+	subIDs := make(map[string]bool, len(localChans))
+	for _, ch := range localChans {
+		if ch.ID != "" {
+			subIDs[ch.ID] = true
+		}
+	}
+	blockedVideos, blockedChannels := s.recommendationFeedbackSets(ctx, userID)
 	prefs, _ := s.Store.GetUserPreferences(ctx, userID)
 	var prefCats []string
 	if prefs != nil {
 		prefCats = prefs.PreferredCategories
 	}
 	ranked := recommendations.RankShorts(out, recommendations.Signals{
-		UserID:              userID,
-		History:             hist,
-		Liked:               liked,
-		PreferredCategories: prefCats,
+		UserID:               userID,
+		History:              hist,
+		Liked:                liked,
+		SubscribedChannelIDs: subIDs,
+		SearchHistory:        searchHist,
+		BlockedVideoIDs:      blockedVideos,
+		BlockedChannelIDs:    blockedChannels,
+		PreferredCategories:  prefCats,
 	}, recommendations.DefaultWeights())
 	sorted := make([]models.Video, len(ranked))
 	for i := range ranked {

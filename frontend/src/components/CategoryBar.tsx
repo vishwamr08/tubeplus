@@ -50,16 +50,19 @@ const CUSTOM_MOOD_PROMPTS = [
   'Lo-fi instrumental focus music and study beats',
 ];
 
-const MOBILE_PRIMARY_CHIPS: CategoryItem[] = [
-  { id: 'all', name: 'Home', slug: '' },
-  { id: 'subs', name: 'Subs', slug: 'Subscriptions' },
+const PRIMARY_CHIPS: CategoryItem[] = [
+  { id: 'all', name: 'All', slug: '' },
+  { id: 'technology', name: 'Technology', slug: 'Technology' },
+  { id: 'education', name: 'Education', slug: 'Education' },
+  { id: 'gaming', name: 'Gaming', slug: 'Gaming' },
   { id: 'music', name: 'Music', slug: 'Music' },
   { id: 'live', name: 'Live', slug: 'Live' },
+  { id: 'trending', name: 'Trending', slug: 'Trending' },
   { id: 'podcasts', name: 'Podcasts', slug: 'Podcasts' },
-  { id: 'gaming', name: 'Gaming', slug: 'Gaming' },
   { id: 'news', name: 'News', slug: 'News' },
   { id: 'sports', name: 'Sports', slug: 'Sports' },
   { id: 'entertainment', name: 'Entertainment', slug: 'Entertainment' },
+  { id: 'subs', name: 'Subscriptions', slug: 'Subscriptions' },
 ];
 
 /* Matches YouTube Mobile Recording (00:00, 02:08-02:23) + Desktop Polymer chipbar */
@@ -88,6 +91,12 @@ export function CategoryBar({
   };
 
   useEffect(() => {
+    updateArrows();
+    window.addEventListener('resize', updateArrows);
+    return () => window.removeEventListener('resize', updateArrows);
+  }, [categories.length]);
+
+  useEffect(() => {
     const activeEl = scrollerRef.current?.querySelector<HTMLButtonElement>('[data-selected="true"]');
     if (activeEl && typeof activeEl.scrollIntoView === 'function') {
       activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
@@ -95,7 +104,7 @@ export function CategoryBar({
   }, [selected]);
 
   const mobileChipList: CategoryItem[] = (() => {
-    const base = [...MOBILE_PRIMARY_CHIPS];
+    const base = [...PRIMARY_CHIPS];
     for (const c of categories) {
       if (!c.slug || c.name.toLowerCase() === 'all') continue;
       if (!base.some((m) => m.slug.toLowerCase() === c.slug.toLowerCase())) {
@@ -129,24 +138,24 @@ export function CategoryBar({
           </div>
         )}
 
-        {/* Unified Responsive Chipbar (Mobile Recording: [+] Home Subs Music Live Podcasts More; Desktop: All + categories) */}
+        {/* Unified Responsive Chipbar: YouTube-style rounded category chips */}
         <div
           ref={scrollerRef}
           onScroll={updateArrows}
-          className="flex items-center gap-1 md:gap-3 overflow-x-auto no-scrollbar px-2 md:px-6 w-full"
+          className="flex items-center gap-2 md:gap-3 overflow-x-auto no-scrollbar px-3 md:px-6 w-full"
         >
           <button
             type="button"
             onClick={() => setCustomSheetOpen(true)}
-            className="md:hidden shrink-0 h-8 w-8 rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.1] text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center justify-center transition-colors"
+            className="md:hidden shrink-0 h-8 w-8 rounded-[8px] bg-black/[0.05] dark:bg-white/[0.1] hover:bg-black/10 dark:hover:bg-white/20 text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center justify-center transition-colors"
             aria-label="Add custom feed"
             title="Custom feed & topics"
           >
-            <Plus className="w-5 h-5" strokeWidth={1.8} />
+            <Plus className="w-4 h-4" strokeWidth={2} />
           </button>
 
           {mobileChipList.map((c) => {
-            const active = selected === c.slug && !moreMenuOpen;
+            const active = selected.toLowerCase() === c.slug.toLowerCase() && !moreMenuOpen;
             return (
               <button
                 key={`chip-${c.id || c.name}`}
@@ -156,10 +165,10 @@ export function CategoryBar({
                   setMoreMenuOpen(false);
                   onSelect(c.slug);
                 }}
-                className={`shrink-0 h-8 px-3 rounded-full md:rounded-[8px] text-[14px] font-medium leading-5 whitespace-nowrap transition-colors ${
+                className={`shrink-0 h-8 px-3 rounded-[8px] text-[13px] sm:text-[14px] font-medium leading-5 whitespace-nowrap transition-colors ${
                   active
-                    ? 'bg-black/[0.09] text-[#0f0f0f] dark:bg-white/[0.15] dark:text-white md:bg-[#0f0f0f] md:text-white md:dark:bg-[#f1f1f1] md:dark:text-[#0f0f0f]'
-                    : 'bg-transparent md:bg-black/[0.05] text-[#0f0f0f]/85 md:text-[#0f0f0f] dark:text-[#f1f1f1]/90 md:dark:bg-white/[0.1] md:dark:text-[#f1f1f1] hover:bg-black/[0.05] md:hover:bg-black/[0.1] dark:hover:bg-white/[0.08] md:dark:hover:bg-white/[0.2]'
+                    ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                    : 'bg-black/[0.05] text-[#0f0f0f] dark:bg-white/[0.1] dark:text-[#f1f1f1] hover:bg-black/[0.1] dark:hover:bg-white/[0.2]'
                 }`}
               >
                 {c.name}
@@ -170,10 +179,10 @@ export function CategoryBar({
           <button
             type="button"
             onClick={() => setMoreMenuOpen((p) => !p)}
-            className={`md:hidden shrink-0 h-8 px-3 rounded-full text-[14px] font-medium leading-5 whitespace-nowrap transition-colors ${
+            className={`md:hidden shrink-0 h-8 px-3 rounded-[8px] text-[13px] font-medium leading-5 whitespace-nowrap transition-colors ${
               moreMenuOpen
-                ? 'bg-black/[0.09] text-[#0f0f0f] dark:bg-white/[0.15] dark:text-white'
-                : 'bg-transparent text-[#0f0f0f]/85 dark:text-[#f1f1f1]/90 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                ? 'bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f]'
+                : 'bg-black/[0.05] text-[#0f0f0f] dark:bg-white/[0.1] dark:text-[#f1f1f1]'
             }`}
           >
             More
@@ -198,7 +207,7 @@ export function CategoryBar({
       {moreMenuOpen && (() => {
         const drawer = (
           <div
-            className="md:hidden fixed inset-x-0 top-[calc(92px+env(safe-area-inset-top))] bottom-[calc(48px+env(safe-area-inset-bottom))] z-[65] bg-white dark:bg-[#0f0f0f] overflow-y-auto yt-route-enter border-t border-black/[0.06] dark:border-white/[0.08]"
+            className="md:hidden fixed inset-x-0 top-[calc(92px+env(safe-area-inset-top))] bottom-[calc(56px+env(safe-area-inset-bottom))] z-[65] bg-white dark:bg-[#0f0f0f] overflow-y-auto yt-route-enter border-t border-black/[0.06] dark:border-white/[0.08]"
             role="dialog"
             aria-label="More categories and services"
           >

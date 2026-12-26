@@ -517,6 +517,7 @@ func (s *Server) DeleteHistoryItemHandler(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, "failed removing history item")
 		return
 	}
+	s.invalidateUserHomeCache(claims.UserID)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

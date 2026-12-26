@@ -11,6 +11,7 @@ import {
   normalizeWeights,
   rankAndDiversifyHomeFeed,
   recordShownVideos,
+  recordSkippedShortTopic,
   recordSkippedTopic,
   scoreCandidateWithBreakdown,
 } from './utils/recommendations';
@@ -226,5 +227,38 @@ describe('Personalized Recommendation Engine & Shorts Separation', () => {
     expect(sections.fromChannels.map((v) => v.id)).toEqual(['yt_rec1', 'yt_rec2']);
     expect(sections.recommended.map((v) => v.id)).toEqual(['yt_rec3']);
     expect(isValidPlayableVideo(sections.continueWatching[0])).toBe(true);
+  });
+
+  it('uses video descriptions and excludes disliked items from rankings', () => {
+    localStore.toggleLikedVideo(
+      makeVideo({
+        id: 'yt_like_desc',
+        title: 'Deep Dive Episode 12',
+        description: 'Distributed consensus algorithms with Raft and Kubernetes controllers',
+        category: 'Technology',
+        channelId: 'ch_dist',
+        channelName: 'Systems Weekly',
+      }),
+      'user-desc'
+    );
+    const profile = buildUserInterestProfile('user-desc');
+    const ranked = rankAndDiversifyHomeFeed(
+      [
+        makeVideo({ id: 'yt_disliked', title: 'Kubernetesraft Deep Dive', description: 'Kubernetes consensus', category: 'Technology', dislikedByMe: true }),
+        makeVideo({ id: 'yt_unrelated', title: 'Morning Yoga Routine', description: 'Stretching flow for beginners', category: 'Fitness', viewsCount: 2_000_000 }),
+        makeVideo({ id: 'yt_desc_match', title: 'Building Reliable Clusters', description: 'Practical Kubernetes and distributed consensus guide', category: 'Technology' }),
+      ],
+      profile
+    );
+    expect(ranked.some((v) => v.id === 'yt_disliked')).toBe(false);
+    expect(ranked[0].id).toBe('yt_desc_match');
+  });
+
+  it('isolates skipped Shorts topics from normal Home feed profile', () => {
+    recordSkippedShortTopic('Kubernetes Docker Tutorial', 'user-skip-iso');
+    const normalProfile = buildUserInterestProfile('user-skip-iso');
+    const shortsProfile = buildShortsInterestProfile('user-skip-iso');
+    expect(normalProfile.skippedTopicPenalties.get('kubernetes') || 0).toBe(0);
+    expect(shortsProfile.skippedTopicPenalties.get('kubernetes') || 0).toBeGreaterThan(0);
   });
 });

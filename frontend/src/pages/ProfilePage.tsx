@@ -37,6 +37,7 @@ import {
 } from '../components/YouTubeIcons';
 import { ENABLE_YOUTUBE_HISTORY_IMPORT } from '../config/features';
 import { useDownloads } from '../utils/downloads';
+import { isShortVideo } from '../utils/recommendations';
 import { saveDeviceSettings } from '../utils/settings';
 import type { UserPreferences, VideoItem } from '../types';
 
@@ -338,7 +339,7 @@ export function ProfilePage({
 
   if (!user) {
     return (
-      <div className="max-w-md mx-auto px-3.5 sm:px-4 pt-2 pb-16 md:pb-12">
+      <div className="max-w-md mx-auto px-3.5 sm:px-4 pt-2 pb-24 md:pb-12">
         <div className="md:hidden flex items-center justify-end gap-0.5 pb-6">
           <Link
             to="/search"
@@ -413,8 +414,8 @@ export function ProfilePage({
   const ytDetails = ytDetailsQuery.data;
   const ytConn = ytDetails?.channel;
   const historyAll = historySummaryQ.data?.items ?? [];
-  const shortsHistory = historyAll.filter((v) => v.isShort || (v.durationSeconds > 0 && v.durationSeconds <= 65));
-  const videoHistory = historyAll.filter((v) => !v.isShort && (v.durationSeconds === 0 || v.durationSeconds > 65));
+  const shortsHistory = historyAll.filter((v) => isShortVideo(v));
+  const videoHistory = historyAll.filter((v) => !isShortVideo(v));
   const likedItems = (ytLikedSummaryQ.data?.items?.length ? ytLikedSummaryQ.data.items : likedSummaryQ.data?.items) ?? [];
   const likedTotalCount = ytLikedSummaryQ.data?.connected
     ? Math.max(ytLikedSummaryQ.data.total || 0, likedItems.length)
@@ -433,7 +434,7 @@ export function ProfilePage({
   const profileAvatar = ytConn?.thumbnailUrl || user.avatarUrl;
 
   return (
-    <div className="max-w-5xl mx-auto px-3.5 sm:px-6 pt-2 sm:py-6 pb-16 md:pb-12 space-y-5">
+    <div className="max-w-5xl mx-auto px-3.5 sm:px-6 pt-2 sm:py-6 pb-24 md:pb-12 space-y-5">
       {/* Mobile YouTube "You" Top App Bar (matches Recording 01:53 frame_00114s.png: Accounts v on left; Bell 9+, Search, Settings on right) */}
       <div className="md:hidden flex items-center justify-between gap-2 pt-0.5">
         <button
@@ -593,12 +594,12 @@ export function ProfilePage({
             </button>
             <button
               type="button"
+              disabled={signingInWithGoogle}
               onClick={() => {
                 setAccountMenuOpen(false);
-                logout();
-                openAuthModal();
+                void signInWithGoogle('/profile');
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#272727] font-medium"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-[#272727] font-medium disabled:opacity-60"
             >
               <ArrowLeftRight className="w-3.5 h-3.5" />
               <span>Switch account</span>
@@ -666,11 +667,9 @@ export function ProfilePage({
           </button>
           <button
             type="button"
-            onClick={() => {
-              logout();
-              openAuthModal();
-            }}
-            className="min-h-[36px] py-2 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[13px] font-medium hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors"
+            disabled={signingInWithGoogle}
+            onClick={() => void signInWithGoogle('/profile')}
+            className="min-h-[36px] py-2 px-4 rounded-full bg-[#f2f2f2] dark:bg-[#272727] text-[#0f0f0f] dark:text-[#f1f1f1] text-[13px] font-medium hover:bg-[#e5e5e5] dark:hover:bg-[#3f3f3f] transition-colors disabled:opacity-60"
           >
             Switch account
           </button>

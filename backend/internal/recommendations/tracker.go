@@ -24,10 +24,10 @@ type userShownBucket struct {
 // video IDs so refreshes fetch fresh recommendations instead of repeating or reshuffling the same batch.
 // Accounts are strictly isolated by userID.
 type ShownTracker struct {
-	mu          sync.RWMutex
-	maxPerUser  int
-	ttl         time.Duration
-	buckets     map[string]*userShownBucket
+	mu         sync.RWMutex
+	maxPerUser int
+	ttl        time.Duration
+	buckets    map[string]*userShownBucket
 }
 
 func NewShownTracker(maxPerUser int, ttl time.Duration) *ShownTracker {

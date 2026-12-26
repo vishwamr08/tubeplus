@@ -45,10 +45,13 @@ export function AuthModal() {
           <X className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-2.5 mb-5">
-          <TubePlusLogoMark className="w-8 h-8" />
-          <span className="text-[20px] font-bold tracking-[-0.03em] text-[#0f0f0f] dark:text-[#f1f1f1]">
-            Tube<span className="text-[#0284c7] dark:text-[#38bdf8]">Plus</span>
+        <div className="flex items-center gap-2 mb-5">
+          <TubePlusLogoMark className="w-[34px] h-[24px]" />
+          <span
+            className="text-[22px] font-bold tracking-[-0.04em] text-[#0f0f0f] dark:text-[#f1f1f1]"
+            style={{ fontFamily: "'Roboto Condensed', 'Roboto', Arial, sans-serif" }}
+          >
+            TubePlus
           </span>
         </div>
 
