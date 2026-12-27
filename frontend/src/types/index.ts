@@ -225,21 +225,101 @@ export interface YouTubeAccountDetails {
   syncStatus?: Record<string, AccountSyncCategoryStatus>;
 }
 
+export type TakeoutImportState =
+  | 'NOT_IMPORTED'
+  | 'UPLOAD_PENDING'
+  | 'PROCESSING'
+  | 'COMPLETED'
+  | 'PARTIALLY_COMPLETED'
+  | 'FAILED';
+
+export interface TakeoutImportJob {
+  jobId: string;
+  userId: string;
+  googleSub?: string;
+  filename: string;
+  sourceEntry?: string;
+  fileFormat?: string;
+  fileSizeBytes: number;
+  status: TakeoutImportState;
+  phase: 'uploaded' | 'validating' | 'parsing' | 'saving' | 'recovering_metadata' | 'completed' | 'partially_completed' | 'failed' | string;
+  totalRecordsDetected: number;
+  validVideoRecords: number;
+  recordsProcessed: number;
+  successfullyImported: number;
+  existingRecordsSkipped: number;
+  metadataRecovered: number;
+  metadataUnavailable: number;
+  failedRecords: number;
+  lastCompletedBatch: number;
+  processingCheckpoint?: string;
+  importVersion: number;
+  isIncremental: boolean;
+  durationMs: number;
+  lastError?: string;
+  startedAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  canResume?: boolean;
+}
+
+export interface TakeoutImportStatusRecord {
+  userId: string;
+  googleSub?: string;
+  status: TakeoutImportState;
+  initialCompletedAt?: string;
+  lastSuccessfulImportAt?: string;
+  activeJobId?: string;
+  totalRecordsDetected: number;
+  validVideoRecords: number;
+  successfullyImported: number;
+  failedRecords: number;
+  duplicateRecordsSkipped: number;
+  metadataRecovered: number;
+  metadataUnavailable: number;
+  metadataPending: number;
+  totalStoredRecords: number;
+  processingCheckpoint?: string;
+  importVersion: number;
+  lastError?: string;
+  persistenceMode?: string;
+  latestJob?: TakeoutImportJob | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TakeoutMetadataStatus {
+  total: number;
+  pending: number;
+  resolved: number;
+  unavailable: number;
+  failed: number;
+  running: boolean;
+}
+
 export interface ImportedWatchHistoryEntry {
   id: string;
   eventKey?: string;
   videoId: string;
   sourceId: string;
   title: string;
+  originalTitle?: string;
   videoUrl: string;
+  thumbnailUrl?: string;
   channelName: string;
   channelUrl?: string;
   channelId?: string;
+  channelAvatar?: string;
+  playlistId?: string;
+  playlistTitle?: string;
+  durationSeconds?: number;
+  isShort?: boolean;
   watchedAt: string;
   importedAt: string;
   dateLabel?: string;
   availability?: 'available' | 'unavailable' | 'deleted' | 'private' | string;
   timestampPrecision?: 'exact' | 'date' | 'section' | 'unknown' | string;
+  metadataStatus?: 'pending' | 'resolved' | 'unavailable' | 'failed' | string;
   recoveryRunId?: string;
   source: string;
 }
@@ -281,6 +361,10 @@ export interface ImportedWatchHistorySummary {
   privateCount?: number;
   totalParsed?: number;
   skippedCount?: number;
+  newEventsAdded?: number;
+  duplicatesSkipped?: number;
+  metadataPending?: number;
+  metadataResolved?: number;
   sourceEntry?: string;
   persistenceMode?: string;
   totalMatched?: number;
@@ -291,6 +375,7 @@ export interface ImportedWatchHistorySummary {
   topChannels?: string[];
   topTopics?: string[];
   latestReport?: HistoryRecoveryReport | null;
+  importStatus?: TakeoutImportStatusRecord | null;
 }
 
 export interface HistoryYouTubeSyncStatus {

@@ -251,8 +251,8 @@ func TestTakeoutWrappedObjectZIPSearchPaginationAndDelete(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 for zip upload, got %d", resp.StatusCode)
 	}
-	if sum.TotalParsed != 3 || sum.Count != 2 {
-		t.Fatalf("expected totalParsed=3 and deduped count=2, got totalParsed=%d count=%d", sum.TotalParsed, sum.Count)
+	if sum.TotalParsed != 3 || sum.Count != 3 {
+		t.Fatalf("expected totalParsed=3 and preserved viewing sessions count=3, got totalParsed=%d count=%d", sum.TotalParsed, sum.Count)
 	}
 
 	// Search by query + pagination
@@ -287,8 +287,8 @@ func TestTakeoutWrappedObjectZIPSearchPaginationAndDelete(t *testing.T) {
 	var afterSum models.ImportedWatchHistorySummary
 	_ = json.NewDecoder(afterResp.Body).Decode(&afterSum)
 	afterResp.Body.Close()
-	if afterSum.Count != 1 || afterSum.Items[0].VideoID != "yt_vidAAA11111" {
-		t.Fatalf("expected 1 remaining entry after delete, got %+v", afterSum)
+	if afterSum.Count != 2 || afterSum.Items[0].VideoID != "yt_vidAAA11111" {
+		t.Fatalf("expected 2 remaining sessions for yt_vidAAA11111 after delete, got %+v", afterSum)
 	}
 }
 
@@ -655,7 +655,7 @@ func TestTakeoutRealWorldArchiveStructuresAndEdgeCases(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on nested Google Takeout ZIP upload, got %d", resp.StatusCode)
 	}
-	if sum.Count != 3 || sum.TotalParsed != 4 || sum.SkippedCount != 2 || sum.SourceEntry != "watch-history.json" {
+	if sum.Count != 4 || sum.TotalParsed != 4 || sum.SkippedCount != 2 || sum.SourceEntry != "watch-history.json" {
 		t.Fatalf("unexpected import summary: %+v", sum)
 	}
 	if sum.PersistenceMode == "" {
@@ -675,7 +675,7 @@ func TestTakeoutRealWorldArchiveStructuresAndEdgeCases(t *testing.T) {
 		t.Fatalf("expected 400 on invalid JSON, got %d", badResp.StatusCode)
 	}
 	persisted, err := srv.Store.GetImportedHistory(context.Background(), userProfile.ID, 10)
-	if err != nil || persisted.Count != 3 {
-		t.Fatalf("expected previous 3 imported items preserved after failed upload, got %+v err=%v", persisted, err)
+	if err != nil || persisted.Count != 4 {
+		t.Fatalf("expected previous 4 imported sessions preserved after failed upload, got %+v err=%v", persisted, err)
 	}
 }

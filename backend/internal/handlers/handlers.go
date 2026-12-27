@@ -25,6 +25,7 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/config"
 	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/media"
+	"github.com/vishwamr08/tubeplus/backend/internal/metadata"
 	"github.com/vishwamr08/tubeplus/backend/internal/middleware"
 	"github.com/vishwamr08/tubeplus/backend/internal/models"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
@@ -43,6 +44,7 @@ type Server struct {
 	Google           *auth.GoogleService
 	YT               *youtube.Client
 	IT               *innertube.Client
+	Meta             *metadata.Resolver
 	ObjStorage       storage.ObjectStore
 	Media            *media.Pipeline
 	Streaming        *streaming.Service
@@ -139,6 +141,12 @@ func (s *Server) Router() http.Handler {
 			authR.Get("/user/history/imports", s.GetImportedHistory)
 			authR.Delete("/user/history/imports/{videoId}", s.DeleteImportedHistoryItem)
 			authR.Delete("/user/history/imports", s.ClearImportedHistory)
+			authR.Get("/user/history/takeout/status", s.GetTakeoutImportStatus)
+			authR.Post("/user/history/takeout/upload", s.UploadTakeoutAsync)
+			authR.Get("/user/history/takeout/jobs/{jobId}", s.GetTakeoutImportJob)
+			authR.Post("/user/history/takeout/jobs/{jobId}/resume", s.ResumeTakeoutImportJob)
+			authR.Get("/user/history/metadata/status", s.GetMetadataRecoveryStatus)
+			authR.Post("/user/history/metadata/recover", s.TriggerMetadataRecovery)
 			authR.Get("/user/history/youtube-status", s.GetHistoryYouTubeStatus)
 			authR.Get("/user/history/sources", s.GetHistorySources)
 			authR.Post("/user/history/refresh", s.RefreshHistorySync)
@@ -213,6 +221,10 @@ func (s *Server) Health(w http.ResponseWriter, _ *http.Request) {
 	}
 	dbMode := "none"
 	serverMode := "stateless"
+	if _, ok := s.Store.(*state.PostgresStore); ok {
+		dbMode = "postgresql"
+		serverMode = "persistent"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":   "ok",
 		"version":  "2.0.0",
@@ -956,6 +968,34 @@ func (s *Server) GetVideo(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, &v)
 			return
+		}
+	}
+
+	// Fallback metadata recovery via oEmbed when YouTube Data API is unavailable or quota-limited
+	if ytRawID != "" && s.Meta != nil {
+		if resolvedMap := s.Meta.ResolveBatch(r.Context(), []string{ytRawID}); len(resolvedMap) > 0 {
+			if meta, ok := resolvedMap["yt_"+ytRawID]; ok && meta.MetadataStatus == models.MetadataStatusResolved && meta.Title != "" {
+				v := models.Video{
+					ID:                 "yt_" + ytRawID,
+					SourceType:         models.SourceYouTube,
+					SourceID:           ytRawID,
+					Title:              meta.Title,
+					ThumbnailURL:       meta.ThumbnailURL,
+					ChannelID:          meta.ChannelID,
+					ChannelName:        meta.ChannelName,
+					ChannelAvatar:      meta.ChannelAvatar,
+					DurationSeconds:    meta.DurationSeconds,
+					IsShort:            meta.IsShort,
+					IsPublic:           true,
+					EmbedURL:           "https://www.youtube.com/embed/" + ytRawID,
+					SourceURL:          "https://www.youtube.com/watch?v=" + ytRawID,
+					PlaybackMethod:     "youtube_iframe",
+					AvailabilityStatus: "available",
+					Status:             "ready",
+				}
+				writeJSON(w, http.StatusOK, &v)
+				return
+			}
 		}
 	}
 

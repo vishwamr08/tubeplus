@@ -38,6 +38,10 @@ services:
         value: https://tubeplus-backend.onrender.com/api/auth/google/callback
       - key: YOUTUBE_REDIRECT_URI
         value: https://tubeplus-backend.onrender.com/api/youtube/connect/callback
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
       - key: R2_ACCOUNT_ID
         sync: false
       - key: R2_ENDPOINT

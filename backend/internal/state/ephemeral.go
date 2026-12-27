@@ -52,6 +52,9 @@ type EphemeralStore struct {
 	importedKeys    map[string]map[string]struct{}
 	importedStats   map[string]importedHistoryCachedStats
 	recoveryReports map[string]models.HistoryRecoveryReport
+	takeoutStatuses map[string]models.TakeoutImportStatusRecord
+	takeoutJobs     map[string]models.TakeoutImportJob
+	metadataCache   map[string]models.TakeoutMetadataCacheEntry
 	snapshotPath    string
 	snapSeq         uint64
 	lastSavedSeq    uint64
@@ -110,6 +113,9 @@ func NewEphemeralStore() *EphemeralStore {
 		importedHistory: make(map[string]models.ImportedWatchHistoryRecord),
 		importedKeys:    make(map[string]map[string]struct{}),
 		importedStats:   make(map[string]importedHistoryCachedStats),
+		takeoutStatuses: make(map[string]models.TakeoutImportStatusRecord),
+		takeoutJobs:     make(map[string]models.TakeoutImportJob),
+		metadataCache:   make(map[string]models.TakeoutMetadataCacheEntry),
 		triggerSnapCh:   make(chan struct{}, 1),
 	}
 	s.seed()

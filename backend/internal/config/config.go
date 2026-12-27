@@ -25,6 +25,8 @@ type Config struct {
 	YouTubeRedirectURI         string
 	DataPortabilityEnabled     bool
 	DataPortabilityRedirectURI string
+	DatabaseURL                string
+	SupabaseURL                string
 	YouTubeAPIKey              string
 	DiscoverySyncMinutes       int
 	MediaStorageDir            string
@@ -191,6 +193,8 @@ func Load() (*Config, error) {
 		YouTubeRedirectURI:         ytRedirect,
 		DataPortabilityEnabled:     dpEnabled,
 		DataPortabilityRedirectURI: dpRedirect,
+		DatabaseURL:                strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		SupabaseURL:                strings.TrimRight(strings.TrimSpace(os.Getenv("SUPABASE_URL")), "/"),
 		YouTubeAPIKey:              os.Getenv("YOUTUBE_API_KEY"),
 		DiscoverySyncMinutes:       getEnvInt("DISCOVERY_SYNC_MINUTES", 30),
 		MediaStorageDir:            getEnv("MEDIA_STORAGE_DIR", "./storage"),

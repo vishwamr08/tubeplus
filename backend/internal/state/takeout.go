@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,16 +27,20 @@ const (
 	maxImportedHistoryEntries = 250000
 	maxTakeoutExtractedBytes  = 512 << 20 // 512 MiB zip-bomb guard for single extracted history file
 	maxTakeoutZIPNesting      = 2
+	maxTakeoutZIPFiles        = 10000
 )
 
 var (
 	utf8BOM             = []byte{0xEF, 0xBB, 0xBF}
 	takeoutLinkRe       = regexp.MustCompile(`(?is)<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>(.*?)</a>`)
 	takeoutTagRe        = regexp.MustCompile(`(?s)<[^>]+>`)
-	takeoutBrRe         = regexp.MustCompile(`(?is)<br\s*/?>`)
+	takeoutBrRe         = regexp.MustCompile(`(?is)<(?:br\s*/?|/p|/div|/li)>`)
 	takeoutAmPmLowerRe  = regexp.MustCompile(`(?i)\b(am|pm)\b`)
+	takeoutMonthDotRe   = regexp.MustCompile(`\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.\s`)
 	takeoutISOPlainRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$`)
 	takeoutNumericStrRe = regexp.MustCompile(`^\d{10,13}$`)
+	takeoutVideoIDRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{6,20}$`)
+	takeoutSlashDateRe  = regexp.MustCompile(`^(\d{1,4})[/.](\d{1,2})[/.](\d{1,4})(?:[,\s]+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?)(?:\s*(.+))?)?$`)
 )
 
 // TakeoutParseResult contains deduplicated parsed entries plus non-sensitive diagnostics.
@@ -47,6 +53,15 @@ type TakeoutParseResult struct {
 	IsZIP        bool
 }
 
+// TakeoutStreamMeta carries non-sensitive progress info during streaming parse callbacks.
+type TakeoutStreamMeta struct {
+	TotalParsed  int
+	SkippedCount int
+	SourceEntry  string
+	Format       string
+	IsZIP        bool
+}
+
 type rawTakeoutJSONEntry struct {
 	// Official Google Takeout array fields
 	Header    string          `json:"header"`
@@ -55,16 +70,20 @@ type rawTakeoutJSONEntry struct {
 	Time      json.RawMessage `json:"time"`
 	Timestamp json.RawMessage `json:"timestamp"`
 	Subtitles json.RawMessage `json:"subtitles"`
+	Details   json.RawMessage `json:"details"`
+	Products  json.RawMessage `json:"products"`
 	// TubePlus pre-converted / alternate JSON object fields
-	VideoID     string          `json:"videoId"`
-	Channel     string          `json:"channel"`
-	ChannelName string          `json:"channelName"`
-	ChannelURL  string          `json:"channelUrl"`
-	ChannelID   string          `json:"channelId"`
-	WatchedAt   json.RawMessage `json:"watchedAt"`
-	WatchedAtSn json.RawMessage `json:"watched_at"`
-	URL         string          `json:"url"`
-	VideoURL    string          `json:"videoUrl"`
+	VideoID       string          `json:"videoId"`
+	Channel       string          `json:"channel"`
+	ChannelName   string          `json:"channelName"`
+	ChannelURL    string          `json:"channelUrl"`
+	ChannelID     string          `json:"channelId"`
+	PlaylistID    string          `json:"playlistId"`
+	PlaylistTitle string          `json:"playlistTitle"`
+	WatchedAt     json.RawMessage `json:"watchedAt"`
+	WatchedAtSn   json.RawMessage `json:"watched_at"`
+	URL           string          `json:"url"`
+	VideoURL      string          `json:"videoUrl"`
 }
 
 // ParseGoogleTakeoutHistory parses official Google Takeout YouTube watch-history JSON, HTML, or ZIP bytes.
@@ -145,7 +164,114 @@ func ParseGoogleTakeoutStreamDetailed(rs io.ReadSeeker, size int64, filename str
 	return parseTakeoutStreamWithDepth(rs, size, filename, 0, false)
 }
 
+// StreamParseTakeoutFile invokes onBatch incrementally during parsing for bounded-memory background imports.
+func StreamParseTakeoutFile(
+	filePath, filename string,
+	batchSize int,
+	preserveRepeated bool,
+	onBatch func(batch []models.ImportedWatchHistoryEntry, meta TakeoutStreamMeta) error,
+) (*TakeoutStreamMeta, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if batchSize <= 0 || batchSize > 2000 {
+		batchSize = 500
+	}
+	return streamParseTakeoutWithDepth(f, st.Size(), filename, 0, batchSize, preserveRepeated, onBatch)
+}
+
+func computeTakeoutEventKey(rawID string, watchedAt time.Time, originalTitle, channelName, dateLabel, availability string) string {
+	vidPart := "yt_" + rawID
+	if !watchedAt.IsZero() && watchedAt.Year() >= 2005 {
+		tsKey := watchedAt.UTC().Truncate(time.Second).Format(time.RFC3339)
+		sum := sha256.Sum256([]byte("google_takeout|" + vidPart + "|" + tsKey))
+		return "evt_" + hex.EncodeToString(sum[:10])
+	}
+	raw := strings.Join([]string{
+		"google_takeout",
+		vidPart,
+		strings.ToLower(strings.TrimSpace(originalTitle)),
+		strings.ToLower(strings.TrimSpace(channelName)),
+		strings.ToLower(strings.TrimSpace(dateLabel)),
+		strings.ToLower(strings.TrimSpace(availability)),
+	}, "|")
+	sum := sha256.Sum256([]byte(raw))
+	return "evt_" + hex.EncodeToString(sum[:10])
+}
+
 func parseTakeoutStreamWithDepth(rs io.ReadSeeker, size int64, filename string, depth int, preserveRepeated bool) (*TakeoutParseResult, error) {
+	if size == 0 {
+		return nil, errors.New("takeout file is empty")
+	}
+	entries := make([]models.ImportedWatchHistoryEntry, 0, 1024)
+	seen := make(map[string]struct{}, 1024)
+	meta, err := streamParseTakeoutWithDepth(rs, size, filename, depth, 1000, preserveRepeated, func(batch []models.ImportedWatchHistoryEntry, _ TakeoutStreamMeta) error {
+		for _, e := range batch {
+			if e.VideoID == "" {
+				continue
+			}
+			dedupeKey := e.VideoID
+			if preserveRepeated {
+				if e.EventKey != "" {
+					dedupeKey = e.EventKey
+				} else {
+					tsKey := ""
+					if !e.WatchedAt.IsZero() {
+						tsKey = e.WatchedAt.UTC().Truncate(time.Second).Format(time.RFC3339)
+					}
+					dedupeKey = e.VideoID + "|" + tsKey + "|" + strings.ToLower(strings.TrimSpace(e.Title))
+				}
+			}
+			if _, exists := seen[dedupeKey]; exists {
+				continue
+			}
+			seen[dedupeKey] = struct{}{}
+			entries = append(entries, e)
+			if len(entries) >= maxImportedHistoryEntries {
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return nil, errors.New("no valid YouTube video URLs found in takeout export")
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		iz := entries[i].WatchedAt.IsZero()
+		jz := entries[j].WatchedAt.IsZero()
+		if iz != jz {
+			return !iz
+		}
+		return entries[i].WatchedAt.After(entries[j].WatchedAt)
+	})
+	return &TakeoutParseResult{
+		Entries:      entries,
+		TotalParsed:  meta.TotalParsed,
+		SkippedCount: meta.SkippedCount,
+		SourceEntry:  meta.SourceEntry,
+		Format:       meta.Format,
+		IsZIP:        meta.IsZIP,
+	}, nil
+}
+
+func streamParseTakeoutWithDepth(
+	rs io.ReadSeeker,
+	size int64,
+	filename string,
+	depth int,
+	batchSize int,
+	preserveRepeated bool,
+	onBatch func(batch []models.ImportedWatchHistoryEntry, meta TakeoutStreamMeta) error,
+) (*TakeoutStreamMeta, error) {
 	if size == 0 {
 		return nil, errors.New("takeout file is empty")
 	}
@@ -161,91 +287,76 @@ func parseTakeoutStreamWithDepth(rs io.ReadSeeker, size int64, filename string, 
 			(head[2] == 0x07 && head[3] == 0x08))
 	isZip := strings.HasSuffix(lowerName, ".zip") || isZipMagic
 	if isZip {
-		res, err := parseTakeoutZIP(rs, size, depth, preserveRepeated)
+		meta, err := streamParseTakeoutZIP(rs, size, depth, batchSize, preserveRepeated, onBatch)
 		if err != nil {
 			return nil, err
 		}
-		res.IsZIP = true
-		return res, nil
+		meta.IsZIP = true
+		return meta, nil
 	}
 
 	// Strip optional UTF-8 BOM before sniffing and parsing
 	headSlice := head[:n]
-	var startOffset int64
 	if bytes.HasPrefix(headSlice, utf8BOM) {
-		startOffset = int64(len(utf8BOM))
 		headSlice = headSlice[len(utf8BOM):]
-		if _, err := rs.Seek(startOffset, io.SeekStart); err != nil {
+		if _, err := rs.Seek(int64(len(utf8BOM)), io.SeekStart); err != nil {
 			return nil, err
 		}
 	}
 
 	trimmedHead := bytes.TrimSpace(headSlice)
 	now := time.Now().UTC()
-	var entries []models.ImportedWatchHistoryEntry
-	var skipped int
-	var format string
-	var parseErr error
+	sourceEntry := normalizeZIPEntryPath(filename)
+	meta := &TakeoutStreamMeta{SourceEntry: sourceEntry}
 
 	looksLikeJSON := len(trimmedHead) > 0 && (trimmedHead[0] == '[' || trimmedHead[0] == '{')
 	looksLikeHTML := len(trimmedHead) > 0 && trimmedHead[0] == '<'
+	var batch []models.ImportedWatchHistoryEntry
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		toSend := batch
+		batch = make([]models.ImportedWatchHistoryEntry, 0, batchSize)
+		if onBatch != nil {
+			return onBatch(toSend, *meta)
+		}
+		return nil
+	}
+	emit := func(entry models.ImportedWatchHistoryEntry) error {
+		meta.TotalParsed++
+		batch = append(batch, entry)
+		if len(batch) >= batchSize {
+			return flush()
+		}
+		return nil
+	}
+
+	var parseErr error
 	if looksLikeJSON || (!looksLikeHTML && strings.HasSuffix(lowerName, ".json")) {
-		format = "json"
-		entries, skipped, parseErr = parseTakeoutJSONStream(rs, now)
+		meta.Format = "json"
+		var skipped int
+		skipped, parseErr = parseTakeoutJSONStreamCB(rs, now, preserveRepeated, emit)
+		meta.SkippedCount = skipped
 	} else {
-		format = "html"
-		entries, skipped, parseErr = parseTakeoutHTMLStream(rs, now)
+		meta.Format = "html"
+		var skipped int
+		skipped, parseErr = parseTakeoutHTMLStreamCB(rs, now, preserveRepeated, emit)
+		meta.SkippedCount = skipped
 	}
 	if parseErr != nil {
 		return nil, parseErr
 	}
-	if len(entries) == 0 {
-		if skipped > 0 {
-			return nil, fmt.Errorf("no valid YouTube watch history entries found (%d records skipped)", skipped)
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	if meta.TotalParsed == 0 {
+		if meta.SkippedCount > 0 {
+			return nil, fmt.Errorf("no valid YouTube watch history entries found (%d records skipped)", meta.SkippedCount)
 		}
 		return nil, errors.New("no YouTube watch history entries found in file")
 	}
-
-	totalParsed := len(entries)
-	sort.SliceStable(entries, func(i, j int) bool {
-		return entries[i].WatchedAt.After(entries[j].WatchedAt)
-	})
-	deduped := make([]models.ImportedWatchHistoryEntry, 0, minInt(len(entries), maxImportedHistoryEntries))
-	seen := make(map[string]struct{}, minInt(len(entries), maxImportedHistoryEntries))
-	for _, e := range entries {
-		if e.VideoID == "" {
-			continue
-		}
-		dedupeKey := e.VideoID
-		if preserveRepeated {
-			tsKey := ""
-			if !e.WatchedAt.IsZero() {
-				tsKey = e.WatchedAt.UTC().Format(time.RFC3339)
-			}
-			dedupeKey = e.VideoID + "|" + tsKey + "|" + strings.ToLower(strings.TrimSpace(e.Title))
-			if e.EventKey == "" {
-				e.EventKey = computeRecoveryEventKey("google_data_portability", e.VideoID, tsKey, e.DateLabel, e.Availability, "")
-			}
-		}
-		if _, exists := seen[dedupeKey]; exists {
-			continue
-		}
-		seen[dedupeKey] = struct{}{}
-		deduped = append(deduped, e)
-		if len(deduped) >= maxImportedHistoryEntries {
-			break
-		}
-	}
-	if len(deduped) == 0 {
-		return nil, errors.New("no valid YouTube video URLs found in takeout export")
-	}
-	return &TakeoutParseResult{
-		Entries:      deduped,
-		TotalParsed:  totalParsed,
-		SkippedCount: skipped,
-		SourceEntry:  normalizeZIPEntryPath(filename),
-		Format:       format,
-	}, nil
+	return meta, nil
 }
 
 func normalizeZIPEntryPath(raw string) string {
@@ -254,6 +365,19 @@ func normalizeZIPEntryPath(raw string) string {
 		s = strings.TrimPrefix(s, "./")
 	}
 	return strings.TrimLeft(s, "/")
+}
+
+func isUnsafeZIPPath(raw string) bool {
+	norm := normalizeZIPEntryPath(raw)
+	if strings.Contains(norm, "\x00") {
+		return true
+	}
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func isIgnoredZIPMetadata(normLower string) bool {
@@ -265,6 +389,9 @@ func isIgnoredZIPMetadata(normLower string) bool {
 }
 
 func scoreTakeoutZIPEntry(rawName string) int {
+	if isUnsafeZIPPath(rawName) {
+		return 0
+	}
 	norm := normalizeZIPEntryPath(rawName)
 	l := strings.ToLower(norm)
 	if isIgnoredZIPMetadata(l) {
@@ -275,7 +402,6 @@ func scoreTakeoutZIPEntry(rawName string) int {
 	if ext != ".json" && ext != ".html" && ext != ".htm" {
 		return 0
 	}
-	// Exclude known non-watch-history YouTube exports
 	if strings.Contains(base, "search-history") || strings.Contains(base, "search_history") ||
 		strings.Contains(base, "subscription") || strings.Contains(base, "playlist") ||
 		strings.Contains(base, "comment") || strings.Contains(base, "live chat") {
@@ -313,7 +439,14 @@ func scoreTakeoutZIPEntry(rawName string) int {
 	return 0
 }
 
-func parseTakeoutZIP(rs io.ReadSeeker, size int64, depth int, preserveRepeated bool) (*TakeoutParseResult, error) {
+func streamParseTakeoutZIP(
+	rs io.ReadSeeker,
+	size int64,
+	depth int,
+	batchSize int,
+	preserveRepeated bool,
+	onBatch func(batch []models.ImportedWatchHistoryEntry, meta TakeoutStreamMeta) error,
+) (*TakeoutStreamMeta, error) {
 	ra, ok := rs.(io.ReaderAt)
 	if !ok {
 		return nil, errors.New("zip stream does not support random reads")
@@ -322,6 +455,9 @@ func parseTakeoutZIP(rs io.ReadSeeker, size int64, depth int, preserveRepeated b
 	if err != nil {
 		return nil, errors.New("invalid or corrupted zip archive")
 	}
+	if len(zr.File) > maxTakeoutZIPFiles {
+		return nil, errors.New("zip archive contains too many entries")
+	}
 	type candidate struct {
 		file  *zip.File
 		score int
@@ -329,7 +465,7 @@ func parseTakeoutZIP(rs io.ReadSeeker, size int64, depth int, preserveRepeated b
 	candidates := make([]candidate, 0, 4)
 	nestedZIPs := make([]*zip.File, 0, 2)
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
+		if f.FileInfo().IsDir() || isUnsafeZIPPath(f.Name) {
 			continue
 		}
 		normLower := strings.ToLower(normalizeZIPEntryPath(f.Name))
@@ -352,52 +488,52 @@ func parseTakeoutZIP(rs io.ReadSeeker, size int64, depth int, preserveRepeated b
 		return candidates[i].file.UncompressedSize64 > candidates[j].file.UncompressedSize64
 	})
 
+	tryEntry := func(f *zip.File, prefix string) (*TakeoutStreamMeta, error) {
+		if f.Flags&0x1 != 0 {
+			return nil, errors.New("zip archive entry is password-protected or encrypted")
+		}
+		rc, openErr := f.Open()
+		if openErr != nil {
+			if errors.Is(openErr, zip.ErrAlgorithm) {
+				return nil, fmt.Errorf("unsupported ZIP compression method (%d) in %s", f.Method, path.Base(normalizeZIPEntryPath(f.Name)))
+			}
+			return nil, fmt.Errorf("failed opening %s inside zip archive", path.Base(normalizeZIPEntryPath(f.Name)))
+		}
+		tmp, tmpErr := os.CreateTemp("", prefix)
+		if tmpErr != nil {
+			_ = rc.Close()
+			return nil, tmpErr
+		}
+		tmpPath := tmp.Name()
+		written, copyErr := io.Copy(tmp, io.LimitReader(rc, maxTakeoutExtractedBytes+1))
+		_ = rc.Close()
+		if copyErr != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+			return nil, fmt.Errorf("corrupted data while extracting %s from zip archive", path.Base(normalizeZIPEntryPath(f.Name)))
+		}
+		if written > maxTakeoutExtractedBytes {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+			return nil, errors.New("extracted watch-history file exceeds 512 MB safety limit")
+		}
+		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+			return nil, err
+		}
+		meta, pErr := streamParseTakeoutWithDepth(tmp, written, f.Name, depth+1, batchSize, preserveRepeated, onBatch)
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return meta, pErr
+	}
+
 	if len(candidates) > 0 {
 		var lastErr error
 		for _, cand := range candidates {
-			f := cand.file
-			if f.Flags&0x1 != 0 {
-				lastErr = errors.New("zip archive entry is password-protected or encrypted")
-				continue
-			}
-			rc, err := f.Open()
-			if err != nil {
-				if errors.Is(err, zip.ErrAlgorithm) {
-					lastErr = fmt.Errorf("unsupported ZIP compression method (%d) in %s", f.Method, path.Base(normalizeZIPEntryPath(f.Name)))
-				} else {
-					lastErr = fmt.Errorf("failed opening %s inside zip archive", path.Base(normalizeZIPEntryPath(f.Name)))
-				}
-				continue
-			}
-			tmp, err := os.CreateTemp("", "tubeplus-zip-entry-*")
-			if err != nil {
-				_ = rc.Close()
-				return nil, err
-			}
-			tmpPath := tmp.Name()
-			written, copyErr := io.Copy(tmp, io.LimitReader(rc, maxTakeoutExtractedBytes+1))
-			_ = rc.Close()
-			if copyErr != nil {
-				_ = tmp.Close()
-				_ = os.Remove(tmpPath)
-				lastErr = fmt.Errorf("corrupted data while extracting %s from zip archive", path.Base(normalizeZIPEntryPath(f.Name)))
-				continue
-			}
-			if written > maxTakeoutExtractedBytes {
-				_ = tmp.Close()
-				_ = os.Remove(tmpPath)
-				return nil, errors.New("extracted watch-history file exceeds 512 MB safety limit")
-			}
-			if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-				_ = tmp.Close()
-				_ = os.Remove(tmpPath)
-				return nil, err
-			}
-			res, pErr := parseTakeoutStreamWithDepth(tmp, written, f.Name, depth+1, preserveRepeated)
-			_ = tmp.Close()
-			_ = os.Remove(tmpPath)
+			meta, pErr := tryEntry(cand.file, "tubeplus-zip-entry-*")
 			if pErr == nil {
-				return res, nil
+				return meta, nil
 			}
 			lastErr = pErr
 		}
@@ -406,43 +542,12 @@ func parseTakeoutZIP(rs io.ReadSeeker, size int64, depth int, preserveRepeated b
 		}
 	}
 
-	// Support Takeout bundles wrapping an inner .zip archive
 	if depth < maxTakeoutZIPNesting && len(nestedZIPs) > 0 {
 		var lastErr error
 		for _, nf := range nestedZIPs {
-			if nf.Flags&0x1 != 0 {
-				lastErr = errors.New("nested zip archive is password-protected or encrypted")
-				continue
-			}
-			rc, err := nf.Open()
-			if err != nil {
-				lastErr = errors.New("failed opening nested zip archive")
-				continue
-			}
-			tmp, err := os.CreateTemp("", "tubeplus-nested-zip-*")
-			if err != nil {
-				_ = rc.Close()
-				return nil, err
-			}
-			tmpPath := tmp.Name()
-			written, copyErr := io.Copy(tmp, io.LimitReader(rc, maxTakeoutExtractedBytes+1))
-			_ = rc.Close()
-			if copyErr != nil || written > maxTakeoutExtractedBytes {
-				_ = tmp.Close()
-				_ = os.Remove(tmpPath)
-				lastErr = errors.New("failed reading nested zip archive")
-				continue
-			}
-			if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-				_ = tmp.Close()
-				_ = os.Remove(tmpPath)
-				return nil, err
-			}
-			res, pErr := parseTakeoutStreamWithDepth(tmp, written, nf.Name, depth+1, preserveRepeated)
-			_ = tmp.Close()
-			_ = os.Remove(tmpPath)
+			meta, pErr := tryEntry(nf, "tubeplus-nested-zip-*")
 			if pErr == nil {
-				return res, nil
+				return meta, nil
 			}
 			lastErr = pErr
 		}
@@ -460,6 +565,23 @@ func isYouTubeTakeoutHeader(header string) bool {
 		return true
 	}
 	return strings.Contains(h, "youtube")
+}
+
+func isYouTubeProductsList(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return true
+	}
+	var products []string
+	if err := json.Unmarshal(trimmed, &products); err != nil || len(products) == 0 {
+		return true
+	}
+	for _, p := range products {
+		if strings.Contains(strings.ToLower(p), "youtube") {
+			return true
+		}
+	}
+	return false
 }
 
 func parseSubtitlesFirst(raw json.RawMessage) (name, chURL string) {
@@ -508,30 +630,47 @@ func parseRawJSONTime(raw json.RawMessage) (time.Time, bool) {
 			if s == "" {
 				return time.Time{}, false
 			}
-			if t := parseAnyTakeoutTime(s); !t.IsZero() {
+			if t := parseAnyTakeoutTime(s); !t.IsZero() && t.Year() >= 2005 {
 				return t, true
 			}
 		}
 		return time.Time{}, false
 	}
-	// Numeric Unix timestamp (seconds or milliseconds)
 	var f float64
 	if err := json.Unmarshal(trimmed, &f); err == nil && f > 0 {
-		return parseUnixNumericTime(int64(f)), true
+		t := parseUnixNumericTime(int64(f))
+		if t.Year() >= 2005 && t.Before(time.Now().UTC().Add(48*time.Hour)) {
+			return t, true
+		}
 	}
 	return time.Time{}, false
 }
 
 func parseUnixNumericTime(v int64) time.Time {
 	if v > 1_000_000_000_000 {
-		// Milliseconds
 		return time.UnixMilli(v).UTC()
 	}
 	return time.Unix(v, 0).UTC()
 }
 
-func convertRawTakeoutRow(row rawTakeoutJSONEntry, importedAt time.Time) (models.ImportedWatchHistoryEntry, bool) {
-	if !isYouTubeTakeoutHeader(row.Header) {
+func looksLikeURLTitle(s string) bool {
+	l := strings.ToLower(strings.TrimSpace(s))
+	return strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "http://")
+}
+
+func isRawMissingPlaceholderTitle(s string) bool {
+	l := strings.ToLower(strings.TrimSpace(s))
+	return l == "" ||
+		l == "unavailable" ||
+		l == "[unavailable video]" ||
+		l == "unavailable video" ||
+		l == "[deleted video]" ||
+		l == "[private video]" ||
+		looksLikeURLTitle(l)
+}
+
+func convertRawTakeoutRow(row rawTakeoutJSONEntry, importedAt time.Time, preserveRepeated bool) (models.ImportedWatchHistoryEntry, bool) {
+	if !isYouTubeTakeoutHeader(row.Header) || !isYouTubeProductsList(row.Products) {
 		return models.ImportedWatchHistoryEntry{}, false
 	}
 	vURL := strings.TrimSpace(row.TitleURL)
@@ -542,19 +681,45 @@ func convertRawTakeoutRow(row rawTakeoutJSONEntry, importedAt time.Time) (models
 		vURL = strings.TrimSpace(row.URL)
 	}
 	rawID := strings.TrimPrefix(strings.TrimSpace(row.VideoID), "yt_")
+	if rawID != "" && !takeoutVideoIDRe.MatchString(rawID) {
+		rawID = ""
+	}
 	if rawID == "" {
 		rawID = extractTakeoutVideoID(vURL)
 	}
-	if len(rawID) < 6 {
+	// If title itself is "Watched https://www.youtube.com/watch?v=...", extract video ID from it too
+	origRawTitle := strings.TrimSpace(row.Title)
+	cleanedTitle := cleanTakeoutTitle(origRawTitle)
+	if rawID == "" && looksLikeURLTitle(cleanedTitle) {
+		rawID = extractTakeoutVideoID(cleanedTitle)
+		if vURL == "" && rawID != "" {
+			vURL = cleanedTitle
+		}
+	}
+
+	avail := DetectVideoAvailability(rawID, origRawTitle, "")
+	// Skip non-video rows (searches, visits, ads) that have no video ID and are not genuine removed/deleted/private placeholders
+	if rawID == "" && avail == "available" {
 		return models.ImportedWatchHistoryEntry{}, false
 	}
-	if vURL == "" {
-		vURL = "https://www.youtube.com/watch?v=" + rawID
-	}
-	title := cleanTakeoutTitle(row.Title)
+
+	// Preserve original Takeout title text if cleanTakeoutTitle stripped it away
+	title := cleanedTitle
 	if title == "" {
+		if origRawTitle != "" && !strings.EqualFold(origRawTitle, "watched") && !strings.EqualFold(origRawTitle, "viewed") {
+			title = origRawTitle
+		} else if avail == "deleted" {
+			title = "[Deleted video]"
+		} else if avail == "private" {
+			title = "[Private video]"
+		} else if avail == "unavailable" {
+			title = "[Unavailable video]"
+		}
+	}
+	if rawID == "" && title == "" {
 		return models.ImportedWatchHistoryEntry{}, false
 	}
+
 	chName := strings.TrimSpace(row.ChannelName)
 	if chName == "" {
 		chName = strings.TrimSpace(row.Channel)
@@ -572,25 +737,75 @@ func convertRawTakeoutRow(row rawTakeoutJSONEntry, importedAt time.Time) (models
 	if chID == "" && chURL != "" {
 		chID = extractTakeoutChannelID(chURL)
 	}
-	watchedAt := importedAt
+
+	playlistID := strings.TrimSpace(row.PlaylistID)
+	if playlistID == "" && vURL != "" {
+		playlistID = extractTakeoutPlaylistID(vURL)
+	}
+
+	// NEVER fabricate watchedAt from importedAt when timestamp is missing/unparseable!
+	var watchedAt time.Time
+	precision := "unknown"
 	for _, candidate := range []json.RawMessage{row.Time, row.WatchedAt, row.WatchedAtSn, row.Timestamp} {
 		if t, ok := parseRawJSONTime(candidate); ok {
 			watchedAt = t
+			precision = "exact"
 			break
 		}
 	}
+
+	effectiveRawID := rawID
+	if effectiveRawID == "" {
+		sum := sha256.Sum256([]byte(avail + "|" + origRawTitle + "|" + watchedAt.UTC().Format(time.RFC3339)))
+		effectiveRawID = "missing_" + hex.EncodeToString(sum[:5])
+	}
+	if vURL == "" && rawID != "" {
+		vURL = "https://www.youtube.com/watch?v=" + rawID
+	}
+
+	thumbURL := ""
+	if rawID != "" {
+		thumbURL = "https://i.ytimg.com/vi/" + rawID + "/hqdefault.jpg"
+	}
+
+	metaStatus := models.MetadataStatusPending
+	if rawID == "" {
+		metaStatus = models.MetadataStatusUnavailable
+	} else if !isRawMissingPlaceholderTitle(title) && chName != "" {
+		metaStatus = models.MetadataStatusResolved
+	}
+
+	eventID := "takeout_" + effectiveRawID
+	eventKey := ""
+	if preserveRepeated {
+		eventKey = computeTakeoutEventKey(effectiveRawID, watchedAt, origRawTitle, chName, "", avail)
+		eventID = eventKey
+	}
+
+	isShort := strings.Contains(strings.ToLower(vURL), "/shorts/") || strings.Contains(strings.ToLower(title), "#shorts")
 	return models.ImportedWatchHistoryEntry{
-		ID:          "takeout_" + rawID,
-		VideoID:     "yt_" + rawID,
-		SourceID:    rawID,
-		Title:       title,
-		VideoURL:    vURL,
-		ChannelName: chName,
-		ChannelURL:  chURL,
-		ChannelID:   chID,
-		WatchedAt:   watchedAt,
-		ImportedAt:  importedAt,
-		Source:      "google_takeout",
+		ID:                 eventID,
+		EventKey:           eventKey,
+		VideoID:            "yt_" + effectiveRawID,
+		SourceID:           effectiveRawID,
+		Title:              title,
+		OriginalTitle:      origRawTitle,
+		VideoURL:           vURL,
+		ThumbnailURL:       thumbURL,
+		ChannelName:        chName,
+		ChannelURL:         chURL,
+		ChannelID:          chID,
+		PlaylistID:         playlistID,
+		PlaylistTitle:      strings.TrimSpace(row.PlaylistTitle),
+		IsShort:            isShort,
+		WatchedAt:          watchedAt,
+		ImportedAt:         importedAt,
+		CreatedAt:          importedAt,
+		UpdatedAt:          importedAt,
+		Availability:       avail,
+		TimestampPrecision: precision,
+		MetadataStatus:     metaStatus,
+		Source:             "google_takeout",
 	}, true
 }
 
@@ -603,23 +818,27 @@ func isTakeoutWrapperArrayKey(key string) bool {
 	}
 }
 
-func parseTakeoutJSONStream(r io.Reader, importedAt time.Time) ([]models.ImportedWatchHistoryEntry, int, error) {
+func parseTakeoutJSONStreamCB(
+	r io.Reader,
+	importedAt time.Time,
+	preserveRepeated bool,
+	emit func(models.ImportedWatchHistoryEntry) error,
+) (int, error) {
 	dec := json.NewDecoder(bufio.NewReaderSize(r, 64*1024))
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, 0, errors.New("invalid Google Takeout JSON format")
+		return 0, errors.New("invalid Google Takeout JSON format")
 	}
 	delim, ok := tok.(json.Delim)
 	if !ok {
-		return nil, 0, errors.New("invalid Google Takeout JSON format; expected array or object containing watch history items")
+		return 0, errors.New("invalid Google Takeout JSON format; expected array or object containing watch history items")
 	}
 
-	out := make([]models.ImportedWatchHistoryEntry, 0, 1024)
 	skipped := 0
-	decodeArrayElements := func() error {
-		for dec.More() {
+	processArray := func(d *json.Decoder) error {
+		for d.More() {
 			var rawElem json.RawMessage
-			if err := dec.Decode(&rawElem); err != nil {
+			if err := d.Decode(&rawElem); err != nil {
 				return errors.New("malformed JSON array in Google Takeout watch history")
 			}
 			var row rawTakeoutJSONEntry
@@ -627,68 +846,53 @@ func parseTakeoutJSONStream(r io.Reader, importedAt time.Time) ([]models.Importe
 				skipped++
 				continue
 			}
-			if entry, keep := convertRawTakeoutRow(row, importedAt); keep {
-				out = append(out, entry)
+			if entry, keep := convertRawTakeoutRow(row, importedAt, preserveRepeated); keep {
+				if err := emit(entry); err != nil {
+					return err
+				}
 			} else {
 				skipped++
 			}
 		}
-		_, _ = dec.Token()
+		_, _ = d.Token()
 		return nil
 	}
 
 	if delim == '[' {
-		if err := decodeArrayElements(); err != nil {
-			return nil, skipped, err
-		}
-		return out, skipped, nil
+		return skipped, processArray(dec)
 	}
 
 	if delim == '{' {
 		for dec.More() {
 			keyTok, err := dec.Token()
 			if err != nil {
-				return nil, skipped, errors.New("invalid Google Takeout JSON object")
+				return skipped, errors.New("invalid Google Takeout JSON object")
 			}
 			key, _ := keyTok.(string)
 			if isTakeoutWrapperArrayKey(key) {
-				var arrRaw json.RawMessage
-				if err := dec.Decode(&arrRaw); err != nil {
-					return nil, skipped, errors.New("invalid history array in watch history JSON")
+				nextTok, err := dec.Token()
+				if err != nil {
+					return skipped, errors.New("invalid history array in watch history JSON")
 				}
-				arrTrimmed := bytes.TrimSpace(arrRaw)
-				if len(arrTrimmed) > 0 && arrTrimmed[0] == '[' {
-					arrDec := json.NewDecoder(bytes.NewReader(arrTrimmed))
-					_, _ = arrDec.Token()
-					for arrDec.More() {
-						var rawElem json.RawMessage
-						if err := arrDec.Decode(&rawElem); err != nil {
-							skipped++
-							break
-						}
-						var row rawTakeoutJSONEntry
-						if err := json.Unmarshal(rawElem, &row); err != nil {
-							skipped++
-							continue
-						}
-						if entry, keep := convertRawTakeoutRow(row, importedAt); keep {
-							out = append(out, entry)
-						} else {
-							skipped++
-						}
+				if d, isDelim := nextTok.(json.Delim); isDelim && d == '[' {
+					if err := processArray(dec); err != nil {
+						return skipped, err
 					}
+				} else {
+					var skip json.RawMessage
+					_ = dec.Decode(&skip)
 				}
 			} else {
 				var skip json.RawMessage
 				if err := dec.Decode(&skip); err != nil {
-					return nil, skipped, errors.New("invalid field in watch history JSON")
+					return skipped, errors.New("invalid field in watch history JSON")
 				}
 			}
 		}
-		return out, skipped, nil
+		return skipped, nil
 	}
 
-	return nil, skipped, errors.New("invalid Google Takeout JSON format; expected array or object containing watch history items")
+	return skipped, errors.New("invalid Google Takeout JSON format; expected array or object containing watch history items")
 }
 
 func asciiLower(b byte) byte {
@@ -698,7 +902,7 @@ func asciiLower(b byte) byte {
 	return b
 }
 
-// indexASCIIFold finds the first index of lowerNeedle (which must already be lowercase ASCII) in haystack.
+// indexASCIIFold finds the first index of lowerNeedle (already lowercase ASCII) in haystack.
 func indexASCIIFold(haystack []byte, lowerNeedle string) int {
 	n := len(lowerNeedle)
 	if n == 0 {
@@ -736,7 +940,6 @@ func findNextContentCell(buf []byte, from int) (tagStart int, bodyStart int) {
 			return -1, -1
 		}
 		start := pos + rel
-		// Require tag boundary after "<div"
 		afterName := start + 4
 		if afterName < len(buf) {
 			ch := buf[afterName]
@@ -747,7 +950,6 @@ func findNextContentCell(buf []byte, from int) (tagStart int, bodyStart int) {
 		}
 		gtRel := bytes.IndexByte(buf[afterName:], '>')
 		if gtRel < 0 {
-			// Incomplete tag at end of buffer; wait for more bytes
 			return start, -1
 		}
 		tagBytes := buf[start : afterName+gtRel+1]
@@ -759,19 +961,72 @@ func findNextContentCell(buf []byte, from int) (tagStart int, bodyStart int) {
 	return -1, -1
 }
 
-func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.ImportedWatchHistoryEntry, int, error) {
+// findMatchingDivClose finds the matching `</div>` index relative to buf starting at bodyStart, tracking nested divs.
+func findMatchingDivClose(buf []byte, bodyStart int) int {
+	depth := 1
+	pos := bodyStart
+	for pos < len(buf) {
+		relOpen := indexASCIIFold(buf[pos:], "<div")
+		relClose := indexASCIIFold(buf[pos:], "</div>")
+		if relClose < 0 {
+			return -1
+		}
+		if relOpen >= 0 && relOpen < relClose {
+			after := pos + relOpen + 4
+			if after < len(buf) {
+				ch := buf[after]
+				if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '>' {
+					depth++
+				}
+			}
+			pos += relOpen + 4
+			continue
+		}
+		depth--
+		if depth == 0 {
+			return pos + relClose
+		}
+		pos += relClose + 6
+	}
+	return -1
+}
+
+func isBoilerplateTakeoutCell(plain string) bool {
+	trimmed := strings.TrimSpace(plain)
+	if trimmed == "" {
+		return true
+	}
+	l := strings.ToLower(trimmed)
+	if strings.HasPrefix(l, "products:") || strings.Contains(l, "why is this here?") {
+		return true
+	}
+	if strings.HasPrefix(l, "details:") && !strings.Contains(l, "watched") {
+		return true
+	}
+	return false
+}
+
+func parseTakeoutHTMLStreamCB(
+	r io.Reader,
+	importedAt time.Time,
+	preserveRepeated bool,
+	emit func(models.ImportedWatchHistoryEntry) error,
+) (int, error) {
 	reader := bufio.NewReaderSize(r, 512*1024)
-	out := make([]models.ImportedWatchHistoryEntry, 0, 2048)
 	skipped := 0
+	var cbErr error
 
 	processBody := func(bodyBytes []byte) {
+		if cbErr != nil {
+			return
+		}
 		body := string(bodyBytes)
 		var links [][]string
 		if indexASCIIFold(bodyBytes, "<a") >= 0 {
 			links = takeoutLinkRe.FindAllStringSubmatch(body, -1)
 		}
 		videoIdx := -1
-		var videoURL, rawID, title string
+		var videoURL, rawID, title, origTitle string
 		for i, lk := range links {
 			href := lk[1]
 			if href == "" {
@@ -783,7 +1038,11 @@ func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.Importe
 				continue
 			}
 			rawLinkText := strings.TrimSpace(html.UnescapeString(takeoutTagRe.ReplaceAllString(lk[3], "")))
+			origTitle = rawLinkText
 			t := cleanTakeoutTitle(rawLinkText)
+			if t == "" && rawLinkText != "" {
+				t = rawLinkText
+			}
 			if t == "" {
 				avail := DetectVideoAvailability(id, rawLinkText, "")
 				if avail == "deleted" {
@@ -800,22 +1059,34 @@ func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.Importe
 			title = t
 			break
 		}
+
+		plainText := html.UnescapeString(takeoutTagRe.ReplaceAllString(takeoutBrRe.ReplaceAllString(body, "\n"), " "))
 		if videoIdx < 0 {
-			// Check for removed/deleted/private placeholder text without a valid link
-			plainCheck := html.UnescapeString(takeoutTagRe.ReplaceAllString(body, " "))
-			avail := DetectVideoAvailability("", plainCheck, "")
+			// Skip empty right-aligned cells and "Products: / Why is this here?" caption cells cleanly!
+			if isBoilerplateTakeoutCell(plainText) {
+				skipped++
+				return
+			}
+			avail := DetectVideoAvailability("", plainText, "")
 			if avail == "available" {
 				skipped++
 				return
 			}
-			rawID = "missing_" + strconv.Itoa(len(out))
-			title = "[Unavailable video]"
-			if avail == "deleted" {
+			origTitle = strings.TrimSpace(strings.Split(plainText, "\n")[0])
+			switch avail {
+			case "deleted":
 				title = "[Deleted video]"
-			} else if avail == "private" {
+			case "private":
 				title = "[Private video]"
+			default:
+				if strings.Contains(strings.ToLower(plainText), "watched a video that has been removed") {
+					title = "Watched a video that has been removed"
+				} else {
+					title = "[Unavailable video]"
+				}
 			}
 		}
+
 		var chName, chURL, chID string
 		if videoIdx >= 0 {
 			for i := videoIdx + 1; i < len(links); i++ {
@@ -825,6 +1096,10 @@ func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.Importe
 				}
 				candURL := html.UnescapeString(strings.TrimSpace(href))
 				candName := strings.TrimSpace(html.UnescapeString(takeoutTagRe.ReplaceAllString(links[i][3], "")))
+				if strings.Contains(strings.ToLower(candURL), "myactivity.google.com") ||
+					strings.Contains(strings.ToLower(candURL), "support.google.com") {
+					continue
+				}
 				if candName != "" || candURL != "" {
 					chURL = candURL
 					chName = candName
@@ -833,54 +1108,87 @@ func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.Importe
 				}
 			}
 		}
-		plainText := html.UnescapeString(takeoutTagRe.ReplaceAllString(takeoutBrRe.ReplaceAllString(body, "\n"), " "))
+
+		// NEVER fabricate watchedAt from importedAt when timestamp is missing/unparseable!
 		watchedAt := time.Time{}
 		precision := "unknown"
 		for _, line := range strings.Split(plainText, "\n") {
-			if parsed := parseAnyTakeoutTime(strings.TrimSpace(line)); !parsed.IsZero() {
+			if parsed := parseAnyTakeoutTime(strings.TrimSpace(line)); !parsed.IsZero() && parsed.Year() >= 2005 {
 				watchedAt = parsed
 				precision = "exact"
 				break
 			}
 		}
-		if watchedAt.IsZero() {
-			watchedAt = importedAt
-		}
+
 		avail := DetectVideoAvailability(rawID, title, "")
-		if strings.HasPrefix(rawID, "missing_") {
+		effectiveRawID := rawID
+		if effectiveRawID == "" {
 			if avail == "available" {
 				avail = "unavailable"
 			}
+			sum := sha256.Sum256([]byte(avail + "|" + origTitle + "|" + watchedAt.UTC().Format(time.RFC3339)))
+			effectiveRawID = "missing_" + hex.EncodeToString(sum[:5])
 			videoURL = ""
 		}
-		out = append(out, models.ImportedWatchHistoryEntry{
-			ID:                 "takeout_" + rawID,
-			VideoID:            "yt_" + rawID,
-			SourceID:           rawID,
+
+		playlistID := ""
+		if videoURL != "" {
+			playlistID = extractTakeoutPlaylistID(videoURL)
+		}
+		thumbURL := ""
+		if rawID != "" {
+			thumbURL = "https://i.ytimg.com/vi/" + rawID + "/hqdefault.jpg"
+		}
+		metaStatus := models.MetadataStatusPending
+		if rawID == "" {
+			metaStatus = models.MetadataStatusUnavailable
+		} else if !isRawMissingPlaceholderTitle(title) && chName != "" {
+			metaStatus = models.MetadataStatusResolved
+		}
+
+		eventID := "takeout_" + effectiveRawID
+		eventKey := ""
+		if preserveRepeated {
+			eventKey = computeTakeoutEventKey(effectiveRawID, watchedAt, origTitle, chName, "", avail)
+			eventID = eventKey
+		}
+
+		isShort := strings.Contains(strings.ToLower(videoURL), "/shorts/") || strings.Contains(strings.ToLower(title), "#shorts")
+		cbErr = emit(models.ImportedWatchHistoryEntry{
+			ID:                 eventID,
+			EventKey:           eventKey,
+			VideoID:            "yt_" + effectiveRawID,
+			SourceID:           effectiveRawID,
 			Title:              title,
+			OriginalTitle:      origTitle,
 			VideoURL:           videoURL,
+			ThumbnailURL:       thumbURL,
 			ChannelName:        chName,
 			ChannelURL:         chURL,
 			ChannelID:          chID,
+			PlaylistID:         playlistID,
+			IsShort:            isShort,
 			WatchedAt:          watchedAt,
 			ImportedAt:         importedAt,
+			CreatedAt:          importedAt,
+			UpdatedAt:          importedAt,
 			Availability:       avail,
 			TimestampPrecision: precision,
+			MetadataStatus:     metaStatus,
 			Source:             "google_takeout",
 		})
 	}
 
 	readBuf := make([]byte, 256*1024)
 	carry := make([]byte, 0, 512*1024)
-	for {
+	for cbErr == nil {
 		n, readErr := reader.Read(readBuf)
 		if n > 0 {
 			carry = append(carry, readBuf[:n]...)
 			cursor := 0
-			for cursor < len(carry) {
+			for cursor < len(carry) && cbErr == nil {
 				tagStart, bodyStart := findNextContentCell(carry, cursor)
 				if tagStart < 0 {
-					// Keep only small tail so a "<div" split across chunk boundary is never lost
 					if readErr == nil && len(carry)-cursor > 512 {
 						cursor = len(carry) - 512
 					} else if readErr != nil {
@@ -889,7 +1197,6 @@ func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.Importe
 					break
 				}
 				if bodyStart < 0 {
-					// Opening tag spans chunk boundary
 					if readErr != nil {
 						cursor = len(carry)
 					} else {
@@ -897,24 +1204,21 @@ func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.Importe
 					}
 					break
 				}
-				endRel := indexASCIIFold(carry[bodyStart:], "</div>")
-				if endRel < 0 {
+				closeIdx := findMatchingDivClose(carry, bodyStart)
+				if closeIdx < 0 {
 					if readErr != nil {
 						processBody(carry[bodyStart:])
 						cursor = len(carry)
+					} else if len(carry)-tagStart > 2<<20 {
+						processBody(carry[bodyStart:])
+						cursor = len(carry)
 					} else {
-						// Safety cap so a malformed unclosed div cannot balloon memory endlessly
-						if len(carry)-tagStart > 2<<20 {
-							processBody(carry[bodyStart:])
-							cursor = len(carry)
-						} else {
-							cursor = tagStart
-						}
+						cursor = tagStart
 					}
 					break
 				}
-				processBody(carry[bodyStart : bodyStart+endRel])
-				cursor = bodyStart + endRel + 6
+				processBody(carry[bodyStart:closeIdx])
+				cursor = closeIdx + 6
 			}
 			if cursor > 0 {
 				remaining := len(carry) - cursor
@@ -926,7 +1230,7 @@ func parseTakeoutHTMLStream(r io.Reader, importedAt time.Time) ([]models.Importe
 			break
 		}
 	}
-	return out, skipped, nil
+	return skipped, cbErr
 }
 
 func minInt(a, b int) int {
@@ -944,7 +1248,9 @@ func cleanTakeoutTitle(raw string) string {
 			break
 		}
 	}
-	t = strings.TrimPrefix(t, "Watched a video that has been removed")
+	if strings.EqualFold(t, "Watched a video that has been removed") {
+		return "Watched a video that has been removed"
+	}
 	return strings.TrimSpace(t)
 }
 
@@ -953,10 +1259,10 @@ func parseAnyTakeoutTime(raw string) time.Time {
 	if s == "" {
 		return time.Time{}
 	}
-	// Replace narrow NBSP (\u202f) and regular NBSP (\u00a0) with ASCII space
 	s = strings.ReplaceAll(s, "\u202f", " ")
 	s = strings.ReplaceAll(s, "\u00a0", " ")
 	s = strings.Join(strings.Fields(s), " ")
+	s = takeoutMonthDotRe.ReplaceAllString(s, "$1 ")
 
 	// Unix timestamp string (10-digit seconds or 13-digit ms)
 	if takeoutNumericStrRe.MatchString(s) {
@@ -983,6 +1289,55 @@ func parseAnyTakeoutTime(raw string) time.Time {
 		}
 	}
 
+	// Numeric slash/dot dates: 2026/12/27 10:47:12 or 27/12/2026, 10:47:12 AM
+	if m := takeoutSlashDateRe.FindStringSubmatch(s); m != nil {
+		p1, _ := strconv.Atoi(m[1])
+		p2, _ := strconv.Atoi(m[2])
+		p3, _ := strconv.Atoi(m[3])
+		var year, month, day int
+		if p1 >= 2005 {
+			year, month, day = p1, p2, p3
+		} else if p3 >= 2005 {
+			year = p3
+			if p1 > 12 {
+				day, month = p1, p2
+			} else if p2 > 12 {
+				month, day = p1, p2
+			} else {
+				day, month = p1, p2
+			}
+		}
+		if year >= 2005 && month >= 1 && month <= 12 && day >= 1 && day <= 31 {
+			base := fmt.Sprintf("%04d-%02d-%02d", year, month, day)
+			if m[4] != "" {
+				tPart := strings.ToUpper(strings.Join(strings.Fields(m[4]), " "))
+				tz := normalizeTakeoutTZOffset(m[5])
+				if strings.HasSuffix(strings.ToUpper(strings.TrimSpace(m[5])), "IST") {
+					tz = "+05:30"
+				} else if strings.HasPrefix(strings.ToUpper(tz), "GMT") {
+					tz = normalizeTakeoutTZOffset(tz[3:])
+				} else if strings.HasPrefix(strings.ToUpper(tz), "UTC") {
+					tz = normalizeTakeoutTZOffset(tz[3:])
+				}
+				if tz == "" || (!strings.HasPrefix(tz, "+") && !strings.HasPrefix(tz, "-")) {
+					tz = "+00:00"
+				}
+				for _, layout := range []string{
+					"2006-01-02 3:04:05 PM -07:00",
+					"2006-01-02 3:04 PM -07:00",
+					"2006-01-02 15:04:05 -07:00",
+					"2006-01-02 15:04 -07:00",
+				} {
+					if t, err := time.Parse(layout, base+" "+tPart+" "+tz); err == nil {
+						return t.UTC()
+					}
+				}
+			} else if t, err := time.Parse("2006-01-02", base); err == nil {
+				return t.UTC()
+			}
+		}
+	}
+
 	return parseTakeoutHTMLTime(s)
 }
 
@@ -993,7 +1348,6 @@ func parseTakeoutHTMLTime(s string) time.Time {
 	cleaned := strings.ReplaceAll(s, "\u202f", " ")
 	cleaned = strings.ReplaceAll(cleaned, "\u00a0", " ")
 	cleaned = strings.Join(strings.Fields(cleaned), " ")
-	// Normalize lowercase "am"/"pm" to uppercase "AM"/"PM" for Go time.Parse
 	cleaned = takeoutAmPmLowerRe.ReplaceAllStringFunc(cleaned, func(m string) string {
 		return strings.ToUpper(m)
 	})
@@ -1007,6 +1361,10 @@ func parseTakeoutHTMLTime(s string) time.Time {
 		"2 Jan 2006, 3:04:05 PM -07:00",
 		"2 Jan 2006, 15:04:05 -0700",
 		"2 Jan 2006, 3:04:05 PM -0700",
+		"Jan 2, 2006 3:04:05 PM -07:00",
+		"2 Jan 2006 15:04:05 -07:00",
+		"January 2, 2006, 3:04:05 PM -07:00",
+		"2 January 2006, 15:04:05 -07:00",
 	} {
 		if t, err := time.Parse(layout, cleaned); err == nil {
 			return t.UTC()
@@ -1021,7 +1379,7 @@ func parseTakeoutHTMLTime(s string) time.Time {
 		}
 	}
 
-	// Localized offsets like "GMT+05:30", "GMT+5:30", "GMT+5", "UTC+5:30", "UTC"
+	// Localized offsets like "GMT+05:30", "GMT+5:30", "GMT+0530", "GMT+5", "UTC+5:30", "UTC"
 	for _, marker := range []string{"GMT", "UTC"} {
 		if idx := strings.Index(strings.ToUpper(cleaned), marker); idx > 0 {
 			base := strings.TrimSpace(cleaned[:idx])
@@ -1039,8 +1397,12 @@ func parseTakeoutHTMLTime(s string) time.Time {
 		"2 Jan 2006, 3:04:05 PM MST",
 		"2 Jan 2006, 3:04 PM MST",
 		"Jan 2, 2006, 3:04:05 PM",
+		"Jan 2, 2006, 3:04 PM",
 		"2 Jan 2006, 15:04:05",
 		"2 Jan 2006, 3:04:05 PM",
+		"2 Jan 2006, 3:04 PM",
+		"Jan 2, 2006",
+		"2 Jan 2006",
 	} {
 		if t, err := time.Parse(layout, cleaned); err == nil {
 			return t.UTC()
@@ -1057,15 +1419,15 @@ func normalizeTakeoutTZOffset(offset string) string {
 	if strings.HasPrefix(tz, "+") || strings.HasPrefix(tz, "-") {
 		sign := tz[:1]
 		rest := tz[1:]
-		// "+5:30" -> "+05:30"
 		if len(rest) == 4 && rest[1] == ':' {
 			return sign + "0" + rest
 		}
-		// "+5" -> "+05:00"
+		if len(rest) == 4 && !strings.Contains(rest, ":") {
+			return sign + rest[:2] + ":" + rest[2:]
+		}
 		if len(rest) == 1 {
 			return sign + "0" + rest + ":00"
 		}
-		// "+05" -> "+05:00"
 		if len(rest) == 2 && !strings.Contains(rest, ":") {
 			return sign + rest + ":00"
 		}
@@ -1079,11 +1441,13 @@ func parseLocalizedTakeoutDate(base, offset string) (time.Time, error) {
 		"Jan 2, 2006, 3:04:05 PM -07:00",
 		"Jan 2, 2006, 3:04:05 PM -0700",
 		"Jan 2, 2006, 3:04 PM -07:00",
+		"Jan 2, 2006 3:04:05 PM -07:00",
 		"2 Jan 2006, 15:04:05 -07:00",
 		"2 Jan 2006, 15:04:05 -0700",
 		"2 Jan 2006, 3:04:05 PM -07:00",
 		"2 Jan 2006, 3:04:05 PM -0700",
 		"2 Jan 2006, 3:04 PM -07:00",
+		"2 Jan 2006 15:04:05 -07:00",
 	} {
 		if t, err := time.Parse(layout, base+" "+norm); err == nil {
 			return t, nil
@@ -1100,12 +1464,15 @@ func extractTakeoutVideoIDDepth(rawURL string, depth int) string {
 	if depth > 2 {
 		return ""
 	}
-	u, err := url.Parse(strings.TrimSpace(rawURL))
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
 	if err != nil {
 		return ""
 	}
 	host := strings.ToLower(u.Host)
-	// Unwrap Google redirect URLs (e.g. https://www.google.com/url?q=https://www.youtube.com/watch?v=...)
 	if strings.Contains(host, "google.") && strings.HasPrefix(u.Path, "/url") {
 		if target := u.Query().Get("q"); target != "" {
 			return extractTakeoutVideoIDDepth(target, depth+1)
@@ -1114,24 +1481,48 @@ func extractTakeoutVideoIDDepth(rawURL string, depth int) string {
 			return extractTakeoutVideoIDDepth(target, depth+1)
 		}
 	}
-	if !strings.Contains(host, "youtube.com") && !strings.Contains(host, "youtu.be") {
+	isYT := host == "youtube.com" ||
+		strings.HasSuffix(host, ".youtube.com") ||
+		host == "youtu.be" ||
+		strings.HasSuffix(host, ".youtu.be") ||
+		host == "youtube-nocookie.com" ||
+		strings.HasSuffix(host, ".youtube-nocookie.com")
+	if !isYT {
 		return ""
 	}
-	// Unwrap YouTube attribution links
 	if strings.HasPrefix(u.Path, "/attribution_link") {
 		if inner := u.Query().Get("u"); inner != "" {
 			return extractTakeoutVideoIDDepth("https://www.youtube.com"+inner, depth+1)
 		}
 	}
-	if v := strings.TrimSpace(u.Query().Get("v")); len(v) >= 6 && len(v) <= 20 {
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	// Explicitly reject channel / playlist / user / feed / handle URLs
+	if len(parts) >= 1 {
+		first := strings.ToLower(parts[0])
+		if first == "channel" || first == "playlist" || first == "user" || first == "c" || first == "feed" || first == "results" || strings.HasPrefix(first, "@") {
+			return ""
+		}
+	}
+	if v := strings.TrimSpace(u.Query().Get("v")); takeoutVideoIDRe.MatchString(v) {
 		return v
 	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if strings.Contains(host, "youtu.be") && len(parts) >= 1 && len(parts[0]) >= 6 && len(parts[0]) <= 20 {
+	if (host == "youtu.be" || strings.HasSuffix(host, ".youtu.be")) && len(parts) >= 1 && takeoutVideoIDRe.MatchString(parts[0]) {
 		return parts[0]
 	}
-	if len(parts) >= 2 && (parts[0] == "shorts" || parts[0] == "live" || parts[0] == "embed" || parts[0] == "v") && len(parts[1]) >= 6 && len(parts[1]) <= 20 {
+	if len(parts) >= 2 && (parts[0] == "shorts" || parts[0] == "live" || parts[0] == "embed" || parts[0] == "v") && takeoutVideoIDRe.MatchString(parts[1]) {
 		return parts[1]
+	}
+	return ""
+}
+
+func extractTakeoutPlaylistID(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ""
+	}
+	list := strings.TrimSpace(u.Query().Get("list"))
+	if len(list) >= 6 && len(list) <= 64 {
+		return list
 	}
 	return ""
 }

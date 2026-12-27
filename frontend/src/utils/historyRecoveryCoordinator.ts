@@ -611,25 +611,36 @@ export async function triggerStandaloneRecovery(
         // 2c. Paginate previously authorized imported history datasets on user's TubePlus account
         emitStatus({ activeStage: 'Recovering previously stored authorized datasets…' });
         try {
-          const maxPagesPerRun = 10;
+          const maxPagesPerRun = 40;
           const pageLimit = 250;
           let fetchedPages = 0;
+          let needsMetaRecovery = false;
           while (fetchedPages < maxPagesPerRun) {
             const page = await api.getImportedHistory({ limit: pageLimit, offset: importsOffset });
             if (!page || !page.items || page.items.length === 0) {
               importsOffset = 0;
               break;
             }
+            if ((page.metadataPending || 0) > 0) {
+              needsMetaRecovery = true;
+            }
             const batch: RawHistoryEventInput[] = page.items.map((item) => ({
               eventKey: item.eventKey || item.id || `acct_imp::${item.videoId}::${item.watchedAt || item.dateLabel || ''}`,
               videoId: item.videoId,
               sourceId: item.sourceId,
               title: item.title,
+              originalTitle: item.originalTitle,
               videoUrl: item.videoUrl,
+              thumbnailUrl: item.thumbnailUrl,
               channelName: item.channelName,
               channelId: item.channelId,
               channelUrl: item.channelUrl,
-              watchedAt: item.watchedAt || null,
+              channelAvatar: item.channelAvatar,
+              playlistId: item.playlistId,
+              playlistTitle: item.playlistTitle,
+              durationSeconds: item.durationSeconds,
+              isShort: item.isShort,
+              watchedAt: item.watchedAt && !item.watchedAt.startsWith('0001-') ? item.watchedAt : null,
               dateLabel: item.dateLabel,
               timestampPrecision: item.timestampPrecision,
               availability: item.availability,
@@ -657,6 +668,9 @@ export async function triggerStandaloneRecovery(
               partial = true;
               return currentStatus;
             }
+          }
+          if (needsMetaRecovery) {
+            void api.triggerMetadataRecovery({ limit: 100 }).catch(() => {});
           }
           if (importsOffset > 0) {
             partial = true;

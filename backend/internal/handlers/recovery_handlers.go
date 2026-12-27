@@ -13,6 +13,9 @@ import (
 )
 
 func (s *Server) currentStorageMode() string {
+	if _, ok := s.Store.(*state.PostgresStore); ok {
+		return "postgresql"
+	}
 	if s.ObjStorage != nil && s.ObjStorage.Mode() != "local" {
 		return s.ObjStorage.Mode()
 	}
@@ -20,8 +23,14 @@ func (s *Server) currentStorageMode() string {
 }
 
 func (s *Server) recoveryStore() (*state.EphemeralStore, bool) {
-	ep, ok := s.Store.(*state.EphemeralStore)
-	return ep, ok
+	switch st := s.Store.(type) {
+	case *state.EphemeralStore:
+		return st, true
+	case *state.PostgresStore:
+		return st.EphemeralStore, st.EphemeralStore != nil
+	default:
+		return nil, false
+	}
 }
 
 // StartHistoryRecovery starts or resumes a user-authorized batched watch-history recovery session.

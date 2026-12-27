@@ -17,24 +17,41 @@ import (
 const MaxRecoveryBatchSize = 500
 
 // DetectVideoAvailability classifies video availability honestly from title/status/id without fabricating metadata.
+// IMPORTANT: Never mark an entry unavailable solely because rawVideoID is empty; callers decide whether to skip
+// non-video HTML cells (empty right-aligned divs, "Products:" captions) or preserve genuine removed placeholders.
 func DetectVideoAvailability(rawVideoID, title, explicit string) string {
 	switch strings.ToLower(strings.TrimSpace(explicit)) {
 	case "deleted", "private", "unavailable", "available":
 		return strings.ToLower(strings.TrimSpace(explicit))
 	}
 	t := strings.ToLower(strings.TrimSpace(title))
-	if strings.Contains(t, "[deleted video]") || strings.Contains(t, "deleted video") || strings.Contains(t, "video has been deleted") {
+	if t == "" {
+		return "available"
+	}
+	if t == "[deleted video]" ||
+		t == "deleted video" ||
+		strings.Contains(t, "[deleted video]") ||
+		strings.Contains(t, "this video has been deleted") ||
+		strings.Contains(t, "watched a deleted video") {
 		return "deleted"
 	}
-	if strings.Contains(t, "[private video]") || strings.Contains(t, "private video") || strings.Contains(t, "video is private") {
+	if t == "[private video]" ||
+		t == "private video" ||
+		strings.Contains(t, "[private video]") ||
+		strings.Contains(t, "this video is private") ||
+		strings.Contains(t, "watched a private video") {
 		return "private"
 	}
-	if strings.Contains(t, "video unavailable") ||
-		strings.Contains(t, "unavailable video") ||
-		strings.Contains(t, "no longer available") ||
-		strings.Contains(t, "has been removed") ||
-		strings.Contains(t, "removed video") ||
-		strings.TrimSpace(rawVideoID) == "" {
+	if t == "[unavailable video]" ||
+		t == "unavailable video" ||
+		t == "video unavailable" ||
+		t == "unavailable" ||
+		strings.Contains(t, "[unavailable video]") ||
+		strings.Contains(t, "this video is unavailable") ||
+		strings.Contains(t, "this video is no longer available") ||
+		strings.Contains(t, "watched a video that has been removed") ||
+		strings.Contains(t, "a video that has been removed") ||
+		strings.Contains(t, "video has been removed by the uploader") {
 		return "unavailable"
 	}
 	return "available"
@@ -285,6 +302,29 @@ func (s *EphemeralStore) MergeImportedHistoryBatch(_ context.Context, userID str
 		if chID == "" && chURL != "" {
 			chID = extractTakeoutChannelID(chURL)
 		}
+		thumbURL := strings.TrimSpace(in.ThumbnailURL)
+		if thumbURL == "" && !strings.HasPrefix(rawID, "missing_") && rawID != "" {
+			thumbURL = "https://i.ytimg.com/vi/" + rawID + "/hqdefault.jpg"
+		}
+		playlistID := strings.TrimSpace(in.PlaylistID)
+		if playlistID == "" && vURL != "" {
+			playlistID = extractTakeoutPlaylistID(vURL)
+		}
+		metaStatus := strings.TrimSpace(in.MetadataStatus)
+		if metaStatus == "" {
+			if strings.HasPrefix(rawID, "missing_") || avail != "available" {
+				metaStatus = models.MetadataStatusUnavailable
+			} else if !isPlaceholderEntryTitle(title) && strings.TrimSpace(in.ChannelName) != "" {
+				metaStatus = models.MetadataStatusResolved
+			} else {
+				metaStatus = models.MetadataStatusPending
+			}
+		}
+		origTitle := strings.TrimSpace(in.OriginalTitle)
+		if origTitle == "" {
+			origTitle = strings.TrimSpace(in.Title)
+		}
+		isShort := in.IsShort || strings.Contains(strings.ToLower(vURL), "/shorts/") || strings.Contains(strings.ToLower(title), "#shorts")
 
 		rec.Entries = append(rec.Entries, models.ImportedWatchHistoryEntry{
 			ID:                 eventKey,
@@ -292,15 +332,23 @@ func (s *EphemeralStore) MergeImportedHistoryBatch(_ context.Context, userID str
 			VideoID:            videoID,
 			SourceID:           rawID,
 			Title:              title,
+			OriginalTitle:      origTitle,
 			VideoURL:           vURL,
+			ThumbnailURL:       thumbURL,
 			ChannelName:        strings.TrimSpace(in.ChannelName),
 			ChannelURL:         chURL,
 			ChannelID:          chID,
+			PlaylistID:         playlistID,
+			PlaylistTitle:      strings.TrimSpace(in.PlaylistTitle),
+			IsShort:            isShort,
 			WatchedAt:          watchedAt,
 			ImportedAt:         now,
+			CreatedAt:          now,
+			UpdatedAt:          now,
 			DateLabel:          strings.TrimSpace(in.DateLabel),
 			Availability:       avail,
 			TimestampPrecision: precision,
+			MetadataStatus:     metaStatus,
 			RecoveryRunID:      runID,
 			Source:             source,
 		})

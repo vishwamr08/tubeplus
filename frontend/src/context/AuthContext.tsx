@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, getStoredToken, setStoredToken, setStoredYouTubeSyncToken } from '../api/client';
-import type { UserProfile, YouTubeConnection } from '../types';
+import type { TakeoutImportStatusRecord, UserProfile, YouTubeConnection } from '../types';
 import { saveDeviceSettings, normalizeLanguage } from '../utils/settings';
 import { isNativeApp, openOAuthUrl } from '../native/capacitor';
 import { setRecoveryAccountContext } from '../utils/historyRecoveryCoordinator';
@@ -16,6 +16,8 @@ interface SessionOptions {
 interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
+  takeoutStatus: TakeoutImportStatusRecord | null;
+  refreshTakeoutStatus: () => Promise<TakeoutImportStatusRecord | null>;
   authModalOpen: boolean;
   signingInWithGoogle: boolean;
   googleAuthError: string | null;
@@ -74,6 +76,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(Boolean(getStoredToken()));
+  const [takeoutStatus, setTakeoutStatus] = useState<TakeoutImportStatusRecord | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [signingInWithGoogle, setSigningInWithGoogle] = useState(false);
   const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
@@ -98,12 +101,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const refreshTakeoutStatus = async (): Promise<TakeoutImportStatusRecord | null> => {
+    if (!getStoredToken()) {
+      setTakeoutStatus(null);
+      return null;
+    }
+    try {
+      const st = await api.getTakeoutStatus();
+      setTakeoutStatus(st);
+      qc.setQueryData(['takeout-status', st.userId], st);
+      return st;
+    } catch {
+      return null;
+    }
+  };
+
   const refreshProfile = async () => {
     try {
       const profile = await api.getProfile();
       setUser(profile);
       writeCachedProfile(profile);
       void syncUserPrefsToDevice();
+      void refreshTakeoutStatus();
       setRecoveryAccountContext({
         user: profile,
         trigger: 'reconnect',
@@ -152,6 +171,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       'youtube-account-status',
       'youtube-account-details',
       'history',
+      'imported-history',
+      'takeout-status',
       'watch-later',
       'liked',
       'youtube-liked',
@@ -193,6 +214,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setAuthModalOpen(false);
     void syncUserPrefsToDevice();
+    void refreshTakeoutStatus();
     setRecoveryAccountContext({
       user: nextUser,
       youtubeConnected: opts?.youtubeConnected,
@@ -245,6 +267,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStoredYouTubeSyncToken(null);
     writeCachedProfile(null);
     setUser(null);
+    setTakeoutStatus(null);
     setGoogleAuthError(null);
     setYoutubePermissionNote(null);
     clearUserScopedCache();
@@ -262,6 +285,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         loading,
+        takeoutStatus,
+        refreshTakeoutStatus,
         authModalOpen,
         signingInWithGoogle,
         googleAuthError,

@@ -35,6 +35,9 @@ type storeSnapshot struct {
 	RecFeedback     map[string][]models.RecommendationFeedback     `json:"recFeedback,omitempty"`
 	ImportedHistory map[string]models.ImportedWatchHistoryRecord   `json:"importedHistory,omitempty"`
 	RecoveryReports map[string]models.HistoryRecoveryReport        `json:"recoveryReports,omitempty"`
+	TakeoutStatuses map[string]models.TakeoutImportStatusRecord    `json:"takeoutStatuses,omitempty"`
+	TakeoutJobs     map[string]models.TakeoutImportJob             `json:"takeoutJobs,omitempty"`
+	MetadataCache   map[string]models.TakeoutMetadataCacheEntry    `json:"metadataCache,omitempty"`
 }
 
 // EnableSnapshot loads persisted runtime state from disk (if present) and schedules
@@ -177,6 +180,15 @@ func (s *EphemeralStore) applySnapshotLocked(snap *storeSnapshot) {
 	if snap.RecoveryReports != nil {
 		s.recoveryReports = snap.RecoveryReports
 	}
+	if snap.TakeoutStatuses != nil {
+		s.takeoutStatuses = snap.TakeoutStatuses
+	}
+	if snap.TakeoutJobs != nil {
+		s.takeoutJobs = snap.TakeoutJobs
+	}
+	if snap.MetadataCache != nil {
+		s.metadataCache = snap.MetadataCache
+	}
 }
 
 func (s *EphemeralStore) markSnapshotDirtyLocked() {
@@ -240,6 +252,9 @@ func (s *EphemeralStore) SaveSnapshot() error {
 		RecFeedback:     s.recFeedback,
 		ImportedHistory: s.importedHistory,
 		RecoveryReports: s.recoveryReports,
+		TakeoutStatuses: s.takeoutStatuses,
+		TakeoutJobs:     s.takeoutJobs,
+		MetadataCache:   s.metadataCache,
 	}
 	raw, err := json.Marshal(snap)
 	s.mu.RUnlock()

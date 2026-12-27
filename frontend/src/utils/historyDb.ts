@@ -48,11 +48,14 @@ export interface LocalWatchEvent {
   sourceId: string; // raw YouTube video ID
   videoUrl: string;
   title: string;
+  originalTitle?: string;
   thumbnailUrl: string;
   channelName: string;
   channelId: string;
   channelUrl: string;
   channelAvatar: string;
+  playlistId?: string;
+  playlistTitle?: string;
   durationSeconds: number;
   durationText: string;
   watchedAt: string | null; // ISO UTC when known, null when section/unknown
@@ -64,7 +67,7 @@ export interface LocalWatchEvent {
   source: HistoryEventSource | string;
   watchSource?: string; // tubeplus_player | tubeplus_shorts | google_data_portability | google_takeout | legacy_chrome_extension | ...
   recoverySource?: string; // tubeplus_playback | tubeplus_account_api | google_data_portability | local_indexeddb_migration | ...
-  metadataStatus?: HistoryMetadataStatus;
+  metadataStatus?: HistoryMetadataStatus | string;
   duplicateStatus?: HistoryDuplicateStatus;
   positionSeconds?: number;
   watchDurationSeconds?: number;
@@ -235,12 +238,15 @@ export interface RawHistoryEventInput {
   videoUrl?: string;
   url?: string;
   title?: string;
+  originalTitle?: string;
   thumbnailUrl?: string;
   channelName?: string;
   channel?: string;
   channelId?: string;
   channelUrl?: string;
   channelAvatar?: string;
+  playlistId?: string;
+  playlistTitle?: string;
   durationSeconds?: number;
   durationText?: string;
   watchedAt?: string | number | null;
@@ -250,7 +256,7 @@ export interface RawHistoryEventInput {
   source?: string;
   watchSource?: string;
   recoverySource?: string;
-  metadataStatus?: HistoryMetadataStatus;
+  metadataStatus?: HistoryMetadataStatus | string;
   duplicateStatus?: HistoryDuplicateStatus;
   positionSeconds?: number;
   watchDurationSeconds?: number;
@@ -275,11 +281,55 @@ const memFallback = {
   checkpoints: new Map<string, AccountCheckpoint>(),
 };
 
-function accountsShareUser(a?: string, b?: string): boolean {
+export function accountsShareUser(a?: string, b?: string): boolean {
   if (!a || !b) return false;
   if (a === b) return true;
   if (a === 'guest' || b === 'guest') return false;
   return a.startsWith(`${b}_`) || b.startsWith(`${a}_`);
+}
+
+/**
+ * Generates ordered YouTube thumbnail fallback URLs from highest to lowest resolution.
+ * Never returns URLs for missing_* placeholder IDs.
+ */
+export function getYouTubeThumbnailCandidates(sourceId?: string, currentUrl?: string): string[] {
+  const urls: string[] = [];
+  const pushUnique = (u?: string) => {
+    const clean = (u || '').trim();
+    if (clean && !urls.includes(clean)) urls.push(clean);
+  };
+  pushUnique(currentUrl);
+  const raw = (sourceId || '').replace(/^yt_/, '').trim();
+  if (raw && !raw.startsWith('missing_') && /^[A-Za-z0-9_-]{6,20}$/.test(raw)) {
+    const base = `https://i.ytimg.com/vi/${raw}/`;
+    pushUnique(`${base}maxresdefault.jpg`);
+    pushUnique(`${base}sddefault.jpg`);
+    pushUnique(`${base}hqdefault.jpg`);
+    pushUnique(`${base}mqdefault.jpg`);
+    pushUnique(`${base}default.jpg`);
+  }
+  return urls;
+}
+
+export function getNextYouTubeThumbnailFallback(currentUrl: string, sourceId?: string): string | null {
+  const list = getYouTubeThumbnailCandidates(sourceId, currentUrl);
+  const idx = list.indexOf((currentUrl || '').trim());
+  if (idx >= 0 && idx + 1 < list.length) return list[idx + 1];
+  if (currentUrl.includes('ytimg.com/vi/')) {
+    if (/\/maxresdefault(\.[a-z]+)(\?.*)?$/i.test(currentUrl)) {
+      return currentUrl.replace(/\/maxresdefault(\.[a-z]+)(\?.*)?$/i, '/sddefault$1$2');
+    }
+    if (/\/sddefault(\.[a-z]+)(\?.*)?$/i.test(currentUrl)) {
+      return currentUrl.replace(/\/sddefault(\.[a-z]+)(\?.*)?$/i, '/hqdefault$1$2');
+    }
+    if (/\/hqdefault(\.[a-z]+)(\?.*)?$/i.test(currentUrl)) {
+      return currentUrl.replace(/\/hqdefault(\.[a-z]+)(\?.*)?$/i, '/mqdefault$1$2');
+    }
+    if (/\/mqdefault(\.[a-z]+)(\?.*)?$/i.test(currentUrl)) {
+      return currentUrl.replace(/\/mqdefault(\.[a-z]+)(\?.*)?$/i, '/default$1$2');
+    }
+  }
+  return null;
 }
 
 function userScopePrefix(accountKey?: string): string {
@@ -442,7 +492,7 @@ export function extractRawYouTubeId(rawUrl?: string | null): string {
 }
 
 export function detectAvailabilityStatus(
-  sourceId: string,
+  _sourceId: string,
   title: string,
   explicit?: string,
 ): VideoAvailability {
@@ -450,20 +500,37 @@ export function detectAvailabilityStatus(
   if (exp === 'deleted' || exp === 'private' || exp === 'unavailable' || exp === 'available') {
     return exp;
   }
-  const t = (title || '').toLowerCase();
-  if (t.includes('[deleted video]') || t.includes('deleted video') || t.includes('has been deleted')) {
+  const t = (title || '').trim().toLowerCase();
+  if (!t) return 'available';
+  if (
+    t === '[deleted video]' ||
+    t === 'deleted video' ||
+    t.includes('[deleted video]') ||
+    t.includes('this video has been deleted') ||
+    t.includes('watched a deleted video')
+  ) {
     return 'deleted';
   }
-  if (t.includes('[private video]') || t.includes('private video') || t.includes('is private')) {
+  if (
+    t === '[private video]' ||
+    t === 'private video' ||
+    t.includes('[private video]') ||
+    t.includes('this video is private') ||
+    t.includes('watched a private video')
+  ) {
     return 'private';
   }
   if (
-    t.includes('video unavailable') ||
-    t.includes('unavailable video') ||
-    t.includes('no longer available') ||
-    t.includes('has been removed') ||
-    !sourceId ||
-    sourceId.startsWith('missing_')
+    t === '[unavailable video]' ||
+    t === 'unavailable video' ||
+    t === 'video unavailable' ||
+    t === 'unavailable' ||
+    t.includes('[unavailable video]') ||
+    t.includes('this video is unavailable') ||
+    t.includes('this video is no longer available') ||
+    t.includes('watched a video that has been removed') ||
+    t.includes('a video that has been removed') ||
+    t.includes('video has been removed by the uploader')
   ) {
     return 'unavailable';
   }
@@ -521,7 +588,7 @@ export function normalizeHistoryEvent(
     : vUrl || (isMissing ? '' : `https://www.youtube.com/watch?v=${sourceId}`);
   const thumbnailUrl =
     (raw.thumbnailUrl || '').trim() ||
-    (!isOwn && !isMissing && availability === 'available' ? `https://i.ytimg.com/vi/${sourceId}/mqdefault.jpg` : '');
+    (!isOwn && !isMissing ? `https://i.ytimg.com/vi/${sourceId}/hqdefault.jpg` : '');
   const eventId = explicitKey
     ? `evt_${stableHashHex(`${source}|exp|${explicitKey}`)}`
     : `evt_${stableHashHex(`${source}|${videoId}|${parsedDate.iso || ''}|${parsedDate.label}|${raw.positionIndex ?? ''}|${availability}`)}`;
@@ -540,15 +607,23 @@ export function normalizeHistoryEvent(
     if (m) channelId = `yt_${m[1]}`;
   }
   const hasRealTitle = Boolean(title && !title.startsWith('[') && !title.startsWith('YouTube video ('));
+  const rawMeta = (raw.metadataStatus || '').trim().toLowerCase();
   const metadataStatus: HistoryMetadataStatus =
-    raw.metadataStatus ||
-    (availability !== 'available'
+    rawMeta === 'complete' || rawMeta === 'resolved'
+      ? 'complete'
+      : rawMeta === 'partial'
+      ? 'partial'
+      : rawMeta === 'unavailable'
+      ? 'unavailable'
+      : rawMeta === 'pending' || rawMeta === 'failed'
+      ? 'pending'
+      : availability !== 'available'
       ? 'unavailable'
       : hasRealTitle && channelName && thumbnailUrl && durationSeconds > 0
       ? 'complete'
       : hasRealTitle && (channelName || thumbnailUrl)
       ? 'partial'
-      : 'pending');
+      : 'pending';
   const defaultWatchSource =
     raw.watchSource ||
     (source === 'tubeplus'
@@ -576,11 +651,14 @@ export function normalizeHistoryEvent(
     sourceId,
     videoUrl,
     title,
+    originalTitle: (raw.originalTitle || '').trim() || undefined,
     thumbnailUrl,
     channelName,
     channelId,
     channelUrl,
     channelAvatar: (raw.channelAvatar || '').trim(),
+    playlistId: (raw.playlistId || '').trim() || undefined,
+    playlistTitle: (raw.playlistTitle || '').trim() || undefined,
     durationSeconds,
     durationText,
     watchedAt: parsedDate.iso,
@@ -592,7 +670,7 @@ export function normalizeHistoryEvent(
     source,
     watchSource: defaultWatchSource,
     recoverySource: defaultRecoverySource,
-    metadataStatus,
+    metadataStatus: metadataStatus as HistoryMetadataStatus,
     duplicateStatus: raw.duplicateStatus || 'unique',
     positionSeconds: raw.positionSeconds,
     watchDurationSeconds: raw.watchDurationSeconds,
@@ -1329,7 +1407,14 @@ export async function queryLocalHistory(
   const filtered = all.filter((ev) => {
     if (avail !== 'all' && ev.availability !== avail) return false;
     if (src !== 'all' && ev.source !== src) return false;
-    if (acct !== 'all' && (ev.accountKey || '') !== acct) return false;
+    if (acct !== 'all') {
+      const evAcct = ev.accountKey || '';
+      if (acct === 'guest') {
+        if (evAcct && evAcct !== 'guest') return false;
+      } else if (!evAcct || !accountsShareUser(evAcct, acct)) {
+        return false;
+      }
+    }
     if (ch && ch !== 'all' && (ev.channelName || '').trim().toLowerCase() !== ch) return false;
     if (kind === 'shorts' && !ev.isShort) return false;
     if (kind === 'videos' && ev.isShort) return false;
@@ -1469,7 +1554,11 @@ export async function getLocalHistoryReport(accountKey?: string): Promise<LocalH
   const allEvents = await getAllWatchEvents();
   const events =
     accountKey && accountKey !== 'all'
-      ? allEvents.filter((e) => (e.accountKey || '') === accountKey)
+      ? allEvents.filter((e) =>
+          accountKey === 'guest'
+            ? !e.accountKey || e.accountKey === 'guest'
+            : Boolean(e.accountKey && accountsShareUser(e.accountKey, accountKey)),
+        )
       : allEvents;
   const runs = db
     ? await getAllFromStore<LocalRecoveryRunRecord>(db, STORE_RECOVERY_RUNS)
@@ -1932,7 +2021,7 @@ export async function recordTubePlusWatchSession(input: TubePlusWatchSessionInpu
     source: 'tubeplus',
     watchSource: isShort ? 'tubeplus_shorts' : 'tubeplus_player',
     recoverySource: 'tubeplus_playback',
-    metadataStatus,
+    metadataStatus: metadataStatus as HistoryMetadataStatus,
     duplicateStatus,
     positionSeconds: cleanPos,
     watchDurationSeconds: totalWatch,

@@ -30,6 +30,7 @@ import {
   deleteLocalHistoryEventsBulk,
   exportLocalHistoryBackup,
   getLocalHistoryReport,
+  getYouTubeThumbnailCandidates,
   LOCAL_HISTORY_DB_UPDATED_EVENT,
   queryLocalHistory,
   restoreLocalHistoryBackup,
@@ -53,13 +54,15 @@ import {
   type StandaloneRecoveryStatus,
 } from '../utils/historyRecoveryCoordinator';
 import { useToast } from '../context/ToastContext';
-import type { HistorySourceCapability, VideoItem } from '../types';
+import type { HistorySourceCapability, TakeoutImportStatusRecord, VideoItem } from '../types';
 
 const PAGE_SIZE = 40;
 
 interface LocalHistoryLibraryProps {
   onImportTakeoutFile?: (file: File) => void;
   takeoutPending?: boolean;
+  activeAccountKey?: string;
+  takeoutStatus?: TakeoutImportStatusRecord | null;
   onDeleteTubePlusItem?: (videoId: string) => void;
   onDeleteImportedItem?: (videoId: string) => void;
   onClearAllHistory?: () => Promise<void> | void;
@@ -160,8 +163,17 @@ function HistoryThumb({
   ev: LocalWatchEvent;
   onClick: () => void;
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const isMissing = ev.availability !== 'available' || !ev.thumbnailUrl || imgFailed;
+  const candidates = useMemo(
+    () => getYouTubeThumbnailCandidates(ev.sourceId, ev.thumbnailUrl),
+    [ev.sourceId, ev.thumbnailUrl],
+  );
+  const [candIdx, setCandIdx] = useState(0);
+  useEffect(() => {
+    setCandIdx(0);
+  }, [ev.eventId, ev.thumbnailUrl, ev.sourceId]);
+
+  const activeSrc = candidates[candIdx] || '';
+  const isMissing = ev.availability === 'deleted' || ev.availability === 'private' || !activeSrc;
   const durLabel = formatDurationBadge(ev.durationSeconds, ev.durationText);
   const progressPct =
     ev.availability === 'available' && ev.durationSeconds > 0 && (ev.positionSeconds || 0) > 0
@@ -179,17 +191,28 @@ function HistoryThumb({
     >
       {!isMissing ? (
         <img
-          src={ev.thumbnailUrl}
+          src={activeSrc}
           alt={ev.title}
           loading="lazy"
-          onError={() => setImgFailed(true)}
+          referrerPolicy="no-referrer"
+          onError={() => {
+            if (candIdx + 1 < candidates.length) {
+              setCandIdx((i) => i + 1);
+            } else {
+              setCandIdx(candidates.length);
+            }
+          }}
           className="w-full h-full object-cover"
         />
       ) : (
         <div className="w-full h-full flex flex-col items-center justify-center gap-1 px-2 text-center bg-gradient-to-br from-[#272727] to-[#141414] text-[#aaaaaa]">
           <AlertCircle className="w-5 h-5" />
-          <span className="text-[11px] font-medium capitalize">
-            {ev.availability === 'available' ? 'No preview' : ev.availability}
+          <span className="text-[11px] font-medium">
+            {ev.availability === 'deleted'
+              ? 'Deleted video'
+              : ev.availability === 'private'
+              ? 'Private video'
+              : 'Unavailable video'}
           </span>
         </div>
       )}
@@ -214,6 +237,8 @@ function HistoryThumb({
 export function LocalHistoryLibrary({
   onImportTakeoutFile,
   takeoutPending = false,
+  activeAccountKey,
+  takeoutStatus,
   onDeleteTubePlusItem,
   onDeleteImportedItem,
   onClearAllHistory,
@@ -232,9 +257,15 @@ export function LocalHistoryLibrary({
   const [uniqueOnly, setUniqueOnly] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [channelFilter, setChannelFilter] = useState<string>('all');
-  const [accountFilter, setAccountFilter] = useState<string>('all');
+  const [accountFilter, setAccountFilter] = useState<string>(activeAccountKey || 'all');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (activeAccountKey) {
+      setAccountFilter(activeAccountKey);
+    }
+  }, [activeAccountKey]);
 
   const query = externalQuery !== undefined ? externalQuery : internalQuery;
   const typeFilter = externalTypeFilter !== undefined ? externalTypeFilter : internalTypeFilter;
@@ -285,7 +316,7 @@ export function LocalHistoryLibrary({
           offset: 0,
           limit: PAGE_SIZE,
         }),
-        getLocalHistoryReport(),
+        getLocalHistoryReport(accountFilter === 'all' ? undefined : accountFilter),
       ]);
       setItems(res.items);
       setTotalMatched(res.totalMatched);
@@ -855,7 +886,13 @@ export function LocalHistoryLibrary({
             {onImportTakeoutFile && (
               <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] font-medium cursor-pointer hover:opacity-90">
                 <Upload className="w-3.5 h-3.5" />
-                <span>{takeoutPending ? 'Importing Takeout…' : 'Import Takeout ZIP/JSON/HTML'}</span>
+                <span>
+                  {takeoutPending
+                    ? 'Importing Takeout…'
+                    : takeoutStatus?.status === 'COMPLETED'
+                    ? 'Import newer export'
+                    : 'Import Takeout ZIP/JSON/HTML'}
+                </span>
                 <input
                   type="file"
                   accept=".json,.html,.htm,.zip,.JSON,.HTML,.HTM,.ZIP,application/json,text/html,application/zip,application/x-zip-compressed"
@@ -1123,16 +1160,21 @@ export function LocalHistoryLibrary({
             No watch history recorded yet
           </p>
           <p className="max-w-md mx-auto leading-relaxed">
-            Videos and Shorts you watch inside TubePlus are saved here automatically with progress and repeated views. Google&apos;s YouTube Data API v3 does not expose private youtube.com watch history. Optional Takeout or backup JSON imports are available under Fallback &amp; Backup.
+            Videos and Shorts you watch inside TubePlus are saved here automatically with progress and repeated views.
+            {takeoutStatus?.status === 'COMPLETED'
+              ? ' Your initial Takeout import is already completed.'
+              : ' Import your YouTube Takeout export once to bring over your previous watch history permanently.'}
           </p>
-          <button
-            type="button"
-            onClick={() => setToolsExpanded(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] font-medium"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Optional Fallback Import</span>
-          </button>
+          {takeoutStatus?.status !== 'COMPLETED' && (
+            <button
+              type="button"
+              onClick={() => setToolsExpanded(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] font-medium"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Import YouTube History</span>
+            </button>
+          )}
         </div>
       ) : groupedItems.length === 0 ? (
         <div className="py-6 text-center text-xs text-[#606060] dark:text-[#aaaaaa]">
@@ -1204,13 +1246,12 @@ export function LocalHistoryLibrary({
                               {ev.channelName.charAt(0).toUpperCase()}
                             </span>
                           ) : null}
-                          <span className="truncate">{ev.channelName || 'YouTube'}</span>
+                          <span className="truncate">
+                            {ev.channelName || (ev.availability !== 'available' ? 'Unknown channel' : 'YouTube')}
+                          </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] sm:text-[12px] text-[#606060] dark:text-[#aaaaaa]">
                           <span>{timeLabel}</span>
-                          <span className="px-1.5 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.09] text-[10px] font-medium">
-                            {formatSourceChip(ev.source)}
-                          </span>
                           {ev.isShort && (
                             <span className="px-1.5 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.09] text-[10px] font-medium">
                               Short

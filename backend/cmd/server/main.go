@@ -17,6 +17,7 @@ import (
 	"github.com/vishwamr08/tubeplus/backend/internal/handlers"
 	"github.com/vishwamr08/tubeplus/backend/internal/innertube"
 	"github.com/vishwamr08/tubeplus/backend/internal/media"
+	"github.com/vishwamr08/tubeplus/backend/internal/metadata"
 	"github.com/vishwamr08/tubeplus/backend/internal/recommendations"
 	"github.com/vishwamr08/tubeplus/backend/internal/search"
 	"github.com/vishwamr08/tubeplus/backend/internal/state"
@@ -38,31 +39,48 @@ func main() {
 	objStorage := storage.NewFromConfig(cfg)
 	snapshotPath := filepath.Join(cfg.MediaStorageDir, "runtime_state.json")
 
-	// Stateless, database-free runtime store with local + optional object-storage snapshot persistence across restarts
-	ephemeral := state.NewEphemeralStore()
-	if objStorage.Mode() != "local" {
-		const remoteSnapKey = "state/runtime_state.json"
-		if raw, getErr := objStorage.GetBytes(context.Background(), remoteSnapKey); getErr == nil && len(raw) > 0 {
-			if loadErr := ephemeral.LoadSnapshotBytes(raw); loadErr != nil {
-				logger.Warn("remote_snapshot_load_failed", "error", loadErr)
-			} else {
-				logger.Info("remote_snapshot_loaded", "bytes", len(raw))
-			}
+	// Prefer persistent Supabase PostgreSQL store when DATABASE_URL is set; fall back cleanly to snapshot store otherwise.
+	var store state.Store
+	var metaCache metadata.CacheStore
+	storeMode := "stateless"
+	if cfg.DatabaseURL != "" {
+		pgStore, pgErr := state.NewPostgresStore(context.Background(), cfg.DatabaseURL)
+		if pgErr != nil {
+			logger.Error("postgres_init_failed_falling_back", "error", pgErr)
+		} else {
+			store = pgStore
+			metaCache = pgStore
+			storeMode = "postgresql"
+			logger.Info("postgres_store_initialized", "migrations", "001,002")
 		}
-		ephemeral.SetRemoteSnapshotSave(func(filePath string) error {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			if err := objStorage.PutFile(ctx, remoteSnapKey, filePath, "application/json"); err != nil {
-				logger.Warn("remote_snapshot_save_failed", "error", err)
-				return err
+	}
+	if store == nil {
+		ephemeral := state.NewEphemeralStore()
+		if objStorage.Mode() != "local" {
+			const remoteSnapKey = "state/runtime_state.json"
+			if raw, getErr := objStorage.GetBytes(context.Background(), remoteSnapKey); getErr == nil && len(raw) > 0 {
+				if loadErr := ephemeral.LoadSnapshotBytes(raw); loadErr != nil {
+					logger.Warn("remote_snapshot_load_failed", "error", loadErr)
+				} else {
+					logger.Info("remote_snapshot_loaded", "bytes", len(raw))
+				}
 			}
-			return nil
-		})
+			ephemeral.SetRemoteSnapshotSave(func(filePath string) error {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if err := objStorage.PutFile(ctx, remoteSnapKey, filePath, "application/json"); err != nil {
+					logger.Warn("remote_snapshot_save_failed", "error", err)
+					return err
+				}
+				return nil
+			})
+		}
+		if snapErr := ephemeral.EnableSnapshot(snapshotPath); snapErr != nil {
+			logger.Warn("runtime_snapshot_enable_failed", "error", snapErr)
+		}
+		store = ephemeral
+		metaCache = ephemeral
 	}
-	if snapErr := ephemeral.EnableSnapshot(snapshotPath); snapErr != nil {
-		logger.Warn("runtime_snapshot_enable_failed", "error", snapErr)
-	}
-	var store state.Store = ephemeral
 	defer store.Close()
 
 	appCache := cache.New(cfg.CacheTTL)
@@ -82,6 +100,12 @@ func main() {
 	})
 	defer itClient.Close()
 
+	metaResolver := metadata.NewResolver(metadata.Config{
+		YT:    ytClient,
+		IT:    itClient,
+		Cache: metaCache,
+	})
+
 	streamSvc := streaming.NewService(cfg)
 	mediaPipeline := media.NewPipeline(cfg, store, logger, objStorage)
 	aiSvc := recommendations.NewService(cfg.GroqAPIKey, cfg.GroqModel, appCache)
@@ -97,6 +121,7 @@ func main() {
 		Google:           googleSvc,
 		YT:               ytClient,
 		IT:               itClient,
+		Meta:             metaResolver,
 		ObjStorage:       objStorage,
 		Media:            mediaPipeline,
 		Streaming:        streamSvc,
@@ -105,6 +130,8 @@ func main() {
 		YouTubeSearchSvc: ytSearchSvc,
 		Hub:              wsHub,
 	}
+
+	srv.ResumePendingTakeoutJobs(context.Background())
 
 	httpServer := &http.Server{
 		Addr:              net.JoinHostPort(cfg.Host, cfg.Port),
@@ -120,7 +147,7 @@ func main() {
 			"host", cfg.Host,
 			"port", cfg.Port,
 			"addr", httpServer.Addr,
-			"mode", "stateless",
+			"mode", storeMode,
 			"youtube_enabled", ytClient.Enabled(),
 			"innertube_enabled", itClient.Enabled(),
 			"groq_enabled", aiSvc.Enabled(),

@@ -58,8 +58,10 @@ func TestTakeoutHTMLStreamingLinearPerformanceAndAvailability(t *testing.T) {
 	if res.TotalParsed != totalRows {
 		t.Fatalf("expected totalParsed=%d, got %d", totalRows, res.TotalParsed)
 	}
-	if len(res.Entries) < 2500 {
-		t.Fatalf("expected >= 2500 preserved entries, got %d", len(res.Entries))
+	// 2500 distinct vidNum IDs minus 15 indices overwritten by removed/deleted/private rows (0,1,2,500,501,502,1000,1001,1002,1500,1501,1502,2000,2001,2002)
+	// plus 3 deduplicated placeholder sessions (removed, deleted, private) = 2488 exact entries.
+	if len(res.Entries) != 2488 {
+		t.Fatalf("expected 2488 preserved deduplicated entries, got %d", len(res.Entries))
 	}
 	var foundRemoved, foundDeleted, foundPrivate bool
 	for _, e := range res.Entries {

@@ -5,6 +5,17 @@ const MAX_ZIP_NESTING = 2;
 const MAX_EXTRACTED_BYTES = 512 * 1024 * 1024; // 512 MiB guard
 const MAX_IMPORT_ENTRIES = 250_000;
 const STREAM_CHUNK_BYTES = 2 * 1024 * 1024; // 2 MiB slice reads
+const VIDEO_ID_RE = /^[A-Za-z0-9_-]{6,20}$/;
+
+const WRAPPER_ARRAY_KEYS = new Set([
+  'items',
+  'history',
+  'entries',
+  'videos',
+  'records',
+  'watchhistory',
+  'watch_history',
+]);
 
 export interface StreamTakeoutProgress {
   stage: 'reading' | 'decompressing' | 'parsing' | 'saving' | 'syncing' | 'done' | 'paused' | 'cancelled';
@@ -58,6 +69,19 @@ function yieldToEventLoop(): Promise<void> {
   });
 }
 
+function stableTakeoutHash(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+}
+
 function extractTakeoutVideoId(rawUrl?: string, depth = 0): string {
   if (!rawUrl || depth > 2) return '';
   try {
@@ -67,25 +91,57 @@ function extractTakeoutVideoId(rawUrl?: string, depth = 0): string {
       const target = u.searchParams.get('q') || u.searchParams.get('url');
       if (target) return extractTakeoutVideoId(target, depth + 1);
     }
-    if (!host.includes('youtube.com') && !host.includes('youtu.be')) return '';
+    const isYT =
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com') ||
+      host === 'youtu.be' ||
+      host.endsWith('.youtu.be') ||
+      host === 'youtube-nocookie.com' ||
+      host.endsWith('.youtube-nocookie.com');
+    if (!isYT) return '';
     if (u.pathname.startsWith('/attribution_link')) {
       const inner = u.searchParams.get('u');
       if (inner) return extractTakeoutVideoId(`https://www.youtube.com${inner}`, depth + 1);
     }
-    const vParam = u.searchParams.get('v')?.trim();
-    if (vParam && vParam.length >= 6 && vParam.length <= 20) return vParam;
     const parts = u.pathname.split('/').filter(Boolean);
-    if (host.includes('youtu.be') && parts[0]?.length >= 6 && parts[0]?.length <= 20) return parts[0];
+    const first = (parts[0] || '').toLowerCase();
+    if (
+      first === 'channel' ||
+      first === 'playlist' ||
+      first === 'user' ||
+      first === 'c' ||
+      first === 'feed' ||
+      first === 'results' ||
+      first.startsWith('@')
+    ) {
+      return '';
+    }
+    const vParam = u.searchParams.get('v')?.trim();
+    if (vParam && VIDEO_ID_RE.test(vParam)) return vParam;
+    if ((host === 'youtu.be' || host.endsWith('.youtu.be')) && parts[0] && VIDEO_ID_RE.test(parts[0])) {
+      return parts[0];
+    }
     if (
       parts.length >= 2 &&
       (parts[0] === 'shorts' || parts[0] === 'live' || parts[0] === 'embed' || parts[0] === 'v') &&
-      parts[1]?.length >= 6 &&
-      parts[1]?.length <= 20
+      VIDEO_ID_RE.test(parts[1])
     ) {
       return parts[1];
     }
   } catch {
     // ignore invalid URL
+  }
+  return '';
+}
+
+function extractTakeoutPlaylistId(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  try {
+    const u = new URL(rawUrl.trim());
+    const list = u.searchParams.get('list')?.trim() || '';
+    if (list.length >= 6 && list.length <= 64) return list;
+  } catch {
+    // ignore
   }
   return '';
 }
@@ -104,33 +160,74 @@ function extractTakeoutChannelId(rawUrl?: string): string {
   return '';
 }
 
-function detectAvailability(rawId: string, title: string): 'available' | 'deleted' | 'private' | 'unavailable' {
-  const t = (title || '').toLowerCase();
-  if (t.includes('[deleted video]') || t.includes('deleted video') || t.includes('has been deleted')) {
+/**
+ * Classifies availability strictly from known YouTube placeholder phrases.
+ * NEVER returns 'unavailable' solely because rawId is empty — callers decide whether to skip
+ * empty/caption HTML cells or non-video JSON records!
+ */
+function detectAvailability(title: string): 'available' | 'deleted' | 'private' | 'unavailable' {
+  const t = (title || '').trim().toLowerCase();
+  if (!t) return 'available';
+  if (
+    t === '[deleted video]' ||
+    t === 'deleted video' ||
+    t.includes('[deleted video]') ||
+    t.includes('this video has been deleted') ||
+    t.includes('watched a deleted video')
+  ) {
     return 'deleted';
   }
-  if (t.includes('[private video]') || t.includes('private video') || t.includes('is private')) {
+  if (
+    t === '[private video]' ||
+    t === 'private video' ||
+    t.includes('[private video]') ||
+    t.includes('this video is private') ||
+    t.includes('watched a private video')
+  ) {
     return 'private';
   }
   if (
-    t.includes('video unavailable') ||
-    t.includes('unavailable video') ||
-    t.includes('no longer available') ||
-    t.includes('has been removed') ||
-    t.includes('removed video') ||
-    !rawId
+    t === '[unavailable video]' ||
+    t === 'unavailable video' ||
+    t === 'video unavailable' ||
+    t === 'unavailable' ||
+    t.includes('[unavailable video]') ||
+    t.includes('this video is unavailable') ||
+    t.includes('this video is no longer available') ||
+    t.includes('watched a video that has been removed') ||
+    t.includes('a video that has been removed') ||
+    t.includes('video has been removed by the uploader')
   ) {
     return 'unavailable';
   }
   return 'available';
 }
 
+function looksLikeURL(s: string): boolean {
+  const l = s.trim().toLowerCase();
+  return l.startsWith('https://') || l.startsWith('http://');
+}
+
+function isPlaceholderOrUrlTitle(s: string): boolean {
+  const l = (s || '').trim().toLowerCase();
+  return (
+    !l ||
+    l === 'unavailable' ||
+    l === '[unavailable video]' ||
+    l === 'unavailable video' ||
+    l === '[deleted video]' ||
+    l === '[private video]' ||
+    l.startsWith('watched a video that has been removed') ||
+    looksLikeURL(l)
+  );
+}
+
 function cleanTitle(raw?: string): string {
-  return (raw || '')
+  const t = (raw || '')
     .trim()
     .replace(/^(?:Watched|Viewed)\s+/i, '')
-    .replace(/^Watched a video that has been removed/i, '')
     .trim();
+  return t;
 }
 
 function decodeHtmlEntitiesQuick(raw: string): string {
@@ -142,7 +239,16 @@ function decodeHtmlEntitiesQuick(raw: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/&#x27;/gi, "'")
-    .replace(/&nbsp;/gi, ' ');
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&emsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (_, code) => {
+      const n = Number(code);
+      return Number.isFinite(n) && n > 0 ? String.fromCodePoint(n) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const n = parseInt(hex, 16);
+      return Number.isFinite(n) && n > 0 ? String.fromCodePoint(n) : '';
+    });
 }
 
 function stripUtf8Bom(text: string): string {
@@ -153,6 +259,12 @@ function normalizeEntryPath(name: string): string {
   return name.replace(/\\/g, '/').trim().replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
 }
 
+function isUnsafeZipPath(name: string): boolean {
+  const norm = normalizeEntryPath(name);
+  if (norm.includes('\0')) return true;
+  return norm.split('/').some((seg) => seg === '..');
+}
+
 function isIgnoredZipMetadata(normLower: string): boolean {
   if (normLower.startsWith('__macosx/') || normLower.includes('/__macosx/')) return true;
   const parts = normLower.split('/');
@@ -161,6 +273,7 @@ function isIgnoredZipMetadata(normLower: string): boolean {
 }
 
 function scoreTakeoutEntryName(rawName: string): number {
+  if (isUnsafeZipPath(rawName)) return 0;
   const norm = normalizeEntryPath(rawName);
   const l = norm.toLowerCase();
   if (isIgnoredZipMetadata(l)) return 0;
@@ -249,7 +362,6 @@ function findNextContentCellOpen(str: string, fromIndex: number): { tagStart: nu
     const afterName = start + 4;
     if (afterName < len) {
       const ch = str.charCodeAt(afterName);
-      // Require whitespace or '>' boundary after "<div"
       if (ch !== 32 && ch !== 9 && ch !== 10 && ch !== 13 && ch !== 62) {
         pos = afterName;
         continue;
@@ -266,6 +378,33 @@ function findNextContentCellOpen(str: string, fromIndex: number): { tagStart: nu
     pos = gt + 1;
   }
   return { tagStart: -1, bodyStart: -1 };
+}
+
+// Tracks nested <div> depth so a cell containing inner <div> tags is never truncated early.
+function findMatchingDivClose(str: string, bodyStart: number): number {
+  let depth = 1;
+  let pos = bodyStart;
+  const len = str.length;
+  while (pos < len) {
+    const openIdx = indexOfASCIIFold(str, '<div', pos);
+    const closeIdx = indexOfASCIIFold(str, '</div>', pos);
+    if (closeIdx < 0) return -1;
+    if (openIdx >= 0 && openIdx < closeIdx) {
+      const after = openIdx + 4;
+      if (after < len) {
+        const ch = str.charCodeAt(after);
+        if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 62) {
+          depth++;
+        }
+      }
+      pos = after;
+      continue;
+    }
+    depth--;
+    if (depth === 0) return closeIdx;
+    pos = closeIdx + 6;
+  }
+  return -1;
 }
 
 function readUint64AsNumber(view: DataView, offset: number): number {
@@ -404,7 +543,7 @@ async function readZipDirectory(blob: Blob, depth = 0): Promise<{
       parseZipExtra64(view, cdBuf.length, off + 46 + nameLen, extraLen, entry);
     }
 
-    if (!normLower.endsWith('/') && !isIgnoredZipMetadata(normLower)) {
+    if (!normLower.endsWith('/') && !isIgnoredZipMetadata(normLower) && !isUnsafeZipPath(name)) {
       if (entry.score > 0) {
         candidates.push(entry);
       } else if (depth < MAX_ZIP_NESTING && normLower.endsWith('.zip')) {
@@ -468,12 +607,14 @@ function parseAnyTimestamp(raw: unknown): string | null {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
     const ms = raw > 1_000_000_000_000 ? raw : raw * 1000;
     const d = new Date(ms);
-    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+    if (!Number.isNaN(d.getTime()) && ms >= Date.UTC(2005, 0, 1)) return d.toISOString();
+    return null;
   }
   if (typeof raw !== 'string') return null;
-  const cleaned = raw
+  let cleaned = raw
     .replace(/\u202f/g, ' ')
     .replace(/\u00a0/g, ' ')
+    .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.\s/gi, '$1 ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return null;
@@ -482,13 +623,39 @@ function parseAnyTimestamp(raw: unknown): string | null {
     if (Number.isFinite(n) && n > 0) {
       const ms = n > 1_000_000_000_000 ? n : n * 1000;
       const d = new Date(ms);
-      return Number.isNaN(d.getTime()) ? null : d.toISOString();
+      if (!Number.isNaN(d.getTime()) && ms >= Date.UTC(2005, 0, 1)) return d.toISOString();
+    }
+    return null;
+  }
+
+  // Handle numeric slash/dot dates (2026/12/27 10:47:12 or 27/12/2026, 10:47:12 AM IST)
+  const slashMatch = /^(\d{1,4})[/.](\d{1,2})[/.](\d{1,4})(?:[,\s]+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?)(?:\s*(.+))?)?$/.exec(cleaned);
+  if (slashMatch) {
+    const p1 = Number(slashMatch[1]);
+    const p2 = Number(slashMatch[2]);
+    const p3 = Number(slashMatch[3]);
+    let year = 0;
+    let month = 0;
+    let day = 0;
+    if (p1 >= 2005) {
+      year = p1; month = p2; day = p3;
+    } else if (p3 >= 2005) {
+      year = p3;
+      if (p1 > 12) { day = p1; month = p2; }
+      else if (p2 > 12) { month = p1; day = p2; }
+      else { day = p1; month = p2; }
+    }
+    if (year >= 2005 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      cleaned = `${monthNames[month - 1]} ${day}, ${year}${slashMatch[4] ? `, ${slashMatch[4]}` : ''}${slashMatch[5] ? ` ${slashMatch[5]}` : ''}`;
     }
   }
+
   const normalized = cleaned
     .replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase())
     .replace(/\bIST$/i, 'GMT+05:30')
     .replace(/\b(GMT|UTC)([+-])(\d):(\d{2})\b/i, '$1$20$3:$4')
+    .replace(/\b(GMT|UTC)([+-])(\d{2})(\d{2})\b/i, '$1$2$3:$4')
     .replace(
       /\b(GMT|UTC)([+-])(\d{1,2})$/i,
       (_, tz: string, sign: string, hr: string) => `${tz}${sign}${hr.padStart(2, '0')}:00`,
@@ -500,6 +667,27 @@ function parseAnyTimestamp(raw: unknown): string | null {
   return null;
 }
 
+function buildCanonicalEventKey(
+  rawId: string,
+  parsedTimeIso: string | null,
+  originalTitle: string,
+  channelName: string,
+  availability: string,
+  preserveRepeated: boolean,
+): string {
+  if (!preserveRepeated) {
+    return `takeout_${rawId}`;
+  }
+  if (parsedTimeIso) {
+    // Normalize to UTC second so JSON ms timestamps and HTML second timestamps match cleanly
+    const secIso = parsedTimeIso.replace(/\.\d{3}Z$/, 'Z');
+    return `evt_${stableTakeoutHash(`google_takeout|yt_${rawId}|${secIso}`)}`;
+  }
+  return `evt_${stableTakeoutHash(
+    `google_takeout|yt_${rawId}|${originalTitle.trim().toLowerCase()}|${channelName.trim().toLowerCase()}|${availability}`,
+  )}`;
+}
+
 interface RawTakeoutRow {
   header?: string;
   title?: string;
@@ -507,11 +695,14 @@ interface RawTakeoutRow {
   time?: string | number;
   timestamp?: string | number;
   subtitles?: Array<{ name?: string; url?: string } | string> | { name?: string; url?: string } | string;
+  products?: string[];
   videoId?: string;
   channel?: string;
   channelName?: string;
   channelUrl?: string;
   channelId?: string;
+  playlistId?: string;
+  playlistTitle?: string;
   watchedAt?: string | number;
   watched_at?: string | number;
   url?: string;
@@ -533,44 +724,69 @@ function extractSubtitleFirst(sub: RawTakeoutRow['subtitles']): { name: string; 
   return { name: (sub.name || '').trim(), url: (sub.url || '').trim() };
 }
 
+function isYouTubeProductArray(products?: string[]): boolean {
+  if (!Array.isArray(products) || products.length === 0) return true;
+  return products.some((p) => typeof p === 'string' && p.toLowerCase().includes('youtube'));
+}
+
 function convertRawJsonRow(
   row: RawTakeoutRow,
   nowIso: string,
-  rowIdx: number,
   preserveRepeated: boolean,
 ): ImportedWatchHistoryEntry | null {
   if (!row || typeof row !== 'object') return null;
   if (row.header && !row.header.toLowerCase().includes('youtube')) return null;
+  if (!isYouTubeProductArray(row.products)) return null;
 
-  const vUrl = (row.titleUrl || row.videoUrl || row.url || '').trim();
-  const rawId = (row.videoId || '').trim().replace(/^yt_/, '') || extractTakeoutVideoId(vUrl);
+  let vUrl = (row.titleUrl || row.videoUrl || row.url || '').trim();
   const rawTitle = (row.title || '').trim();
-  let title = cleanTitle(rawTitle);
-  const avail = detectAvailability(rawId, rawTitle);
-  if (!rawId && avail === 'available') return null;
-  if (!title) {
-    title =
-      avail === 'deleted'
-        ? '[Deleted video]'
-        : avail === 'private'
-        ? '[Private video]'
-        : '[Unavailable video]';
+  const cleanedTitle = cleanTitle(rawTitle);
+  const candidateVideoId = (row.videoId || '').trim().replace(/^yt_/, '');
+  let rawId = candidateVideoId && VIDEO_ID_RE.test(candidateVideoId) ? candidateVideoId : extractTakeoutVideoId(vUrl);
+  if (!rawId && looksLikeURL(cleanedTitle)) {
+    rawId = extractTakeoutVideoId(cleanedTitle);
+    if (!vUrl && rawId) vUrl = cleanedTitle;
   }
 
-  const effectiveRawId = rawId || `missing_${rowIdx}`;
-  const sub = extractSubtitleFirst(row.subtitles);
-  const chName = (row.channelName || row.channel || sub.name || '').trim();
-  const chUrl = (row.channelUrl || sub.url || '').trim();
-  const chId = (row.channelId || extractTakeoutChannelId(chUrl)).trim();
+  const avail = detectAvailability(rawTitle);
+  // Skip non-video entries (e.g. "Visited YouTube", "Searched for...") that lack a video ID and aren't genuine removed placeholders
+  if (!rawId && avail === 'available') return null;
+
+  let title = cleanedTitle;
+  if (!title) {
+    if (rawTitle && !/^(?:watched|viewed)$/i.test(rawTitle)) {
+      title = rawTitle;
+    } else {
+      title =
+        avail === 'deleted'
+          ? '[Deleted video]'
+          : avail === 'private'
+          ? '[Private video]'
+          : '[Unavailable video]';
+    }
+  }
+
   const parsedTime =
     parseAnyTimestamp(row.time) ||
     parseAnyTimestamp(row.watchedAt) ||
     parseAnyTimestamp(row.watched_at) ||
     parseAnyTimestamp(row.timestamp);
-  const watchedAt = parsedTime || '';
-  const eventKey = preserveRepeated
-    ? `takeout::${effectiveRawId}::${watchedAt || `idx_${rowIdx}`}`
-    : `takeout_${effectiveRawId}`;
+
+  const effectiveRawId =
+    rawId || `missing_${stableTakeoutHash(`${avail}|${rawTitle}|${parsedTime || ''}`).slice(0, 10)}`;
+  const sub = extractSubtitleFirst(row.subtitles);
+  const chName = (row.channelName || row.channel || sub.name || '').trim();
+  const chUrl = (row.channelUrl || sub.url || '').trim();
+  const chId = (row.channelId || extractTakeoutChannelId(chUrl)).trim();
+  const finalUrl = vUrl || (rawId ? `https://www.youtube.com/watch?v=${rawId}` : '');
+  const playlistId = (row.playlistId || extractTakeoutPlaylistId(finalUrl)).trim();
+  const thumbnailUrl = rawId ? `https://i.ytimg.com/vi/${rawId}/hqdefault.jpg` : '';
+  const metadataStatus = !rawId
+    ? 'unavailable'
+    : !isPlaceholderOrUrlTitle(title) && chName
+    ? 'resolved'
+    : 'pending';
+  const eventKey = buildCanonicalEventKey(effectiveRawId, parsedTime, rawTitle, chName, avail, preserveRepeated);
 
   return {
     id: eventKey,
@@ -578,26 +794,41 @@ function convertRawJsonRow(
     videoId: `yt_${effectiveRawId}`,
     sourceId: effectiveRawId,
     title,
-    videoUrl: vUrl || (rawId ? `https://www.youtube.com/watch?v=${rawId}` : ''),
+    originalTitle: rawTitle,
+    videoUrl: finalUrl,
+    thumbnailUrl,
     channelName: chName,
     channelUrl: chUrl,
     channelId: chId,
-    watchedAt: watchedAt || nowIso,
+    playlistId: playlistId || undefined,
+    playlistTitle: (row.playlistTitle || '').trim() || undefined,
+    isShort: finalUrl.toLowerCase().includes('/shorts/') || title.toLowerCase().includes('#shorts'),
+    // NEVER fabricate watchedAt from nowIso when timestamp is missing/unparseable!
+    watchedAt: parsedTime || '',
     importedAt: nowIso,
     availability: avail,
     timestampPrecision: parsedTime ? 'exact' : 'unknown',
+    metadataStatus,
     source: 'google_takeout',
   };
 }
 
 const HTML_LINK_RE = /<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>(.*?)<\/a>/gis;
 const HTML_TAG_RE = /<[^>]+>/g;
-const HTML_BR_RE = /<br\s*\/?>/gi;
+const HTML_BR_RE = /<(?:br\s*\/?|\/p|\/div|\/li)>/gi;
+
+function isBoilerplateHtmlCell(plain: string): boolean {
+  const trimmed = plain.trim();
+  if (!trimmed) return true;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('products:') || lower.includes('why is this here?')) return true;
+  if (lower.startsWith('details:') && !lower.includes('watched')) return true;
+  return false;
+}
 
 function parseContentCellHtml(
   cellHtml: string,
   nowIso: string,
-  rowIdx: number,
   preserveRepeated: boolean,
 ): ImportedWatchHistoryEntry | null {
   HTML_LINK_RE.lastIndex = 0;
@@ -607,6 +838,7 @@ function parseContentCellHtml(
   let vUrl = '';
   let rawId = '';
   let title = '';
+  let origTitle = '';
   let chUrl = '';
   let chName = '';
   let linkIndex = 0;
@@ -622,15 +854,23 @@ function parseContentCellHtml(
           videoIdx = linkIndex;
           vUrl = candUrl;
           rawId = candId;
+          origTitle = linkText;
           const cleaned = cleanTitle(linkText);
           if (cleaned) {
             title = cleaned;
+          } else if (linkText) {
+            title = linkText;
           } else {
-            const av = detectAvailability(candId, linkText);
+            const av = detectAvailability(linkText);
             title = av === 'deleted' ? '[Deleted video]' : av === 'private' ? '[Private video]' : '[Unavailable video]';
           }
         }
       } else if (!chName && !chUrl) {
+        const lowerCand = candUrl.toLowerCase();
+        if (lowerCand.includes('myactivity.google.com') || lowerCand.includes('support.google.com')) {
+          linkIndex++;
+          continue;
+        }
         if (linkText || candUrl) {
           chUrl = candUrl;
           chName = linkText;
@@ -641,16 +881,26 @@ function parseContentCellHtml(
     }
   }
 
-  let plainForTime = '';
+  const plain = decodeHtmlEntitiesQuick(cellHtml.replace(HTML_BR_RE, '\n').replace(HTML_TAG_RE, ' '));
+  let avail: 'available' | 'deleted' | 'private' | 'unavailable';
   if (videoIdx < 0) {
-    plainForTime = decodeHtmlEntitiesQuick(cellHtml.replace(HTML_BR_RE, '\n').replace(HTML_TAG_RE, ' '));
-    const avail = detectAvailability('', plainForTime);
+    // Skip empty right-aligned cells and "Products: / Why is this here?" caption cells cleanly!
+    if (isBoilerplateHtmlCell(plain)) return null;
+    avail = detectAvailability(plain);
     if (avail === 'available') return null;
-    rawId = `missing_${rowIdx}`;
-    title = avail === 'deleted' ? '[Deleted video]' : avail === 'private' ? '[Private video]' : '[Unavailable video]';
+    origTitle = plain.split('\n').map((s) => s.trim()).find(Boolean) || '';
+    title =
+      avail === 'deleted'
+        ? '[Deleted video]'
+        : avail === 'private'
+        ? '[Private video]'
+        : plain.toLowerCase().includes('watched a video that has been removed')
+        ? 'Watched a video that has been removed'
+        : '[Unavailable video]';
+  } else {
+    avail = detectAvailability(title);
   }
 
-  const plain = plainForTime || decodeHtmlEntitiesQuick(cellHtml.replace(HTML_BR_RE, '\n').replace(HTML_TAG_RE, ' '));
   let parsedTime: string | null = null;
   const lines = plain.split('\n');
   for (let i = 0; i < lines.length; i++) {
@@ -663,25 +913,38 @@ function parseContentCellHtml(
     }
   }
 
-  const avail = detectAvailability(rawId.startsWith('missing_') ? '' : rawId, title);
-  const eventKey = preserveRepeated
-    ? `takeout::${rawId}::${parsedTime || `idx_${rowIdx}`}`
-    : `takeout_${rawId}`;
+  const effectiveRawId =
+    rawId || `missing_${stableTakeoutHash(`${avail}|${origTitle}|${parsedTime || ''}`).slice(0, 10)}`;
+  const finalUrl = rawId ? vUrl : '';
+  const playlistId = finalUrl ? extractTakeoutPlaylistId(finalUrl) : '';
+  const thumbnailUrl = rawId ? `https://i.ytimg.com/vi/${rawId}/hqdefault.jpg` : '';
+  const metadataStatus = !rawId
+    ? 'unavailable'
+    : !isPlaceholderOrUrlTitle(title) && chName
+    ? 'resolved'
+    : 'pending';
+  const eventKey = buildCanonicalEventKey(effectiveRawId, parsedTime, origTitle || title, chName, avail, preserveRepeated);
 
   return {
     id: eventKey,
     eventKey,
-    videoId: `yt_${rawId}`,
-    sourceId: rawId,
+    videoId: `yt_${effectiveRawId}`,
+    sourceId: effectiveRawId,
     title,
-    videoUrl: rawId.startsWith('missing_') ? '' : vUrl,
+    originalTitle: origTitle || title,
+    videoUrl: finalUrl,
+    thumbnailUrl,
     channelName: chName,
     channelUrl: chUrl,
     channelId: extractTakeoutChannelId(chUrl),
-    watchedAt: parsedTime || nowIso,
+    playlistId: playlistId || undefined,
+    isShort: finalUrl.toLowerCase().includes('/shorts/') || title.toLowerCase().includes('#shorts'),
+    // NEVER fabricate watchedAt from nowIso when timestamp is missing/unparseable!
+    watchedAt: parsedTime || '',
     importedAt: nowIso,
     availability: avail,
     timestampPrecision: parsedTime ? 'exact' : 'unknown',
+    metadataStatus,
     source: 'google_takeout',
   };
 }
@@ -691,7 +954,6 @@ async function createBlobTextStream(blob: Blob, startOffset = 0): Promise<Readab
   if (typeof sliced.stream === 'function') {
     return sliced.stream();
   }
-  // Fallback for environments where Blob.stream() is unavailable (older jsdom)
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       let off = 0;
@@ -767,7 +1029,7 @@ async function streamParseHTML(
 
   const handleCell = async (cellHtml: string) => {
     if (parsedCount >= MAX_IMPORT_ENTRIES) return;
-    const entry = parseContentCellHtml(cellHtml, nowIso, parsedCount + skippedCount, meta.preserveRepeated);
+    const entry = parseContentCellHtml(cellHtml, nowIso, meta.preserveRepeated);
     if (!entry) {
       skippedCount++;
       return;
@@ -827,7 +1089,7 @@ async function streamParseHTML(
           cursor = done ? len : tagStart;
           break;
         }
-        const closeIdx = indexOfASCIIFold(carry, '</div>', bodyStart);
+        const closeIdx = findMatchingDivClose(carry, bodyStart);
         if (closeIdx < 0) {
           if (done || len - tagStart > 2 * 1024 * 1024) {
             await handleCell(carry.slice(bodyStart));
@@ -921,13 +1183,18 @@ async function streamParseJSON(
   let skippedCount = 0;
   let repeatedCount = 0;
   let aborted = false;
-  let inArray = false;
+  let rootKind: 'unknown' | 'array' | 'object' = 'unknown';
+  let inTargetArray = false;
   let sawArray = false;
   let parseErrorCount = 0;
   let inString = false;
   let escapeNext = false;
   let depth = 0;
   let objStart = -1;
+  let lastKeyStart = -1;
+  let currentTopKey = '';
+  let expectWrapperValue = false;
+  let skippingNonTargetDepth = 0;
   let rawHead = '';
   let batch: ImportedWatchHistoryEntry[] = [];
   const seenVideos = new Set<string>();
@@ -975,7 +1242,7 @@ async function streamParseJSON(
       skippedCount++;
       return;
     }
-    const entry = convertRawJsonRow(parsed, nowIso, parsedCount + skippedCount, meta.preserveRepeated);
+    const entry = convertRawJsonRow(parsed, nowIso, meta.preserveRepeated);
     if (!entry) {
       skippedCount++;
       return;
@@ -1029,24 +1296,75 @@ async function streamParseJSON(
       let consumeUpTo = 0;
       for (let i = 0; i < carry.length && parsedCount < MAX_IMPORT_ENTRIES; i++) {
         const ch = carry.charCodeAt(i);
-        if (!inArray) {
+        if (rootKind === 'unknown') {
+          if (ch === 32 || ch === 9 || ch === 10 || ch === 13) continue;
           if (ch === 91) { // '['
-            inArray = true;
+            rootKind = 'array';
+            inTargetArray = true;
             sawArray = true;
+            consumeUpTo = i + 1;
+            continue;
+          }
+          if (ch === 123) { // '{'
+            rootKind = 'object';
+            consumeUpTo = i + 1;
+            continue;
+          }
+          parseErrorCount++;
+          break;
+        }
+
+        if (inString) {
+          if (escapeNext) {
+            escapeNext = false;
+          } else if (ch === 92) {
+            escapeNext = true;
+          } else if (ch === 34) {
+            inString = false;
+            if (rootKind === 'object' && !inTargetArray && skippingNonTargetDepth === 0 && !expectWrapperValue && lastKeyStart >= 0) {
+              currentTopKey = carry.slice(lastKeyStart, i).toLowerCase().trim();
+              lastKeyStart = -1;
+            }
+          }
+          continue;
+        }
+
+        if (!inTargetArray && rootKind === 'object') {
+          if (skippingNonTargetDepth > 0) {
+            if (ch === 34) inString = true;
+            else if (ch === 91 || ch === 123) skippingNonTargetDepth++;
+            else if (ch === 93 || ch === 125) {
+              skippingNonTargetDepth--;
+              if (skippingNonTargetDepth === 0) consumeUpTo = i + 1;
+            }
+            continue;
+          }
+          if (ch === 34) {
+            inString = true;
+            if (!expectWrapperValue) lastKeyStart = i + 1;
+          } else if (ch === 58) { // ':'
+            expectWrapperValue = true;
+          } else if (ch === 91) { // '['
+            if (expectWrapperValue && WRAPPER_ARRAY_KEYS.has(currentTopKey)) {
+              inTargetArray = true;
+              sawArray = true;
+              expectWrapperValue = false;
+              consumeUpTo = i + 1;
+            } else {
+              skippingNonTargetDepth = 1;
+              expectWrapperValue = false;
+            }
+          } else if (ch === 123) { // '{'
+            skippingNonTargetDepth = 1;
+            expectWrapperValue = false;
+          } else if (ch === 44) { // ','
+            expectWrapperValue = false;
+            currentTopKey = '';
             consumeUpTo = i + 1;
           }
           continue;
         }
-        if (inString) {
-          if (escapeNext) {
-            escapeNext = false;
-          } else if (ch === 92) { // '\\'
-            escapeNext = true;
-          } else if (ch === 34) { // '"'
-            inString = false;
-          }
-          continue;
-        }
+
         if (ch === 34) {
           inString = true;
         } else if (ch === 123) { // '{'
@@ -1063,7 +1381,9 @@ async function streamParseJSON(
             }
           }
         } else if (ch === 93 && depth === 0) { // ']'
-          inArray = false;
+          inTargetArray = false;
+          expectWrapperValue = false;
+          currentTopKey = '';
           consumeUpTo = i + 1;
         }
       }
@@ -1071,10 +1391,11 @@ async function streamParseJSON(
       if (objStart >= 0) {
         carry = carry.slice(objStart);
         objStart = 0;
+      } else if (lastKeyStart >= 0) {
+        carry = carry.slice(lastKeyStart - 1);
+        lastKeyStart = 1;
       } else if (consumeUpTo > 0) {
         carry = carry.slice(consumeUpTo);
-      } else if (!inArray) {
-        carry = '';
       }
 
       if (done || parsedCount >= MAX_IMPORT_ENTRIES) break;
@@ -1092,7 +1413,7 @@ async function streamParseJSON(
   }
 
   if (parsedCount === 0 && !aborted) {
-    if (parseErrorCount > 0 || depth > 0 || inString || inArray) {
+    if (parseErrorCount > 0 || depth > 0 || inString || inTargetArray) {
       throw new Error('Invalid JSON format in Google Takeout watch history file.');
     }
     if (!sawArray && rawHead.trim().length > 0) {
@@ -1136,9 +1457,8 @@ async function resolveBlobSource(
 ): Promise<{ stream: ReadableStream<Uint8Array>; entryName: string; format: 'html' | 'json'; totalBytes: number }> {
   const lower = filename.toLowerCase();
   const isZipExt = lower.endsWith('.zip');
-  let isZipMagic = false;
   const headBytes = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
-  isZipMagic = hasZipMagicBytes(headBytes);
+  const isZipMagic = hasZipMagicBytes(headBytes);
 
   if (isZipExt || isZipMagic) {
     const { candidates, nestedZips } = await readZipDirectory(blob, depth);
@@ -1187,11 +1507,6 @@ async function resolveBlobSource(
   };
 }
 
-/**
- * Streams Google Takeout ZIP, HTML, or JSON exports in small bounded chunks (O(N) linear scan,
- * low RAM, event-loop yields, pause/cancel/resume safe) so 164 MB HTML / 147,364+ record exports
- * import smoothly without crashing or freezing the browser.
- */
 export async function streamParseGoogleTakeoutFile(
   file: File,
   options: StreamTakeoutOptions = {},
@@ -1262,7 +1577,11 @@ export async function parseGoogleTakeoutFile(file: File): Promise<ImportedWatchH
     const suffix = res.skippedCount > 0 ? ` (${res.skippedCount} entries skipped)` : '';
     throw new Error(`No YouTube watch history entries found in this Takeout file${suffix}.`);
   }
-  collected.sort((a, b) => Date.parse(b.watchedAt) - Date.parse(a.watchedAt));
+  collected.sort((a, b) => {
+    const am = a.watchedAt ? Date.parse(a.watchedAt) || 0 : 0;
+    const bm = b.watchedAt ? Date.parse(b.watchedAt) || 0 : 0;
+    return bm - am;
+  });
   return {
     source: 'google_takeout',
     importedAt: new Date().toISOString(),

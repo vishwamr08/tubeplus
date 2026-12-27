@@ -28,6 +28,9 @@ import type {
   HistoryRecoveryReport,
   HistorySourcesResponse,
   HistoryYouTubeSyncStatus,
+  TakeoutImportJob,
+  TakeoutImportStatusRecord,
+  TakeoutMetadataStatus,
 } from '../types';
 
 import { ENABLE_YOUTUBE_HISTORY_IMPORT } from '../config/features';
@@ -245,6 +248,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const maxAttempts = method === 'GET' ? 3 : 1;
     const isTakeoutUpload =
       path.startsWith('/api/user/history/import-takeout') ||
+      path.startsWith('/api/user/history/takeout/upload') ||
       path.startsWith('/api/user/history/recovery/import-json');
     const timeoutMs = isTakeoutUpload
       ? 180000
@@ -882,15 +886,55 @@ export const api = {
     if (payload.file) {
       const fd = new FormData();
       fd.append('file', payload.file);
-      return request<ImportedWatchHistorySummary>('/api/user/history/import-takeout', {
+      return request<ImportedWatchHistorySummary>('/api/user/history/import-takeout?preserveRepeated=true', {
         method: 'POST',
         body: fd,
       });
     }
-    return request<ImportedWatchHistorySummary>('/api/user/history/import-takeout', {
+    return request<ImportedWatchHistorySummary>('/api/user/history/import-takeout?preserveRepeated=true', {
       method: 'POST',
       body: JSON.stringify({ content: payload.content || '', filename: payload.filename || 'watch-history.json' }),
     });
+  },
+
+  getTakeoutStatus: async () =>
+    request<TakeoutImportStatusRecord>('/api/user/history/takeout/status'),
+
+  uploadTakeoutFile: async (file: File) => {
+    if (!ENABLE_YOUTUBE_HISTORY_IMPORT) {
+      throw new ApiError('YouTube watch-history import is temporarily disabled.', 503);
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{ job: TakeoutImportJob; status: TakeoutImportStatusRecord; persistenceMode?: string }>(
+      '/api/user/history/takeout/upload',
+      {
+        method: 'POST',
+        body: fd,
+      },
+    );
+  },
+
+  getTakeoutJob: async (jobId: string) =>
+    request<TakeoutImportJob>(`/api/user/history/takeout/jobs/${encodeURIComponent(jobId)}`),
+
+  resumeTakeoutJob: async (jobId: string) =>
+    request<TakeoutImportJob>(`/api/user/history/takeout/jobs/${encodeURIComponent(jobId)}/resume`, {
+      method: 'POST',
+    }),
+
+  getMetadataStatus: async () =>
+    request<TakeoutMetadataStatus>('/api/user/history/metadata/status'),
+
+  triggerMetadataRecovery: async (opts: { sync?: boolean; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (opts.sync) qs.set('sync', 'true');
+    if (opts.limit) qs.set('limit', String(opts.limit));
+    const q = qs.toString();
+    return request<{ started?: boolean; processed?: number; recovered?: number; unavailable?: number }>(
+      `/api/user/history/metadata/recover${q ? `?${q}` : ''}`,
+      { method: 'POST' },
+    );
   },
 
   getImportedHistory: async (

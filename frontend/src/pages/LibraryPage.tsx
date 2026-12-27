@@ -42,7 +42,7 @@ import {
   type TakeoutImportCheckpoint,
 } from '../utils/historyDb';
 import { deriveAccountKey, triggerStandaloneRecovery } from '../utils/historyRecoveryCoordinator';
-import type { ImportedWatchHistorySummary, VideoItem } from '../types';
+import type { ImportedWatchHistorySummary, TakeoutImportJob, TakeoutImportStatusRecord, VideoItem } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
@@ -118,10 +118,13 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
   const [takeoutError, setTakeoutError] = useState<string | null>(null);
   const [takeoutStatusLabel, setTakeoutStatusLabel] = useState<string | null>(null);
   const [takeoutProgress, setTakeoutProgress] = useState<StreamTakeoutProgress | null>(null);
+  const [activeServerJob, setActiveServerJob] = useState<TakeoutImportJob | null>(null);
+  const [completedJobReport, setCompletedJobReport] = useState<TakeoutImportJob | null>(null);
   const [takeoutCheckpoint, setTakeoutCheckpoint] = useState<TakeoutImportCheckpoint | null>(() =>
     getTakeoutImportCheckpoint(),
   );
   const takeoutAbortRef = useRef<AbortController | null>(null);
+  const jobPollTimerRef = useRef<number | null>(null);
   const [downloadFilter, setDownloadFilter] = useState<'all' | 'completed' | 'active' | 'failed'>('all');
   const [confirmClearDownloads, setConfirmClearDownloads] = useState(false);
   const [castOpen, setCastOpen] = useState(false);
@@ -285,6 +288,70 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
     ).then(() => refreshHistoryPersonalizationCache(acctKey));
   }, [section, historyQ.data?.items, user]);
 
+  const takeoutStatusQ = useQuery({
+    queryKey: ['takeout-status', user?.id],
+    queryFn: api.getTakeoutStatus,
+    enabled: ENABLE_YOUTUBE_HISTORY_IMPORT && section === 'history' && Boolean(user),
+  });
+
+  const effectiveTakeoutStatus: TakeoutImportStatusRecord | null =
+    takeoutStatusQ.data || importedHistoryQ.data?.importStatus || null;
+  const initialTakeoutCompleted = effectiveTakeoutStatus?.status === 'COMPLETED';
+
+  // Resume polling automatically if backend reports an in-progress Takeout import job
+  useEffect(() => {
+    const job = effectiveTakeoutStatus?.latestJob;
+    if (
+      section === 'history' &&
+      user &&
+      job &&
+      (job.status === 'UPLOAD_PENDING' || job.status === 'PROCESSING')
+    ) {
+      setActiveServerJob(job);
+    }
+  }, [section, user, effectiveTakeoutStatus?.latestJob?.jobId, effectiveTakeoutStatus?.latestJob?.status]);
+
+  useEffect(() => {
+    if (!activeServerJob || !user) return;
+    if (activeServerJob.status !== 'UPLOAD_PENDING' && activeServerJob.status !== 'PROCESSING') {
+      return;
+    }
+    const timer = window.setInterval(async () => {
+      try {
+        const updated = await api.getTakeoutJob(activeServerJob.jobId);
+        setActiveServerJob(updated);
+        if (
+          updated.status === 'COMPLETED' ||
+          updated.status === 'PARTIALLY_COMPLETED' ||
+          updated.status === 'FAILED'
+        ) {
+          window.clearInterval(timer);
+          if (updated.status === 'FAILED') {
+            setTakeoutError(updated.lastError || 'Takeout import failed.');
+          } else {
+            setCompletedJobReport(updated);
+            setActiveServerJob(null);
+            showToast(
+              updated.status === 'COMPLETED'
+                ? `Imported ${updated.successfullyImported.toLocaleString()} history records (${updated.existingRecordsSkipped.toLocaleString()} existing skipped)`
+                : `Partially imported ${updated.successfullyImported.toLocaleString()} records — resume available`,
+            );
+          }
+          void qc.invalidateQueries({ queryKey: ['takeout-status', user.id] });
+          void qc.invalidateQueries({ queryKey: ['imported-history'] });
+          void triggerStandaloneRecovery('reconnect', { user });
+        }
+      } catch {
+        // Keep polling gracefully across brief network glitches
+      }
+    }, 1500);
+    jobPollTimerRef.current = timer;
+    return () => {
+      window.clearInterval(timer);
+      jobPollTimerRef.current = null;
+    };
+  }, [activeServerJob?.jobId, activeServerJob?.status, user, qc, showToast]);
+
   useEffect(() => {
     if (!ENABLE_YOUTUBE_HISTORY_IMPORT || section !== 'history') return;
     const items = importedHistoryQ.data?.items || [];
@@ -296,11 +363,18 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
         videoId: item.videoId,
         sourceId: item.sourceId,
         title: item.title,
+        originalTitle: item.originalTitle,
         videoUrl: item.videoUrl,
+        thumbnailUrl: item.thumbnailUrl,
         channelName: item.channelName,
         channelId: item.channelId,
         channelUrl: item.channelUrl,
-        watchedAt: item.watchedAt || null,
+        channelAvatar: item.channelAvatar,
+        playlistId: item.playlistId,
+        playlistTitle: item.playlistTitle,
+        durationSeconds: item.durationSeconds,
+        isShort: item.isShort,
+        watchedAt: item.watchedAt && !item.watchedAt.startsWith('0001-') ? item.watchedAt : null,
         dateLabel: item.dateLabel,
         timestampPrecision: item.timestampPrecision,
         availability: item.availability,
@@ -338,6 +412,28 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
         throw new Error('Selected Takeout file is empty.');
       }
       setTakeoutError(null);
+      setCompletedJobReport(null);
+
+      // Authenticated online users upload to the persistent backend pipeline for
+      // staging, checkpointed batch insertion, YouTube/oEmbed metadata recovery, and permanent status.
+      if (user && (input instanceof File) && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        try {
+          setTakeoutStatusLabel(`Uploading ${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`);
+          const uploadRes = await api.uploadTakeoutFile(file);
+          setActiveServerJob(uploadRes.job);
+          setTakeoutStatusLabel(null);
+          qc.setQueryData(['takeout-status', user.id], uploadRes.status);
+          return null;
+        } catch (err) {
+          // Only fall back to local streaming parser when endpoint is unreachable; surface 4xx validation errors
+          const msg = err instanceof Error ? err.message : 'Upload failed';
+          const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status?: number }).status) : 0;
+          if (status >= 400 && status < 500) {
+            throw new Error(msg);
+          }
+        }
+      }
+
       takeoutAbortRef.current?.abort();
       const ctrl = new AbortController();
       takeoutAbortRef.current = ctrl;
@@ -525,6 +621,10 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
       setTakeoutProgress(null);
       setTakeoutError(null);
       takeoutAbortRef.current = null;
+      if (!summary) {
+        // Server-side background job started; progress banner & report render via activeServerJob polling
+        return;
+      }
       setIDBValue(`takeout_history::${takeoutScope}`, {
         ...summary,
         items: (summary.items || []).slice(0, 200),
@@ -1213,6 +1313,155 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                   </div>
                 </div>
 
+                {ENABLE_YOUTUBE_HISTORY_IMPORT && user && !initialTakeoutCompleted && !activeServerJob && !takeoutImportMutation.isPending && (
+                  <div
+                    aria-label="One-time YouTube Takeout import"
+                    className="rounded-xl border border-[#065fd4]/30 bg-[#065fd4]/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="font-semibold text-sm text-[#0f0f0f] dark:text-[#f1f1f1]">
+                        Import your YouTube watch history once
+                      </div>
+                      <p className="text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
+                        Upload <code className="font-mono">watch-history.json</code>, <code className="font-mono">watch-history.html</code>, or your Google Takeout <code className="font-mono">.zip</code>. TubePlus recovers real video titles &amp; thumbnails and saves them permanently to your account — you won&apos;t be asked again on future logins or devices.
+                      </p>
+                    </div>
+                    <label className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[#065fd4] text-white font-medium cursor-pointer shrink-0 hover:opacity-90">
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Upload Takeout file</span>
+                      <input
+                        type="file"
+                        accept=".json,.html,.htm,.zip,.JSON,.HTML,.HTM,.ZIP,application/json,text/html,application/zip,application/x-zip-compressed"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (file) takeoutImportMutation.mutate(file);
+                        }}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {ENABLE_YOUTUBE_HISTORY_IMPORT && activeServerJob && (
+                  <div
+                    role="status"
+                    aria-label="Takeout import progress"
+                    className="rounded-xl border border-[#065fd4]/30 bg-[#065fd4]/10 p-3.5 text-xs text-[#065fd4] dark:text-[#3ea6ff] space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0 font-semibold">
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span className="truncate">
+                          Importing {activeServerJob.filename} ({activeServerJob.phase.replace(/_/g, ' ')})
+                        </span>
+                      </div>
+                      {activeServerJob.status === 'PROCESSING' && (
+                        <span className="text-[11px] font-medium shrink-0">
+                          {activeServerJob.validVideoRecords > 0
+                            ? `${Math.min(99, Math.round((activeServerJob.recordsProcessed / Math.max(1, activeServerJob.validVideoRecords)) * 100))}%`
+                            : 'Starting…'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
+                      <div
+                        className="h-full bg-[#065fd4] dark:bg-[#3ea6ff] transition-all"
+                        style={{
+                          width: `${
+                            activeServerJob.status === 'COMPLETED'
+                              ? 100
+                              : activeServerJob.validVideoRecords > 0
+                              ? Math.max(8, Math.min(99, Math.round((activeServerJob.recordsProcessed / Math.max(1, activeServerJob.validVideoRecords)) * 100)))
+                              : 12
+                          }%`,
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
+                      <span>File uploaded</span>
+                      <span>• Detected: {activeServerJob.totalRecordsDetected.toLocaleString()}</span>
+                      <span>• Processed: {activeServerJob.recordsProcessed.toLocaleString()}</span>
+                      <span>• Metadata recovered: {activeServerJob.metadataRecovered.toLocaleString()}</span>
+                      <span>• Saved: {activeServerJob.successfullyImported.toLocaleString()}</span>
+                      <span>• Skipped: {activeServerJob.existingRecordsSkipped.toLocaleString()}</span>
+                      {activeServerJob.failedRecords > 0 && (
+                        <span className="text-red-500 font-semibold">• Failed: {activeServerJob.failedRecords.toLocaleString()}</span>
+                      )}
+                    </div>
+                    {activeServerJob.canResume && activeServerJob.status !== 'PROCESSING' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void api.resumeTakeoutJob(activeServerJob.jobId).then((j) => {
+                            setActiveServerJob(j);
+                            showToast('Resuming Takeout import from checkpoint');
+                          }).catch((err) => {
+                            setTakeoutError(err instanceof Error ? err.message : 'Unable to resume import');
+                          });
+                        }}
+                        className="px-3 py-1 rounded-full bg-[#065fd4] text-white font-semibold"
+                      >
+                        Resume import
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {ENABLE_YOUTUBE_HISTORY_IMPORT && completedJobReport && (
+                  <div
+                    role="status"
+                    aria-label="Takeout import completion report"
+                    className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-emerald-800 dark:text-emerald-200">
+                        Import {completedJobReport.status === 'COMPLETED' ? 'completed' : 'partially completed'} — {completedJobReport.filename}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCompletedJobReport(null)}
+                        className="text-[11px] font-medium underline"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                      <div>Total detected: <strong>{completedJobReport.totalRecordsDetected.toLocaleString()}</strong></div>
+                      <div>Valid videos: <strong>{completedJobReport.validVideoRecords.toLocaleString()}</strong></div>
+                      <div>Imported: <strong>{completedJobReport.successfullyImported.toLocaleString()}</strong></div>
+                      <div>Existing skipped: <strong>{completedJobReport.existingRecordsSkipped.toLocaleString()}</strong></div>
+                      <div>Metadata recovered: <strong>{completedJobReport.metadataRecovered.toLocaleString()}</strong></div>
+                      <div>Still unavailable: <strong>{completedJobReport.metadataUnavailable.toLocaleString()}</strong></div>
+                      <div>Failed: <strong>{completedJobReport.failedRecords.toLocaleString()}</strong></div>
+                      <div>Duration: <strong>{(completedJobReport.durationMs / 1000).toFixed(1)}s</strong></div>
+                    </div>
+                  </div>
+                )}
+
+                {ENABLE_YOUTUBE_HISTORY_IMPORT && effectiveTakeoutStatus?.status === 'PARTIALLY_COMPLETED' && effectiveTakeoutStatus.latestJob?.canResume && !activeServerJob && (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Your previous Takeout import was interrupted ({effectiveTakeoutStatus.successfullyImported.toLocaleString()} saved). Resume from the last checkpoint without duplicates.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const jid = effectiveTakeoutStatus.latestJob!.jobId;
+                        void api.resumeTakeoutJob(jid).then((j) => {
+                          setActiveServerJob(j);
+                          showToast('Resuming Takeout import from checkpoint');
+                        }).catch((err) => {
+                          setTakeoutError(err instanceof Error ? err.message : 'Unable to resume import');
+                        });
+                      }}
+                      className="px-3 py-1 rounded-full bg-amber-500 text-black font-semibold shrink-0"
+                    >
+                      Resume import
+                    </button>
+                  </div>
+                )}
+
                 {ENABLE_YOUTUBE_HISTORY_IMPORT && (takeoutStatusLabel || takeoutProgress) && (
                   <div
                     role="status"
@@ -1340,7 +1589,9 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
 
                 <LocalHistoryLibrary
                   onImportTakeoutFile={ENABLE_YOUTUBE_HISTORY_IMPORT ? (file) => takeoutImportMutation.mutate(file) : undefined}
-                  takeoutPending={takeoutImportMutation.isPending}
+                  takeoutPending={takeoutImportMutation.isPending || Boolean(activeServerJob)}
+                  activeAccountKey={deriveAccountKey(user)}
+                  takeoutStatus={effectiveTakeoutStatus}
                   onDeleteTubePlusItem={(vid) => {
                     if (user) deleteHistoryItemMutation.mutate(vid);
                   }}
@@ -1403,18 +1654,30 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
                 {ENABLE_YOUTUBE_HISTORY_IMPORT && (
                   <div className="pt-3 border-t border-black/10 dark:border-white/10 space-y-2">
                     <div className="text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                      Manual Fallback Import (Optional)
+                      {initialTakeoutCompleted ? 'Update Watch History' : 'Import YouTube History'}
                     </div>
                     <p className="text-[11px] text-[#606060] dark:text-[#aaaaaa] leading-relaxed">
-                      Not required for standalone TubePlus playback tracking or automatic account sync. You can optionally upload <code className="font-mono">watch-history.json</code>, <code className="font-mono">watch-history.html</code>, or a Takeout <code className="font-mono">.zip</code> if desired.
+                      {initialTakeoutCompleted
+                        ? 'Your initial Google Takeout import is saved permanently. Upload a newer export anytime to add only new viewing sessions.'
+                        : (
+                          <>
+                            Upload <code className="font-mono">watch-history.json</code>, <code className="font-mono">watch-history.html</code>, or a Takeout <code className="font-mono">.zip</code> once to save your history permanently.
+                          </>
+                        )}
                     </p>
                     <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer hover:opacity-90">
                       <Download className="w-3.5 h-3.5" />
-                      <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
+                      <span>
+                        {takeoutImportMutation.isPending || Boolean(activeServerJob)
+                          ? 'Importing...'
+                          : initialTakeoutCompleted
+                          ? 'Import newer export'
+                          : 'Import Takeout file'}
+                      </span>
                       <input
                         type="file"
                         accept=".json,.html,.htm,.zip,.JSON,.HTML,.HTM,.ZIP,application/json,text/html,application/zip,application/x-zip-compressed"
-                        disabled={takeoutImportMutation.isPending}
+                        disabled={takeoutImportMutation.isPending || Boolean(activeServerJob)}
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           e.target.value = '';
@@ -2075,14 +2338,22 @@ export function LibraryPage({ section: propSection }: LibraryPageProps) {
           </button>
           {ENABLE_YOUTUBE_HISTORY_IMPORT && (
             <div className="pt-2 border-t border-black/10 dark:border-white/10 space-y-2">
-              <div className="text-xs font-semibold">Optional Fallback: Google Takeout</div>
+              <div className="text-xs font-semibold">
+                {initialTakeoutCompleted ? 'Update Watch History' : 'Import YouTube History'}
+              </div>
               <label className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-full bg-[#0f0f0f] text-white dark:bg-[#f1f1f1] dark:text-[#0f0f0f] text-xs font-medium cursor-pointer">
                 <Download className="w-3.5 h-3.5" />
-                <span>{takeoutImportMutation.isPending ? 'Importing...' : 'Import Takeout file'}</span>
+                <span>
+                  {takeoutImportMutation.isPending || Boolean(activeServerJob)
+                    ? 'Importing...'
+                    : initialTakeoutCompleted
+                    ? 'Import newer export'
+                    : 'Import Takeout file'}
+                </span>
                 <input
                   type="file"
                   accept=".json,.html,.htm,.zip,.JSON,.HTML,.HTM,.ZIP,application/json,text/html,application/zip,application/x-zip-compressed"
-                  disabled={takeoutImportMutation.isPending}
+                  disabled={takeoutImportMutation.isPending || Boolean(activeServerJob)}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = '';

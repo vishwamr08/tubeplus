@@ -1914,8 +1914,13 @@ describe('TubePlus Platform UI', () => {
     const histView = renderWithProviders(<LibraryPage section="history" />, '/history');
     await waitFor(() => {
       expect(screen.getByText('Standalone Automatic Recovery')).toBeInTheDocument();
-      expect(screen.getByText('Takeout History Sample Video')).toBeInTheDocument();
-      expect(screen.getAllByText('Takeout').length).toBeGreaterThanOrEqual(1);
+      const titleEl = screen.getByText('Takeout History Sample Video');
+      expect(titleEl).toBeInTheDocument();
+      // Unnecessary "Takeout" source chips must NOT clutter normal history feed cards
+      const card = titleEl.closest('article');
+      expect(card).not.toBeNull();
+      // Only the title contains the word "Takeout" — no extra "Takeout" source chip on the card
+      expect(Array.from(card!.querySelectorAll('span')).some((el) => el.textContent?.trim() === 'Takeout')).toBe(false);
     });
     histView.unmount();
   });

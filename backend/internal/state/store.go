@@ -115,3 +115,21 @@ type Store interface {
 	// User Feedback
 	SaveFeedback(ctx context.Context, fb models.FeedbackItem) error
 }
+
+// TakeoutPersistenceStore is implemented by EphemeralStore and PostgresStore for
+// account-specific one-time Takeout import status, resumable jobs, incremental upserts,
+// and persistent video metadata recovery caching.
+type TakeoutPersistenceStore interface {
+	UpsertImportedHistoryBatch(ctx context.Context, userID, batchID string, entries []models.ImportedWatchHistoryEntry) (added int, updated int, skipped int, err error)
+	GetTakeoutImportStatus(ctx context.Context, userID string) (*models.TakeoutImportStatusRecord, error)
+	SaveTakeoutImportStatus(ctx context.Context, status models.TakeoutImportStatusRecord) error
+	SaveTakeoutImportJob(ctx context.Context, job models.TakeoutImportJob) error
+	GetTakeoutImportJob(ctx context.Context, userID, jobID string) (*models.TakeoutImportJob, error)
+	GetLatestTakeoutImportJob(ctx context.Context, userID string) (*models.TakeoutImportJob, error)
+	ListResumableTakeoutJobs(ctx context.Context) ([]models.TakeoutImportJob, error)
+	GetPendingMetadataEntries(ctx context.Context, userID string, maxAttempts, limit int) ([]models.ImportedWatchHistoryEntry, error)
+	ApplyMetadataUpdates(ctx context.Context, userID string, entries []models.ImportedWatchHistoryEntry) (int, error)
+	GetMetadataCacheBatch(ctx context.Context, videoIDs []string) (map[string]models.TakeoutMetadataCacheEntry, error)
+	PutMetadataCacheBatch(ctx context.Context, entries []models.TakeoutMetadataCacheEntry) error
+	GetMetadataStatus(ctx context.Context, userID string) (*models.TakeoutMetadataStatus, error)
+}
